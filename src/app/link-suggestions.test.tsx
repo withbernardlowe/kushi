@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createManualClock } from "../core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
 import { panic } from "../lib/result/index.ts";
 import { renderApp, unmountApps } from "./testing.tsx";
@@ -71,5 +72,23 @@ describe("link suggestions in the app", () => {
     editor().focus();
     await userEvent.keyboard("[[[[Obsidian");
     await expect.poll(suggested).toEqual(["從 Obsidian 來的"]);
+  });
+
+  // The only notes Kushi creates for now are conflict copies and notes put back (存回原處).
+  test("show a conflict copy Kushi writes as soon as it is written", async () => {
+    const vault = createMemoryVault({ name: "日記本", files: { "散步.md": "# 散步\n" } });
+    const clock = createManualClock();
+    await renderApp("/n/散步.md", ready(vault), { clock });
+    await expect.poll(editorText).toBe("# 散步\n");
+    vault.writeOutside("散步.md", "# 散步\n在 Obsidian 寫的\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    clock.advance(1000);
+    const copy = "散步（Kushi 衝突 12-10 09.05）.md";
+    await expect.poll(() => vault.textOf(copy)).toBe("# 新散步\n");
+    await expect.poll(editorText).toBe("# 散步\n在 Obsidian 寫的\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}[[[[衝突");
+    await expect.poll(suggested).toEqual(["散步（Kushi 衝突 12-10 09.05）"]);
   });
 });
