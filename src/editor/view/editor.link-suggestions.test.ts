@@ -114,6 +114,46 @@ describe("link suggestions", () => {
     expect(view.state().selection).toEqual(caret(0, 13));
   });
 
+  describe("a name several files share", () => {
+    const SHARED = ["2026/想法.md", "想法.md", "2025/想法.md", "散步.md", "日記/散步/想法.md"];
+
+    /** The folder each listed option shows, top to bottom; "" when it shows none. */
+    const folders = (): string[] =>
+      Array.from(
+        list()?.querySelectorAll("[role=option]") ?? [],
+        (option) => option.querySelector(".kushi-link-suggestions-folder")?.textContent ?? "",
+      );
+
+    test("each file sharing it shows its folder; a name no other file has shows none", async () => {
+      mount("", SHARED);
+      await userEvent.keyboard(OPEN);
+      await expect.poll(folders).toEqual(["", "2025", "2026", "日記/散步", "/"]);
+      expect(shown()).toEqual(["散步", "想法2025", "想法2026", "想法日記/散步", "想法/"]);
+    });
+
+    test("picking one writes its whole path, as Obsidian does", async () => {
+      const view = mount("", SHARED);
+      await userEvent.keyboard(`${OPEN}想`);
+      await expect.poll(folders).toContain("2025");
+      const index = folders().indexOf("日記/散步");
+      for (let step = 0; step < index; step++) await userEvent.keyboard("{ArrowDown}");
+      await userEvent.keyboard("{Enter}");
+      expect(view.text()).toBe("[[日記/散步/想法]]");
+    });
+
+    test("picking in an alias'd link replaces only the name and keeps the alias", async () => {
+      const view = mount("[[舊|別名]] 後", SHARED);
+      await placeCaret(view, 0, 3);
+      await expect.poll(shown).toHaveLength(0);
+      await userEvent.keyboard("{Backspace}想");
+      await expect.poll(folders).toContain("2026");
+      const index = folders().indexOf("2026");
+      for (let step = 0; step < index; step++) await userEvent.keyboard("{ArrowDown}");
+      await userEvent.keyboard("{Enter}");
+      expect(view.text()).toBe("[[2026/想法|別名]] 後");
+    });
+  });
+
   test("one undo goes back to what was typed before picking", async () => {
     const view = mount("");
     await userEvent.keyboard(`${OPEN}想`);
@@ -228,5 +268,76 @@ describe.runIf(inChromium)("link suggestions while composing with an IME", () =>
     await commit("想");
     expect(view.text()).toBe("[[想");
     await expect.poll(shown).toEqual(["想法"]);
+  });
+});
+
+describe.runIf(inChromium)("link suggestions filter on what the IME commits", () => {
+  const VAULT_WITH_精 = ["中文輸入法的精妙奧義.md", "精靈.md", "想法.md", "散步.md"];
+
+  test("while ㄐㄧㄥ is composed the list stays; once 精 is committed it lists the names holding 精, the first chosen", async () => {
+    const view = mount("", VAULT_WITH_精);
+    await userEvent.keyboard(`${OPEN}{ArrowDown}`);
+    await expect.poll(shown).toHaveLength(4);
+    const before = shown();
+    const chosenBefore = chosen();
+    expect(chosenBefore).toBe(before[1]);
+    for (const text of ["ㄐ", "ㄐㄧ", "ㄐㄧㄥ"]) {
+      await compose(text);
+      expect(shown()).toEqual(before);
+      expect(chosen()).toBe(chosenBefore);
+    }
+    await compose("精");
+    expect(shown()).toEqual(before);
+    await commit("精");
+    expect(view.text()).toBe("[[精");
+    await expect
+      .poll(() => shown().toSorted())
+      .toEqual(["中文輸入法的精妙奧義", "精靈"].toSorted());
+    expect(chosen()).toBe(shown()[0]);
+  });
+
+  test("cancelling the composition brings back the list and the choice from before it", async () => {
+    const view = mount("", VAULT_WITH_精);
+    await userEvent.keyboard(`${OPEN}{ArrowDown}`);
+    await expect.poll(shown).toHaveLength(4);
+    const before = shown();
+    const chosenBefore = chosen();
+    await compose("ㄐㄧㄥ");
+    await compose("精");
+    await compose(""); // Esc: the IME cancels the composition
+    expect(view.text()).toBe("[[");
+    await expect.poll(shown).toEqual(before);
+    expect(chosen()).toBe(chosenBefore);
+    expect(view.state().selection).toEqual(caret(0, 2));
+  });
+
+  test("a second composition right after a commit filters again on its own commit", async () => {
+    const view = mount("", VAULT_WITH_精);
+    await userEvent.keyboard(OPEN);
+    await compose("ㄐㄧㄥ");
+    await commit("精");
+    await expect.poll(shown).toHaveLength(2);
+    await compose("ㄇㄧㄠ");
+    expect(shown()).toHaveLength(2);
+    await commit("妙");
+    expect(view.text()).toBe("[[精妙");
+    await expect.poll(shown).toEqual(["中文輸入法的精妙奧義"]);
+    expect(chosen()).toBe("中文輸入法的精妙奧義");
+  });
+
+  test("files listed again mid-composition wait for the commit", async () => {
+    const vault = filesOf(vaultFilesOf(VAULT_WITH_精.map(file)));
+    const view = mountForTest("", { linkFiles: vault.files });
+    await userEvent.keyboard(OPEN);
+    await expect.poll(shown).toHaveLength(4);
+    const before = shown();
+    await compose("ㄐㄧㄥ");
+    vault.list([...VAULT_WITH_精, "精神.md"]);
+    expect(shown()).toEqual(before);
+    await commit("精");
+    expect(view.text()).toBe("[[精");
+    await expect
+      .poll(() => shown().toSorted())
+      .toEqual(["中文輸入法的精妙奧義", "精神", "精靈"].toSorted());
   });
 });

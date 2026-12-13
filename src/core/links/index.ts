@@ -4,7 +4,7 @@ export {
   type LinkSuggestion,
   SUGGESTION_LIMIT,
 } from "./link-search.ts";
-export { linkTextOf } from "./link-text.ts";
+export { linkTextOf, sharesName } from "./link-text.ts";
 export {
   type LinkName,
   type LinkNameSource,
