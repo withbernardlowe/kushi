@@ -28,13 +28,17 @@ const termsOf = (key: string): readonly string[] => key.split(/\s+/u).filter((te
 
 /**
  * Where a match is listed, lowest first, as one number so the files that
- * match need no object each: its tier, then its name's length, then its
- * place in the listing, which is the natural order of file names (with
- * only file names to match by, the name's own natural order). Room for
- * 16 million files.
+ * match need no object each: its tier (from whether the matched name holds
+ * every term, and whether it starts with one), then its name's length,
+ * then its place in the listing, which is the natural order of file names
+ * (with only file names to match by, the name's own natural order). Room
+ * for 16 million files. The one place the ranking is decided: `narrow` and
+ * `scan` only find which terms a name and its path hold.
  */
-const scoreOf = (tier: Tier, length: number, target: number): number =>
-  (tier * 0x1_0000 + Math.min(length, 0xffff)) * 0x100_0000 + target;
+const scoreOf = (inName: boolean, starts: boolean, length: number, target: number): number => {
+  const tier = !inName ? Tier.PathOnly : starts ? Tier.NameStart : Tier.Name;
+  return (tier * 0x1_0000 + Math.min(length, 0xffff)) * 0x100_0000 + target;
+};
 
 /** The best of the matches offered: their files, and the name each matched by. */
 type Best = {
@@ -57,8 +61,16 @@ const bestOf = (): Best => {
   };
 };
 
-/** How `name` of a file at `pathKey` matches every one of `terms`, if it does. */
-const tierOf = (name: LinkName, pathKey: string, terms: readonly string[]): Tier | undefined => {
+/**
+ * The score of `name`, the name at `target` of a file at `pathKey`, when
+ * it or the path holds every one of `terms`; undefined when they do not.
+ */
+const nameScoreOf = (
+  name: LinkName,
+  pathKey: string,
+  terms: readonly string[],
+  target: number,
+): number | undefined => {
   let inName = true;
   let starts = false;
   for (const term of terms) {
@@ -68,7 +80,7 @@ const tierOf = (name: LinkName, pathKey: string, terms: readonly string[]): Tier
     if (!pathKey.includes(term)) return undefined;
     inName = false;
   }
-  return !inName ? Tier.PathOnly : starts ? Tier.NameStart : Tier.Name;
+  return scoreOf(inName, starts, name.text.length, target);
 };
 
 /**
@@ -88,10 +100,8 @@ const narrow = (
     let score = Number.POSITIVE_INFINITY;
     let chosen = 0;
     target.names.forEach((name, nameIndex) => {
-      const tier = tierOf(name, target.pathKey, terms);
-      if (tier === undefined) return;
-      const named = scoreOf(tier, name.text.length, index);
-      if (named >= score) return;
+      const named = nameScoreOf(name, target.pathKey, terms, index);
+      if (named === undefined || named >= score) return;
       score = named;
       chosen = nameIndex;
     });
@@ -147,9 +157,12 @@ const scan = (index: MatchIndex, terms: readonly string[], best: Best): number[]
     for (let field = first; field < path; field++) {
       const inName = holds[field] ?? 0;
       if ((inName | inPath) >>> 0 !== all) continue;
-      const tier =
-        inName >>> 0 !== all ? Tier.PathOnly : starts[field] === 1 ? Tier.NameStart : Tier.Name;
-      const named = scoreOf(tier, nameLengths[field] ?? 0, target);
+      const named = scoreOf(
+        inName >>> 0 === all,
+        starts[field] === 1,
+        nameLengths[field] ?? 0,
+        target,
+      );
       if (named >= score) continue;
       score = named;
       chosen = fieldNames[field] ?? 0;
