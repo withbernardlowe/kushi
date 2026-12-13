@@ -105,9 +105,16 @@ export const commandForInput = (
 const textOf = (event: InputEvent): string | undefined =>
   event.data ?? event.dataTransfer?.getData("text/plain") ?? undefined;
 
-/** Whether the event belongs to an IME composition (see docs/agents/editor-input.md). */
+/**
+ * Whether the event says it belongs to an IME composition (see
+ * docs/agents/editor-input.md): a key an IME swallowed has keyCode 229.
+ */
+export const isCompositionEvent = (event: InputEvent | KeyboardEvent): boolean =>
+  event.isComposing || ("keyCode" in event && event.keyCode === 229);
+
+/** Whether the event belongs to an IME composition, by its own say or the composition in progress. */
 const isComposing = (event: InputEvent | KeyboardEvent, composing: boolean): boolean =>
-  composing || event.isComposing || ("keyCode" in event && event.keyCode === 229);
+  composing || isCompositionEvent(event);
 
 /** Whether the editor runs on an Apple platform, where Cmd takes the role of Ctrl. */
 const isApple = (): boolean => /Mac|iPhone|iPad/.test(navigator.userAgent);

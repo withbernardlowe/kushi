@@ -9,6 +9,7 @@ import {
 import { isNote, splitExtension } from "../../core/vault/index.ts";
 import { type EditorState, type LinkQuery, linkQueryAt } from "../core/index.ts";
 import { characterBox, lineElementsOf } from "./dom-position.ts";
+import { isCompositionEvent } from "./input.ts";
 
 /**
  * The vault's files as the editor reads them for its link suggestions:
@@ -39,9 +40,6 @@ export type LinkSuggestionsHost = {
 type Shown =
   | { readonly _tag: "Listing" }
   | { readonly _tag: "Suggestions"; readonly suggestions: readonly LinkSuggestion[] };
-
-/** Whether a key press belongs to an IME composition (see docs/agents/editor-input.md). */
-const isComposing = (event: KeyboardEvent): boolean => event.isComposing || event.keyCode === 229;
 
 const hasModifier = (event: KeyboardEvent): boolean =>
   event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
@@ -284,7 +282,7 @@ export const attachLinkSuggestions = (
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (open === undefined || isComposing(event) || hasModifier(event)) return;
+    if (open === undefined || isCompositionEvent(event) || hasModifier(event)) return;
     const choosing = choosesIn(open.shown);
     const keys: Record<string, (() => void) | undefined> = {
       ArrowDown: choosing ? () => choose(1) : undefined,
