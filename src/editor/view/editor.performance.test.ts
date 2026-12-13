@@ -367,3 +367,30 @@ describe.runIf(inChromium).each([10_000, 100_000])(
     });
   },
 );
+
+// With the list open in a long note, a key typed after `[[` still fits in a
+// frame: the list redraws and places itself once per key, not once for the
+// edit and again for the selectionchange that follows it.
+describe.runIf(inChromium)("in a 10,000-character note with [[ open", () => {
+  test("a key typed after [[ fits in a frame", async () => {
+    const files = vaultOf(1_000);
+    const view = mountForTest(LONG_NOTE, {
+      linkFiles: { current: () => files, onChange: () => () => {} },
+    });
+    const { line, column } = middleOf(view);
+    await placeCaret(view, line, column);
+    // userEvent writes a literal `[` as `[[`.
+    await userEvent.keyboard("[[[[");
+    expect(shownSuggestions()).toBe(10);
+    const work = await workPerInput(
+      view,
+      KEY,
+      async () => {
+        await userEvent.keyboard("m");
+        expect(shownSuggestions()).toBe(10);
+      },
+      () => userEvent.keyboard("{Backspace}"),
+    );
+    expect(work).toBeLessThan(BUDGET_MS);
+  });
+});

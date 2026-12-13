@@ -46,6 +46,16 @@ const isComposing = (event: KeyboardEvent): boolean => event.isComposing || even
 const hasModifier = (event: KeyboardEvent): boolean =>
   event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
 
+/** Whether the list shows suggestions to choose from. */
+const choosesIn = (shown: Shown): boolean =>
+  shown._tag === "Suggestions" && shown.suggestions.length > 0;
+
+/** Whether two showings list the same rows (a search returns the same array for the same query). */
+const sameShown = (a: Shown, b: Shown): boolean =>
+  a._tag === "Listing"
+    ? b._tag === "Listing"
+    : b._tag === "Suggestions" && a.suggestions === b.suggestions;
+
 const samePosition = (a: LinkQuery["start"], b: LinkQuery["start"] | undefined): boolean =>
   b !== undefined && a.line === b.line && a.column === b.column;
 
@@ -89,9 +99,17 @@ export const attachLinkSuggestions = (
     | undefined;
   /** Where the name starts of the link whose list Esc closed. */
   let dismissed: LinkQuery["start"] | undefined;
+  /** What the list's rows show now, so an update that changes nothing writes nothing. */
+  let drawn: { readonly shown: Shown; readonly chosen: number } | undefined;
+  /** Where the list was placed for: the link's `[[` in that note. */
+  let placed:
+    | { readonly start: LinkQuery["start"]; readonly note: EditorState["note"] }
+    | undefined;
 
   const close = () => {
     open = undefined;
+    drawn = undefined;
+    placed = undefined;
     if (list.matches(":popover-open")) list.hidePopover();
     root.removeAttribute("aria-activedescendant");
     root.removeAttribute("aria-controls");
@@ -142,9 +160,45 @@ export const attachLinkSuggestions = (
     return row;
   };
 
+  /** Marks the option at `index` chosen or not, in place. */
+  const markChosen = (index: number, chosen: boolean) => {
+    list.children.item(index)?.setAttribute("aria-selected", String(chosen));
+  };
+
+  /**
+   * Shows what `open` holds. Rows are written only when what they show
+   * changed, and the list is placed only when its rows or its `[[` may have
+   * moved: each costs a layout, and the editor updates the list twice per
+   * key (for the edit, then for the selectionchange that follows it).
+   */
   const draw = () => {
     if (open === undefined) return;
     const { shown, chosen } = open;
+    if (drawn !== undefined && sameShown(drawn.shown, shown)) {
+      if (drawn.chosen !== chosen) {
+        markChosen(drawn.chosen, false);
+        markChosen(chosen, true);
+        root.setAttribute("aria-activedescendant", optionId(chosen));
+        drawn = { shown, chosen };
+      }
+    } else {
+      redraw(shown, chosen);
+      drawn = { shown, chosen };
+      placed = undefined;
+    }
+    const note = host.state().note;
+    if (
+      placed === undefined ||
+      placed.note !== note ||
+      !samePosition(open.typed.start, placed.start)
+    ) {
+      place();
+      placed = { start: open.typed.start, note };
+    }
+  };
+
+  /** Writes every row anew and shows the list. */
+  const redraw = (shown: Shown, chosen: number) => {
     if (shown._tag === "Listing") {
       list.replaceChildren(statusRow("正在列出檔案…"));
     } else if (shown.suggestions.length === 0) {
@@ -156,12 +210,10 @@ export const attachLinkSuggestions = (
         ),
       );
     }
-    const choosing = shown._tag === "Suggestions" && shown.suggestions.length > 0;
     root.setAttribute("aria-controls", listId);
-    if (choosing) root.setAttribute("aria-activedescendant", optionId(chosen));
+    if (choosesIn(shown)) root.setAttribute("aria-activedescendant", optionId(chosen));
     else root.removeAttribute("aria-activedescendant");
     if (!list.matches(":popover-open")) list.showPopover();
-    place();
   };
 
   /** Below the `[[`, or above it when there is no room below; never past the window's edges. */
@@ -233,7 +285,7 @@ export const attachLinkSuggestions = (
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (open === undefined || isComposing(event) || hasModifier(event)) return;
-    const choosing = open.shown._tag === "Suggestions" && open.shown.suggestions.length > 0;
+    const choosing = choosesIn(open.shown);
     const keys: Record<string, (() => void) | undefined> = {
       ArrowDown: choosing ? () => choose(1) : undefined,
       ArrowUp: choosing ? () => choose(-1) : undefined,
@@ -253,7 +305,16 @@ export const attachLinkSuggestions = (
   };
 
   const onBlur = () => close();
-  const onScroll = () => place();
+  // Scrolling moves the `[[`: the list follows once per frame, however many scrollers moved.
+  let following = false;
+  const onScroll = () => {
+    if (open === undefined || following) return;
+    following = true;
+    requestAnimationFrame(() => {
+      following = false;
+      place();
+    });
+  };
   const stopListening = host.files.onChange(update);
   root.addEventListener("keydown", onKeyDown);
   root.addEventListener("focus", update);

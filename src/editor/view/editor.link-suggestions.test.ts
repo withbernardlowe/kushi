@@ -230,6 +230,16 @@ describe("link suggestions", () => {
     const box = list()?.getBoundingClientRect();
     expect(box?.top).toBeGreaterThanOrEqual(line?.bottom ?? Infinity);
   });
+
+  test("a selectionchange that changes nothing leaves the list as it is drawn", async () => {
+    mount("");
+    await userEvent.keyboard(`${OPEN}想`);
+    await expect.poll(shown).toEqual(["想法"]);
+    const option = list()?.querySelector("[role=option]");
+    document.dispatchEvent(new Event("selectionchange"));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(list()?.querySelector("[role=option]")).toBe(option);
+  });
 });
 
 /** Shows `text` as the composition in progress, the way an IME does for each key. */
