@@ -18,12 +18,12 @@ export type VaultListing = {
   /** Calls `listener` each time a listing is done. Returns a function that unsubscribes. */
   readonly subscribe: (listener: () => void) => () => void;
   /**
-   * Lists the vault again. A listing that fails keeps the last one; one that
-   * ends after a later listing has is dropped. Never rejects.
+   * Lists the vault again: when it opens, when the person comes back, and
+   * when Kushi itself added or put back a file. A listing that fails keeps
+   * the last one; one that ends after a later listing has is dropped.
+   * Never rejects.
    */
   readonly list: () => Promise<void>;
-  /** Lists the vault again, for when Kushi itself added a file (a conflict copy). */
-  readonly relist: () => void;
 };
 
 export const createVaultListing = (vault: Vault): VaultListing => {
@@ -54,7 +54,6 @@ export const createVaultListing = (vault: Vault): VaultListing => {
       return () => listeners.delete(listener);
     },
     list,
-    relist: () => void list(),
   };
 };
 

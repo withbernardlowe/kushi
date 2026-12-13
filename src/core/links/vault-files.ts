@@ -46,7 +46,7 @@ export type VaultFiles = {
  */
 export const matchKey = (text: string): string => text.normalize("NFKC").toLowerCase();
 
-const nameOf = (fileName: string): LinkName => {
+const linkNameOfFile = (fileName: string): LinkName => {
   const text = withoutNoteExtension(fileName);
   return { text, source: "fileName", key: matchKey(text) };
 };
@@ -58,7 +58,7 @@ const filesIn = (entries: readonly VaultEntry[]): LinkTarget[] =>
     return [
       {
         path: entry.path,
-        names: [nameOf(entry.name)],
+        names: [linkNameOfFile(entry.name)],
         pathKey: matchKey(withoutNoteExtension(entry.path)),
       },
     ];

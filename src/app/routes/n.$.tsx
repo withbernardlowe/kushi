@@ -46,7 +46,8 @@ type VaultServices = {
   readonly autosaves: AutosaveGroup;
   readonly clock: Clock;
   readonly notices: Notices;
-  readonly relistTree: () => void;
+  /** Lists the vault again, for the file tree and the link suggestions alike. */
+  readonly relistVault: () => void;
   /** The vault's files as last listed, for the editor's link suggestions. */
   readonly linkFiles: LinkFiles;
   /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
@@ -156,7 +157,7 @@ const catchUpCopy = async (
 const editAndSave = (
   host: HTMLElement,
   { vault, path, file }: { vault: Vault; path: NotePath; file: NoteFile },
-  { autosaves, clock, notices, relistTree, linkFiles, checkOnComingBack, leave }: VaultServices,
+  { autosaves, clock, notices, relistVault, linkFiles, checkOnComingBack, leave }: VaultServices,
 ): (() => void) => {
   const opened = openForEditing(path, file);
   let view = mountEditor(host, opened.text, { linkFiles });
@@ -254,7 +255,7 @@ const editAndSave = (
         saved = outside;
         if (closedWith === undefined) showInstead(outside.text);
         else closedWith = outside.text;
-        relistTree();
+        relistVault();
         showKeptBoth(notices, path, inCopy.path);
         return true;
       },
@@ -269,7 +270,7 @@ const editAndSave = (
         notices.dismiss(saveFailedKey(path));
         if (puttingBack) {
           whereabouts = "there";
-          relistTree();
+          relistVault();
         }
         return match(value, {
           Saved: ({ saved: now }) => {
@@ -282,7 +283,7 @@ const editAndSave = (
       Err: ({ error }) =>
         match(error, {
           FileNotFound: () => {
-            relistTree();
+            relistVault();
             return gone(true);
           },
           VaultAccessFailed: failed,
@@ -342,7 +343,7 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         autosaves,
         clock,
         notices,
-        relistTree: listing.relist,
+        relistVault: () => void listing.list(),
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),
