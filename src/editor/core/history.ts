@@ -56,6 +56,7 @@ export const editKindOf = (command: Command): EditKind => {
     case "OutdentItem":
     case "ToggleTask":
     case "DeleteSelection":
+    case "CompleteLink":
       return "alone";
     default:
       return unreachable(command);

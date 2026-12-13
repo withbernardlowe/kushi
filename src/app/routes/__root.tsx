@@ -21,7 +21,11 @@ import { createNotices, type Notices, NoticesContext } from "../notice/notices.t
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { EmptyVault } from "../vault/empty-vault.tsx";
 import { SavingContext } from "../vault/saving-context.ts";
-import { createTreeListing, type TreeListing, TreeListingContext } from "../vault/tree-listing.ts";
+import {
+  createVaultListing,
+  type VaultListing,
+  VaultListingContext,
+} from "../vault/vault-listing.ts";
 
 const NotFound = () => (
   <>
@@ -40,7 +44,7 @@ type OpenVault = {
   readonly vault: Vault;
   readonly autosaves: AutosaveGroup;
   readonly notices: Notices;
-  readonly treeListing: TreeListing;
+  readonly listing: VaultListing;
   readonly comingBack: ComingBack;
 };
 
@@ -55,7 +59,7 @@ const openVault = (vault: Vault, clock: Clock): OpenVault => ({
   vault,
   autosaves: createAutosaveGroup(),
   notices: createNotices(clock),
-  treeListing: createTreeListing(),
+  listing: createVaultListing(vault),
   comingBack: createComingBack(),
 });
 
@@ -101,6 +105,18 @@ const useCheckOnComingBack = (comingBack: ComingBack | undefined) => {
   }, [comingBack]);
 };
 
+/**
+ * Lists the open vault as it opens, and again whenever the person comes
+ * back to Kushi, before the open notes are checked.
+ */
+const useListing = (listing: VaultListing | undefined, comingBack: ComingBack | undefined) => {
+  useEffect(() => {
+    if (listing === undefined || comingBack === undefined) return undefined;
+    void listing.list();
+    return comingBack.checkTree(listing.list);
+  }, [listing, comingBack]);
+};
+
 /** The writing screen once a vault is open, or EmptyVault until then. */
 const Workspace = () => {
   const { vaultSource, clock } = Route.useRouteContext();
@@ -112,6 +128,7 @@ const Workspace = () => {
   const autosaves = ready?.autosaves;
   useSaveOnLeaving(autosaves);
   useCheckOnComingBack(ready?.comingBack);
+  useListing(ready?.listing, ready?.comingBack);
 
   useEffect(() => {
     let live = true;
@@ -188,7 +205,7 @@ const Workspace = () => {
       return (
         <SavingContext value={{ autosaves: state.autosaves, clock }}>
           <NoticesContext value={state.notices}>
-            <TreeListingContext value={state.treeListing}>
+            <VaultListingContext value={state.listing}>
               <ComingBackContext value={state.comingBack}>
                 <VaultShell
                   key={generation}
@@ -196,7 +213,7 @@ const Workspace = () => {
                   onOpenOther={() => void openOther()}
                 />
               </ComingBackContext>
-            </TreeListingContext>
+            </VaultListingContext>
           </NoticesContext>
         </SavingContext>
       );

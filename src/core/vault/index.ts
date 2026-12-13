@@ -1,6 +1,7 @@
-export { visibleTree } from "./file-tree.ts";
+export { compareNames, visibleTree } from "./file-tree.ts";
 export {
   childPath,
+  folderOf,
   foldersAbove,
   InvalidNotePath,
   isNote,

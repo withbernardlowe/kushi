@@ -133,7 +133,7 @@ export const writeDomSelection = (root: HTMLElement, selection: Selection): void
  * line. A collapsed range at a soft wrap could be drawn at the end of one row
  * or the start of the next; a character is drawn on exactly one row.
  */
-const characterBox = (root: HTMLElement, position: Position): DOMRect => {
+export const characterBox = (root: HTMLElement, position: Position): DOMRect => {
   const lineElement =
     lineElementsOf(root)[position.line] ?? panic(`the editor has no line ${position.line}`);
   const from = Math.min(position.column, lineTextOf(lineElement).length - 1);

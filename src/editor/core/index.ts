@@ -38,6 +38,7 @@ export {
   type SpanRole,
   type TextRange,
 } from "./line-description.ts";
+export { type LinkQuery, linkQueryAt } from "./link-completion.ts";
 export { taskBoxOf } from "./list-editing.ts";
 export { describeNoteLine, noteContextOf } from "./note-context.ts";
 export {

@@ -22,7 +22,7 @@ import {
   saveNote,
 } from "../../core/saving/index.ts";
 import { caret, type NoteText, type Position } from "../../editor/core/index.ts";
-import { mountEditor } from "../../editor/view/index.ts";
+import { type LinkFiles, mountEditor } from "../../editor/view/index.ts";
 import {
   type AsyncResult,
   err,
@@ -35,7 +35,7 @@ import {
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import { useSaving } from "../vault/saving-context.ts";
-import { useTreeListing } from "../vault/tree-listing.ts";
+import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
 
 /** A note's name as notices say it: its file name without `.md`. */
@@ -46,7 +46,10 @@ type VaultServices = {
   readonly autosaves: AutosaveGroup;
   readonly clock: Clock;
   readonly notices: Notices;
-  readonly relistTree: () => void;
+  /** Lists the vault again, for the file tree and the link suggestions alike. */
+  readonly relistVault: () => void;
+  /** The vault's files as last listed, for the editor's link suggestions. */
+  readonly linkFiles: LinkFiles;
   /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
   readonly checkOnComingBack: (check: ComingBackCheck) => () => void;
   /** Leaves the open note for the main area's 「從左邊選一篇筆記。」. */
@@ -154,10 +157,10 @@ const catchUpCopy = async (
 const editAndSave = (
   host: HTMLElement,
   { vault, path, file }: { vault: Vault; path: NotePath; file: NoteFile },
-  { autosaves, clock, notices, relistTree, checkOnComingBack, leave }: VaultServices,
+  { autosaves, clock, notices, relistVault, linkFiles, checkOnComingBack, leave }: VaultServices,
 ): (() => void) => {
   const opened = openForEditing(path, file);
-  let view = mountEditor(host, opened.text);
+  let view = mountEditor(host, opened.text, { linkFiles });
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";
   /** The editor's text when it went; until then the editor has it. */
@@ -170,7 +173,7 @@ const editAndSave = (
     const { focus } = view.state().selection;
     unsubscribe();
     view.destroy();
-    view = mountEditor(host, text);
+    view = mountEditor(host, text, { linkFiles });
     unsubscribe = view.onTextChange(autosave.changed);
     if (!focused) return;
     view.focus();
@@ -252,7 +255,7 @@ const editAndSave = (
         saved = outside;
         if (closedWith === undefined) showInstead(outside.text);
         else closedWith = outside.text;
-        relistTree();
+        relistVault();
         showKeptBoth(notices, path, inCopy.path);
         return true;
       },
@@ -267,7 +270,7 @@ const editAndSave = (
         notices.dismiss(saveFailedKey(path));
         if (puttingBack) {
           whereabouts = "there";
-          relistTree();
+          relistVault();
         }
         return match(value, {
           Saved: ({ saved: now }) => {
@@ -280,7 +283,7 @@ const editAndSave = (
       Err: ({ error }) =>
         match(error, {
           FileNotFound: () => {
-            relistTree();
+            relistVault();
             return gone(true);
           },
           VaultAccessFailed: failed,
@@ -327,7 +330,7 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
   const vault = useVault();
   const { autosaves, clock } = useSaving();
   const notices = useNotices();
-  const treeListing = useTreeListing();
+  const listing = useVaultListing();
   const comingBack = useComingBack();
   const router = useRouter();
   const { path, file } = props;
@@ -340,12 +343,13 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         autosaves,
         clock,
         notices,
-        relistTree: treeListing.relist,
+        relistVault: () => void listing.list(),
+        linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),
       },
     );
-  }, [vault, path, file, autosaves, clock, notices, treeListing, comingBack, router]);
+  }, [vault, path, file, autosaves, clock, notices, listing, comingBack, router]);
   return <div ref={host} />;
 };
 

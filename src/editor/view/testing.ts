@@ -7,7 +7,7 @@ import { commands, server } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import { lineElementsOf } from "./dom-position.ts";
-import { type EditorView, mountEditor } from "./editor.ts";
+import { type EditorOptions, type EditorView, mountEditor } from "./editor.ts";
 
 /**
  * The design tokens the editor's layout and colours depend on. The app
@@ -39,6 +39,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--paper-raised": "#ffffff",
   "--shadow-popover": "0 6px 18px rgba(43, 42, 39, 0.14)",
   "--radius-md": "6px",
+  "--radius-item": "5px",
   "--ui-body": "400 13px/20px sans-serif",
   "--ui-url": "400 12px/1.5 monospace",
   "--duration-hover-delay": "500ms",
@@ -56,11 +57,11 @@ const TOKENS: Readonly<Record<string, string>> = {
 const mounted: EditorView[] = [];
 
 /** Mounts a focused editor for `text` in a host that carries the design tokens. */
-export const mountForTest = (text: string): EditorView => {
+export const mountForTest = (text: string, options: EditorOptions = {}): EditorView => {
   const host = document.createElement("div");
   for (const [name, value] of Object.entries(TOKENS)) host.style.setProperty(name, value);
   document.body.append(host);
-  const view = mountEditor(host, text);
+  const view = mountEditor(host, text, options);
   mounted.push(view);
   view.focus();
   return view;

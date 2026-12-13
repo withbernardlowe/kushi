@@ -1,5 +1,12 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   foldersAbove,
   isNote,
@@ -8,13 +15,11 @@ import {
   splitExtension,
   type Vault,
   type VaultEntry,
-  visibleTree,
 } from "../../core/vault/index.ts";
 import { match } from "../../lib/result/index.ts";
-import { useComingBack } from "./coming-back.ts";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
-import { useTreeListing } from "./tree-listing.ts";
 import { useVault } from "./vault-context.ts";
+import { useVaultListing } from "./vault-listing.ts";
 
 /** Whether `path` is listed anywhere in `entries`. */
 const isListed = (entries: readonly VaultEntry[], path: NotePath): boolean =>
@@ -161,38 +166,53 @@ const Entries = (props: LevelProps) =>
     );
   });
 
+/** What the tree shows until the vault is first listed. */
+const NOTHING_LISTED: readonly VaultEntry[] = [];
+
 /** The folders open in a vault, and the note whose folders were last opened for it. */
 type Opened = {
   readonly vault: Vault;
   readonly folders: ReadonlySet<string>;
   readonly revealed: NotePath | undefined;
+  /** The listing whose gone folders were last forgotten. */
+  readonly checked: readonly VaultEntry[] | undefined;
 };
 
 /**
  * The file tree (目錄樹) in the sidebar, an ARIA tree: folders open and close
  * on click or with the arrow keys and are remembered for each vault; notes
- * open on click or Enter; other files are only listed. It is listed again
- * whenever Kushi adds a file and whenever the person comes back to Kushi;
- * an open folder no longer in the vault is forgotten then.
+ * open on click or Enter; other files are only listed. It shows the vault as
+ * last listed (`VaultListing`); an open folder no longer in the vault is
+ * forgotten then.
  */
 export const FileTree = () => {
   const vault = useVault();
-  const listing = useTreeListing();
-  const comingBack = useComingBack();
+  const listing = useVaultListing();
   const { _splat: raw } = useParams({ strict: false });
   const current = match(parseNotePath(raw ?? ""), {
     Ok: ({ value }): NotePath | undefined => value,
     Err: () => undefined,
   });
-  const [entries, setEntries] = useState<readonly VaultEntry[]>([]);
+  const listed = useSyncExternalStore(listing.subscribe, listing.tree);
+  const entries = listed ?? NOTHING_LISTED;
   const [active, setActive] = useState<string | undefined>(undefined);
   const [opened, setOpened] = useState<Opened>(() => ({
     vault,
     folders: loadExpandedFolders(vault.name),
     revealed: undefined,
+    checked: undefined,
   }));
   if (opened.vault !== vault) {
-    setOpened({ vault, folders: loadExpandedFolders(vault.name), revealed: undefined });
+    setOpened({
+      vault,
+      folders: loadExpandedFolders(vault.name),
+      revealed: undefined,
+      checked: undefined,
+    });
+  }
+  // Each listing forgets the open folders no longer in the vault.
+  if (listed !== undefined && listed !== opened.checked) {
+    setOpened({ ...forgetGoneFolders(opened, new Set(folderPaths(listed))), checked: listed });
   }
   // Opening a note, from the tree or an address, opens the folders above it,
   // once: closing one of them afterwards keeps it closed.
@@ -211,32 +231,6 @@ export const FileTree = () => {
   const expanded = opened.folders;
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
-
-  // Listed when the vault opens, when Kushi adds a file, and again whenever
-  // the person comes back to Kushi, so files added or deleted outside Kushi show up.
-  useEffect(() => {
-    let live = true;
-    const list = () =>
-      vault.listTree().then((listed) => {
-        if (!live) return;
-        match(listed, {
-          Ok: ({ value }) => {
-            setEntries(visibleTree(value));
-            setOpened((state) => forgetGoneFolders(state, new Set(folderPaths(value))));
-          },
-          // Nothing to list now; the tree stays as it was.
-          Err: () => undefined,
-        });
-      });
-    void list();
-    const stopListening = listing.onRelist(() => void list());
-    const stopChecking = comingBack.checkTree(list);
-    return () => {
-      live = false;
-      stopListening();
-      stopChecking();
-    };
-  }, [vault, listing, comingBack]);
 
   useEffect(() => {
     storeExpandedFolders(opened.vault.name, opened.folders);

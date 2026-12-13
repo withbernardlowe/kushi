@@ -402,6 +402,70 @@
   white-space: nowrap;
 }
 
+/*
+ * LinkSuggest: the link suggestions float below the [[ as LinkPreview does,
+ * outside the note's flow. The chosen option has the label tint, as a
+ * menu's focused item does; a file other than a note shows its extension faint.
+ */
+.kushi-link-suggestions {
+  inset: auto;
+  min-inline-size: 12em;
+  max-inline-size: 24em;
+  margin: var(--space-1) 0 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-1);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink);
+  font: var(--ui-body);
+}
+
+.kushi-link-suggestions-option,
+.kushi-link-suggestions-status {
+  overflow: hidden;
+  border-radius: var(--radius-item);
+  padding: var(--space-1) var(--space-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kushi-link-suggestions-option {
+  display: flex;
+  gap: var(--space-3);
+  cursor: default;
+
+  &[aria-selected="true"] {
+    background: var(--label);
+  }
+}
+
+.kushi-link-suggestions-status {
+  color: var(--ink-muted);
+}
+
+.kushi-link-suggestions-ext {
+  color: var(--ink-faint);
+}
+
+/* Too long a row is cut short in its folder first, then in its name. */
+.kushi-link-suggestions-name,
+.kushi-link-suggestions-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kushi-link-suggestions-name {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+}
+
+.kushi-link-suggestions-folder {
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+}
+
 /* Highlight: the highlight tint behind the text and its ==, never yellow. */
 .kushi-highlight {
   border-radius: var(--radius-xs);
