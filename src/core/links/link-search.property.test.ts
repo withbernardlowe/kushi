@@ -1,0 +1,106 @@
+import * as fc from "fast-check";
+import { describe, expect, test } from "vitest";
+import { childPath, type VaultEntry } from "../vault/index.ts";
+import { createLinkSearch, SUGGESTION_LIMIT, vaultFilesOf } from "./index.ts";
+
+/** Pieces names and queries are made of: full-width and half-width, cases, Chinese, spaces. */
+const piece = fc.constantFrom(
+  "a",
+  "A",
+  "ａ",
+  "Ａ",
+  "b",
+  "1",
+  "１",
+  "日",
+  "記",
+  "日記",
+  " ",
+  "é",
+  "é",
+);
+
+const text = (maxLength: number) => fc.array(piece, { maxLength }).map((pieces) => pieces.join(""));
+
+const fileName = fc
+  .tuple(text(5), fc.constantFrom(".md", ".md", ".jpeg"))
+  .map(([base, extension]) => `${base.trim() || "x"}${extension}`);
+
+/** A vault of a few folders and the files at its root and in them. */
+const tree = fc
+  .tuple(
+    fc.uniqueArray(fileName, { maxLength: 15 }),
+    fc.uniqueArray(
+      fc.tuple(
+        text(3).map((name) => name.trim() || "f"),
+        fc.uniqueArray(fileName, { maxLength: 15 }),
+      ),
+      { maxLength: 3, selector: ([folder]) => folder },
+    ),
+  )
+  .map(([rootFiles, folders]): VaultEntry[] => [
+    ...rootFiles.map((name): VaultEntry => ({
+      kind: "file",
+      name,
+      path: childPath(undefined, name),
+    })),
+    ...folders.map(([folder, names]): VaultEntry => {
+      const path = childPath(undefined, folder);
+      return {
+        kind: "folder",
+        name: folder,
+        path,
+        children: names.map((name) => ({ kind: "file", name, path: childPath(path, name) })),
+      };
+    }),
+  ]);
+
+/** What is typed after `[[`, one key at a time, sometimes with a key deleted. */
+const typing = fc.array(fc.oneof(piece, fc.constant("⌫")), { maxLength: 12 }).map((keys) => {
+  const queries: string[] = [];
+  let query = "";
+  for (const key of keys) {
+    query = key === "⌫" ? query.slice(0, -1) : query + key;
+    queries.push(query);
+  }
+  return queries;
+});
+
+const filesOf = (entries: readonly VaultEntry[]): string[] =>
+  entries.flatMap((entry) => (entry.kind === "folder" ? filesOf(entry.children) : [entry.path]));
+
+const fold = (raw: string) => raw.normalize("NFKC").toLowerCase();
+
+describe("link suggestions, for any vault and any typing", () => {
+  test("searching after each key gives what searching afresh gives", () => {
+    fc.assert(
+      fc.property(tree, typing, (entries, queries) => {
+        const files = vaultFilesOf(entries);
+        const typed = createLinkSearch(files);
+        for (const query of queries) {
+          expect(typed.search(query)).toEqual(createLinkSearch(files).search(query));
+        }
+      }),
+    );
+  });
+
+  test("every suggestion holds every term in its name or its path, and none is missed", () => {
+    fc.assert(
+      fc.property(tree, text(6), (entries, query) => {
+        const suggestions = createLinkSearch(vaultFilesOf(entries)).search(query);
+        const terms = fold(query)
+          .split(/\s+/u)
+          .filter((term) => term !== "");
+        const matching = filesOf(entries).filter((path) => {
+          const where = fold(path.replace(/\.md$/u, ""));
+          return terms.every((term) => where.includes(term));
+        });
+        expect(suggestions).toHaveLength(Math.min(matching.length, SUGGESTION_LIMIT));
+        for (const { target, name } of suggestions) {
+          const where = `${fold(name.text)}\n${fold(target.path)}`;
+          for (const term of terms) expect(where).toContain(term);
+        }
+      }),
+    );
+  });
+});

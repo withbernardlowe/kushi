@@ -46,6 +46,57 @@ describe("link suggestions", () => {
     expect(search(["kushi.md"], "KUSHI")).toEqual(["kushi.md"]);
   });
 
+  test("full-width and half-width letters and digits are the same", () => {
+    expect(search(["ＡＢＣ筆記.md", "其他.md"], "ABC")).toEqual(["ＡＢＣ筆記.md"]);
+    expect(search(["abc 2026.md"], "ａｂｃ ２０２６")).toEqual(["abc 2026.md"]);
+  });
+
+  test("terms split by spaces must all appear, anywhere in the name", () => {
+    expect(
+      search(["會議 2026-01.md", "2026 年度會議.md", "會議 2025.md", "2026 計畫.md"], "會議 2026"),
+    ).toEqual(["2026 年度會議.md", "會議 2026-01.md"]);
+  });
+
+  test("a file whose name does not match is found by its folders, after the names that match", () => {
+    expect(search(["日記/2026-12-10.md", "日記/散步.md", "舊日記.md", "想法.md"], "日記")).toEqual([
+      "舊日記.md",
+      "日記/散步.md",
+      "日記/2026-12-10.md",
+    ]);
+  });
+
+  test("terms can match partly the name and partly the folders", () => {
+    expect(search(["日記/散步.md", "日記/想法.md", "散步.md"], "日記 散步")).toEqual([
+      "日記/散步.md",
+    ]);
+  });
+
+  test("names that start with a term come first, then names holding it, then folders", () => {
+    expect(
+      search(
+        ["設計/總覽.md", "介面設計的原則.md", "設計.md", "新設計.md", "設計稿/設計師筆記.md"],
+        "設計",
+      ),
+    ).toEqual([
+      "設計.md",
+      "設計稿/設計師筆記.md",
+      "新設計.md",
+      "介面設計的原則.md",
+      "設計/總覽.md",
+    ]);
+  });
+
+  test("within a tier, shorter names come first, then natural order", () => {
+    expect(
+      search(["a/筆記10.md", "筆記2.md", "筆記.md", "b/筆記10.md", "筆記1.md"], "筆記"),
+    ).toEqual(["筆記.md", "筆記1.md", "筆記2.md", "a/筆記10.md", "b/筆記10.md"]);
+    expect(search(["長長的筆記.md", "x筆記.md", "我的筆記.md"], "筆記")).toEqual([
+      "x筆記.md",
+      "我的筆記.md",
+      "長長的筆記.md",
+    ]);
+  });
+
   test("files in folders are found by their name", () => {
     expect(search(["日記/2026-12-10.md", "想法.md"], "12-10")).toEqual(["日記/2026-12-10.md"]);
   });

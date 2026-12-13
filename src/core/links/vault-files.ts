@@ -5,6 +5,7 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "../vault/index.ts";
+import { matchIndexOf } from "./match-index.ts";
 
 /**
  * Where a name a file can be linked by comes from. Only its file name for
@@ -24,6 +25,8 @@ export type LinkName = {
 export type LinkTarget = {
   readonly path: NotePath;
   readonly names: readonly LinkName[];
+  /** `path` as matched (a note's without `.md`), worked out once per listing. */
+  readonly pathKey: string;
 };
 
 /**
@@ -36,8 +39,12 @@ export type VaultFiles = {
   readonly targets: readonly LinkTarget[];
 };
 
-/** How a name is compared with what is typed. */
-export const matchKey = (text: string): string => text.toLowerCase();
+/**
+ * How a name is compared with what is typed: NFKC, so full-width and
+ * half-width letters and digits are the same, and without case. No
+ * conversion between traditional and simplified Chinese, no word breaking.
+ */
+export const matchKey = (text: string): string => text.normalize("NFKC").toLowerCase();
 
 const nameOf = (fileName: string): LinkName => {
   const text = withoutNoteExtension(fileName);
@@ -48,14 +55,25 @@ const filesIn = (entries: readonly VaultEntry[]): LinkTarget[] =>
   entries.flatMap((entry): LinkTarget[] => {
     if (isDotEntry(entry.name)) return [];
     if (entry.kind === "folder") return filesIn(entry.children);
-    return [{ path: entry.path, names: [nameOf(entry.name)] }];
+    return [
+      {
+        path: entry.path,
+        names: [nameOf(entry.name)],
+        pathKey: matchKey(withoutNoteExtension(entry.path)),
+      },
+    ];
   });
 
 const firstName = (target: LinkTarget): string => target.names[0]?.text ?? "";
 
 /** The files of a vault from its listed tree (`Vault.listTree`). */
-export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles => ({
-  targets: filesIn(tree).toSorted(
-    (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
-  ),
-});
+export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles => {
+  const files: VaultFiles = {
+    targets: filesIn(tree).toSorted(
+      (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
+    ),
+  };
+  // Built now, with the listing, so the first key typed after `[[` does not wait for it.
+  matchIndexOf(files);
+  return files;
+};

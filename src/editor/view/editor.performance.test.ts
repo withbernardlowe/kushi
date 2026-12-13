@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
+import { type VaultFiles, vaultFilesOf } from "../../core/links/index.ts";
+import { childPath, type VaultEntry } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
 import { lineCount, lineText } from "../core/index.ts";
 import type { EditorView } from "./editor.ts";
@@ -140,16 +142,22 @@ const measure = async (
   return handled + selectionWork;
 };
 
-/** Repeats `act` after a warm-up and returns the 95th percentile, in ms, of the work it caused. */
+/**
+ * Repeats `act` after a warm-up and returns the 95th percentile, in ms, of
+ * the work it caused. `undo`, when given, runs after each sample, unmeasured.
+ */
 const workPerInput = async (
   view: EditorView,
   trigger: Trigger,
   act: () => Promise<unknown>,
+  undo?: () => Promise<unknown>,
 ): Promise<number> => {
   const samples: number[] = [];
   for (let index = 0; index < WARM_UP + SAMPLES; index++) {
     const work = await measure(view, trigger, act);
     if (index >= WARM_UP) samples.push(work);
+    await undo?.();
+    await settle();
   }
   return p95(samples);
 };
@@ -241,3 +249,121 @@ describe.runIf(inChromium)("in a 10,000-character note, one input's work fits in
     expect(view.text().length - before).toBe((WARM_UP + SAMPLES) * passageLength);
   });
 });
+
+// The link suggestions' budget (#75): with 10,000 or 100,000 files listed,
+// a key typed after `[[` fits in a frame, the list's update included. The
+// note is a short one, so what grows with the vault is what is measured;
+// typing in a long note has its own budget above.
+
+const TOPICS = [
+  "會議記錄",
+  "讀書筆記",
+  "想法",
+  "專案 Kushi",
+  "旅行",
+  "食譜",
+  "Meeting notes",
+  "設計",
+];
+const FOLDERS = ["日記", "專案/kushi", "讀書", "附件", "收件匣/2026"];
+
+/** A vault of `count` files spread over a few folders, notes and pictures, Chinese and English. */
+const vaultOf = (count: number): VaultFiles =>
+  vaultFilesOf(
+    Array.from({ length: count }, (_, index): VaultEntry => {
+      const folder = FOLDERS[index % FOLDERS.length] ?? "";
+      const name =
+        folder === "附件"
+          ? `IMG_${index}.jpeg`
+          : `${TOPICS[index % TOPICS.length] ?? ""} ${2000 + (index % 27)}-${index}.md`;
+      return { kind: "file", name, path: childPath(undefined, `${folder}/${name}`) };
+    }),
+  );
+
+const shownSuggestions = (): number =>
+  document.querySelectorAll(".kushi-link-suggestions:popover-open [role=option]").length;
+
+/** Mounts a one-line note with `files` listed, the caret after `[[m`. */
+const mountTypingLink = async (files: VaultFiles): Promise<EditorView> => {
+  const view = mountForTest("短的筆記，一行字而已。", {
+    linkFiles: { current: () => files, onChange: () => () => {} },
+  });
+  await placeCaret(view, 0, 3);
+  // userEvent writes a literal `[` as `[[`.
+  await userEvent.keyboard("[[[[m");
+  expect(shownSuggestions()).toBe(10);
+  return view;
+};
+
+describe.runIf(inChromium).each([10_000, 100_000])(
+  "with %i files, a key typed after [[ fits in a frame",
+  (count) => {
+    // Made for these tests only and let go after them, so the other budgets never pay for its memory.
+    let files: VaultFiles = { targets: [] };
+    beforeAll(() => {
+      files = vaultOf(count);
+    });
+    afterAll(() => {
+      files = { targets: [] };
+    });
+
+    test("the first letter after [[, which most names hold", async () => {
+      const view = await mountTypingLink(files);
+      await userEvent.keyboard("{Backspace}");
+      const work = await workPerInput(
+        view,
+        KEY,
+        async () => {
+          await userEvent.keyboard("m");
+          expect(shownSuggestions()).toBe(10);
+        },
+        () => userEvent.keyboard("{Backspace}"),
+      );
+      expect(work).toBeLessThan(BUDGET_MS);
+    });
+
+    test("narrowing what is typed", async () => {
+      const view = await mountTypingLink(files);
+      const work = await workPerInput(
+        view,
+        KEY,
+        async () => {
+          await userEvent.keyboard("e");
+          expect(shownSuggestions()).toBe(10);
+        },
+        // Back to `[[m` before the next sample.
+        () => userEvent.keyboard("{Backspace}"),
+      );
+      expect(work).toBeLessThan(BUDGET_MS);
+    });
+
+    test("deleting what is typed", async () => {
+      const view = await mountTypingLink(files);
+      await userEvent.keyboard("e");
+      const work = await workPerInput(
+        view,
+        KEY,
+        async () => {
+          await userEvent.keyboard("{Backspace}");
+          expect(shownSuggestions()).toBe(10);
+        },
+        () => userEvent.keyboard("e"),
+      );
+      expect(work).toBeLessThan(BUDGET_MS);
+    });
+
+    test("a name nothing matches", async () => {
+      const view = await mountTypingLink(files);
+      const work = await workPerInput(
+        view,
+        KEY,
+        async () => {
+          await userEvent.keyboard("q");
+          expect(shownSuggestions()).toBe(0);
+        },
+        () => userEvent.keyboard("{Backspace}"),
+      );
+      expect(work).toBeLessThan(BUDGET_MS);
+    });
+  },
+);
