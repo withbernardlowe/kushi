@@ -6,7 +6,7 @@ import {
   sharesName,
   type VaultFiles,
 } from "../../core/links/index.ts";
-import { isNote, splitExtension } from "../../core/vault/index.ts";
+import { folderOf, isNote, splitExtension } from "../../core/vault/index.ts";
 import { type EditorState, type LinkQuery, linkQueryAt } from "../core/index.ts";
 import { characterBox, lineElementsOf } from "./dom-position.ts";
 import { isCompositionEvent } from "./input.ts";
@@ -148,8 +148,7 @@ export const attachLinkSuggestions = (
     if (files !== undefined && sharesName(files, path)) {
       const folder = document.createElement("span");
       folder.className = `${LINK_SUGGESTIONS_CLASS}-folder`;
-      const slash = path.lastIndexOf("/");
-      folder.textContent = slash === -1 ? "/" : path.slice(0, slash);
+      folder.textContent = folderOf(path) ?? "/";
       row.append(folder);
     }
     // Pressing an option keeps the editor focused; releasing it picks the option.

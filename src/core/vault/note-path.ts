@@ -31,6 +31,14 @@ const isNotePath = (raw: string): raw is NotePath =>
 /** The last segment of a path: the file or folder name. */
 export const nameOf = (path: NotePath): string => path.slice(path.lastIndexOf("/") + 1);
 
+/** The folder `path` is in, or undefined at the vault's root: `a/b/c.md` → `a/b`. */
+export const folderOf = (path: NotePath): NotePath | undefined => {
+  const slash = path.lastIndexOf("/");
+  if (slash === -1) return undefined;
+  const folder = path.slice(0, slash);
+  return isNotePath(folder) ? folder : panic(`"${path}" is not a note path`);
+};
+
 /** The path of `name` inside the folder at `parent` (the root when undefined). */
 export const childPath = (parent: NotePath | undefined, name: string): NotePath => {
   const path = parent === undefined ? name : `${parent}/${name}`;

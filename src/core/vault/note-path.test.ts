@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  folderOf,
   foldersAbove,
   isNote,
   nameOf,
@@ -27,6 +28,13 @@ describe("a note path from outside", () => {
 test("a path's name is its last segment", () => {
   const path = parseNotePath("日記/2026/12-10.md");
   expect(path._tag === "Ok" && nameOf(path.value)).toBe("12-10.md");
+});
+
+test("a path's folder is all but its last segment; at the vault's root it has none", () => {
+  const nested = parseNotePath("日記/2026/12-10.md");
+  expect(nested._tag === "Ok" && folderOf(nested.value)).toBe("日記/2026");
+  const atRoot = parseNotePath("README.md");
+  expect(atRoot._tag === "Ok" && folderOf(atRoot.value)).toBeUndefined();
 });
 
 test("only Markdown files are notes", () => {
