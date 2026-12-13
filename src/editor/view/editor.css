@@ -431,6 +431,8 @@
 }
 
 .kushi-link-suggestions-option {
+  display: flex;
+  gap: var(--space-3);
   cursor: default;
 
   &[aria-selected="true"] {
@@ -444,6 +446,24 @@
 
 .kushi-link-suggestions-ext {
   color: var(--ink-faint);
+}
+
+/* Too long a row is cut short in its folder first, then in its name. */
+.kushi-link-suggestions-name,
+.kushi-link-suggestions-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kushi-link-suggestions-name {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+}
+
+.kushi-link-suggestions-folder {
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
 }
 
 /* Highlight: the highlight tint behind the text and its ==, never yellow. */
