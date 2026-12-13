@@ -3,6 +3,7 @@ import {
   type LinkSearch,
   type LinkSuggestion,
   linkTextOf,
+  sharesName,
   type VaultFiles,
 } from "../../core/links/index.ts";
 import { isNote, splitExtension } from "../../core/vault/index.ts";
@@ -111,16 +112,29 @@ export const attachLinkSuggestions = (
     row.id = optionId(index);
     row.role = "option";
     row.ariaSelected = String(chosen);
+    const name = document.createElement("span");
+    name.className = `${LINK_SUGGESTIONS_CLASS}-name`;
     // A file other than a note shows its extension faint, as the file tree does.
-    const [base, extension] = isNote(suggestion.target.path)
+    const { path } = suggestion.target;
+    const [base, extension] = isNote(path)
       ? [suggestion.name.text, ""]
       : splitExtension(suggestion.name.text);
-    row.append(base);
+    name.append(base);
     if (extension !== "") {
       const ext = document.createElement("span");
       ext.className = `${LINK_SUGGESTIONS_CLASS}-ext`;
       ext.textContent = extension;
-      row.append(ext);
+      name.append(ext);
+    }
+    row.append(name);
+    // Files sharing a name are told apart by the folder each is in.
+    const files = host.files.current();
+    if (files !== undefined && sharesName(files, path)) {
+      const folder = document.createElement("span");
+      folder.className = `${LINK_SUGGESTIONS_CLASS}-folder`;
+      const slash = path.lastIndexOf("/");
+      folder.textContent = slash === -1 ? "/" : path.slice(0, slash);
+      row.append(folder);
     }
     // Pressing an option keeps the editor focused; releasing it picks the option.
     row.addEventListener("mousedown", (event) => event.preventDefault());
