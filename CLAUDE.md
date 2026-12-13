@@ -26,6 +26,7 @@ After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints 
 - Failures are either expected errors, carried in the return type, or defects, raised with `panic`.
 - `src/` is layered and imports only point down: `lib` → `core` → `editor/core` → `editor/view` → `adapters` → `app`.
 - One issue, one branch, one PR. Keep PRs small; when one grows, say why in its description. The owner merges PRs.
+- A feature bigger than one small PR becomes a spec: one issue for the whole feature, its pieces as sub-issue tickets, each ticket one PR. The owner writes them with the `to-spec` and `to-tickets` skills; when a discussion ends in such a feature, propose a spec instead of a single issue.
 
 ## Which doc to read when
 
