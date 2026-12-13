@@ -1,4 +1,4 @@
-import { type MatchIndex, matchIndexOf, PATH_FIELD } from "./match-index.ts";
+import { type MatchIndex, PATH_FIELD } from "./match-index.ts";
 import { type LinkName, type LinkTarget, matchKey, type VaultFiles } from "./vault-files.ts";
 
 /** One file the link suggestions list, and the name it is shown and matched by. */
@@ -219,7 +219,7 @@ export const createLinkSearch = (files: VaultFiles): LinkSearch => {
       earlier !== undefined && earlier.length <= NARROW_LIMIT
         ? narrow(targets, earlier, terms, best)
         : terms.length <= SCAN_TERMS
-          ? scan(matchIndexOf(files), terms, best)
+          ? scan(files.matchIndex, terms, best)
           : narrow(targets, targets.keys(), terms, best);
     return { key, matches, suggestions: suggestionsOf(best.list()) };
   };

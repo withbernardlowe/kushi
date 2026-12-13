@@ -299,12 +299,12 @@ describe.runIf(inChromium).each([10_000, 100_000])(
   "with %i files, a key typed after [[ fits in a frame",
   (count) => {
     // Made for these tests only and let go after them, so the other budgets never pay for its memory.
-    let files: VaultFiles = { targets: [] };
+    let files: VaultFiles = vaultFilesOf([]);
     beforeAll(() => {
       files = vaultOf(count);
     });
     afterAll(() => {
-      files = { targets: [] };
+      files = vaultFilesOf([]);
     });
 
     test("the first letter after [[, which most names hold", async () => {

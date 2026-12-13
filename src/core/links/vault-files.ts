@@ -5,7 +5,8 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "../vault/index.ts";
-import { matchIndexOf } from "./match-index.ts";
+import { countNames } from "./link-text.ts";
+import { buildMatchIndex, type MatchIndex } from "./match-index.ts";
 
 /**
  * Where a name a file can be linked by comes from. Only its file name for
@@ -37,6 +38,10 @@ export type LinkTarget = {
 export type VaultFiles = {
   /** Every file, dot entries and what is in dot folders left out, names in natural order. */
   readonly targets: readonly LinkTarget[];
+  /** `targets` indexed for a search, built with the listing so the first key typed after `[[` does not wait for it. */
+  readonly matchIndex: MatchIndex;
+  /** How many files have each name, which tells when a link needs the whole path. */
+  readonly nameCounts: ReadonlyMap<string, number>;
 };
 
 /**
@@ -68,12 +73,8 @@ const firstName = (target: LinkTarget): string => target.names[0]?.text ?? "";
 
 /** The files of a vault from its listed tree (`Vault.listTree`). */
 export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles => {
-  const files: VaultFiles = {
-    targets: filesIn(tree).toSorted(
-      (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
-    ),
-  };
-  // Built now, with the listing, so the first key typed after `[[` does not wait for it.
-  matchIndexOf(files);
-  return files;
+  const targets = filesIn(tree).toSorted(
+    (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
+  );
+  return { targets, matchIndex: buildMatchIndex(targets), nameCounts: countNames(targets) };
 };

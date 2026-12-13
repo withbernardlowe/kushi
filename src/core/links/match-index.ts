@@ -1,4 +1,4 @@
-import type { LinkTarget, VaultFiles } from "./vault-files.ts";
+import type { LinkTarget } from "./vault-files.ts";
 
 /**
  * Every name and path key of a listing written one after another into a
@@ -30,18 +30,8 @@ export type MatchIndex = {
 /** A field that is a target's path key rather than one of its names. */
 export const PATH_FIELD = -1;
 
-const indexes = new WeakMap<VaultFiles, MatchIndex>();
-
-/** The index of `files`, built the first time it is asked for (`vaultFilesOf` asks at once). */
-export const matchIndexOf = (files: VaultFiles): MatchIndex => {
-  const built = indexes.get(files);
-  if (built !== undefined) return built;
-  const index = buildIndex(files.targets);
-  indexes.set(files, index);
-  return index;
-};
-
-const buildIndex = (targets: readonly LinkTarget[]): MatchIndex => {
+/** The index of `targets`, built once per listing (`vaultFilesOf`). */
+export const buildMatchIndex = (targets: readonly LinkTarget[]): MatchIndex => {
   const fieldCount = targets.reduce((count, target) => count + target.names.length + 1, 0);
   const fieldStarts = new Int32Array(fieldCount);
   const fieldTargets = new Int32Array(fieldCount);
