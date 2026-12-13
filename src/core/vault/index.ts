@@ -1,4 +1,4 @@
-export { visibleTree } from "./file-tree.ts";
+export { compareNames, visibleTree } from "./file-tree.ts";
 export {
   childPath,
   foldersAbove,

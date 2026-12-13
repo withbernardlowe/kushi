@@ -1,0 +1,61 @@
+import {
+  compareNames,
+  isDotEntry,
+  type NotePath,
+  type VaultEntry,
+  withoutNoteExtension,
+} from "../vault/index.ts";
+
+/**
+ * Where a name a file can be linked by comes from. Only its file name for
+ * now; a note's frontmatter `title` or `aliases` will add sources of their own.
+ */
+export type LinkNameSource = "fileName";
+
+/** A name a file can be found and linked by, as shown in the link suggestions. */
+export type LinkName = {
+  readonly text: string;
+  readonly source: LinkNameSource;
+  /** `text` as matched, worked out once per listing rather than on each key. */
+  readonly key: string;
+};
+
+/** A file a link can point to, with every name it can be found by. */
+export type LinkTarget = {
+  readonly path: NotePath;
+  readonly names: readonly LinkName[];
+};
+
+/**
+ * Every file of a listed vault, flat, as the link suggestions and link text
+ * read it: built once each time the vault is listed (ADR 0006), so typing
+ * only ever searches memory.
+ */
+export type VaultFiles = {
+  /** Every file, dot entries and what is in dot folders left out, names in natural order. */
+  readonly targets: readonly LinkTarget[];
+};
+
+/** How a name is compared with what is typed. */
+export const matchKey = (text: string): string => text.toLowerCase();
+
+const nameOf = (fileName: string): LinkName => {
+  const text = withoutNoteExtension(fileName);
+  return { text, source: "fileName", key: matchKey(text) };
+};
+
+const filesIn = (entries: readonly VaultEntry[]): LinkTarget[] =>
+  entries.flatMap((entry): LinkTarget[] => {
+    if (isDotEntry(entry.name)) return [];
+    if (entry.kind === "folder") return filesIn(entry.children);
+    return [{ path: entry.path, names: [nameOf(entry.name)] }];
+  });
+
+const firstName = (target: LinkTarget): string => target.names[0]?.text ?? "";
+
+/** The files of a vault from its listed tree (`Vault.listTree`). */
+export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles => ({
+  targets: filesIn(tree).toSorted(
+    (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
+  ),
+});

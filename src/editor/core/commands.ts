@@ -1,5 +1,6 @@
 import { panic, unreachable } from "../../lib/result/index.ts";
 import { scanBlocks } from "./blocks.ts";
+import { linkCompletion } from "./link-completion.ts";
 import { itemMarksOf, reindentItems, taskBoxOf } from "./list-editing.ts";
 import { type NoteText, type Line, type LineEnding, lineAt, parseNoteText } from "./note-text.ts";
 import {
@@ -56,7 +57,13 @@ export type Command =
   /** Delete: the selection, or the grapheme after the caret. */
   | { readonly _tag: "DeleteForward" }
   /** Cut, or anything else that removes just the selection. */
-  | { readonly _tag: "DeleteSelection" };
+  | { readonly _tag: "DeleteSelection" }
+  /**
+   * Picking a link suggestion: the link name typed after `[[` becomes
+   * `text`, the link is closed with `]]` and the caret goes after it (see
+   * `linkCompletion`). Nothing changes when no link name is being typed.
+   */
+  | { readonly _tag: "CompleteLink"; readonly text: string };
 
 /**
  * Which lines an edit touched: lines `from` to `from + removed` of the old
@@ -123,9 +130,18 @@ export const applyCommand = (state: EditorState, command: Command): Edit => {
       return isCollapsed(selection)
         ? deleteRange(state, start, positionAfter(note, start))
         : replaceRange(note, start, end, "");
+    case "CompleteLink":
+      return completeLink(state, command.text);
     default:
       return unreachable(command);
   }
+};
+
+const completeLink = (state: EditorState, text: string): Edit => {
+  const completion = linkCompletion(state, text);
+  return completion === undefined
+    ? unchanged(state)
+    : replaceRange(state.note, completion.from, completion.to, completion.text);
 };
 
 /**

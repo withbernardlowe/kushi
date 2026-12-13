@@ -44,6 +44,7 @@ import {
 } from "./dom-position.ts";
 import { attachInput, type HistoryMove, type Motion } from "./input.ts";
 import { attachLinkOpening, attachLinkPreview } from "./link.ts";
+import { attachLinkSuggestions, type LinkFiles } from "./link-suggestions.ts";
 import {
   CODE_COPY_CLASS,
   renderChange,
@@ -71,6 +72,12 @@ export type EditorView = {
   readonly destroy: () => void;
 };
 
+/** What an editor may be given besides its text. */
+export type EditorOptions = {
+  /** The vault's files, for the link suggestions; without them `[[` suggests nothing. */
+  readonly linkFiles?: LinkFiles;
+};
+
 /** The browser refused to write the clipboard, for example without permission. */
 class ClipboardWriteFailed {
   readonly _tag = "ClipboardWriteFailed";
@@ -82,8 +89,15 @@ class ClipboardWriteFailed {
  * of truth: input becomes commands, commands change the model, and only the
  * lines a command touched are redrawn.
  */
-export const mountEditor = (host: HTMLElement, text: string): EditorView => {
+export const mountEditor = (
+  host: HTMLElement,
+  text: string,
+  options: EditorOptions = {},
+): EditorView => {
   let state = createState(text);
+  // While composing, the browser edits the DOM and nothing is redrawn, so
+  // the IME's candidate window stays put; the model catches up at the end.
+  let composition: Composition | undefined;
 
   const container = document.createElement("div");
   container.className = "kushi-editor";
@@ -115,6 +129,7 @@ export const mountEditor = (host: HTMLElement, text: string): EditorView => {
     showSource();
     revealFocusInCodeBlock(element);
     caret.update();
+    suggestions.update();
   };
 
   /**
@@ -126,6 +141,7 @@ export const mountEditor = (host: HTMLElement, text: string): EditorView => {
     writeDomSelection(element, state.selection);
     revealFocusInCodeBlock(element);
     caret.update();
+    suggestions.update();
   };
 
   // The undo steps of this editor, kept in memory for as long as it is mounted.
@@ -199,9 +215,17 @@ export const mountEditor = (host: HTMLElement, text: string): EditorView => {
     return true;
   };
 
-  // While composing, the browser edits the DOM and nothing is redrawn, so
-  // the IME's candidate window stays put; the model catches up at the end.
-  let composition: Composition | undefined;
+  // Attached before the input layer, so while the list is open its keys reach it first.
+  const suggestions =
+    options.linkFiles === undefined
+      ? { update: () => {}, destroy: () => {} }
+      : attachLinkSuggestions(element, container, {
+          files: options.linkFiles,
+          state: () => state,
+          composing: () => composition !== undefined,
+          complete: (linkText) =>
+            applyAndRender({ _tag: "CompleteLink", text: linkText }, undefined),
+        });
 
   const detachInput = attachInput(element, {
     onCommand: applyAndRender,
@@ -305,6 +329,7 @@ export const mountEditor = (host: HTMLElement, text: string): EditorView => {
     },
     destroy: () => {
       detachInput();
+      suggestions.destroy();
       detachLinkOpening();
       detachLinkPreview();
       element.removeEventListener("focus", onFocusChange);
