@@ -26,7 +26,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
   - `ink-quote`：引用文字、連結預覽裡的網址。
   - `ink-muted`：介面文字，例如頂列、側欄、層級標示。
   - `ink-meta`：字數、圖說、「複製」等最淡的資訊。
-  - `ink-faint`：Markdown 符號與清單符號；目錄樹裡的副檔名與非筆記檔案。
+  - `ink-faint`：Markdown 符號與清單符號；目錄樹與連結建議裡的副檔名，目錄樹裡的非筆記檔案。
   - `ink-dim`：焦點淡化時非焦點的文字。
 - **`accent` 只用在游標 `caret`、選取 `selection` 和焦點提示 `focus-ring`**，以及由它淡化而來的 `highlight`（螢光標記）、`cell-current`（表格中目前的格子）。連結、按鈕、目錄樹中目前的筆記都**不用**強調色：連結維持文字顏色加淡底線，目前的筆記用 `label` 底。
 - **刻意低於 4.5:1 的顏色**：`ink-muted`、`ink-meta`、`ink-faint`、`ink-dim` 是讓介面和記號退到背景的設計，照定案稿的值保留，各自的 usage 寫明能用在哪裡。正文一律用 `ink` 或 `ink-quote`。需要至少 3:1 的外框用 `line-control`。
@@ -60,7 +60,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
 - 圓角：
   - `radius-xs` 2px：螢光標記。
   - `radius-sm` 3px：行內程式碼、層級標示、勾選框。
-  - `radius-item` 5px：側欄項目。
+  - `radius-item` 5px：側欄項目、連結建議的項目。
   - `radius-md` 6px：程式碼區塊、圖片、按鈕、浮出層。
   - `radius-lg` 10px：對話框。
 - 邊線：一般分隔用 `line`；表頭下方、浮出層外框、切換鈕外框用 `line-strong`。
