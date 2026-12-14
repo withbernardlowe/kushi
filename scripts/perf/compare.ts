@@ -16,7 +16,16 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BrowserContext, chromium, type Page } from "playwright";
-import { LONG_NOTE } from "../../src/editor/core/performance-notes.ts";
+import {
+  COMPOSITION_END,
+  KEY,
+  LONG_NOTE,
+  PASSAGE,
+  PASTE,
+  SAMPLES,
+  type Trigger,
+  WARM_UP,
+} from "../../src/editor/core/performance-notes.ts";
 import {
   ANCHOR_FILE,
   anchorOf,
@@ -30,11 +39,6 @@ import {
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CACHE = join(ROOT, "node_modules", ".cache", "perf-compare");
 const VITE = join(ROOT, "node_modules", "vite", "bin", "vite.js");
-
-/** Samples taken and thrown away per version before measuring, so the JIT and caches are warm. */
-const WARM_UP = 5;
-/** Samples measured per version and scenario. */
-const SAMPLES = 30;
 
 const git = (...args: string[]): string =>
   execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -173,11 +177,6 @@ const openPage = async (context: BrowserContext, outDir: string): Promise<Page> 
   return page;
 };
 
-type Trigger = { readonly startsOn: string; readonly handledOn: string };
-const KEY: Trigger = { startsOn: "keydown", handledOn: "beforeinput" };
-const COMPOSITION_END: Trigger = { startsOn: "compositionend", handledOn: "compositionend" };
-const PASTE: Trigger = { startsOn: "paste", handledOn: "paste" };
-
 type Scenario = {
   readonly name: string;
   readonly trigger: Trigger;
@@ -197,9 +196,6 @@ const MIDDLE = (() => {
   while ((NOTE_LINES[line] ?? "").length < 20) line++;
   return { line, column: Math.floor((NOTE_LINES[line] ?? "").length / 2) };
 })();
-
-/** A heading, a blank line, and part of a paragraph, pasted in the middle. */
-const PASSAGE = [NOTE_LINES[7], NOTE_LINES[8], NOTE_LINES[9]?.slice(0, 30)].join("\n");
 
 /** The files listed for the link suggestions: a thousand, many with an m. */
 const FILES = Array.from(
