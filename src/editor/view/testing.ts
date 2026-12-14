@@ -48,6 +48,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--paper-raised": "#ffffff",
   "--shadow-popover": "0 6px 18px rgba(43, 42, 39, 0.14)",
   "--radius-md": "6px",
+  "--figure-failed-height": "3em",
   "--radius-item": "5px",
   "--ui-body": "400 13px/20px sans-serif",
   "--ui-url": "400 12px/1.5 monospace",

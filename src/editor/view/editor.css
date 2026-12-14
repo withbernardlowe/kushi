@@ -577,7 +577,7 @@
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  block-size: var(--figure-failed-height, 3em);
+  block-size: var(--figure-failed-height);
   border-radius: var(--radius-md);
   padding-inline: var(--space-3);
   background: var(--image-bg);
