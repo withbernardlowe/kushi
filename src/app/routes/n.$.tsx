@@ -35,6 +35,7 @@ import {
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote } from "../vault/open-notes.ts";
+import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
@@ -356,6 +357,10 @@ const editAndSave = (
       saved = { ...saved, path: to };
       removeOpenNote = addOpenNote(to, thisNote);
     },
+    focusAtStart: () => {
+      view.focus();
+      view.select(caret(0, 0));
+    },
   };
   let removeOpenNote = addOpenNote(path, thisNote);
 
@@ -433,6 +438,7 @@ type Loaded =
 const NotePage = () => {
   const vault = useVault();
   const { autosaves } = useSaving();
+  const recentNotes = useRecentNotes();
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
     raw,
@@ -454,12 +460,14 @@ const NotePage = () => {
             VaultAccessFailed: () => ({ _tag: "Unreadable" }),
           }),
       });
+      // However it was opened (the tree, a link, the quick switcher, the app loaded again).
+      if (state._tag === "Opened") recentNotes.opened(state.path);
       setLoaded({ raw, state });
     });
     return () => {
       live = false;
     };
-  }, [vault, autosaves, raw]);
+  }, [vault, autosaves, recentNotes, raw]);
 
   // Until this path is read, show nothing rather than the previous note.
   const state = loaded.raw === raw ? loaded.state : { _tag: "Loading" as const };

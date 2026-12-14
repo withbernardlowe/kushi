@@ -21,6 +21,11 @@ import { createNotices, type Notices, NoticesContext } from "../notice/notices.t
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { EmptyVault } from "../vault/empty-vault.tsx";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
+import {
+  createRecentNotes,
+  RecentNotesContext,
+  type RecentNotesStore,
+} from "../vault/recent-notes.ts";
 import { SavingContext } from "../vault/saving-context.ts";
 import {
   createVaultListing,
@@ -48,6 +53,7 @@ type OpenVault = {
   readonly listing: VaultListing;
   readonly comingBack: ComingBack;
   readonly openNotes: OpenNotes;
+  readonly recentNotes: RecentNotesStore;
 };
 
 /** Until the source has answered, nothing is shown. */
@@ -64,6 +70,7 @@ const openVault = (vault: Vault, clock: Clock): OpenVault => ({
   listing: createVaultListing(vault),
   comingBack: createComingBack(),
   openNotes: createOpenNotes(),
+  recentNotes: createRecentNotes(vault.name),
 });
 
 /**
@@ -120,6 +127,20 @@ const useListing = (listing: VaultListing | undefined, comingBack: ComingBack | 
   }, [listing, comingBack]);
 };
 
+/** Each time the vault is listed, the recent notes it no longer holds go. */
+const useRecentListed = (
+  listing: VaultListing | undefined,
+  recentNotes: RecentNotesStore | undefined,
+) => {
+  useEffect(() => {
+    if (listing === undefined || recentNotes === undefined) return undefined;
+    return listing.subscribe(() => {
+      const files = listing.files();
+      if (files !== undefined) recentNotes.listed(files);
+    });
+  }, [listing, recentNotes]);
+};
+
 /** The writing screen once a vault is open, or EmptyVault until then. */
 const Workspace = () => {
   const { vaultSource, clock } = Route.useRouteContext();
@@ -131,6 +152,7 @@ const Workspace = () => {
   const autosaves = ready?.autosaves;
   useSaveOnLeaving(autosaves);
   useCheckOnComingBack(ready?.comingBack);
+  useRecentListed(ready?.listing, ready?.recentNotes);
   useListing(ready?.listing, ready?.comingBack);
 
   useEffect(() => {
@@ -210,11 +232,13 @@ const Workspace = () => {
           <NoticesContext value={state.notices}>
             <VaultListingContext value={state.listing}>
               <ComingBackContext value={state.comingBack}>
-                <VaultShell
-                  key={generation}
-                  vault={state.vault}
-                  onOpenOther={() => void openOther()}
-                />
+                <RecentNotesContext value={state.recentNotes}>
+                  <VaultShell
+                    key={generation}
+                    vault={state.vault}
+                    onOpenOther={() => void openOther()}
+                  />
+                </RecentNotesContext>
               </ComingBackContext>
             </VaultListingContext>
           </NoticesContext>

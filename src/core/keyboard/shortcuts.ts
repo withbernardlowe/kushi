@@ -88,6 +88,10 @@ export const shortcuts = {
       other: [{ command: true, shift: true, code: "Backslash" }],
     },
   },
+  quickSwitcher: {
+    scope: "global",
+    keys: { apple: [{ command: true, key: "o" }], other: [{ command: true, key: "o" }] },
+  },
   // Kept for the shortcut list, which is not made yet.
   showShortcuts: {
     scope: "global",

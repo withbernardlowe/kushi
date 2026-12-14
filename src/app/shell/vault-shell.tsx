@@ -1,5 +1,5 @@
 import { Outlet } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Vault } from "../../core/vault/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
@@ -8,7 +8,8 @@ import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { MoreMenu } from "./more-menu.tsx";
-import { useSidebarShortcut } from "./shortcuts.ts";
+import { QuickSwitcher } from "./quick-switcher.tsx";
+import { useGlobalShortcut } from "./shortcuts.ts";
 import { useSidebarOpen } from "./sidebar-open.ts";
 
 /**
@@ -23,7 +24,10 @@ export const VaultShell = (props: {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
-  useSidebarShortcut(toggleSidebar);
+  useGlobalShortcut("toggleSidebar", toggleSidebar);
+  const [switching, setSwitching] = useState(false);
+  const openSwitcher = useCallback(() => setSwitching(true), []);
+  useGlobalShortcut("quickSwitcher", openSwitcher);
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   return (
@@ -40,7 +44,7 @@ export const VaultShell = (props: {
             <SidebarIcon />
           </button>
           <Breadcrumb />
-          <MoreMenu onOpenOther={props.onOpenOther} />
+          <MoreMenu onOpenOther={props.onOpenOther} onQuickSwitcher={openSwitcher} />
         </header>
         <aside className="sidebar" hidden={!sidebarOpen}>
           <FileTree />
@@ -50,6 +54,7 @@ export const VaultShell = (props: {
         </main>
       </div>
       <NoticeArea notices={notices} immersed={immersed} />
+      <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
     </VaultContext>
   );
 };

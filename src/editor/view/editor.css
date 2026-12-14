@@ -448,6 +448,16 @@
   color: var(--ink-faint);
 }
 
+/*
+ * What matched what was typed, in the name (its extension too) and the
+ * folder: in the link suggestions and the quick switcher (MATCH_CLASS).
+ */
+.kushi-match {
+  font-weight: 600;
+  color: var(--ink);
+  background: none;
+}
+
 /* Too long a row is cut short in its folder first, then in its name. */
 .kushi-link-suggestions-name,
 .kushi-link-suggestions-folder {

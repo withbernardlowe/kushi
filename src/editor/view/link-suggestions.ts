@@ -3,6 +3,8 @@ import {
   type LinkSearch,
   type LinkSuggestion,
   linkTextOf,
+  markedPieces,
+  type MatchRange,
   sharesName,
   type VaultFiles,
 } from "../../core/links/index.ts";
@@ -59,6 +61,32 @@ const sameShown = (a: Shown, b: Shown): boolean =>
   a._tag === "Listing"
     ? b._tag === "Listing"
     : b._tag === "Suggestions" && a.suggestions === b.suggestions;
+
+/**
+ * The class of a `<mark>` around what matched what was typed, bold in ink
+ * (see editor.css): the link suggestions' and the quick switcher's.
+ */
+export const MATCH_CLASS = "kushi-match";
+
+/** Appends `text` from `start` up to `end` to `parent`, what matched in `<mark>`, bold. */
+const appendMarked = (
+  parent: HTMLElement,
+  text: string,
+  ranges: readonly MatchRange[],
+  start = 0,
+  end = text.length,
+) => {
+  for (const piece of markedPieces(text, ranges, start, end)) {
+    if (!piece.matched) {
+      parent.append(piece.text);
+      continue;
+    }
+    const mark = document.createElement("mark");
+    mark.className = MATCH_CLASS;
+    mark.textContent = piece.text;
+    parent.append(mark);
+  }
+};
 
 const samePosition = (a: LinkQuery["start"], b: LinkQuery["start"] | undefined): boolean =>
   b !== undefined && a.line === b.line && a.column === b.column;
@@ -141,11 +169,12 @@ export const attachLinkSuggestions = (
     const [base, extension] = isNote(path)
       ? [suggestion.name.text, ""]
       : splitExtension(suggestion.name.text);
-    name.append(base);
+    const { text } = suggestion.name;
+    appendMarked(name, text, suggestion.nameMatches, 0, base.length);
     if (extension !== "") {
       const ext = document.createElement("span");
       ext.className = `${LINK_SUGGESTIONS_CLASS}-ext`;
-      ext.textContent = extension;
+      appendMarked(ext, text, suggestion.nameMatches, base.length);
       name.append(ext);
     }
     row.append(name);
@@ -154,7 +183,7 @@ export const attachLinkSuggestions = (
     if (files !== undefined && sharesName(files, path)) {
       const folder = document.createElement("span");
       folder.className = `${LINK_SUGGESTIONS_CLASS}-folder`;
-      folder.textContent = folderOf(path) ?? "/";
+      appendMarked(folder, folderOf(path) ?? "/", suggestion.folderMatches);
       row.append(folder);
     }
     // Pressing an option keeps the editor focused; releasing it picks the option.

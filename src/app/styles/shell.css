@@ -138,3 +138,91 @@
     outline-offset: -2px;
   }
 }
+
+/* QuickSwitcher (docs/design-system.md): the Dialog of 搬移到…, wider, held
+   near the top so it stays put while typing shortens the list. */
+.quick-switcher[open] {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(560px, 100% - 2 * var(--space-4));
+  margin-block: var(--space-7) auto;
+  padding: var(--space-2);
+}
+
+.quick-switcher-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  &:not(:empty) {
+    margin-block-start: var(--space-2);
+  }
+}
+
+.quick-switcher-option,
+.quick-switcher-status {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-item);
+  white-space: nowrap;
+}
+
+.quick-switcher-option {
+  display: flex;
+  gap: var(--space-3);
+  color: var(--ink);
+  cursor: default;
+
+  &[aria-selected="true"] {
+    background: var(--label);
+  }
+}
+
+.quick-switcher-status {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+}
+
+/* Too long a row is cut short in its folder first, then in its name. */
+.quick-switcher-name,
+.quick-switcher-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-switcher-name {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+}
+
+.quick-switcher-folder {
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+}
+
+/* The row creating a note: last, a line between it and the notes above. */
+.quick-switcher-create {
+  &:not(:first-child) {
+    position: relative;
+    margin-block-start: calc(2 * var(--space-1) + 1px);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block-start: calc(-1 * var(--space-1) - 1px);
+      border-block-start: 1px solid var(--line);
+    }
+  }
+
+  &[aria-disabled="true"] {
+    color: var(--ink-faint);
+  }
+}
+
+/* Why the create row cannot be chosen, under the list (as in 搬移到…). */
+.quick-switcher-problem {
+  margin: var(--space-2) 0 0;
+  font: var(--ui-section);
+  color: var(--danger);
+}

@@ -1,6 +1,8 @@
 import {
   compareNames,
+  isNote,
   isDotEntry,
+  matchKey,
   nameOf,
   type NotePath,
   type VaultEntry,
@@ -47,13 +49,6 @@ export type VaultFiles = {
   /** Every file by its path and its name, which a link is resolved against. */
   readonly linkIndex: LinkIndex;
 };
-
-/**
- * How a name is compared with what is typed: NFKC, so full-width and
- * half-width letters and digits are the same, and without case. No
- * conversion between traditional and simplified Chinese, no word breaking.
- */
-export const matchKey = (text: string): string => text.normalize("NFKC").toLowerCase();
 
 const linkNameOfFile = (fileName: string): LinkName => {
   const text = withoutNoteExtension(fileName);
@@ -106,3 +101,20 @@ export const filesAfterMoves = (
       return moved === undefined ? target : targetAt(moved);
     }),
   );
+
+/**
+ * Whether a note in `files` is named exactly what was `typed`, as matched
+ * (`matchKey`): a name alone against each note's name, a name with `/`
+ * against its path from the top. Spaces around it and `.md` after it do
+ * not count. The quick switcher offers to create a note only when none is.
+ */
+export const hasNoteNamed = (files: VaultFiles, typed: string): boolean => {
+  const key = matchKey(withoutNoteExtension(typed.trim()));
+  if (key === "") return false;
+  const byPath = key.includes("/");
+  return files.targets.some(
+    (target) =>
+      isNote(target.path) &&
+      (byPath ? target.pathKey === key : target.names.some((name) => name.key === key)),
+  );
+};
