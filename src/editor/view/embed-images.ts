@@ -6,7 +6,7 @@ import {
   splitExtension,
 } from "../../core/vault/index.ts";
 import { type AsyncResult, fromPromise, match } from "../../lib/result/index.ts";
-import type { Embed } from "../core/index.ts";
+import type { Embed, ImageSize } from "../core/index.ts";
 import type { LinkFiles } from "./link-suggestions.ts";
 import { embedOfFigure, FIGURE_CLASS } from "./render.ts";
 
@@ -40,6 +40,30 @@ type Size = { readonly width: number; readonly height: number };
  * Kept in memory only, never in the vault or `.kushi/`.
  */
 const naturalSizes = new Map<NotePath, Size>();
+
+/**
+ * The size to draw an image at: the size its embed asks for, a missing
+ * height following the image's own proportions, else its natural size.
+ * Undefined while that needs a natural size not known yet.
+ */
+const drawnSizeOf = (asked: ImageSize | undefined, natural: Size | undefined): Size | undefined => {
+  if (asked === undefined) return natural;
+  if (asked.height !== undefined) return { width: asked.width, height: asked.height };
+  if (natural === undefined) return undefined;
+  return { width: asked.width, height: (asked.width * natural.height) / natural.width };
+};
+
+/**
+ * Draws `image` at the size its embed asks for. Its CSS keeps it within the
+ * text column, and the aspect ratio keeps a shrunk one's proportions.
+ */
+const sizeImage = (image: HTMLImageElement, embed: Embed) => {
+  const natural = { width: image.naturalWidth, height: image.naturalHeight };
+  const size = drawnSizeOf(embed.size, natural) ?? natural;
+  image.width = size.width;
+  image.height = Math.round(size.height);
+  image.style.aspectRatio = `${size.width} / ${size.height}`;
+};
 
 /** MIME types by extension; an SVG is drawn only with its own. */
 const MIME_TYPES: Readonly<Record<string, string>> = {
@@ -146,18 +170,22 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     figure.replaceChildren(box);
   };
 
-  /** Reserves the image's place while it loads, when its size is known. */
-  const reserve = (figure: HTMLElement, path: NotePath) => {
-    const size = naturalSizes.get(path);
-    if (size === undefined) return;
-    figure.style.setProperty("--figure-width", `${size.width}px`);
-    figure.style.aspectRatio = `${size.width} / ${size.height}`;
+  /**
+   * Reserves the image's place while it loads, as far as its size is known:
+   * from its embed's size, or the natural size it was seen at before.
+   */
+  const reserve = (figure: HTMLElement, embed: Embed, path: NotePath) => {
+    const size = drawnSizeOf(embed.size, naturalSizes.get(path));
+    const width = size?.width ?? embed.size?.width;
+    if (width === undefined) return;
+    figure.style.setProperty("--figure-width", `${width}px`);
+    if (size !== undefined) figure.style.aspectRatio = `${size.width} / ${size.height}`;
   };
 
   const load = (figure: HTMLElement, embed: Embed, path: NotePath) => {
     const loading: FigureState = { _tag: "file", path, done: false };
     states.set(figure, loading);
-    reserve(figure, path);
+    reserve(figure, embed, path);
     // Whether the figure is still drawn for this load, which then may finish.
     const stillFor = () => {
       if (states.get(figure) !== loading) return false;
@@ -180,10 +208,8 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
       if (!stillFor()) return;
       match(decoded, {
         Ok: () => {
-          const size = { width: image.naturalWidth, height: image.naturalHeight };
-          naturalSizes.set(path, size);
-          image.width = size.width;
-          image.height = size.height;
+          naturalSizes.set(path, { width: image.naturalWidth, height: image.naturalHeight });
+          sizeImage(image, embed);
           figure.removeAttribute("style");
           figure.replaceChildren(image);
         },
@@ -225,6 +251,8 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     }
     states.set(figure, state);
     figure.replaceChildren(...old.childNodes);
+    // The embed's size may have changed with its source.
+    if (figure.firstChild instanceof HTMLImageElement) sizeImage(figure.firstChild, embed);
   };
 
   const sync = () => {
