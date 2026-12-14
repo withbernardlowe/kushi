@@ -1,0 +1,56 @@
+name: perf-compare
+
+# `pnpm perf:compare` on every PR that changes the editor: is it slower than
+# the anchor version (scripts/perf/anchor.txt)? The same command agents run
+# locally; see docs/agents/testing.md (版本比較). A workflow of its own, so
+# it runs next to `check` and PRs that do not touch the editor skip it.
+on:
+  pull_request:
+    # What the measurement page builds from or measures with: the editor and
+    # the layers below it (src/ imports only point down), the page and its
+    # styles, the comparison itself and its anchor, and the dependencies
+    # that build and drive it.
+    paths:
+      - "src/editor/**"
+      - "src/core/**"
+      - "src/lib/**"
+      - "src/app/measurement/**"
+      - "src/app/styles/**"
+      - "scripts/perf/**"
+      - "vite.measurement.config.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/perf-compare.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf-compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A shallow checkout: perf:compare fetches the anchor commit itself.
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      # The page's text is Chinese; without a CJK font its layout would not be what writers see.
+      - uses: ./.github/actions/cjk-font
+      - name: Read Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      # The same cache as the check job's: perf:compare also runs headless.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-shell
+      - name: Install Chromium headless shell
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --only-shell chromium
+      # On failure the log lists both versions' numbers per scenario and the next step.
+      - run: pnpm perf:compare
