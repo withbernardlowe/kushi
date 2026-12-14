@@ -288,6 +288,14 @@ describe("loading", () => {
     vault.add("附件/新.png", await png(30, 30));
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["30x30"]);
   });
+
+  test("a listed file gone when read is read again once the vault is listed again", async () => {
+    const vault = fakeVault({ "a.png": "gone" });
+    const view = mount("![[a.png]]", vault);
+    await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 a.png");
+    vault.add("a.png", await png(30, 30));
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["30x30"]);
+  });
 });
 
 describe("a figure that cannot show its image", () => {
