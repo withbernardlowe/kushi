@@ -1,4 +1,5 @@
 export { compareNames, visibleTree } from "./file-tree.ts";
+export { imageMimeTypeOf, isImagePath } from "./image-file.ts";
 export {
   childPath,
   folderOf,
@@ -20,6 +21,7 @@ export {
   type ListTreeError,
   type NoteFile,
   NotUtf8,
+  type ReadBytesError,
   type ReadNoteError,
   isDotEntry,
   sameVersion,

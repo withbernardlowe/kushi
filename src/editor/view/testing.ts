@@ -4,10 +4,19 @@
  */
 import { expect } from "vitest";
 import { commands, server } from "vitest/browser";
-import { panic } from "../../lib/result/index.ts";
+import { vaultFilesOf } from "../../core/links/index.ts";
+import { treeOf } from "../../core/links/testing.ts";
+import {
+  FileNotFound,
+  type NotePath,
+  type ReadBytesError,
+  VaultAccessFailed,
+} from "../../core/vault/index.ts";
+import { type AsyncResult, err, ok, panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import { lineElementsOf } from "./dom-position.ts";
 import { type EditorOptions, type EditorView, mountEditor } from "./editor.ts";
+import type { LinkFiles } from "./link-suggestions.ts";
 
 /**
  * The design tokens the editor's layout and colours depend on. The app
@@ -39,6 +48,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--paper-raised": "#ffffff",
   "--shadow-popover": "0 6px 18px rgba(43, 42, 39, 0.14)",
   "--radius-md": "6px",
+  "--figure-failed-height": "3em",
   "--radius-item": "5px",
   "--ui-body": "400 13px/20px sans-serif",
   "--ui-url": "400 12px/1.5 monospace",
@@ -47,12 +57,59 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--highlight": "rgba(47, 111, 176, 0.16)",
   "--label": "#e3e1dc",
   "--code-bg": "#ecebe7",
+  "--image-bg": "#e3e1dc",
   "--note-code": "400 14px/1.7 monospace",
   "--duration-reveal": "120ms",
   "--selection": "rgba(47, 111, 176, 0.22)",
   "--font-sans": "sans-serif",
   "--font-mono": "monospace",
 };
+
+/**
+ * What a file of the test vault reads as: its bytes, or a failure;
+ * `gone` is listed but no longer there when read.
+ */
+export type FakeFile = Uint8Array<ArrayBuffer> | "unreadable" | "gone";
+
+/**
+ * A vault of `files` as the editor sees it for its embeds: listed for the
+ * link resolver, and read through `readImage`, which counts its reads.
+ */
+export const fakeVault = (files: Readonly<Record<string, FakeFile>>) => {
+  let current = vaultFilesOf(treeOf(Object.keys(files)));
+  const contents = new Map(Object.entries(files));
+  const listeners = new Set<() => void>();
+  const reads: string[] = [];
+  const linkFiles: LinkFiles = {
+    current: () => current,
+    onChange: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const readImage = async (
+    path: NotePath,
+  ): AsyncResult<Uint8Array<ArrayBuffer>, ReadBytesError> => {
+    reads.push(path);
+    const content = contents.get(path);
+    if (content === undefined || content === "gone") return err(new FileNotFound(path));
+    if (content === "unreadable") return err(new VaultAccessFailed("unreadable"));
+    return ok(content);
+  };
+  return {
+    linkFiles,
+    readImage,
+    reads,
+    /** Adds a file, as if written outside Kushi, and lists the vault again. */
+    add: (path: string, content: FakeFile) => {
+      contents.set(path, content);
+      current = vaultFilesOf(treeOf([...contents.keys()]));
+      for (const listener of listeners) listener();
+    },
+  };
+};
+
+export type FakeVault = ReturnType<typeof fakeVault>;
 
 const mounted: EditorView[] = [];
 

@@ -182,3 +182,30 @@ describe("a # line inside frontmatter", () => {
     expect(linesShowingSource(note, caret(3, 0))).toEqual([3]);
   });
 });
+
+describe("a line of embeds only", () => {
+  const note = parseNoteText("正文\n![[a.png]]\n看 ![[b.png]]\n```\n![[c.png]]\n```");
+
+  test("shows its source with the caret anywhere on it", () => {
+    expect(linesShowingSource(note, caret(1, 0))).toEqual([1]);
+    expect(linesShowingSource(note, caret(1, 5))).toEqual([1]);
+    expect(linesShowingSource(note, caret(1, 10))).toEqual([1]);
+    expect(linesShowingSource(note, caret(0, 2))).toEqual([]);
+  });
+
+  test("shows its source while a selection reaches onto it", () => {
+    expect(linesShowingSource(note, range([0, 1], [1, 0]))).toEqual([1]);
+    expect(linesShowingSource(note, range([2, 1], [1, 10]))).toEqual([1]);
+  });
+
+  test("among text, or in a code block, there is no source to show", () => {
+    expect(linesShowingSource(note, caret(2, 0))).toEqual([]);
+    expect(linesShowingSource(note, caret(4, 0))).toEqual([]);
+  });
+
+  test("of ![alt](destination) embeds shows its source with the caret on it", () => {
+    const markdown = parseNoteText("正文\n![說明](a.png) ![](https://x.tw/b)");
+    expect(linesShowingSource(markdown, caret(1, 0))).toEqual([1]);
+    expect(linesShowingSource(markdown, caret(0, 0))).toEqual([]);
+  });
+});

@@ -160,7 +160,12 @@ const editAndSave = (
   { autosaves, clock, notices, relistVault, linkFiles, checkOnComingBack, leave }: VaultServices,
 ): (() => void) => {
   const opened = openForEditing(path, file);
-  let view = mountEditor(host, opened.text, { linkFiles });
+  // The editor reads the images the note embeds from the vault, by path.
+  const editorOptions = {
+    linkFiles,
+    images: { files: linkFiles, notePath: path, read: vault.readBytes },
+  };
+  let view = mountEditor(host, opened.text, editorOptions);
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";
   /** The editor's text when it went; until then the editor has it. */
@@ -173,7 +178,7 @@ const editAndSave = (
     const { focus } = view.state().selection;
     unsubscribe();
     view.destroy();
-    view = mountEditor(host, text, { linkFiles });
+    view = mountEditor(host, text, editorOptions);
     unsubscribe = view.onTextChange(autosave.changed);
     if (!focused) return;
     view.focus();

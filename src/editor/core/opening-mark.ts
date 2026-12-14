@@ -4,7 +4,7 @@
  * reaches it. How the caret moves through them, and which lines show theirs.
  */
 import { textOpeningMarkEnd } from "./line-description.ts";
-import { noteContextOf } from "./note-context.ts";
+import { describeNoteLine, noteContextOf } from "./note-context.ts";
 import { lineCount, lineText, type NoteText } from "./note-text.ts";
 import { comparePositions, orderedRange, type Position, type Selection } from "./selection.ts";
 
@@ -56,17 +56,30 @@ export const openingMarkLineStart = (note: NoteText, position: Position): number
 };
 
 /**
- * The lines that show their opening mark's source (a heading's `#`s instead
- * of the level marker, a task's `- [ ]` instead of the box): the one whose
- * mark the caret (the selection's focus) is in or right after, and every one
- * whose mark the selection covers, even in part. In order.
+ * Whether line `line` of `note` is marked `embedOnly` when described, whose
+ * source hides while the caret is elsewhere. Lines without `![` are told
+ * apart without describing them.
+ */
+const isEmbedOnlyLine = (note: NoteText, line: number): boolean =>
+  lineText(note, line).includes("![") && describeNoteLine(note, line).embedOnly === true;
+
+/**
+ * The lines that show their hidden source: a heading's `#`s instead of the
+ * level marker, a task's `- [ ]` instead of the box, a line of embeds
+ * only's source. A heading or task shows it when its mark has the caret
+ * (the selection's focus) in or right after it, or is covered by the
+ * selection, even in part; a line of embeds only when the selection
+ * reaches onto it at all. In order.
  */
 export const linesShowingSource = (note: NoteText, selection: Selection): number[] => {
   const { start, end } = orderedRange(selection);
   const lines: number[] = [];
   for (let line = start.line; line <= end.line; line++) {
     const markEnd = openingMarkEnd(note, line);
-    if (markEnd === undefined) continue;
+    if (markEnd === undefined) {
+      if (isEmbedOnlyLine(note, line)) lines.push(line);
+      continue;
+    }
     const caretInMark = selection.focus.line === line && selection.focus.column <= markEnd;
     const covered =
       comparePositions(start, { line, column: markEnd }) < 0 &&

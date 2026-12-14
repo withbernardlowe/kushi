@@ -21,6 +21,7 @@ import {
   openingMarkLineStart,
   indentsItems,
   isCollapsed,
+  lineText,
   type Position,
   recordEdit,
   redo,
@@ -42,11 +43,13 @@ import {
   readDomSelection,
   writeDomSelection,
 } from "./dom-position.ts";
+import { attachEmbedImages, type ImageSource } from "./embed-images.ts";
 import { attachInput, type HistoryMove, type Motion } from "./input.ts";
 import { attachLinkOpening, attachLinkPreview } from "./link.ts";
 import { attachLinkSuggestions, type LinkFiles } from "./link-suggestions.ts";
 import {
   CODE_COPY_CLASS,
+  FIGURES_CLASS,
   renderChange,
   renderNote,
   revealFocusInCodeBlock,
@@ -76,6 +79,8 @@ export type EditorView = {
 export type EditorOptions = {
   /** The vault's files, for the link suggestions; without them `[[` suggests nothing. */
   readonly linkFiles?: LinkFiles;
+  /** Where the images the note embeds come from; without it, embeds show no images. */
+  readonly images?: ImageSource;
 };
 
 /** The browser refused to write the clipboard, for example without permission. */
@@ -112,6 +117,10 @@ export const mountEditor = (
   host.append(container);
   renderNote(element, state.note);
   const caret = createCaret(container, element);
+  const images =
+    options.images === undefined
+      ? { sync: () => {}, destroy: () => {} }
+      : attachEmbedImages(element, options.images);
 
   const select = (selection: Selection) => {
     state = setSelection(state, selection);
@@ -158,6 +167,7 @@ export const mountEditor = (
     history = recordEdit(history, target, edit, editKindOf(command), performance.now());
     state = edit.state;
     renderChange(element, state.note, edit.change);
+    images.sync();
     showSelection();
     if (changesText(target, edit)) textChanged();
   };
@@ -170,6 +180,7 @@ export const mountEditor = (
     history = moved.history;
     state = moved.edit.state;
     renderChange(element, state.note, moved.edit.change);
+    images.sync();
     showSelection();
     if (!caret.reveal()) {
       lineElementsOf(element)[state.selection.focus.line]?.scrollIntoView({ block: "nearest" });
@@ -271,6 +282,7 @@ export const mountEditor = (
       const before = state;
       state = ended.edit.state;
       renderChange(element, state.note, ended.redraw);
+      images.sync();
       showSelection();
       if (changesText(before, ended.edit)) textChanged();
     },
@@ -290,8 +302,19 @@ export const mountEditor = (
   const copyButtonOf = (target: EventTarget | null): Element | null =>
     target instanceof Element ? target.closest(`.${CODE_COPY_CLASS}`) : null;
   // Pressing the copy button must not move the caret or take the focus.
+  // Pressing an image area puts the caret at the end of the line above it.
   const onMouseDown = (event: MouseEvent) => {
     if (copyButtonOf(event.target) !== null) event.preventDefault();
+    const figures =
+      event.target instanceof Element ? event.target.closest(`.${FIGURES_CLASS}`) : null;
+    if (figures === null || event.button !== 0) return;
+    event.preventDefault();
+    const line = lineElementsOf(element).findIndex(
+      (candidate) => candidate === figures.previousElementSibling,
+    );
+    if (line === -1) return;
+    element.focus({ preventScroll: true });
+    select(caretAt(line, lineText(state.note, line).length));
   };
   const onClick = (event: MouseEvent) => {
     const button = copyButtonOf(event.target);
@@ -330,6 +353,7 @@ export const mountEditor = (
     destroy: () => {
       detachInput();
       suggestions.destroy();
+      images.destroy();
       detachLinkOpening();
       detachLinkPreview();
       element.removeEventListener("focus", onFocusChange);

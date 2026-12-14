@@ -229,8 +229,10 @@ describe("the file tree from the keyboard", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("附件/咖啡豆.jpg");
     await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toBe("附件/咖啡杯.png");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     expect(focused()).toBe("專案");
-    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}");
     expect(focused()).toBe("附件");
     await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}");
     expect(focused()).toBe("日記");

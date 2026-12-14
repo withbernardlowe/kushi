@@ -1,6 +1,7 @@
 import { panic } from "../../lib/result/index.ts";
 import type { BlockKind, BlockLine, BlockPart } from "./blocks.ts";
 import {
+  type Embed,
   type InlineStyle,
   type Link,
   parseInline,
@@ -8,7 +9,7 @@ import {
   type TextRange,
 } from "./inline.ts";
 
-export type { InlineStyle, Link, TextRange } from "./inline.ts";
+export type { Embed, ImageSize, InlineStyle, Link, TextRange } from "./inline.ts";
 
 /**
  * What a range of a line is, for drawing.
@@ -57,6 +58,8 @@ export type Span = TextRange & {
   readonly role: SpanRole;
   readonly styles: readonly InlineStyle[];
   readonly link?: Link;
+  /** The embed this span is the whole source of: a faint `mark`, its image drawn below the line. */
+  readonly embed?: Embed;
   /**
    * For a quote's `line-mark` (a `>`) and the `hanging-space` after it: the
    * level whose text edge it hangs outside, counting from 1 at the first
@@ -95,7 +98,7 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
  *   `level`.
  * - `body`: ordinary text. Tables are body text too, not drawn as tables:
  *   only their `|` and delimiter row are faint marks. Markdown that is not
- *   rendered yet (an embed, `![[ ]]`) is body text.
+ *   rendered yet (an embed of anything but an image) is body text.
  *
  * - `quote`: up to three spaces of indent, then `>`s, each further one
  *   after at most one space or tab; `depth` is how many. Each `>` is a
@@ -112,9 +115,13 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
  *   is shown as written, with only its property name, if any, a `mark`.
  *
  * Every kind but `blank`, `divider`, `code-block` and `frontmatter` carries inline styles:
- * code spans, `*em*`, `**strong**`, `==highlight==`, `~~strike~~`, and links.
+ * code spans, `*em*`, `**strong**`, `==highlight==`, `~~strike~~`, links and
+ * embeds. A line that holds embeds and whitespace only is `embedOnly`: its
+ * source can hide while the caret is elsewhere, its images staying below it.
  */
-export type LineDescription =
+export type LineDescription = LineShape & { readonly embedOnly?: true };
+
+type LineShape =
   | { readonly kind: "blank" | "divider" | "body"; readonly spans: readonly Span[] }
   | { readonly kind: "heading"; readonly level: HeadingLevel; readonly spans: readonly Span[] }
   | { readonly kind: "quote"; readonly depth: number; readonly spans: readonly Span[] }
@@ -315,7 +322,7 @@ const tableBars = (text: string, ranges: readonly StyledRange[]): TextRange[] =>
  */
 const inlineSpans = (text: string, from: number, to: number): Span[] => {
   const parsed = parseInline(text, from, to);
-  const { ranges, links } = parsed;
+  const { ranges, links, embeds } = parsed;
   // A | in a link's source (its destination or title) is part of the link, not a table mark.
   const inLinkSource = (bar: TextRange) =>
     links.some(
@@ -324,7 +331,10 @@ const inlineSpans = (text: string, from: number, to: number): Span[] => {
         bar.to <= link.to &&
         !(link.text.from <= bar.from && bar.to <= link.text.to),
     );
-  const marks = [...parsed.marks, ...tableBars(text, ranges).filter((bar) => !inLinkSource(bar))];
+  const inEmbed = (bar: TextRange) =>
+    embeds.some((embed) => embed.from <= bar.from && bar.to <= embed.to);
+  const bars = tableBars(text, ranges).filter((bar) => !inLinkSource(bar) && !inEmbed(bar));
+  const marks = [...parsed.marks, ...bars, ...embeds];
   const cuts = new Set([from, to]);
   for (const range of [...ranges, ...marks]) cuts.add(range.from).add(range.to);
   const separators = links.flatMap((link) => (link.kind === "internal" ? link.separators : []));
@@ -339,6 +349,7 @@ const inlineSpans = (text: string, from: number, to: number): Span[] => {
     const inside = (range: TextRange) => range.from <= start && end <= range.to;
     const styles = new Set(outermostFirst.filter(inside).map((range) => range.style));
     const link = links.find(inside);
+    const embed = embeds.find(inside);
     const role = marks.some(inside)
       ? "mark"
       : link !== undefined && !inside(link.text)
@@ -347,7 +358,9 @@ const inlineSpans = (text: string, from: number, to: number): Span[] => {
           ? "link-separator"
           : "text";
     const span: Span = { from: start, to: end, role, styles: [...styles] };
-    spans.push(link === undefined ? span : { ...span, link });
+    spans.push(
+      link !== undefined ? { ...span, link } : embed !== undefined ? { ...span, embed } : span,
+    );
   }
   return spans;
 };
@@ -389,6 +402,27 @@ export const describeLine = (
   text: string,
   indentUnit: number = DEFAULT_INDENT_UNIT,
   block?: BlockLine,
+): LineDescription => {
+  const description = describeShape(text, indentUnit, block);
+  return spansAreEmbedsOnly(text, description) ? { ...description, embedOnly: true } : description;
+};
+
+/** The embeds of a line, in the order they are written. */
+export const embedsOf = (description: LineDescription): Embed[] =>
+  description.spans.flatMap((span) => (span.embed === undefined ? [] : [span.embed]));
+
+/** Whether the spans `description` finds in `text` are at least one embed, and nothing but whitespace besides. */
+const spansAreEmbedsOnly = (text: string, description: LineDescription): boolean =>
+  description.spans.some((span) => span.embed !== undefined) &&
+  description.spans.every(
+    (span) => span.embed !== undefined || BLANK.test(text.slice(span.from, span.to)),
+  );
+
+/** How to draw the line `text`, short of telling whether it holds embeds only. */
+const describeShape = (
+  text: string,
+  indentUnit: number,
+  block: BlockLine | undefined,
 ): LineDescription => {
   if (block !== undefined) {
     const spans =

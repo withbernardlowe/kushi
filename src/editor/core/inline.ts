@@ -1,3 +1,5 @@
+import { isImagePath } from "../../core/vault/index.ts";
+
 /**
  * Inline Markdown on one line: code spans (`` ` ``), links (`[text](url)`,
  * bare `http(s)://` URLs and internal `[[note]]` links), emphasis (`*`,
@@ -57,11 +59,51 @@ export type InternalLink = LinkParts & {
   readonly separators: readonly TextRange[];
 };
 
-/** What inline parsing found: the styled ranges, their delimiters, and the links. */
+/**
+ * An embed (嵌入): a file drawn in the note, below its line. `from` and
+ * `to` cover its whole source, which is drawn as one faint mark.
+ *
+ * - `wiki`: `![[destination]]`, `![[destination|…]]` or
+ *   `![[destination#…]]`, whose destination names an image (see
+ *   `isImagePath`). Its source is `![[` up to `]]`.
+ * - `markdown`: `![alt](destination "title")` whose destination is a path
+ *   naming an image. Its source is all of it.
+ * - `web`: `![alt](destination)` whose destination has a scheme, such as
+ *   `https://…`, whatever its extension. Which schemes load is up to the view.
+ */
+export type Embed = TextRange & {
+  readonly kind: "embed";
+  readonly syntax: "wiki" | "markdown" | "web";
+  /**
+   * Where it points, as written: what is between `![[` and a `|`, `#` or the
+   * `]]`, or between the `(` and the title or `)`, `<` `>` included.
+   */
+  readonly destination: TextRange;
+  /**
+   * The destination's text, which a link resolver looks up, or the URL of a
+   * web image: for `markdown` and `web`, without its `<` `>` and backslash
+   * escapes (`%XX` is left for the resolver).
+   */
+  readonly target: string;
+  /**
+   * The size written after the last `|` of `![[…]]` or of the alt text of
+   * `![alt](…)`, if what follows it is one (see `parseImageSize`).
+   */
+  readonly size?: ImageSize;
+};
+
+/**
+ * The size an embed asks its image to be drawn at, in CSS pixels: a width,
+ * the height then following the image's own proportions, or both.
+ */
+export type ImageSize = { readonly width: number; readonly height?: number };
+
+/** What inline parsing found: the styled ranges, their delimiters, the links and the embeds. */
 export type Inline = {
   readonly ranges: readonly StyledRange[];
   readonly marks: readonly TextRange[];
   readonly links: readonly Link[];
+  readonly embeds: readonly Embed[];
 };
 
 /** The characters whose runs open and close emphasis-like pairs. */
@@ -476,11 +518,92 @@ const internalLink = (text: string, from: number, to: number): InternalLink | un
   return { kind: "internal", from, to: close + 2, text: shown, destination, separators };
 };
 
-/** Finds the code spans, links and emphasis in `text[from, to)`. */
+/**
+ * The size `text` writes, as Obsidian does after an embed's `|`: `300` for
+ * a width, `300x200` for a width and a height, in whole pixels above zero.
+ * Anything else (`abc`, `300px`, ` 300`) is no size, and undefined; Obsidian
+ * takes such text as the image's alternative text.
+ */
+const parseImageSize = (text: string): ImageSize | undefined => {
+  const found = /^([1-9]\d*)(?:x([1-9]\d*))?$/.exec(text);
+  if (found === null) return undefined;
+  const width = Number(found[1]);
+  return found[2] === undefined ? { width } : { width, height: Number(found[2]) };
+};
+
+/**
+ * The size written after the last `|` of `text`, the inside of `![[…]]` or
+ * the alt text of `![alt](…)`, as an object to spread into an embed: empty
+ * without one.
+ */
+const sizeAfterBar = (text: string): { readonly size?: ImageSize } => {
+  const bar = text.lastIndexOf("|");
+  const size = bar === -1 ? undefined : parseImageSize(text.slice(bar + 1));
+  return size === undefined ? {} : { size };
+};
+
+/**
+ * The embed `![[destination]]` starting at the `!` at `from`, or undefined
+ * when none does: its `]]` must follow on the line with no `[` or `]` before
+ * it, and its destination must name an image. Any other `![[ ]]` stays
+ * plain text for now. What follows a `|` or `#` is not part of the
+ * destination; what follows the last `|` is the size, if it is one.
+ */
+const wikiEmbed = (text: string, from: number, to: number): Embed | undefined => {
+  const open = from + 3;
+  const close = text.indexOf("]]", open);
+  if (close === -1 || close + 2 > to) return undefined;
+  const inside = text.slice(open, close);
+  if (/[[\]]/.test(inside)) return undefined;
+  const end = inside.search(/[|#]/);
+  const target = end === -1 ? inside : inside.slice(0, end);
+  if (!isImagePath(target)) return undefined;
+  return {
+    kind: "embed",
+    syntax: "wiki",
+    from,
+    to: close + 2,
+    destination: { from: open, to: open + target.length },
+    target,
+    ...sizeAfterBar(inside),
+  };
+};
+
+/** A scheme such as `https:` or `javascript:` at the start of a destination. */
+const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
+/**
+ * The embed `![alt](destination "title")` starting at the `!` at `from`, or
+ * undefined when none does: its `](` must follow on the line with no `[` or
+ * `]` in the alt text, its `(…)` must close as a link's does, and its
+ * destination must be a URL with a scheme or a path naming an image. Any
+ * other `![alt](…)` stays a `!` before a link. Nothing inside is parsed.
+ */
+const markdownEmbed = (text: string, from: number, to: number): Embed | undefined => {
+  const close = text.indexOf("]", from + 2);
+  if (close === -1 || close >= to) return undefined;
+  if (text.slice(from + 2, close).includes("[")) return undefined;
+  const tail = linkTail(text, close + 1, to);
+  if (tail === undefined) return undefined;
+  const web = SCHEME.test(tail.url);
+  if (!web && !isImagePath(tail.url)) return undefined;
+  return {
+    kind: "embed",
+    syntax: web ? "web" : "markdown",
+    from,
+    to: tail.end,
+    destination: tail.destination,
+    target: tail.url,
+    ...sizeAfterBar(text.slice(from + 2, close)),
+  };
+};
+
+/** Finds the code spans, links, embeds and emphasis in `text[from, to)`. */
 export const parseInline = (text: string, from: number, to: number): Inline => {
   const ranges: StyledRange[] = [];
   const marks: TextRange[] = [];
   const links: Link[] = [];
+  const embeds: Embed[] = [];
   const delimiters: Delimiter[] = [];
   const brackets: Bracket[] = [];
   const line = text.slice(0, to);
@@ -508,6 +631,24 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
       const end = runEnd(line, index, char);
       if (end - index === 2) delimiters.push(classifyDelimiterRun(line, char, index, end));
       index = end;
+    } else if (char === "!" && line.startsWith("[[", index + 1)) {
+      const embed = wikiEmbed(line, index, to);
+      if (embed === undefined) {
+        index += 1;
+        continue;
+      }
+      embeds.push(embed);
+      index = embed.to;
+    } else if (char === "!" && line[index + 1] === "[") {
+      const embed = markdownEmbed(line, index, to);
+      if (embed === undefined) {
+        index += 1;
+        continue;
+      }
+      embeds.push(embed);
+      // Like a link, an embed is never inside a link's text.
+      for (const earlier of brackets) earlier.active = false;
+      index = embed.to;
     } else if (char === "[" && line[index + 1] === "[" && line[index - 1] !== "!") {
       const link = internalLink(line, index, to);
       if (link === undefined) {
@@ -568,5 +709,5 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
     }
   }
   matchEmphasis(delimiters, ranges, marks);
-  return { ranges, marks, links };
+  return { ranges, marks, links, embeds };
 };

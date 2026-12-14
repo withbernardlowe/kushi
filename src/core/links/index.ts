@@ -4,6 +4,12 @@ export {
   type LinkSuggestion,
   SUGGESTION_LIMIT,
 } from "./link-search.ts";
+export {
+  markdownDestinationPath,
+  percentDecoded,
+  resolveLink,
+  resolveMarkdownDestination,
+} from "./link-resolve.ts";
 export { linkTextOf, sharesName } from "./link-text.ts";
 export {
   type LinkName,

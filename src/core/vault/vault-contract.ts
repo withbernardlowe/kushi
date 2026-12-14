@@ -1,13 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { match, panic } from "../../lib/result/index.ts";
+import { encodeUtf8 } from "../../lib/utf8/index.ts";
 import { parseNotePath, type NotePath } from "./note-path.ts";
 import type { Vault, VaultEntry } from "./vault.ts";
 
 /** What a vault holds before a contract test: its folder name, files and empty folders. */
 export type VaultSeed = {
   readonly name: string;
-  /** Text by path; adapters store it as UTF-8. */
-  readonly files: Readonly<Record<string, string>>;
+  /** Content by path: text, which adapters store as UTF-8, or bytes stored as they are. */
+  readonly files: Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>;
   /** Folders that exist even with nothing inside. */
   readonly folders?: readonly string[];
 };
@@ -102,6 +103,17 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       expect(unwrap(await vault.readNote(notePath("日記/a.md"))).text).toBe(text);
     });
 
+    test("reading a file that is not UTF-8 as a note fails with NotUtf8", async () => {
+      const vault = await open({
+        name: "v",
+        files: { "latin1.md": new Uint8Array([0x63, 0x61, 0x66, 0xe9]) },
+      });
+      const result = await vault.readNote(notePath("latin1.md"));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "NotUtf8", path: "latin1.md" }),
+      );
+    });
+
     test("gives the size in bytes, and the same version when nothing changed", async () => {
       const vault = await open({ name: "v", files: { "a.md": "中文ab" } });
       const first = unwrap(await vault.readNote(notePath("a.md")));
@@ -117,6 +129,39 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
     ])("reading %s fails with FileNotFound", async (_, raw) => {
       const vault = await open({ name: "v", files: { "日記/a.md": "" } });
       const result = await vault.readNote(notePath(raw));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+
+    test.each([
+      ["a note", "日記/a.md", encodeUtf8("\uFEFF# 筆記\r\n")],
+      [
+        "an image",
+        "附件/咖啡豆.png",
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      ],
+      ["a file that is not UTF-8", "latin1.txt", new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0xff])],
+      ["an empty file", "空的.bin", new Uint8Array([])],
+    ])("reads the bytes of %s exactly as they are", async (_, raw, bytes) => {
+      const vault = await open({ name: "v", files: { [raw]: bytes } });
+      expect(unwrap(await vault.readBytes(notePath(raw)))).toEqual(bytes);
+    });
+
+    test("reads a file seeded as text as its UTF-8 bytes", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "中a" } });
+      expect(unwrap(await vault.readBytes(notePath("a.md")))).toEqual(
+        new Uint8Array([0xe4, 0xb8, 0xad, 0x61]),
+      );
+    });
+
+    test.each([
+      ["a file that is not there", "missing.png"],
+      ["a file in a folder that is not there", "nowhere/a.png"],
+      ["a folder", "日記"],
+    ])("reading the bytes of %s fails with FileNotFound", async (_, raw) => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "" } });
+      const result = await vault.readBytes(notePath(raw));
       expect(result._tag === "Err" && result.error).toEqual(
         expect.objectContaining({ _tag: "FileNotFound", path: raw }),
       );

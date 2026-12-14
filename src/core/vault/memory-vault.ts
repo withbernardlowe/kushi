@@ -1,4 +1,5 @@
-import { err, match, ok, panic } from "../../lib/result/index.ts";
+import { err, match, ok, panic, type Result } from "../../lib/result/index.ts";
+import { decodeUtf8, encodeUtf8, type InvalidUtf8 } from "../../lib/utf8/index.ts";
 import { childPath, foldersAbove, type NotePath, nameOf, parseNotePath } from "./note-path.ts";
 import {
   AlreadyExists,
@@ -6,21 +7,23 @@ import {
   type FileVersion,
   FileNotFound,
   isDotEntry,
+  NotUtf8,
   sameVersion,
   type Vault,
   VaultAccessFailed,
   type VaultEntry,
 } from "./vault.ts";
 
-/** The UTF-8 length of `text` in bytes, which is the size a file holding it has. */
-const utf8Size = (text: string): number => {
-  let size = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    size += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return size;
-};
+/** What a file holds: text, stored as UTF-8, or bytes stored as they are (an image). */
+export type FileContent = string | Uint8Array<ArrayBuffer>;
+
+/** The bytes a file holding `content` has. */
+const bytesOf = (content: FileContent): Uint8Array<ArrayBuffer> =>
+  typeof content === "string" ? encodeUtf8(content) : content.slice();
+
+/** The text of `content`, or InvalidUtf8 when its bytes are not UTF-8; a BOM stays as U+FEFF. */
+const textIn = (content: FileContent): Result<string, InvalidUtf8> =>
+  typeof content === "string" ? ok(content) : decodeUtf8(content);
 
 const parsePath = (raw: string): NotePath =>
   match(parseNotePath(raw), {
@@ -31,10 +34,10 @@ const parsePath = (raw: string): NotePath =>
 /** Every folder above the file or folder at `raw`. */
 const parentsOf = (raw: string): NotePath[] => foldersAbove(parsePath(raw));
 
-/** What a memory vault starts with: its name, files (text by path) and empty folders. */
+/** What a memory vault starts with: its name, files (content by path) and empty folders. */
 export type MemoryVaultSeed = {
   readonly name: string;
-  readonly files: Readonly<Record<string, string>>;
+  readonly files: Readonly<Record<string, FileContent>>;
   readonly folders?: readonly string[];
 };
 
@@ -46,12 +49,12 @@ export type MemoryVaultSeed = {
  * make writes fail.
  */
 export type MemoryVault = Vault & {
-  /** The text of the file at `path` now, or undefined when there is none. */
+  /** The text of the file at `path` now, or undefined when there is none or it is not UTF-8. */
   readonly textOf: (path: string) => string | undefined;
   /** The version of the file at `path` now, or undefined when there is none. */
   readonly versionOf: (path: string) => FileVersion | undefined;
   /** Creates or overwrites the file at `path`, with its folders, as if from outside, giving it a new version. */
-  readonly writeOutside: (path: string, text: string) => void;
+  readonly writeOutside: (path: string, content: FileContent) => void;
   /** Deletes the file at `path` as if from outside; a folder left empty goes too. */
   readonly deleteOutside: (path: string) => void;
   /** From now on every write fails with VaultAccessFailed, until called with false. */
@@ -61,15 +64,18 @@ export type MemoryVault = Vault & {
 export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
   // A clock of its own: each change ticks it, so versions differ without real time.
   let clock = 0;
-  const files = new Map<string, { text: string; version: FileVersion }>();
-  const store = (path: string, text: string): FileVersion => {
+  const files = new Map<string, { content: FileContent; version: FileVersion }>();
+  const store = (path: string, content: FileContent): FileVersion => {
     parsePath(path);
     clock += 1;
-    const version = { modifiedAt: clock, size: utf8Size(text) };
-    files.set(path, { text, version });
+    // Bytes are copied, so a caller changing its array later does not change the file.
+    const kept = typeof content === "string" ? content : content.slice();
+    const size = typeof kept === "string" ? encodeUtf8(kept).length : kept.length;
+    const version = { modifiedAt: clock, size };
+    files.set(path, { content: kept, version });
     return version;
   };
-  for (const [path, text] of Object.entries(seed.files)) store(path, text);
+  for (const [path, content] of Object.entries(seed.files)) store(path, content);
   let writesFail = false;
   const explicitFolders = (seed.folders ?? []).map(parsePath);
 
@@ -99,7 +105,15 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     listTree: async () => ok(entriesIn(undefined, folders())),
     readNote: async (path) => {
       const file = files.get(path);
-      return file === undefined ? err(new FileNotFound(path)) : ok({ ...file });
+      if (file === undefined) return err(new FileNotFound(path));
+      return match(textIn(file.content), {
+        Ok: ({ value: text }) => ok({ text, version: file.version }),
+        Err: () => err(new NotUtf8(path)),
+      });
+    },
+    readBytes: async (path) => {
+      const file = files.get(path);
+      return file === undefined ? err(new FileNotFound(path)) : ok(bytesOf(file.content));
     },
     writeNote: async (path, text, expected) => {
       if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
@@ -115,10 +129,14 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
       return ok(store(path, text));
     },
-    textOf: (path) => files.get(path)?.text,
+    textOf: (path) => {
+      const file = files.get(path);
+      if (file === undefined) return undefined;
+      return match(textIn(file.content), { Ok: ({ value }) => value, Err: () => undefined });
+    },
     versionOf: (path) => files.get(path)?.version,
-    writeOutside: (path, text) => {
-      store(path, text);
+    writeOutside: (path, content) => {
+      store(path, content);
     },
     deleteOutside: (path) => {
       if (!files.delete(path)) panic(`"${path}" is not a file in this memory vault`);
