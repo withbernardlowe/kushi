@@ -1,5 +1,43 @@
 import { nameOf, type NotePath } from "../vault/index.ts";
-import type { VaultFiles } from "./vault-files.ts";
+import type { LinkTarget, VaultFiles } from "./vault-files.ts";
+
+/**
+ * Every file of a listing by its whole path and by its name, both without
+ * regard to case, so resolving a link is a lookup rather than a scan: an
+ * embed is resolved on every render. Built once per listing (`vaultFilesOf`).
+ */
+export type LinkIndex = {
+  readonly byPath: ReadonlyMap<string, NotePath>;
+  /** Of the files sharing a name, the one a name alone points to (`isPreferred`). */
+  readonly byName: ReadonlyMap<string, NotePath>;
+};
+
+/** Obsidian tells paths and names apart without regard to case. */
+const keyOf = (text: string): string => text.toLowerCase();
+
+/** Whether a name alone should point to `a` rather than `b`: the shorter path, then the first in dictionary order. */
+const isPreferred = (a: NotePath, b: NotePath): boolean =>
+  a.length !== b.length ? a.length < b.length : a < b;
+
+const keep = (map: Map<string, NotePath>, key: string, path: NotePath) => {
+  const kept = map.get(key);
+  if (kept === undefined || isPreferred(path, kept)) map.set(key, path);
+};
+
+/** The index of `targets`, built once per listing (`vaultFilesOf`). */
+export const buildLinkIndex = (targets: readonly LinkTarget[]): LinkIndex => {
+  const byPath = new Map<string, NotePath>();
+  const byName = new Map<string, NotePath>();
+  for (const { path } of targets) {
+    keep(byPath, keyOf(path), path);
+    keep(byName, keyOf(nameOf(path)), path);
+  }
+  return { byPath, byName };
+};
+
+/** A note is found without `.md` as well as with it; a note first, as Obsidian writes links to notes without it. */
+const lookUp = (map: ReadonlyMap<string, NotePath>, written: string): NotePath | undefined =>
+  map.get(keyOf(`${written}.md`)) ?? map.get(keyOf(written));
 
 /**
  * The file an internal link or an embed written in the note at `from`
@@ -11,4 +49,4 @@ export const resolveLink = (
   files: VaultFiles,
   _from: NotePath,
   destination: string,
-): NotePath | undefined => files.targets.find(({ path }) => nameOf(path) === destination)?.path;
+): NotePath | undefined => lookUp(files.linkIndex.byName, destination);
