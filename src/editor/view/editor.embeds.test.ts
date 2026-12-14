@@ -1,18 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { userEvent } from "vitest/browser";
-import { vaultFilesOf } from "../../core/links/index.ts";
-import { treeOf } from "../../core/links/testing.ts";
-import {
-  FileNotFound,
-  type NotePath,
-  parseNotePath,
-  type ReadBytesError,
-  VaultAccessFailed,
-} from "../../core/vault/index.ts";
-import { type AsyncResult, err, match, ok, panic } from "../../lib/result/index.ts";
-import type { EditorView, LinkFiles } from "./index.ts";
+import { cdp, userEvent } from "vitest/browser";
+import { childPath } from "../../core/vault/index.ts";
+import { panic } from "../../lib/result/index.ts";
+import type { EditorView } from "./index.ts";
 import { caret } from "../core/index.ts";
 import {
+  type FakeVault,
+  fakeVault,
+  inChromium,
   lineAt,
   measureLayout,
   mountForTest,
@@ -29,9 +24,6 @@ afterEach(() => {
 const INK_FAINT = "rgb(179, 176, 170)";
 const INK_META = "rgb(154, 151, 146)";
 
-const pathOf = (raw: string): NotePath =>
-  match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
-
 /** A PNG `width` by `height`, filled with one colour. */
 const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffer>> => {
   const canvas = new OffscreenCanvas(width, height);
@@ -42,50 +34,8 @@ const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffe
   return new Uint8Array(await blob.arrayBuffer());
 };
 
-/** What a file of the test vault reads as: its bytes, or a failure. */
-type FakeFile = Uint8Array<ArrayBuffer> | "unreadable";
 
-/**
- * A vault of `files` as the editor sees it: listed for the resolver, and
- * read through `readImage`, which counts its reads.
- */
-const fakeVault = (files: Readonly<Record<string, FakeFile>>) => {
-  let current = vaultFilesOf(treeOf(Object.keys(files)));
-  const contents = new Map(Object.entries(files));
-  const listeners = new Set<() => void>();
-  const reads: string[] = [];
-  const linkFiles: LinkFiles = {
-    current: () => current,
-    onChange: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-  const readImage = async (
-    path: NotePath,
-  ): AsyncResult<Uint8Array<ArrayBuffer>, ReadBytesError> => {
-    reads.push(path);
-    const content = contents.get(path);
-    if (content === undefined) return err(new FileNotFound(path));
-    if (content === "unreadable") return err(new VaultAccessFailed("unreadable"));
-    return ok(content);
-  };
-  return {
-    linkFiles,
-    readImage,
-    reads,
-    /** Adds a file, as if written outside Kushi, and lists the vault again. */
-    add: (path: string, content: FakeFile) => {
-      contents.set(path, content);
-      current = vaultFilesOf(treeOf([...contents.keys()]));
-      for (const listener of listeners) listener();
-    },
-  };
-};
-
-type FakeVault = ReturnType<typeof fakeVault>;
-
-const NOTE_PATH = pathOf("筆記/旅行.md");
+const NOTE_PATH = childPath(undefined, "筆記/旅行.md");
 
 const mount = (text: string, vault: FakeVault): EditorView =>
   mountForTest(text, {
@@ -332,4 +282,48 @@ describe("editing around images", () => {
     expect(view.text()).toBe("![[a.png]]");
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
   });
+});
+
+/** Shows `text` as the composition in progress, the way an IME does for each key. */
+const compose = (text: string) =>
+  cdp().send("Input.imeSetComposition", {
+    text,
+    selectionStart: text.length,
+    selectionEnd: text.length,
+  });
+
+/** Ends the composition with `text`, as picking a candidate does. */
+const commit = (text: string) => cdp().send("Input.insertText", { text });
+
+describe.runIf(inChromium)("composing on a line with images", () => {
+  test.each([
+    { text: "看這張 ![[a.png]] 很美", column: 2 },
+    { text: "![[a.png]] ![[沒有.png]]", column: 10 },
+  ])(
+    "keeps its images, boxes and source in place, never redrawn: $text",
+    async ({ text, column }) => {
+      const vault = fakeVault({ "a.png": await png(80, 60) });
+      const view = mount(`${text}\n下一行`, vault);
+      await expect.poll(() => sizesBelow(view, 0)).toEqual(["80x60"]);
+      await placeCaret(view, 0, column);
+      const figures = figuresBelow(view, 0).map((figure) => figure.firstElementChild);
+      const before = measureLayout(view.element);
+      const opacity = getComputedStyle(lineAt(view, 0)).opacity;
+      expect(opacity).toBe("1");
+      await compose("ㄓ");
+      await compose("ㄓㄨˋ");
+      expect(figuresBelow(view, 0).map((figure) => figure.firstElementChild)).toEqual(figures);
+      expect(getComputedStyle(lineAt(view, 0)).opacity).toBe(opacity);
+      await commit("注");
+      expect(view.text()).toBe(`${text.slice(0, column)}注${text.slice(column)}\n下一行`);
+      // The line is redrawn once the composition ends, its image taken over as it is;
+      // a box is drawn again at once, before the next frame.
+      const after = figuresBelow(view, 0).map((figure) => figure.firstElementChild);
+      expect(after[0]).toBe(figures[0]);
+      expect(after.map((child) => child?.outerHTML)).toEqual(
+        figures.map((child) => child?.outerHTML),
+      );
+      expect(measureLayout(view.element).slice(1)).toEqual(before.slice(1));
+    },
+  );
 });

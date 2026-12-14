@@ -1,13 +1,24 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
+import { COFFEE_CUP_PNG } from "../../core/vault/sample-images.ts";
+import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
-import { lineAt, mountForTest as mount, placeCaret, inChromium, unmountAll } from "./testing.ts";
+import type { EditorView } from "./index.ts";
+import {
+  fakeVault,
+  lineAt,
+  mountForTest,
+  placeCaret,
+  inChromium,
+  unmountAll,
+} from "./testing.ts";
 
 afterEach(unmountAll);
 
 // Story 63: however a note is drawn, what is saved is exactly what was
 // read. Every format the editor draws differently from its source is here:
-// hidden source, generated ` › `, boxes, hanging marks, the copy button.
+// hidden source, generated ` › `, boxes, hanging marks, the copy button,
+// embedded images and the box of one that is not found.
 const NOTE = [
   "---",
   "title: 筆記",
@@ -32,8 +43,19 @@ const NOTE = [
   "# 不是標題",
   "```",
   "![[圖片.png]]  ",
+  "看 ![[不在.png]] 和 ![[圖片.png|300]]",
   "\t結尾沒有換行",
 ].join("\r\n");
+
+/** Mounts `text` with the images it embeds drawn, as the app does. */
+const mount = (text: string): EditorView => {
+  const vault = fakeVault({ "附件/圖片.png": COFFEE_CUP_PNG });
+  return mountForTest(text, {
+    linkFiles: vault.linkFiles,
+    notePath: childPath(undefined, "筆記.md"),
+    readImage: vault.readImage,
+  });
+};
 
 /** Shows `text` as the composition in progress, the way an IME does for each key. */
 const compose = (text: string) =>
@@ -123,6 +145,27 @@ describe("a note with every format, read and written back (story 63)", () => {
         .with(20, "# 字不是標題")
         .with(21, "```字")
         .with(22, "字![[圖片.png]]  ")
+        .join("\r\n");
+      expect(view.text()).toBe(expected);
+    },
+  );
+
+  test.runIf(inChromium)(
+    "composing in lines of embeds, next to their images and boxes, gives exactly the composed text",
+    async () => {
+      const view = mount(NOTE);
+      await expect.poll(() => view.element.querySelectorAll(".kushi-figure img").length).toBe(2);
+      for (const [line, column] of [
+        [22, 13],
+        [23, 2],
+      ] as const) {
+        await placeCaret(view, line, column);
+        await compose("ㄗ");
+        await commit("字");
+      }
+      const expected = NOTE.split("\r\n")
+        .with(22, "![[圖片.png]]  字")
+        .with(23, "看 字![[不在.png]] 和 ![[圖片.png|300]]")
         .join("\r\n");
       expect(view.text()).toBe(expected);
     },
