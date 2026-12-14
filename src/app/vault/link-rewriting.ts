@@ -7,7 +7,7 @@
  */
 import { filesAfterMoves, type VaultFiles } from "../../core/links/index.ts";
 import { type FileVersion, isNote, type NotePath, type Vault } from "../../core/vault/index.ts";
-import { type Moves, rewriteLinks } from "../../editor/core/index.ts";
+import { type MovePlan, type Moves, rewriteLinks } from "../../editor/core/index.ts";
 import { type AsyncResult, ok } from "../../lib/result/index.ts";
 
 /** How many notes are read at once: about 1.4 s for a vault of 4,000 notes (docs/research/2026-12-vault-file-discovery.md). */
@@ -57,32 +57,64 @@ export type LinkedMove<E> = {
   readonly onProgress: (read: number, total: number) => void;
 };
 
+/** How many times a rewrite is written when the note keeps changing outside in between. */
+const WRITE_TRIES = 3;
+
+/**
+ * Writes the rewrite of `note` (read at its path before the move) to its
+ * path after the move, only if it is still the version read. A note changed
+ * outside meanwhile is read again and its links rewritten on what it holds
+ * now, no conflict copy: the rewrite is mechanical and can be made again.
+ * Resolves to whether a rewrite was written, there was none to write, or
+ * it could not be written.
+ */
+const writeRewrite = async (
+  vault: Vault,
+  plan: MovePlan,
+  note: ReadNote,
+  tries = WRITE_TRIES,
+): Promise<"Written" | "Unchanged" | "Failed"> => {
+  const [rewrite] = rewriteLinks(plan, [note]);
+  if (rewrite === undefined) return "Unchanged";
+  const path = plan.moves.get(note.path) ?? note.path;
+  const written = await vault.writeNote(path, rewrite.text, note.version);
+  if (written._tag === "Ok") return "Written";
+  if (written.error._tag !== "ChangedOutside" || tries <= 1) return "Failed";
+  const again = await vault.readNote(path);
+  if (again._tag === "Err") return "Failed";
+  return writeRewrite(vault, plan, { path: note.path, ...again.value }, tries - 1);
+};
+
+/** How rewriting the links went, once the files moved. */
+export type Rewritten = {
+  /** How many notes had their links rewritten. */
+  readonly rewritten: number;
+  /** The notes, at their paths after the move, whose links could not be written. */
+  readonly notRewritten: readonly NotePath[];
+};
+
 /**
  * Moves files (`move`) and rewrites the links a move changes in every
  * note. The notes are read before the move; a move that fails rewrites
  * nothing. Each rewrite is written to the note's path after the move,
- * only if it is still the version read. Resolves to how many notes were
- * rewritten, or the move's error.
+ * only if it is still the version read, else on the note read again.
+ * Resolves to how the rewriting went, or the move's error; a note that
+ * cannot be written does not undo the move.
  */
-export const moveRewritingLinks = async <E>(linked: LinkedMove<E>): AsyncResult<number, E> => {
+export const moveRewritingLinks = async <E>(linked: LinkedMove<E>): AsyncResult<Rewritten, E> => {
   const { vault, files, moves } = linked;
   const paths = files.targets.map((target) => target.path).filter(isNote);
   linked.onProgress(0, paths.length);
   const notes = await readNotes(vault, paths, (read) => linked.onProgress(read, paths.length));
   const moved = await linked.move();
   if (moved._tag === "Err") return moved;
-  const rewrites = rewriteLinks(
-    { before: files, after: filesAfterMoves(files, moves), moves },
-    notes,
-  );
-  const versions = new Map(notes.map((note) => [note.path, note.version]));
+  const plan = { before: files, after: filesAfterMoves(files, moves), moves };
   let rewritten = 0;
-  for (const { path, text } of rewrites) {
-    const version = versions.get(path);
-    if (version === undefined) continue;
-    // A note changed outside meanwhile, or one that cannot be written, keeps its links for now.
-    const written = await vault.writeNote(moves.get(path) ?? path, text, version);
-    if (written._tag === "Ok") rewritten += 1;
+  const notRewritten: NotePath[] = [];
+  for (const note of notes) {
+    const written = await writeRewrite(vault, plan, note);
+    if (written === "Written") rewritten += 1;
+    if (written === "Failed") notRewritten.push(moves.get(note.path) ?? note.path);
   }
-  return ok(rewritten);
+  return ok({ rewritten, notRewritten });
 };

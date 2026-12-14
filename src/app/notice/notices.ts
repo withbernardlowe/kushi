@@ -16,6 +16,8 @@ export type Notice = {
   readonly key: string;
   readonly tone: "info" | "warn" | "danger";
   readonly text: string;
+  /** Notes the text is about, listed under it, each opening its note. */
+  readonly notes?: readonly NoticeAction[];
   /** Buttons under the text, in this order. */
   readonly actions?: readonly NoticeAction[];
 };

@@ -119,4 +119,24 @@ describe("notices", () => {
     act(() => buttons.forEach((button) => button.click()));
     expect(ran).toEqual(["存回原處", "關閉"]);
   });
+
+  test("lists a notice's notes under its text, each a button that opens it", () => {
+    const notices = createNotices(createManualClock());
+    renderNotices(notices, false);
+    const opened: string[] = [];
+    act(() =>
+      notices.show({
+        ...gone,
+        notes: [
+          { label: "週一", run: () => opened.push("週一") },
+          { label: "寫作", run: () => opened.push("寫作") },
+        ],
+        actions: [{ label: "關閉", run: () => undefined }],
+      }),
+    );
+    const listed = Array.from(document.querySelectorAll<HTMLButtonElement>(".notice li button"));
+    expect(listed.map((button) => button.textContent)).toEqual(["週一", "寫作"]);
+    act(() => listed.forEach((button) => button.click()));
+    expect(opened).toEqual(["週一", "寫作"]);
+  });
 });

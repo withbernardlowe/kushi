@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
-import { panic } from "../lib/result/index.ts";
-import { renderApp, unmountApps } from "./testing.tsx";
+import { VaultAccessFailed } from "../core/vault/index.ts";
+import { err, panic } from "../lib/result/index.ts";
+import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -41,6 +42,19 @@ const withHeldReads = (vault: MemoryVault) => {
     },
   };
 };
+
+/** `vault`, with every write to a note of `paths` failing as if access were lost. */
+const withFailingWrites = (vault: MemoryVault, paths: readonly string[]): MemoryVault => ({
+  ...vault,
+  writeNote: async (path, text, expected) =>
+    paths.includes(path)
+      ? err(new VaultAccessFailed(`cannot write ${path}`))
+      : vault.writeNote(path, text, expected),
+});
+
+/** The note a notice offers to open, by its name. */
+const noticeNote = (name: string) =>
+  page.getByRole("status").getByRole("button", { name, exact: true });
 
 const links = () =>
   createMemoryVault({
@@ -119,5 +133,35 @@ describe("renaming a file rewrites the links to it", () => {
     expect(noticeText()).not.toContain("更新");
     vault.failWrites(false);
     expect(vault.textOf("日記/週一.md")).toBe("今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n");
+  });
+
+  test("a note changed outside before its rewrite is written keeps that change and gets its links, without a conflict copy", async () => {
+    const vault = links();
+    await renderApp("/", ready(vault));
+    vault.changeBeforeNextWrite("日記/週一.md", "外面加的一行。\n今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n");
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
+    expect(vault.textOf("日記/週一.md")).toBe(
+      "外面加的一行。\n今天的[[靈感|點子]]，見 [[靈感#第一節]]。\r\n",
+    );
+    await userEvent.click(row("日記"));
+    expect(
+      Array.from(document.querySelectorAll('[role="treeitem"]'), (item) => item.textContent),
+    ).not.toContainEqual(expect.stringContaining("衝突"));
+  });
+
+  test("notes whose rewrite cannot be written are listed in a notice, each opening its note", async () => {
+    const vault = withFailingWrites(links(), ["日記/週一.md", "寫作.md"]);
+    const { router } = await renderApp("/", ready(vault));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(noticeText).toContain("這 2 篇筆記的連結沒有更新");
+    await expect.element(noticeNote("日記/週一")).toBeVisible();
+    await expect.element(noticeNote("寫作")).toBeVisible();
+    await expect.element(row("靈感.md")).toBeVisible();
+    await userEvent.click(noticeNote("日記/週一"));
+    await expect.poll(() => addressOf(router)).toBe("/n/日記/週一.md");
+    expect(noticeText()).toContain("這 2 篇筆記的連結沒有更新");
   });
 });

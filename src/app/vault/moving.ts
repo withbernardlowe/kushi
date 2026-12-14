@@ -18,7 +18,7 @@ import {
 } from "../../core/vault/index.ts";
 import { type AsyncResult, match, unreachable } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
-import { moveRewritingLinks } from "./link-rewriting.ts";
+import { moveRewritingLinks, type Rewritten } from "./link-rewriting.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -81,8 +81,31 @@ const showProgress = (notices: Notices, read: number, total: number) =>
     text: `正在更新連結 ${count.format(read)}/${count.format(total)}`,
   });
 
-/** How many notes had their links rewritten; nothing to say when none did. */
-const showRewritten = (notices: Notices, rewritten: number) => {
+/**
+ * How rewriting the links went: how many notes changed, nothing to say when
+ * none did. Notes whose links could not be written are listed by path
+ * (two may share a name), each opening its note, and the notice stays
+ * until closed.
+ */
+const showRewritten = (
+  notices: Notices,
+  { rewritten, notRewritten }: Rewritten,
+  open: (path: NotePath) => void,
+) => {
+  if (notRewritten.length > 0) {
+    const done = rewritten === 0 ? "" : `更新了 ${count.format(rewritten)} 篇筆記的連結，`;
+    notices.show({
+      key: LINKS_NOTICE,
+      tone: "warn",
+      text: `${done}這 ${count.format(notRewritten.length)} 篇筆記的連結沒有更新：`,
+      notes: notRewritten.map((path) => ({
+        label: withoutNoteExtension(path),
+        run: () => open(path),
+      })),
+      actions: [{ label: "關閉", run: () => notices.dismiss(LINKS_NOTICE) }],
+    });
+    return;
+  }
   if (rewritten === 0) {
     notices.dismiss(LINKS_NOTICE);
     return;
@@ -108,7 +131,8 @@ const openNote = (raw: string | undefined): NotePath | undefined =>
  * Moves a file of the open vault, for the file tree. First every change
  * typed is written, so nothing is left to write to the old path; then the
  * file moves, and the links to it in every note are rewritten (ADR 0009),
- * the progress and how many notes changed shown in a notice; an open note
+ * the progress and how many notes changed shown in a notice, along with
+ * the notes whose links could not be written; an open note
  * moved goes on at its new path (address, breadcrumb and saving); and the
  * vault is listed again, so the tree, link suggestions and embeds have the
  * new name. A move that fails says why in a notice and changes nothing.
@@ -136,7 +160,9 @@ export const useMoveFile = (): ((from: NotePath, to: NotePath) => Promise<boolea
     });
     switch (moved._tag) {
       case "Ok":
-        showRewritten(notices, moved.value);
+        showRewritten(notices, moved.value, (path) => {
+          void router.navigate({ to: "/n/$", params: { _splat: path } });
+        });
         if (current === from) {
           void router.navigate({ to: "/n/$", params: { _splat: to }, replace: true });
         }
