@@ -109,20 +109,18 @@ describe("an embed's size", () => {
     ]);
   });
 
-  test("other text after the | is no size, and the embed stays an embed", () => {
-    for (const text of [
-      "![[a.png|abc]]",
-      "![[a.png|300px]]",
-      "![[a.png|x200]]",
-      "![[a.png|300x]]",
-      "![[a.png|300X200]]",
-      "![[a.png| 300]]",
-      "![[a.png|0]]",
-      "![[a.png|300x0]]",
-      "![[a.png|]]",
-    ]) {
-      expect(sizes(text), text).toEqual([undefined]);
-    }
+  test.each([
+    "![[a.png|abc]]",
+    "![[a.png|300px]]",
+    "![[a.png|x200]]",
+    "![[a.png|300x]]",
+    "![[a.png|300X200]]",
+    "![[a.png| 300]]",
+    "![[a.png|0]]",
+    "![[a.png|300x0]]",
+    "![[a.png|]]",
+  ])("%s has no size, and stays an embed", (text) => {
+    expect(sizes(text)).toEqual([undefined]);
   });
 
   test("a size after a heading counts too", () => {

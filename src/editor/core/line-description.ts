@@ -9,7 +9,7 @@ import {
   type TextRange,
 } from "./inline.ts";
 
-export type { Embed, InlineStyle, Link, TextRange } from "./inline.ts";
+export type { Embed, ImageSize, InlineStyle, Link, TextRange } from "./inline.ts";
 
 /**
  * What a range of a line is, for drawing.

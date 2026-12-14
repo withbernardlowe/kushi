@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
 import { childPath } from "../../core/vault/index.ts";
-import { panic } from "../../lib/result/index.ts";
+import { ok, panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
 import { caret } from "../core/index.ts";
 import {
@@ -367,7 +367,7 @@ describe("an embed's size", () => {
       notePath: NOTE_PATH,
       readImage: () =>
         new Promise((resolve) => {
-          finish = () => resolve({ _tag: "Ok", value: bytes });
+          finish = () => resolve(ok(bytes));
         }),
     });
     await document.fonts.ready;
