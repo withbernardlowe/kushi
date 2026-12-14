@@ -104,8 +104,14 @@ const nameShownFor = (embed: Embed): string => {
   return name !== "" ? name : url.hostname !== "" ? url.hostname : embed.target;
 };
 
-/** A file's bytes as an object URL, or why there is none. */
-type Loaded = { readonly url: string } | { readonly failure: Failure };
+/**
+ * A URL to draw an image from: an object URL for a file's bytes, to revoke
+ * once no figure shows it, or a web image's own; or why there is none.
+ */
+type Loaded =
+  | { readonly _tag: "ObjectUrl"; readonly url: string }
+  | { readonly _tag: "WebUrl"; readonly url: string }
+  | { readonly _tag: "Failed"; readonly failure: Failure };
 
 /**
  * A URL for one image, shared by every figure that shows it: an object URL
@@ -117,7 +123,20 @@ type SharedUrl = {
 };
 
 /** An image to draw: where it comes from, and how to get a URL for it. */
-type ImageOrigin = { readonly key: ImageKey; readonly open: () => Promise<Loaded> };
+type ImageOrigin = {
+  readonly _tag: "ImageOrigin";
+  readonly key: ImageKey;
+  readonly open: () => Promise<Loaded>;
+};
+
+/**
+ * Where the image of an embed comes from; `Waiting` before the vault is
+ * listed, or `Failed` with the failure to show instead.
+ */
+type Origin =
+  | ImageOrigin
+  | { readonly _tag: "Waiting" }
+  | { readonly _tag: "Failed"; readonly failure: Failure };
 
 /**
  * How far an image has come: `loading`; `drawn`, the image or a box saying
@@ -170,25 +189,28 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
   };
 
   const fromVault = (path: NotePath): ImageOrigin => ({
+    _tag: "ImageOrigin",
     key: `vault:${path}`,
     open: () =>
       source.read(path).then((read): Loaded =>
         match(read, {
           Ok: ({ value }) => ({
+            _tag: "ObjectUrl",
             url: URL.createObjectURL(new Blob([value], { type: imageMimeTypeOf(path) ?? "" })),
           }),
           Err: ({ error }) =>
             match(error, {
-              FileNotFound: () => ({ failure: "missing" }),
-              VaultAccessFailed: () => ({ failure: "unloadable" }),
+              FileNotFound: () => ({ _tag: "Failed", failure: "missing" }),
+              VaultAccessFailed: () => ({ _tag: "Failed", failure: "unloadable" }),
             }),
         }),
       ),
   });
 
   const fromWeb = (url: string): ImageOrigin => ({
+    _tag: "ImageOrigin",
     key: `web:${url}`,
-    open: () => Promise.resolve({ url }),
+    open: () => Promise.resolve({ _tag: "WebUrl", url }),
   });
 
   const release = (key: ImageKey) => {
@@ -197,9 +219,8 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     shared.users -= 1;
     if (shared.users > 0) return;
     urls.delete(key);
-    if (key.startsWith("web:")) return;
     void shared.loaded.then((loaded) => {
-      if ("url" in loaded) URL.revokeObjectURL(loaded.url);
+      if (loaded._tag === "ObjectUrl") URL.revokeObjectURL(loaded.url);
     });
   };
 
@@ -235,7 +256,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
       return true;
     };
     void acquire(origin).then(async (loaded) => {
-      if ("failure" in loaded) {
+      if (loaded._tag === "Failed") {
         const phase = loaded.failure === "missing" ? "missing" : "drawn";
         if (stillFor(phase)) showFailure(figure, embed, loaded.failure);
         return;
@@ -262,40 +283,31 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     });
   };
 
-  /**
-   * Where the image of `embed` comes from; `waiting` before the vault is
-   * listed, or the failure to show instead.
-   */
-  const originOf = (embed: Embed): ImageOrigin | "waiting" | Failure => {
+  const originOf = (embed: Embed): Origin => {
     if (embed.syntax === "web") {
       const url = URL.parse(embed.target);
       return url !== null && LOADABLE_PROTOCOLS.has(url.protocol)
         ? fromWeb(url.href)
-        : "unloadable";
+        : { _tag: "Failed", failure: "unloadable" };
     }
     const files = source.files.current();
-    if (files === undefined) return "waiting";
+    if (files === undefined) return { _tag: "Waiting" };
     const resolve = embed.syntax === "wiki" ? resolveLink : resolveMarkdownDestination;
     const path = resolve(files, source.notePath, embed.target);
-    return path === undefined ? "missing" : fromVault(path);
+    return path === undefined ? { _tag: "Failed", failure: "missing" } : fromVault(path);
   };
 
   /**
-   * Starts drawing `figure`: takes over a figure no longer drawn that shows
-   * the same image, from `freed`, if there is one, so its image stays put.
+   * Draws the image of `origin` into `figure`: takes over a figure no longer
+   * drawn that shows the same image, from `freed`, if there is one, so its
+   * image stays put.
    */
-  const fill = (figure: HTMLElement, freed: Map<ImageKey, HTMLElement[]>) => {
-    const embed = embedOfFigure(figure);
-    const origin = originOf(embed);
-    if (origin === "waiting") {
-      states.set(figure, { _tag: "waiting" });
-      return;
-    }
-    if (typeof origin === "string") {
-      states.set(figure, { _tag: "notFound" });
-      showFailure(figure, embed, origin);
-      return;
-    }
+  const takeOverOrLoad = (
+    figure: HTMLElement,
+    embed: Embed,
+    origin: ImageOrigin,
+    freed: Map<ImageKey, HTMLElement[]>,
+  ) => {
     const old = freed.get(origin.key)?.shift();
     if (old === undefined) {
       load(figure, embed, origin);
@@ -313,6 +325,21 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     figure.replaceChildren(...old.childNodes);
     // The embed's size may have changed with its source.
     if (figure.firstChild instanceof HTMLImageElement) sizeImage(figure.firstChild, embed);
+  };
+
+  /**
+   * Starts drawing `figure`: its image, or what stands in for it.
+   */
+  const fill = (figure: HTMLElement, freed: Map<ImageKey, HTMLElement[]>) => {
+    const embed = embedOfFigure(figure);
+    match(originOf(embed), {
+      Waiting: () => states.set(figure, { _tag: "waiting" }),
+      Failed: ({ failure }) => {
+        states.set(figure, { _tag: "notFound" });
+        showFailure(figure, embed, failure);
+      },
+      ImageOrigin: (origin) => takeOverOrLoad(figure, embed, origin, freed),
+    });
   };
 
   const sync = () => {
