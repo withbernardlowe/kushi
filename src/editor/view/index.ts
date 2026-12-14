@@ -1,3 +1,4 @@
 export { type EditorOptions, type EditorView, mountEditor } from "./editor.ts";
 export { fixedLinkFiles, type LinkFiles } from "./link-suggestions.ts";
 export { isCompositionEvent } from "./input.ts";
+export { isShortcut } from "./keyboard.ts";

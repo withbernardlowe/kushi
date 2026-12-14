@@ -1,5 +1,6 @@
 import type { Command, Position, Selection } from "../core/index.ts";
 import { HANGING_ATTRIBUTE, LINE_CLASS, positionFromDom } from "./dom-position.ts";
+import { isShortcut, platform } from "./keyboard.ts";
 
 /**
  * A caret move the editor may make itself: one character left or right, or
@@ -116,36 +117,9 @@ export const isCompositionEvent = (event: InputEvent | KeyboardEvent): boolean =
 const isComposing = (event: InputEvent | KeyboardEvent, composing: boolean): boolean =>
   composing || isCompositionEvent(event);
 
-/** Whether the editor runs on an Apple platform, where Cmd takes the role of Ctrl. */
-const isApple = (): boolean => /Mac|iPhone|iPad/.test(navigator.userAgent);
-
-/**
- * Whether the platform's command key is held, Cmd on Apple platforms and
- * Ctrl elsewhere, with no modifier but perhaps Shift.
- */
-const isCommandKeyHeld = (event: KeyboardEvent | MouseEvent): boolean => {
-  const modifier = isApple() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  return modifier && !event.altKey;
-};
-
-/** Whether only the platform's command key is held: Cmd on Apple platforms, Ctrl elsewhere. */
-export const isCommandKeyOnly = (event: KeyboardEvent | MouseEvent): boolean =>
-  isCommandKeyHeld(event) && !event.shiftKey;
-
-/** Whether a key press is Select All: Cmd+A on Apple platforms, Ctrl+A elsewhere. */
-const isSelectAll = (event: KeyboardEvent): boolean =>
-  isCommandKeyOnly(event) && event.key.toLowerCase() === "a";
-
-/**
- * The undo or redo a key press asks for: Cmd+Z and Cmd+Shift+Z on Apple
- * platforms; Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z, elsewhere.
- */
-const historyMoveOf = (event: KeyboardEvent): HistoryMove | undefined => {
-  if (!isCommandKeyHeld(event)) return undefined;
-  const key = event.key.toLowerCase();
-  if (key === "z") return event.shiftKey ? "redo" : "undo";
-  return key === "y" && !event.shiftKey && !isApple() ? "redo" : undefined;
-};
+/** The undo or redo a key press asks for, by the shortcuts of the two commands. */
+const historyMoveOf = (event: KeyboardEvent): HistoryMove | undefined =>
+  isShortcut("undo", event) ? "undo" : isShortcut("redo", event) ? "redo" : undefined;
 
 /** The undo or redo a `beforeinput` input type asks for, from the browser's menus. */
 const historyMoveForInput = (inputType: string): HistoryMove | undefined => {
@@ -162,7 +136,9 @@ const motionOf = (event: KeyboardEvent): { motion: Motion; extend: boolean } | u
   if (event.altKey || event.ctrlKey) return undefined;
   const extend = event.shiftKey;
   if (event.metaKey) {
-    return isApple() && event.key === "ArrowLeft" ? { motion: "lineStart", extend } : undefined;
+    return platform() === "apple" && event.key === "ArrowLeft"
+      ? { motion: "lineStart", extend }
+      : undefined;
   }
   switch (event.key) {
     case "ArrowLeft":
@@ -279,7 +255,7 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (isComposing(event, composing)) return;
-    if (isSelectAll(event)) {
+    if (isShortcut("selectAll", event)) {
       event.preventDefault();
       handlers.onSelectAll();
       return;
