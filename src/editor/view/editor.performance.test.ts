@@ -20,6 +20,8 @@ import {
   vaultOf,
   WARM_UP,
   workPerInput,
+  WORST_CASES,
+  type WorstCase,
 } from "./performance-testing.ts";
 import { inChromium, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
@@ -42,6 +44,8 @@ const shownSuggestions = (view: EditorView): number =>
     .length ?? 0;
 
 type Scenario = {
+  /** The note typed into; LONG_NOTE when not given. */
+  readonly note?: string;
   readonly mount: (text: string) => Promise<EditorView>;
   readonly place: Place;
   /** Runs once the caret is in place, before sampling. */
@@ -59,7 +63,7 @@ const mountPlain =
 
 /** Mounts the long note, puts the caret at `scenario.place`, and returns the p95 of `scenario.act`'s work. */
 const workInLongNote = async (scenario: Scenario): Promise<number> => {
-  const view = await scenario.mount(LONG_NOTE);
+  const view = await scenario.mount(scenario.note ?? LONG_NOTE);
   expect(view.text().length).toBeGreaterThanOrEqual(10_000);
   await placeCaretAt(view, scenario.place, "long");
   await scenario.prepare?.(view);
@@ -202,6 +206,44 @@ describe.runIf(inChromium)(
     });
   },
 );
+
+// The worst cases (#90), in their long notes: one line or one block as large
+// as it gets. A timing ratio between the long and the short note waits for #108.
+
+describe.runIf(inChromium)("in the worst cases, one key's work stays under the limit", () => {
+  const typing = ({ long, caret }: WorstCase, place: Place = caret): Scenario => ({
+    note: long,
+    mount: mountPlain(),
+    place,
+    trigger: KEY,
+    act: () => userEvent.keyboard("a"),
+  });
+
+  test("in the middle of a line of several thousand characters", async () => {
+    expect(await workInLongNote(typing(WORST_CASES.longLine))).toBeLessThan(LIMIT_MS);
+  });
+
+  test("in a list five levels deep", async () => {
+    expect(await workInLongNote(typing(WORST_CASES.nesting))).toBeLessThan(LIMIT_MS);
+  });
+
+  test("in a quote three levels deep", async () => {
+    const { nesting } = WORST_CASES;
+    expect(await workInLongNote(typing(nesting, nesting.quoteCaret))).toBeLessThan(LIMIT_MS);
+  });
+
+  test("in a cell in the middle of a hundred-row table", async () => {
+    expect(await workInLongNote(typing(WORST_CASES.table))).toBeLessThan(LIMIT_MS);
+  });
+
+  test("in a paragraph with a link or bold every few characters", async () => {
+    expect(await workInLongNote(typing(WORST_CASES.denseInline))).toBeLessThan(LIMIT_MS);
+  });
+
+  test("in the middle of a thousand-line code block", async () => {
+    expect(await workInLongNote(typing(WORST_CASES.codeBlock))).toBeLessThan(LIMIT_MS);
+  });
+});
 
 // The link suggestions with 10,000 or 100,000 files listed (#75): only the
 // 50ms limit. The first letter after `[[` matches almost every name, so the

@@ -10,9 +10,9 @@ import { panic } from "../../lib/result/index.ts";
 
 // The notes have no imports of their own, so `pnpm perf:compare` (a plain
 // Node script) can load them too.
-import { noteOf, section } from "./performance-notes.ts";
+import { heading, noteOf, section } from "./performance-notes.ts";
 
-export { LONG_NOTE, noteOf, section } from "./performance-notes.ts";
+export { heading, LONG_NOTE, noteOf, section } from "./performance-notes.ts";
 
 /**
  * The nearest-rank percentile: the smallest sample that at least `fraction`
@@ -42,9 +42,93 @@ export const SHORT_NOTE = noteOf(noteOf(0).length + section(1).length + 1);
 export const PASSAGE = ((lines: string[]) =>
   `${lines[0] ?? ""}\n\n${(lines[2] ?? "").slice(0, 30)}`)(section(1).split("\n"));
 
+/** Where a worst case puts the caret: a line counted from its section's heading, and a column. */
+export type SectionCaret = { readonly inSection: number; readonly column: number };
+
+/**
+ * A worst case: a short and a long note made of the same section, and where
+ * in that section to type. The short note has two sections and the long one
+ * at least five and 10,000 characters, so the caret's section (the short
+ * note's last, the long note's middle) has text before and after it.
+ */
+export type WorstCase = {
+  readonly short: string;
+  readonly long: string;
+  readonly caret: SectionCaret;
+};
+
+const worstCase = (structure: readonly string[], caret: SectionCaret): WorstCase => {
+  const sectionOf = (index: number): string =>
+    [heading(index), "", ...structure, "", "後面還有一段普通的文字。", ""].join("\n");
+  const opening = noteOf(0).length;
+  return {
+    short: noteOf(opening + sectionOf(1).length + 1, sectionOf),
+    long: noteOf(Math.max(10_000, opening + 4 * sectionOf(1).length + 1), sectionOf),
+    // The structure starts on the section's third line.
+    caret: { inSection: caret.inSection + 2, column: caret.column },
+  };
+};
+
+const SENTENCE = "寫字的時候不該等畫面，畫面要跟上手指，English words 也一樣。";
+const DENSE_UNIT = "寫字[[筆記]]寫字**粗體**";
+
+/** A list five levels deep and a quote three levels deep; `quoteCaret` is in the quote's third level. */
+const NESTING: WorstCase & { readonly quoteCaret: SectionCaret } = {
+  ...worstCase(
+    [
+      "- 第一層",
+      "  - 第二層",
+      "    - 第三層",
+      "      - 第四層",
+      "        - 第五層的項目，有 **粗體** 和 [[筆記]]",
+      "",
+      "> 第一層的引用",
+      "> > 第二層的引用",
+      "> > > 第三層的引用，有 **粗體** 和 [[筆記]]",
+    ],
+    { inSection: 4, column: 12 },
+  ),
+  // The quote's third level is the structure's ninth line, after the heading and a blank line.
+  quoteCaret: { inSection: 2 + 8, column: 8 },
+};
+
+/**
+ * The notes where one line or one block is as large as it gets (#90). The
+ * carets given to `worstCase` count from the first line of the structure;
+ * the ones it returns, from the section's heading.
+ */
+export const WORST_CASES = {
+  /** One paragraph of several thousand characters, the caret in its middle. */
+  longLine: worstCase([SENTENCE.repeat(Math.ceil(3_000 / SENTENCE.length))], {
+    inSection: 0,
+    column: 1_500,
+  }),
+  /** A list five levels deep and a quote three levels deep. The caret is in the fifth level. */
+  nesting: NESTING,
+  /** A table of a hundred rows, the caret in a cell of the fiftieth. */
+  table: worstCase(
+    [
+      "| 項目 | 內容 |",
+      "|---|---|",
+      ...Array.from({ length: 100 }, (_, row) => `| 第 ${row + 1} 列 | 一些 **粗體** 文字 |`),
+    ],
+    { inSection: 2 + 49, column: 12 },
+  ),
+  /** A paragraph with a link or bold every few characters, the caret between plain ones. */
+  denseInline: worstCase([DENSE_UNIT.repeat(30)], {
+    inSection: 0,
+    column: DENSE_UNIT.length * 15 + 1,
+  }),
+  /** A code block of a thousand lines, the caret in the middle one. */
+  codeBlock: worstCase(
+    ["```ts", ...Array.from({ length: 1_000 }, (_, line) => `n += ${(line + 1) % 10};`), "```"],
+    { inSection: 500, column: 3 },
+  ),
+} as const satisfies Record<string, WorstCase>;
+
 /** The line of `section(index)`'s heading in `text`, a note `noteOf` made. */
 export const sectionStart = (text: string, index: number): number => {
-  const line = text.split("\n").indexOf(section(index).split("\n")[0] ?? "");
+  const line = text.split("\n").indexOf(heading(index));
   return line === -1 ? panic(`the note has no section ${index}`) : line;
 };
 

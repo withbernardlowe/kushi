@@ -4,13 +4,16 @@
  * (scripts/perf/compare.ts) mounts the same notes. Test-only.
  */
 
+/** The heading that starts section `index` of a fixture note. */
+export const heading = (index: number): string => `## 第 ${index} 節：整理筆記的想法`;
+
 /**
  * One section of the fixture notes: a heading, paragraphs with every inline
  * style and links, a divider, a table, a list, task lines and a code block.
  */
 export const section = (index: number): string =>
   [
-    `## 第 ${index} 節：整理筆記的想法`,
+    heading(index),
     "",
     `今天把**筆記系統**的想法重新整理一遍，把 *草稿* 和定稿分開放，指令像 \`pnpm check\` 用行內程式碼標出來。這段文字混合中文與 English words，夠長，會在畫面上折成好幾行。`,
     "",
@@ -43,12 +46,16 @@ export const section = (index: number): string =>
 
 /**
  * A note of at least `minLength` characters: frontmatter and a title, then
- * `section(1)`, `section(2)`, … until it is long enough. Notes of different
- * lengths share their opening, so they differ only in how long they are.
+ * `sectionOf(1)`, `sectionOf(2)`, … until it is long enough. Notes of
+ * different lengths share their opening, so they differ only in how long
+ * they are.
  */
-export const noteOf = (minLength: number): string => {
+export const noteOf = (
+  minLength: number,
+  sectionOf: (index: number) => string = section,
+): string => {
   let text = "---\ntitle: 一萬字的筆記\ntags:\n  - 效能\n---\n# 一萬字的筆記\n\n";
-  for (let index = 1; text.length < minLength; index++) text += section(index);
+  for (let index = 1; text.length < minLength; index++) text += sectionOf(index);
   return text;
 };
 

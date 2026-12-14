@@ -10,6 +10,7 @@ import {
   SHORT_NOTE,
   section,
   sectionStart,
+  WORST_CASES,
 } from "./performance-testing.ts";
 
 describe("percentile", () => {
@@ -131,5 +132,71 @@ describe("lineRanges", () => {
 
   test("of no lines is empty", () => {
     expect(lineRanges([])).toEqual([]);
+  });
+});
+
+describe("WORST_CASES", () => {
+  const lineAtCaret = (text: string, caret: { inSection: number }, index: number): string =>
+    text.split("\n")[sectionStart(text, index) + caret.inSection] ?? "";
+
+  test.each(Object.entries(WORST_CASES))(
+    "%s: the long note starts with the short one and is at least 10,000 characters",
+    (_, { long, short }) => {
+      expect(long.startsWith(short)).toBe(true);
+      expect(long.length).toBeGreaterThanOrEqual(10_000);
+      // Two sections in the short note, at least five in the long one, so the
+      // caret's section has text before and after it.
+      expect(short.startsWith(noteOf(0))).toBe(true);
+      expect(() => sectionStart(short, 2)).not.toThrow();
+      expect(() => sectionStart(short, 3)).toThrow("no section 3");
+      expect(() => sectionStart(long, 5)).not.toThrow();
+    },
+  );
+
+  test.each(Object.entries(WORST_CASES))(
+    "%s: the caret is on the same line in the short note's last section and the long note's middle one",
+    (_, { long, short, caret }) => {
+      const sections = long.split("\n").filter((line) => line.startsWith("## 第 ")).length;
+      const inShort = lineAtCaret(short, caret, 2);
+      expect(inShort.length).toBeGreaterThanOrEqual(caret.column);
+      expect(lineAtCaret(long, caret, Math.ceil(sections / 2))).toBe(inShort);
+    },
+  );
+
+  test("a single line of several thousand characters", () => {
+    const { short, caret } = WORST_CASES.longLine;
+    expect(lineAtCaret(short, caret, 2).length).toBeGreaterThanOrEqual(3_000);
+  });
+
+  test("a list five levels deep and a quote three levels deep", () => {
+    const { short, caret, quoteCaret } = WORST_CASES.nesting;
+    expect(lineAtCaret(short, caret, 2)).toMatch(/^ {8}- /);
+    expect(lineAtCaret(short, quoteCaret, 2)).toMatch(/^> > > /);
+  });
+
+  test("a table of a hundred rows, the caret in a cell in the middle", () => {
+    const { short, caret } = WORST_CASES.table;
+    const lines = short.split("\n").slice(sectionStart(short, 2));
+    expect(lines.filter((line) => line.startsWith("| ")).length).toBe(101);
+    const row = lineAtCaret(short, caret, 2);
+    expect(row).toMatch(/^\| 第 50 列/);
+  });
+
+  test("a paragraph with a link or bold every few characters", () => {
+    const { short, caret } = WORST_CASES.denseInline;
+    const line = lineAtCaret(short, caret, 2);
+    expect(line.split("[[").length - 1).toBeGreaterThanOrEqual(20);
+    expect(line.split("**").length - 1).toBeGreaterThanOrEqual(40);
+    // The caret is between plain characters, not inside the markup.
+    expect(line.slice(caret.column - 1, caret.column + 1)).toMatch(/^[^[\]*]{2}$/);
+  });
+
+  test("a code block of a thousand lines, the caret in the middle", () => {
+    const { short, caret } = WORST_CASES.codeBlock;
+    const lines = short.split("\n").slice(sectionStart(short, 2));
+    const open = lines.indexOf("```ts");
+    const close = lines.indexOf("```", open + 1);
+    expect(close - open - 1).toBe(1_000);
+    expect(caret.inSection).toBe(open + 500);
   });
 });
