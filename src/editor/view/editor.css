@@ -539,9 +539,10 @@
 /*
  * Figure: an embed's image, in the image area right after its line. The
  * area is not editable and holds no text of the note. Images sit side by
- * side and wrap; each is drawn at its natural size but never wider than the
- * text column, so a small one is not enlarged. While one loads, a figure
- * whose size is known keeps its place with the image-bg tint.
+ * side and wrap; each is drawn at its natural size, or the size its embed
+ * asks for, but never wider than the text column, so a small one is not
+ * enlarged unless asked. While one loads, a figure whose size is known keeps
+ * its place with the image-bg tint.
  */
 .kushi-figures {
   display: flex;

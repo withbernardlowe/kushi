@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
 import { childPath } from "../../core/vault/index.ts";
-import { panic } from "../../lib/result/index.ts";
+import { ok, panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
 import { caret } from "../core/index.ts";
 import {
@@ -409,4 +409,89 @@ describe.runIf(inChromium)("composing on a line with images", () => {
       expect(measureLayout(view.element).slice(1)).toEqual(before.slice(1));
     },
   );
+});
+
+/** The drawn width and height of `element`, in whole pixels. */
+const drawnSize = (element: Element): [number, number] => {
+  const rect = rectOf(element);
+  return [Math.round(rect.width), Math.round(rect.height)];
+};
+
+describe("an embed's size", () => {
+  test("|300 sets the width, the height following; |300x200 sets both", async () => {
+    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const view = mount("![[a.png|300]]\n![[a.png|300x100]]\n![[a.png|abc]]", vault);
+    await expect.poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length)).toEqual([1, 1, 1]);
+    expect(drawnSize(imagesBelow(view, 0)[0] ?? panic("no image"))).toEqual([300, 200]);
+    expect(drawnSize(imagesBelow(view, 1)[0] ?? panic("no image"))).toEqual([300, 100]);
+    expect(drawnSize(imagesBelow(view, 2)[0] ?? panic("no image"))).toEqual([60, 40]);
+  });
+
+  test("![說明|300](…) and ![說明|300x200](http://…) set it the same way", async () => {
+    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const view = mount(`![說明|300](a.png)\n![|200x100](${WEB_IMAGE})\n![說明|abc](a.png)`, vault);
+    await expect.poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length)).toEqual([1, 1, 1]);
+    expect(drawnSize(imagesBelow(view, 0)[0] ?? panic("no image"))).toEqual([300, 200]);
+    expect(drawnSize(imagesBelow(view, 1)[0] ?? panic("no image"))).toEqual([200, 100]);
+    expect(drawnSize(imagesBelow(view, 2)[0] ?? panic("no image"))).toEqual([60, 40]);
+  });
+
+  test("a size wider than the text column shrinks to it, keeping its proportions", async () => {
+    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const view = mount("![[a.png|5000]]\n![[a.png|5000x1000]]", vault);
+    await expect.poll(() => [0, 1].map((line) => imagesBelow(view, line).length)).toEqual([1, 1]);
+    const column = Math.round(rectOf(view.element).width);
+    expect(drawnSize(imagesBelow(view, 0)[0] ?? panic("no image"))).toEqual([
+      column,
+      Math.round((column * 2) / 3),
+    ]);
+    expect(drawnSize(imagesBelow(view, 1)[0] ?? panic("no image"))).toEqual([
+      column,
+      Math.round(column / 5),
+    ]);
+  });
+
+  test("an image with a width and a height keeps its place while it loads, so no line below moves", async () => {
+    const bytes = await png(60, 40);
+    let finish = () => {};
+    const view = mountForTest("![[新.png|300x200]]\n下一行\n再下一行", {
+      linkFiles: fakeVault({ "新.png": bytes }).linkFiles,
+      notePath: NOTE_PATH,
+      readImage: () =>
+        new Promise((resolve) => {
+          finish = () => resolve(ok(bytes));
+        }),
+    });
+    await document.fonts.ready;
+    expect(drawnSize(figuresBelow(view, 0)[0] ?? panic("no figure"))).toEqual([300, 200]);
+    const before = measureLayout(view.element);
+    finish();
+    await expect.poll(() => imagesBelow(view, 0)).toHaveLength(1);
+    expect(measureLayout(view.element)).toEqual(before);
+  });
+
+  test("a width alone keeps its place while it loads when the image was seen before", async () => {
+    const vault = fakeVault({ "seen.png": await png(60, 40) });
+    const first = mount("![[seen.png]]", vault);
+    await expect.poll(() => sizesBelow(first, 0)).toEqual(["60x40"]);
+    unmountAll();
+    const view = mountForTest("![[seen.png|300]]", {
+      linkFiles: vault.linkFiles,
+      notePath: NOTE_PATH,
+      readImage: () => new Promise(() => {}),
+    });
+    expect(drawnSize(figuresBelow(view, 0)[0] ?? panic("no figure"))).toEqual([300, 200]);
+  });
+
+  test("changing the size redraws the image at the new size at once", async () => {
+    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const view = mount("看 ![[a.png|300]]", vault);
+    await expect.poll(() => imagesBelow(view, 0)).toHaveLength(1);
+    const image = imagesBelow(view, 0)[0];
+    view.select({ anchor: { line: 0, column: 11 }, focus: { line: 0, column: 12 } });
+    await userEvent.keyboard("1");
+    expect(view.text()).toBe("看 ![[a.png|100]]");
+    expect(imagesBelow(view, 0)[0]).toBe(image);
+    expect(drawnSize(image ?? panic("no image"))).toEqual([100, 67]);
+  });
 });

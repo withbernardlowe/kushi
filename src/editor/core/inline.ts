@@ -83,7 +83,18 @@ export type Embed = TextRange & {
    * escapes (`%XX` is left for the resolver).
    */
   readonly target: string;
+  /**
+   * The size written after the last `|` of `![[…]]` or of the alt text of
+   * `![alt](…)`, if what follows it is one (see `parseImageSize`).
+   */
+  readonly size?: ImageSize;
 };
+
+/**
+ * The size an embed asks its image to be drawn at, in CSS pixels: a width,
+ * the height then following the image's own proportions, or both.
+ */
+export type ImageSize = { readonly width: number; readonly height?: number };
 
 /** What inline parsing found: the styled ranges, their delimiters, the links and the embeds. */
 export type Inline = {
@@ -516,11 +527,35 @@ const isImagePath = (path: string): boolean => {
 };
 
 /**
+ * The size `text` writes, as Obsidian does after an embed's `|`: `300` for
+ * a width, `300x200` for a width and a height, in whole pixels above zero.
+ * Anything else (`abc`, `300px`, ` 300`) is no size, and undefined; Obsidian
+ * takes such text as the image's alternative text.
+ */
+const parseImageSize = (text: string): ImageSize | undefined => {
+  const found = /^([1-9]\d*)(?:x([1-9]\d*))?$/.exec(text);
+  if (found === null) return undefined;
+  const width = Number(found[1]);
+  return found[2] === undefined ? { width } : { width, height: Number(found[2]) };
+};
+
+/**
+ * The size written after the last `|` of `text`, the inside of `![[…]]` or
+ * the alt text of `![alt](…)`, as an object to spread into an embed: empty
+ * without one.
+ */
+const sizeAfterBar = (text: string): { readonly size?: ImageSize } => {
+  const bar = text.lastIndexOf("|");
+  const size = bar === -1 ? undefined : parseImageSize(text.slice(bar + 1));
+  return size === undefined ? {} : { size };
+};
+
+/**
  * The embed `![[destination]]` starting at the `!` at `from`, or undefined
  * when none does: its `]]` must follow on the line with no `[` or `]` before
  * it, and its destination must name an image. Any other `![[ ]]` stays
  * plain text for now. What follows a `|` or `#` is not part of the
- * destination; nothing inside is parsed.
+ * destination; what follows the last `|` is the size, if it is one.
  */
 const wikiEmbed = (text: string, from: number, to: number): Embed | undefined => {
   const open = from + 3;
@@ -538,6 +573,7 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
     to: close + 2,
     destination: { from: open, to: open + target.length },
     target,
+    ...sizeAfterBar(inside),
   };
 };
 
@@ -566,6 +602,7 @@ const markdownEmbed = (text: string, from: number, to: number): Embed | undefine
     to: tail.end,
     destination: tail.destination,
     target: tail.url,
+    ...sizeAfterBar(text.slice(from + 2, close)),
   };
 };
 

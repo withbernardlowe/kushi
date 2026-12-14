@@ -36,7 +36,7 @@ const NOTE = [
   "# 不是標題",
   "```",
   "![[圖片.png]]  ",
-  "看 ![[不在.png]] 和 ![[圖片.png|300]]",
+  "看 ![[不在.png]] 和 ![[圖片.png|300]] ![[圖片.png|120x80]]",
   '![說明](附件/圖片.png) 與 ![](<不在 這裡.png> "t") ![](javascript:x)',
   "\t結尾沒有換行",
 ].join("\r\n");
@@ -148,7 +148,7 @@ describe("a note with every format, read and written back (story 63)", () => {
     "composing in lines of embeds, next to their images and boxes, gives exactly the composed text",
     async () => {
       const view = mount(NOTE);
-      await expect.poll(() => view.element.querySelectorAll(".kushi-figure img").length).toBe(3);
+      await expect.poll(() => view.element.querySelectorAll(".kushi-figure img").length).toBe(4);
       for (const [line, column] of [
         [22, 13],
         [23, 2],
@@ -159,7 +159,7 @@ describe("a note with every format, read and written back (story 63)", () => {
       }
       const expected = NOTE.split("\r\n")
         .with(22, "![[圖片.png]]  字")
-        .with(23, "看 字![[不在.png]] 和 ![[圖片.png|300]]")
+        .with(23, "看 字![[不在.png]] 和 ![[圖片.png|300]] ![[圖片.png|120x80]]")
         .join("\r\n");
       expect(view.text()).toBe(expected);
     },
