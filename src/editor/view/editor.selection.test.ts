@@ -140,6 +140,20 @@ describe("selecting", () => {
     await expect.poll(() => view.state().selection).toEqual(range([0, 0], [3, 5]));
   });
 
+  test("focus given back from a text box keeps the selection where it was", async () => {
+    const view = mount("hello\nworld");
+    await selectRange(view, range([1, 1], [1, 3]));
+    const box = document.createElement("input");
+    document.body.append(box);
+    box.focus();
+    await userEvent.keyboard("abc");
+    // As a dialog that closes gives the focus back to what had it.
+    view.element.focus();
+    await expect.poll(() => view.state().selection).toEqual(range([1, 1], [1, 3]));
+    await userEvent.keyboard("X");
+    await expect.poll(() => lineTexts(view)).toEqual(["hello", "wXld"]);
+  });
+
   test("the selection is drawn in the selection colour", () => {
     const view = mount("abc");
     expect(getComputedStyle(lineAt(view, 0), "::selection").backgroundColor).toBe(SELECTION_COLOUR);

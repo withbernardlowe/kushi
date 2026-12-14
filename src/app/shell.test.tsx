@@ -208,7 +208,7 @@ describe("the ⋯ menu", () => {
     await renderApp("/", sampleReady());
     document.querySelector<HTMLElement>('button[aria-label="更多"]')?.focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(openOther()).toHaveFocus();
+    await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => openOther().query()).toBeNull();
     await expect.element(more()).toHaveFocus();

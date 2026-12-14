@@ -145,6 +145,51 @@ describe("link suggestions", () => {
   });
 });
 
+describe("a search of notes only (the quick switcher)", () => {
+  const searchNotes = (paths: readonly string[], query: string): string[] =>
+    createLinkSearch(vaultFilesOf(treeOf(paths)), { notesOnly: true })
+      .search(query)
+      .map((suggestion) => suggestion.target.path);
+
+  test("lists no file other than a note, typed or not", () => {
+    const paths = ["散步.md", "散步.png", "附件/散步.jpeg", "日記/散步.md"];
+    // The same name: by path, in natural order.
+    expect(searchNotes(paths, "")).toEqual(["日記/散步.md", "散步.md"]);
+    expect(searchNotes(paths, "散步")).toEqual(["日記/散步.md", "散步.md"]);
+    expect(searchNotes(paths, "附件")).toEqual([]);
+  });
+
+  test("matches and ranks the way the link suggestions do", () => {
+    const paths = ["設計/總覽.md", "介面設計的原則.md", "設計.md", "設計.png", "新設計.md"];
+    expect(searchNotes(paths, "設計")).toEqual([
+      "設計.md",
+      "新設計.md",
+      "介面設計的原則.md",
+      "設計/總覽.md",
+    ]);
+  });
+
+  test("ten notes at most, however many other files come before them", () => {
+    const paths = [
+      ...Array.from({ length: 20 }, (_, index) => `a${index}.png`),
+      ...Array.from({ length: 12 }, (_, index) => `b${index}.md`),
+    ];
+    expect(searchNotes(paths, "")).toHaveLength(10);
+    expect(searchNotes(paths, "")[0]).toBe("b0.md");
+    expect(searchNotes(paths, "b")).toHaveLength(10);
+  });
+
+  test("a longer query narrows what the shorter one found, still notes only", () => {
+    const notes = createLinkSearch(
+      vaultFilesOf(treeOf(["會議.png", "會議記錄.md", "會議記錄.png"])),
+      { notesOnly: true },
+    );
+    const paths = (query: string) => notes.search(query).map((found) => found.target.path);
+    expect(paths("會")).toEqual(["會議記錄.md"]);
+    expect(paths("會議記")).toEqual(["會議記錄.md"]);
+  });
+});
+
 describe("link text", () => {
   test("a note is written without .md", () => {
     const files = vaultFilesOf(treeOf(["日記/想法.md"]));

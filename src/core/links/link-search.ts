@@ -1,3 +1,4 @@
+import { isNote } from "../vault/index.ts";
 import { type MatchIndex, PATH_FIELD } from "./match-index.ts";
 import { type LinkName, type LinkTarget, matchKey, type VaultFiles } from "./vault-files.ts";
 
@@ -10,7 +11,10 @@ export type LinkSuggestion = {
 /** The most suggestions listed at once. */
 export const SUGGESTION_LIMIT = 10;
 
-/** Searches one listing of a vault's files for what is typed after `[[`. */
+/**
+ * Searches one listing of a vault's files by name: for what is typed after
+ * `[[`, and, notes only, in the quick switcher.
+ */
 export type LinkSearch = {
   /** The files whose names match `query`, best first, at most `SUGGESTION_LIMIT`. */
   readonly search: (query: string) => readonly LinkSuggestion[];
@@ -92,11 +96,12 @@ const narrow = (
   candidates: Iterable<number>,
   terms: readonly string[],
   best: Best,
+  listed: Listed,
 ): number[] => {
   const matches: number[] = [];
   for (const index of candidates) {
     const target = targets[index];
-    if (target === undefined) continue;
+    if (target === undefined || !listed(index)) continue;
     let score = Number.POSITIVE_INFINITY;
     let chosen = 0;
     target.names.forEach((name, nameIndex) => {
@@ -119,7 +124,12 @@ const SCAN_TERMS = 30;
  * The same as `narrow` over every file, but searching the listing's index
  * once per term rather than each file's names one by one.
  */
-const scan = (index: MatchIndex, terms: readonly string[], best: Best): number[] => {
+const scan = (
+  index: MatchIndex,
+  terms: readonly string[],
+  best: Best,
+  listed: Listed,
+): number[] => {
   const { text, fieldStarts, fieldTargets, fieldNames, targetFields, nameLengths } = index;
   const fields = fieldStarts.length;
   // Reused from scan to scan, so typing does not leave garbage the size of the vault.
@@ -148,6 +158,7 @@ const scan = (index: MatchIndex, terms: readonly string[], best: Best): number[]
   const all = (2 ** terms.length - 1) >>> 0;
   const matches: number[] = [];
   for (const target of candidates) {
+    if (!listed(target)) continue;
     const first = targetFields[target] ?? 0;
     // A target's path is its last field.
     const path = (targetFields[target + 1] ?? 0) - 1;
@@ -182,6 +193,12 @@ type Searched = {
   readonly suggestions: readonly LinkSuggestion[];
 };
 
+/** Whether the file at an index of the listing's targets is one the search lists. */
+type Listed = (target: number) => boolean;
+
+/** What a search lists: every file, or only notes (the quick switcher's). */
+export type LinkSearchOptions = { readonly notesOnly?: boolean };
+
 /** Up to how many earlier matches a longer query checks one by one rather than scanning. */
 const NARROW_LIMIT = 2_000;
 
@@ -191,8 +208,14 @@ const NARROW_LIMIT = 2_000;
  * more typed after it, of the files that matched the last one. It can
  * become a bigram index without its callers changing.
  */
-export const createLinkSearch = (files: VaultFiles): LinkSearch => {
+export const createLinkSearch = (
+  files: VaultFiles,
+  options: LinkSearchOptions = {},
+): LinkSearch => {
   const { targets } = files;
+  const notes = options.notesOnly === true ? targets.map((target) => isNote(target.path)) : [];
+  const listed: Listed =
+    options.notesOnly === true ? (target) => notes[target] === true : () => true;
   /** The searches for the queries typed so far, each extending the one before. */
   const typed: Searched[] = [];
 
@@ -210,17 +233,20 @@ export const createLinkSearch = (files: VaultFiles): LinkSearch => {
   const find = (key: string): Searched => {
     const terms = termsOf(key);
     if (terms.length === 0) {
-      const first = targets.slice(0, SUGGESTION_LIMIT).map((_, target) => ({ target, name: 0 }));
+      const first: { target: number; name: number }[] = [];
+      for (let target = 0; target < targets.length && first.length < SUGGESTION_LIMIT; target++) {
+        if (listed(target)) first.push({ target, name: 0 });
+      }
       return { key, matches: undefined, suggestions: suggestionsOf(first) };
     }
     const earlier = typed.at(-1)?.matches;
     const best = bestOf();
     const matches =
       earlier !== undefined && earlier.length <= NARROW_LIMIT
-        ? narrow(targets, earlier, terms, best)
+        ? narrow(targets, earlier, terms, best, listed)
         : terms.length <= SCAN_TERMS
-          ? scan(files.matchIndex, terms, best)
-          : narrow(targets, targets.keys(), terms, best);
+          ? scan(files.matchIndex, terms, best, listed)
+          : narrow(targets, targets.keys(), terms, best, listed);
     return { key, matches, suggestions: suggestionsOf(best.list()) };
   };
 

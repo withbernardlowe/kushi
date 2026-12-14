@@ -325,7 +325,13 @@ export const mountEditor = (
     select({ anchor: urlEnd, focus: urlEnd });
   });
   const onFocusChange = () => caret.update();
-  element.addEventListener("focus", onFocusChange);
+  // Focus that comes back without a press of the mouse (Tab, a dialog giving it
+  // back) finds the selection where it was; a press places it where pressed.
+  const onFocus = () => {
+    if (element.matches(":active")) caret.update();
+    else showSelection();
+  };
+  element.addEventListener("focus", onFocus);
   element.addEventListener("blur", onFocusChange);
   // A code block scrolling sideways moves the text under the caret.
   element.addEventListener("scroll", onFocusChange, { capture: true });
@@ -389,7 +395,7 @@ export const mountEditor = (
       images.destroy();
       detachLinkOpening();
       detachLinkPreview();
-      element.removeEventListener("focus", onFocusChange);
+      element.removeEventListener("focus", onFocus);
       element.removeEventListener("blur", onFocusChange);
       element.removeEventListener("scroll", onFocusChange, { capture: true });
       element.removeEventListener("mousedown", onMouseDown);

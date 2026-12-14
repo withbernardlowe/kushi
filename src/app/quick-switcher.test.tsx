@@ -1,0 +1,297 @@
+import { afterEach, describe, expect, test } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
+import { inChromium } from "../editor/view/testing.ts";
+import { panic } from "../lib/result/index.ts";
+import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+
+afterEach(() => {
+  unmountApps();
+  localStorage.clear();
+});
+
+const ready = (vault: MemoryVault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
+
+const notes = () =>
+  createMemoryVault({
+    name: "筆記庫",
+    files: {
+      "想法.md": "# 想法\n",
+      "寫作.md": "# 寫作\n",
+      "日記/2026-12-10.md": "# 散步\n",
+      "工作/會議/產品會議.md": "# 產品\n",
+      "工作/產品規劃.md": "# 規劃\n",
+      "附件/想法.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    },
+  });
+
+/** The quick switcher, while it is open. */
+const switcher = () => page.getByRole("dialog", { name: "快速切換" });
+/** The box a note's name is typed into. */
+const searchBox = () => switcher().getByRole("combobox");
+/** What the quick switcher lists, each as its name and its folder. */
+const listed = () =>
+  Array.from(document.querySelectorAll("dialog[open] [role=option]"), (option) => [
+    option.querySelector(".quick-switcher-name")?.textContent,
+    option.querySelector(".quick-switcher-folder")?.textContent,
+  ]);
+const listedNames = () => listed().map(([name]) => name);
+/** The option chosen now, by its name. */
+const chosen = () => {
+  const id = searchBox().element().getAttribute("aria-activedescendant");
+  return id === null
+    ? undefined
+    : document.getElementById(id)?.querySelector(".quick-switcher-name")?.textContent;
+};
+
+const editorText = () =>
+  Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
+const editor = () =>
+  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+/** A row of the file tree, by its name. */
+const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+
+/** Presses the quick switcher's shortcut: ⌘O on Apple platforms, Ctrl+O elsewhere. */
+const pressShortcut = () => userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+
+/** Opens the quick switcher on its shortcut, and waits for the focus in its box. */
+const openSwitcher = async () => {
+  await pressShortcut();
+  await expect.element(searchBox()).toHaveFocus();
+};
+
+describe("opening the quick switcher", () => {
+  test("its shortcut opens it from the editor, the focus in its box", async () => {
+    await renderApp("/n/想法.md", ready(notes()));
+    await expect.poll(editorText).toBe("# 想法\n");
+    editor().focus();
+    await openSwitcher();
+    await expect.element(switcher()).toBeVisible();
+  });
+
+  test("its shortcut opens it from the file tree", async () => {
+    await renderApp("/", ready(notes()));
+    await userEvent.click(row("想法.md"));
+    await expect.poll(editorText).toBe("# 想法\n");
+    row("寫作.md").element().focus();
+    await openSwitcher();
+  });
+
+  test("its shortcut opens it from the box renaming a file", async () => {
+    await renderApp("/", ready(notes()));
+    row("想法.md").element().focus();
+    await userEvent.keyboard("{F2}");
+    await expect.element(page.getByRole("textbox", { name: "新的名稱" })).toHaveFocus();
+    await openSwitcher();
+  });
+
+  test("the 更多 menu opens it, and shows its shortcut", async () => {
+    await renderApp("/", ready(notes()));
+    await userEvent.click(page.getByRole("button", { name: "更多" }));
+    const item = page.getByRole("menuitem", { name: /快速切換…/ });
+    // The tests run in Chromium on Windows, Linux or macOS.
+    await expect.element(item).toBeVisible();
+    expect(item.element().textContent).toMatch(/^快速切換…(Ctrl\+O|⌘O)$/u);
+    await userEvent.click(item);
+    await expect.element(searchBox()).toHaveFocus();
+  });
+});
+
+describe("closing it without opening a note", () => {
+  test("Esc closes it, the focus and the caret back where they were", async () => {
+    const { router } = await renderApp("/n/想法.md", ready(notes()));
+    await expect.poll(editorText).toBe("# 想法\n");
+    editor().focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await openSwitcher();
+    await userEvent.keyboard("寫作{Escape}");
+    await expect.poll(() => switcher().query()).toBeNull();
+    expect(document.activeElement).toBe(editor());
+    await userEvent.keyboard("X");
+    await expect.poll(editorText).toBe("# X想法\n");
+    expect(addressOf(router)).toBe("/n/想法.md");
+  });
+
+  test("a click outside it closes it, the focus back where it was", async () => {
+    await renderApp("/", ready(notes()));
+    row("寫作.md").element().focus();
+    await openSwitcher();
+    // The dialog is in the middle at the top: its backdrop is clear at the bottom left.
+    await userEvent.click(document.body, { position: { x: 5, y: window.innerHeight - 5 } });
+    await expect.poll(() => switcher().query()).toBeNull();
+    expect(document.activeElement).toBe(row("寫作.md").element());
+  });
+});
+
+describe("what it lists", () => {
+  test("with nothing typed, the first ten notes by name, no other file", async () => {
+    const files: Record<string, string> = { "a.png": "" };
+    for (let index = 1; index <= 12; index++) files[`筆記${index}.md`] = "";
+    await renderApp("/", ready(createMemoryVault({ name: "筆記庫", files })));
+    await openSwitcher();
+    await expect
+      .poll(listedNames)
+      .toEqual(Array.from({ length: 10 }, (_, index) => `筆記${index + 1}`));
+  });
+
+  test("typing filters and ranks notes as the link suggestions do, each with its folder", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("想法");
+    // The image of the same name is not a note.
+    expect(listed()).toEqual([["想法", "/"]]);
+    await userEvent.keyboard("{Control>}a{/Control}產品");
+    expect(listed()).toEqual([
+      ["產品規劃", "工作"],
+      ["產品會議", "工作/會議"],
+    ]);
+    await userEvent.keyboard("{Control>}a{/Control}會議 產品");
+    expect(listed()).toEqual([["產品會議", "工作/會議"]]);
+    await userEvent.keyboard("{Control>}a{/Control}沒有這篇");
+    expect(listed()).toEqual([]);
+    await expect.element(switcher().getByText("沒有相符的筆記")).toBeVisible();
+  });
+
+  test("the box is a combobox over a listbox, the chosen option its active descendant", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("產品");
+    const listbox = switcher().getByRole("listbox");
+    await expect.element(listbox).toBeVisible();
+    await expect
+      .element(searchBox())
+      .toHaveAttribute("aria-controls", listbox.element().getAttribute("id"));
+    expect(chosen()).toBe("產品規劃");
+    await expect
+      .element(switcher().getByRole("option", { name: /產品規劃/ }))
+      .toHaveAttribute("aria-selected", "true");
+  });
+
+  test("says it is listing the files until the vault is first listed, then lists them", async () => {
+    const vault = notes();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow: MemoryVault = {
+      ...vault,
+      listTree: async () => {
+        await held;
+        return vault.listTree();
+      },
+    };
+    await renderApp("/", ready(slow));
+    await openSwitcher();
+    await userEvent.keyboard("想法");
+    await expect.element(switcher().getByText("正在列出檔案…")).toBeVisible();
+    release();
+    await expect.poll(listed).toEqual([["想法", "/"]]);
+  });
+});
+
+describe("opening a note from it", () => {
+  test("↑↓ choose a note and Enter opens it: the address and the editor change to it", async () => {
+    const { router } = await renderApp("/n/想法.md", ready(notes()));
+    await expect.poll(editorText).toBe("# 想法\n");
+    await openSwitcher();
+    await userEvent.keyboard("產品");
+    expect(chosen()).toBe("產品規劃");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(chosen()).toBe("產品會議");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(chosen()).toBe("產品會議");
+    await userEvent.keyboard("{ArrowUp}{ArrowDown}{Enter}");
+    await expect.poll(() => switcher().query()).toBeNull();
+    await expect.poll(() => addressOf(router)).toBe("/n/工作/會議/產品會議.md");
+    await expect.poll(editorText).toBe("# 產品\n");
+  });
+
+  test("a click on a note opens it", async () => {
+    const { router } = await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("寫作");
+    await userEvent.click(switcher().getByRole("option", { name: /寫作/ }));
+    await expect.poll(() => addressOf(router)).toBe("/n/寫作.md");
+    await expect.poll(editorText).toBe("# 寫作\n");
+    expect(switcher().query()).toBeNull();
+  });
+
+  test("choosing the note open now only closes it, the caret where it was", async () => {
+    const { router } = await renderApp("/n/想法.md", ready(notes()));
+    await expect.poll(editorText).toBe("# 想法\n");
+    editor().focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await openSwitcher();
+    await userEvent.keyboard("想法{Enter}");
+    await expect.poll(() => switcher().query()).toBeNull();
+    expect(addressOf(router)).toBe("/n/想法.md");
+    expect(document.activeElement).toBe(editor());
+    await userEvent.keyboard("X");
+    await expect.poll(editorText).toBe("# X想法\n");
+  });
+
+  test.each([
+    ["isComposing", { isComposing: true }],
+    // Safari sends the composition's last keydown as keyCode 229 after compositionend.
+    ["keyCode 229", { keyCode: 229 }],
+  ])("an IME's Enter or arrow (%s) is the IME's, not the switcher's", async (_, composing) => {
+    const { router } = await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("產品");
+    for (const key of ["ArrowDown", "Enter"]) {
+      searchBox()
+        .element()
+        .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...composing }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(chosen()).toBe("產品規劃");
+    await expect.element(switcher()).toBeVisible();
+    expect(addressOf(router)).toBe("/");
+  });
+
+  // A composition over CDP (docs/agents/editor-input.md): only Chromium.
+  test.runIf(inChromium)(
+    "while composing, the list stays as it was and ↑↓ and Enter are the IME's",
+    async () => {
+      const { router } = await renderApp("/", ready(notes()));
+      await openSwitcher();
+      // Nothing typed yet: every note is listed.
+      await expect.poll(listed).toHaveLength(5);
+      const before = listed();
+      await cdp().send("Input.imeSetComposition", {
+        text: "ㄔㄢˇ",
+        selectionStart: 3,
+        selectionEnd: 3,
+      });
+      await expect.element(searchBox()).toHaveValue("ㄔㄢˇ");
+      for (const [key, keyCode] of [
+        ["ArrowDown", 40],
+        ["Enter", 13],
+      ] as const) {
+        await cdp().send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Process",
+          code: key,
+          windowsVirtualKeyCode: 229,
+          nativeVirtualKeyCode: 229,
+        });
+        await cdp().send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          code: key,
+          windowsVirtualKeyCode: keyCode,
+        });
+      }
+      expect(listed()).toEqual(before);
+      expect(chosen()).toBe(before[0]?.[0]);
+      await cdp().send("Input.insertText", { text: "產" });
+      await expect.poll(listed).toEqual([
+        ["產品規劃", "工作"],
+        ["產品會議", "工作/會議"],
+      ]);
+      await expect.element(switcher()).toBeVisible();
+      expect(addressOf(router)).toBe("/");
+    },
+  );
+});

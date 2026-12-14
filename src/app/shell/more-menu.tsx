@@ -1,12 +1,18 @@
 import { type ToggleEvent, useId, useRef, useState } from "react";
+import { shortcutLabel } from "../../core/keyboard/index.ts";
+import { platform } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
 
 /**
- * The top bar's ⋯ menu (Menu in docs/design-system.md). For now only
- * 開啟其他目錄. A popover the button toggles: it closes on Esc, on a click
+ * The top bar's ⋯ menu (Menu in docs/design-system.md): 快速切換… with its
+ * shortcut, and 開啟其他目錄. A popover the button toggles: it closes on Esc, on a click
  * outside, and once an item is chosen.
  */
-export const MoreMenu = (props: { readonly onOpenOther: () => void }) => {
+export const MoreMenu = (props: {
+  readonly onOpenOther: () => void;
+  /** Opens the quick switcher. */
+  readonly onQuickSwitcher: () => void;
+}) => {
   const triggerId = useId();
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -57,6 +63,15 @@ export const MoreMenu = (props: { readonly onOpenOther: () => void }) => {
           aria-labelledby={triggerId}
           onKeyDown={moveFocus}
         >
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={choose(props.onQuickSwitcher)}
+          >
+            快速切換…
+            <span className="menu-shortcut">{shortcutLabel("quickSwitcher", platform())}</span>
+          </button>
           <button
             type="button"
             className="menu-item"

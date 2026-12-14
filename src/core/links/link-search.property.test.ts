@@ -103,4 +103,27 @@ describe("link suggestions, for any vault and any typing", () => {
       }),
     );
   });
+
+  test("a search of notes only lists every matching note, best first, and nothing else", () => {
+    fc.assert(
+      fc.property(tree, typing, (entries, queries) => {
+        const files = vaultFilesOf(entries);
+        const typed = createLinkSearch(files, { notesOnly: true });
+        for (const query of queries) {
+          const found = typed.search(query);
+          expect(found).toEqual(createLinkSearch(files, { notesOnly: true }).search(query));
+          const terms = fold(query)
+            .split(/\s+/u)
+            .filter((term) => term !== "");
+          const matching = filesOf(entries).filter(
+            (path) =>
+              path.endsWith(".md") &&
+              terms.every((term) => fold(path.replace(/\.md$/u, "")).includes(term)),
+          );
+          expect(found).toHaveLength(Math.min(matching.length, SUGGESTION_LIMIT));
+          for (const { target } of found) expect(target.path).toMatch(/\.md$/u);
+        }
+      }),
+    );
+  });
 });
