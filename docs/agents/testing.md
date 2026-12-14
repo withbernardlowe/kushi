@@ -59,6 +59,22 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - **手感**才需要人親自試：打字的節奏和延遲感、真實輸入法的表現（候選視窗的位置與閃動、各平台的事件順序）、讀起來舒不舒服。報告或 PR 裡「需要人親自試」的項目只列這些。
 - repo 外的 script 解析不到 `playwright` 這個套件名稱，要用絕對路徑載入 repo 裡的：`import { chromium } from "<repo>/node_modules/playwright/index.mjs"`。
 
+## 版本比較（`pnpm perf:compare`）
+
+改到編輯器輸入、算繪、選取的熱路徑（hot path）時，push 前在自己的機器上跑一次 `pnpm perf:compare`，確認沒有比錨點版本（anchor）慢。CI 跑的是同一個指令。
+
+- **它做什麼**：把量測頁面（`src/app/measurement/`，只放編輯器）分別從錨點 commit 與目前的工作目錄 build 出來，在同一個 headless Chromium 的兩個分頁裡，交錯量測核心情境（開頭打字、中間打字、組字結束、換行、貼上、`[[` 後打字），每個情境比較兩邊的中位數。任一情境超過錨點的 1.2 倍就失敗。兩邊在同一台機器、同一段時間量，機器快慢在比值裡抵消，所以任何機器都適用。本機約 20 秒，錨點的 build 會快取在 `node_modules/.cache/perf-compare/`。
+- **錨點**：`scripts/perf/anchor.txt` 裡的 commit hash。量測的是工作目錄，所以還沒 commit 的改動也算在內。
+- **失敗時**：失敗訊息列出每個情境兩邊的數字。先找出改動讓每次輸入多做了什麼，修好再跑。如果這個成本是刻意的（例如新功能本來就要多做事），就移動錨點。
+
+### 移動錨點
+
+移動錨點就是在 PR 裡把 `scripts/perf/anchor.txt` 的 hash 改成這個 PR 分支上的 commit，並在 PR 描述寫明為何接受這次的成本。擁有者審核 PR 時核准。
+
+量測頁面的介面（`window.kushiMeasurement` 的 `mount(text, files)`、`placeCaret(line, column)`）要保持小而穩定：版本比較用同一套程式驅動錨點與目前的版本，介面的形狀一改，舊錨點就跑不了。真的要改時，同一個 PR 也要移動錨點，並說明理由。
+
+錨點的頁面是用目前 checkout 的 `node_modules` build 的；依賴升級讓舊錨點 build 不起來時，也是移動錨點。
+
 ## E2E
 
 M1 的功能齊全之前不寫 E2E 測試。
