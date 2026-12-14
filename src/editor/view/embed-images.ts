@@ -1,4 +1,4 @@
-import { resolveLink } from "../../core/links/index.ts";
+import { resolveLink, resolveMarkdownDestination } from "../../core/links/index.ts";
 import {
   nameOf,
   type NotePath,
@@ -35,11 +35,23 @@ class ImageDecodeFailed {
 type Size = { readonly width: number; readonly height: number };
 
 /**
- * Natural sizes of the images seen while Kushi is open, by Note Path, so a
- * redraw or a note opened again reserves each one's place before it loads.
- * Kept in memory only, never in the vault or `.kushi/`.
+ * Where an image comes from: `vault:` and its Note Path, or `web:` and its
+ * URL. Figures that show the same image share it by this key.
  */
-const naturalSizes = new Map<NotePath, Size>();
+type ImageKey = `vault:${string}` | `web:${string}`;
+
+/**
+ * Natural sizes of the images seen while Kushi is open, by where they come
+ * from, so a redraw or a note opened again reserves each one's place before
+ * it loads. Kept in memory only, never in the vault or `.kushi/`.
+ */
+const naturalSizes = new Map<ImageKey, Size>();
+
+/**
+ * Schemes a web image may load from, as `link.ts` limits what a link opens.
+ * Anything else, such as `javascript:` or `file:`, cannot be loaded.
+ */
+const LOADABLE_PROTOCOLS = new Set(["http:", "https:"]);
 
 /** MIME types by extension; an SVG is drawn only with its own. */
 const MIME_TYPES: Readonly<Record<string, string>> = {
@@ -67,21 +79,28 @@ const FAILURE_TEXT: Readonly<Record<Failure, string>> = {
 /** A file's bytes as an object URL, or why there is none. */
 type Loaded = { readonly url: string } | { readonly failure: Failure };
 
-/** An object URL for one file's bytes, shared by every figure that shows it. */
+/**
+ * A URL for one image, shared by every figure that shows it: an object URL
+ * for a file's bytes, revoked once no figure shows it, or a web image's own.
+ */
 type SharedUrl = {
   readonly loaded: Promise<Loaded>;
   users: number;
 };
 
+/** An image to draw: where it comes from, and how to get a URL for it. */
+type ImageOrigin = { readonly key: ImageKey; readonly open: () => Promise<Loaded> };
+
 /**
  * What a figure is drawn for. `waiting`: nothing yet, before the vault is
- * first listed; `notFound`: no file matches; `file`: the file it shows (or
- * fails to), whose shared URL it holds, `done` once it is drawn.
+ * first listed; `notFound`: no file matches, or a web image's scheme may not
+ * load; `image`: the image it shows (or fails to), whose shared URL it holds,
+ * `done` once it is drawn.
  */
 type FigureState =
   | { readonly _tag: "waiting" }
   | { readonly _tag: "notFound" }
-  | { readonly _tag: "file"; readonly path: NotePath; readonly done: boolean };
+  | { readonly _tag: "image"; readonly key: ImageKey; readonly done: boolean };
 
 export type EmbedImages = {
   /** Fills the figures drawn since the last call and lets go of the ones no longer drawn. */
@@ -91,9 +110,10 @@ export type EmbedImages = {
 
 /**
  * Draws the image of each embed into its figure (see `FIGURE_CLASS` in
- * render.ts): finds the file with the link resolver, reads its bytes,
- * and puts the `<img>` in only once it is decoded. A figure whose file is
- * not found, or cannot be read or decoded, shows a box saying so.
+ * render.ts): finds the file with the link resolver and reads its bytes, or
+ * takes a web image's URL as it is, and puts the `<img>` in only once it is
+ * decoded. A figure whose file is not found, or cannot be read or decoded,
+ * or whose web image may not or does not load, shows a box saying so.
  *
  * Each file is read once while any figure shows it, and its object URL is
  * revoked when none does. A line redrawn with the same embed takes over the
@@ -101,17 +121,24 @@ export type EmbedImages = {
  * is listed again, figures whose file was not found look again.
  */
 export const attachEmbedImages = (root: HTMLElement, source: ImageSource): EmbedImages => {
-  const urls = new Map<NotePath, SharedUrl>();
+  const urls = new Map<ImageKey, SharedUrl>();
   const states = new Map<Element, FigureState>();
 
-  const acquire = (path: NotePath): Promise<Loaded> => {
-    const shared = urls.get(path);
+  const acquire = (origin: ImageOrigin): Promise<Loaded> => {
+    const shared = urls.get(origin.key);
     if (shared !== undefined) {
       shared.users += 1;
       return shared.loaded;
     }
-    const loaded = source.read(path).then(
-      (read): Loaded =>
+    const loaded = origin.open();
+    urls.set(origin.key, { loaded, users: 1 });
+    return loaded;
+  };
+
+  const fromVault = (path: NotePath): ImageOrigin => ({
+    key: `vault:${path}`,
+    open: () =>
+      source.read(path).then((read): Loaded =>
         match(read, {
           Ok: ({ value }) => ({
             url: URL.createObjectURL(new Blob([value], { type: mimeTypeOf(path) })),
@@ -122,17 +149,21 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
               VaultAccessFailed: () => ({ failure: "unloadable" }),
             }),
         }),
-    );
-    urls.set(path, { loaded, users: 1 });
-    return loaded;
-  };
+      ),
+  });
 
-  const release = (path: NotePath) => {
-    const shared = urls.get(path);
+  const fromWeb = (url: string): ImageOrigin => ({
+    key: `web:${url}`,
+    open: () => Promise.resolve({ url }),
+  });
+
+  const release = (key: ImageKey) => {
+    const shared = urls.get(key);
     if (shared === undefined) return;
     shared.users -= 1;
     if (shared.users > 0) return;
-    urls.delete(path);
+    urls.delete(key);
+    if (key.startsWith("web:")) return;
     void shared.loaded.then((loaded) => {
       if ("url" in loaded) URL.revokeObjectURL(loaded.url);
     });
@@ -147,24 +178,25 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
   };
 
   /** Reserves the image's place while it loads, when its size is known. */
-  const reserve = (figure: HTMLElement, path: NotePath) => {
-    const size = naturalSizes.get(path);
+  const reserve = (figure: HTMLElement, key: ImageKey) => {
+    const size = naturalSizes.get(key);
     if (size === undefined) return;
     figure.style.setProperty("--figure-width", `${size.width}px`);
     figure.style.aspectRatio = `${size.width} / ${size.height}`;
   };
 
-  const load = (figure: HTMLElement, embed: Embed, path: NotePath) => {
-    const loading: FigureState = { _tag: "file", path, done: false };
+  const load = (figure: HTMLElement, embed: Embed, origin: ImageOrigin) => {
+    const { key } = origin;
+    const loading: FigureState = { _tag: "image", key, done: false };
     states.set(figure, loading);
-    reserve(figure, path);
+    reserve(figure, key);
     // Whether the figure is still drawn for this load, which then may finish.
     const stillFor = () => {
       if (states.get(figure) !== loading) return false;
-      states.set(figure, { _tag: "file", path, done: true });
+      states.set(figure, { _tag: "image", key, done: true });
       return true;
     };
-    void acquire(path).then(async (loaded) => {
+    void acquire(origin).then(async (loaded) => {
       if ("failure" in loaded) {
         if (stillFor()) showFailure(figure, embed, loaded.failure);
         return;
@@ -181,7 +213,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
       match(decoded, {
         Ok: () => {
           const size = { width: image.naturalWidth, height: image.naturalHeight };
-          naturalSizes.set(path, size);
+          naturalSizes.set(key, size);
           image.width = size.width;
           image.height = size.height;
           figure.removeAttribute("style");
@@ -194,33 +226,50 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
   };
 
   /**
-   * Starts drawing `figure`: takes over a figure no longer drawn that shows
-   * the same file, from `freed`, if there is one, so its image stays put.
+   * Where the image of `embed` comes from; `waiting` before the vault is
+   * listed, or the failure to show instead.
    */
-  const fill = (figure: HTMLElement, freed: Map<NotePath, HTMLElement[]>) => {
-    const embed = embedOfFigure(figure);
+  const originOf = (embed: Embed): ImageOrigin | "waiting" | Failure => {
+    if (embed.syntax === "web") {
+      const url = URL.parse(embed.target);
+      return url !== null && LOADABLE_PROTOCOLS.has(url.protocol)
+        ? fromWeb(url.href)
+        : "unloadable";
+    }
     const files = source.files.current();
-    if (files === undefined) {
+    if (files === undefined) return "waiting";
+    const resolve = embed.syntax === "wiki" ? resolveLink : resolveMarkdownDestination;
+    const path = resolve(files, source.notePath, embed.target);
+    return path === undefined ? "missing" : fromVault(path);
+  };
+
+  /**
+   * Starts drawing `figure`: takes over a figure no longer drawn that shows
+   * the same image, from `freed`, if there is one, so its image stays put.
+   */
+  const fill = (figure: HTMLElement, freed: Map<ImageKey, HTMLElement[]>) => {
+    const embed = embedOfFigure(figure);
+    const origin = originOf(embed);
+    if (origin === "waiting") {
       states.set(figure, { _tag: "waiting" });
       return;
     }
-    const path = resolveLink(files, source.notePath, embed.target);
-    if (path === undefined) {
+    if (typeof origin === "string") {
       states.set(figure, { _tag: "notFound" });
-      showFailure(figure, embed, "missing");
+      showFailure(figure, embed, origin);
       return;
     }
-    const old = freed.get(path)?.shift();
+    const old = freed.get(origin.key)?.shift();
     if (old === undefined) {
-      load(figure, embed, path);
+      load(figure, embed, origin);
       return;
     }
     const state = states.get(old);
     states.delete(old);
-    if (state?._tag !== "file" || !state.done) {
+    if (state?._tag !== "image" || !state.done) {
       // Still loading: load again for the new figure, sharing the same read.
-      load(figure, embed, path);
-      release(path);
+      load(figure, embed, origin);
+      release(origin.key);
       return;
     }
     states.set(figure, state);
@@ -228,12 +277,12 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
   };
 
   const sync = () => {
-    // Figures no longer drawn, by file, for the new ones to take over.
-    const freed = new Map<NotePath, HTMLElement[]>();
+    // Figures no longer drawn, by image, for the new ones to take over.
+    const freed = new Map<ImageKey, HTMLElement[]>();
     for (const [figure, state] of states) {
       if (figure.isConnected) continue;
-      if (state._tag === "file" && figure instanceof HTMLElement) {
-        freed.set(state.path, [...(freed.get(state.path) ?? []), figure]);
+      if (state._tag === "image" && figure instanceof HTMLElement) {
+        freed.set(state.key, [...(freed.get(state.key) ?? []), figure]);
       } else {
         states.delete(figure);
       }
@@ -241,10 +290,10 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     for (const figure of root.querySelectorAll<HTMLElement>(`.${FIGURE_CLASS}`)) {
       if (!states.has(figure)) fill(figure, freed);
     }
-    for (const [path, figures] of freed) {
+    for (const [key, figures] of freed) {
       for (const figure of figures) {
         states.delete(figure);
-        release(path);
+        release(key);
       }
     }
   };
@@ -252,7 +301,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
   /** The vault was listed again: look again for the files not found, or not looked for yet. */
   const relisted = () => {
     for (const [figure, state] of states) {
-      if (state._tag !== "file") states.delete(figure);
+      if (state._tag !== "image") states.delete(figure);
     }
     sync();
   };
@@ -264,7 +313,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     sync,
     destroy: () => {
       unsubscribe();
-      for (const state of states.values()) if (state._tag === "file") release(state.path);
+      for (const state of states.values()) if (state._tag === "image") release(state.key);
       states.clear();
     },
   };

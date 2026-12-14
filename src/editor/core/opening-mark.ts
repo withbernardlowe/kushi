@@ -57,11 +57,11 @@ export const openingMarkLineStart = (note: NoteText, position: Position): number
 
 /**
  * Whether line `line` of `note` holds embeds only (see `embedOnly`), whose
- * source hides while the caret is elsewhere. Lines without `![[` are told
+ * source hides while the caret is elsewhere. Lines without `![` are told
  * apart without describing them.
  */
 const holdsEmbedsOnly = (note: NoteText, line: number): boolean =>
-  lineText(note, line).includes("![[") && describeNoteLine(note, line).embedOnly === true;
+  lineText(note, line).includes("![") && describeNoteLine(note, line).embedOnly === true;
 
 /**
  * The lines that show their hidden source: a heading's `#`s instead of the
