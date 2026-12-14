@@ -15,8 +15,13 @@ import { expect, inject } from "vitest";
 import { cdp, commands } from "vitest/browser";
 import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
-import { lineCount, lineText } from "../core/index.ts";
-import { p95 } from "../core/performance-testing.ts";
+import {
+  interleavedSamples,
+  p95,
+  SAMPLES,
+  sectionStart,
+  WARM_UP,
+} from "../core/performance-testing.ts";
 import type { EditorView } from "./editor.ts";
 import { fakeVault, mountForTest } from "./testing.ts";
 
@@ -24,15 +29,20 @@ import { fakeVault, mountForTest } from "./testing.ts";
 // there; tests import everything from this module.
 export {
   domChangesMismatch,
+  interleavedSamples,
   lineRanges,
   LONG_NOTE,
+  median,
   noteOf,
   p95,
   percentile,
+  ratioMismatch,
+  SAMPLES,
   SHORT_NOTE,
   section,
   sectionStart,
   vaultOf,
+  WARM_UP,
 } from "../core/performance-testing.ts";
 
 declare module "vitest" {
@@ -69,11 +79,6 @@ export const traced = async <T>(run: () => Promise<T>): Promise<T> => {
     await commands.stopTrace(expect.getState().currentTestName ?? "unnamed");
   }
 };
-
-/** Samples taken and thrown away before measuring, so the JIT and caches are warm. */
-export const WARM_UP = 5;
-/** Samples measured per scenario. */
-export const SAMPLES = 30;
 
 /** Resolves after the next frame and the tasks queued before it (such as selectionchange). */
 export const settle = () =>
@@ -183,12 +188,76 @@ export const workPerInput = async (
   undo?: () => Promise<unknown>,
 ): Promise<number> => p95(await workSamples(view, trigger, act, undo));
 
-/** A body line near the middle of the note, with the caret in the middle of it. */
-export const middleOf = (view: EditorView): { line: number; column: number } => {
-  const { note } = view.state();
-  let line = Math.floor(lineCount(note) / 2);
-  while (lineText(note, line).length < 20) line++;
-  return { line, column: Math.floor(lineText(note, line).length / 2) };
+/**
+ * Makes `view` the editor being typed in, with its selection as it was: the
+ * timing tests type into a long and a short note in turn, both mounted.
+ */
+const activate = async (view: EditorView): Promise<void> => {
+  const { selection } = view.state();
+  view.focus();
+  view.select(selection);
+  await settle();
+};
+
+/**
+ * The work `act` causes in the long and in the short note, sampled in turn
+ * (see `interleavedSamples`), each after making its editor the one typed
+ * in. `undo`, when given, runs after each sample, unmeasured. With
+ * KUSHI_TRACE set, the rounds after the warm-up are traced.
+ */
+export const workInBoth = async (
+  notes: { readonly long: EditorView; readonly short: EditorView },
+  trigger: Trigger,
+  act: (view: EditorView) => Promise<unknown>,
+  undo?: (view: EditorView) => Promise<unknown>,
+): Promise<{ long: number[]; short: number[] }> => {
+  const sample = (view: EditorView) => async () => {
+    await activate(view);
+    const work = await measure(view, trigger, () => act(view));
+    await undo?.(view);
+    await settle();
+    return work;
+  };
+  return interleavedSamples(sample(notes.long), sample(notes.short), traced);
+};
+
+/** How many sections `text`, a note `noteOf` made, has. */
+const sectionsIn = (text: string): number =>
+  text.split("\n").filter((line) => line.startsWith("## 第 ")).length;
+
+/** Where a scenario puts the caret: a line counted from the start of a section, or an end of the note. */
+export type Place =
+  | { readonly inSection: number; readonly column: number }
+  | { readonly at: "start" | "end" };
+
+/**
+ * Puts the caret at `place` in `view`, which shows the long or the short
+ * note (or either with images). A section's lines go in the long note's
+ * middle section and in the short note's last, so both have text after it.
+ */
+export const placeCaretAt = async (
+  view: EditorView,
+  place: Place,
+  note: "long" | "short",
+): Promise<{ line: number; column: number }> => {
+  const text = view.text();
+  const lines = text.split("\n");
+  const caret =
+    "inSection" in place
+      ? {
+          line:
+            sectionStart(
+              text,
+              note === "short" ? sectionsIn(text) : Math.ceil(sectionsIn(text) / 2),
+            ) + place.inSection,
+          column: place.column,
+        }
+      : place.at === "start"
+        ? { line: 0, column: 0 }
+        : { line: lines.length - 1, column: lines.at(-1)?.length ?? 0 };
+  view.select({ anchor: caret, focus: caret });
+  await expect.poll(() => view.state().selection).toEqual({ anchor: caret, focus: caret });
+  return caret;
 };
 
 /** Shows `text` as the composition in progress, the way an IME does for each key. Chromium only. */

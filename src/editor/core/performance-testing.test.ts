@@ -1,14 +1,19 @@
 import { describe, expect, test } from "vitest";
 import {
   domChangesMismatch,
+  interleavedSamples,
   lineRanges,
   LONG_NOTE,
+  median,
   noteOf,
   p95,
   percentile,
+  ratioMismatch,
+  SAMPLES,
   SHORT_NOTE,
   section,
   sectionStart,
+  WARM_UP,
 } from "./performance-testing.ts";
 
 describe("percentile", () => {
@@ -122,5 +127,67 @@ describe("lineRanges", () => {
 
   test("of no lines is empty", () => {
     expect(lineRanges([])).toEqual([]);
+  });
+});
+
+describe("median", () => {
+  test("is the middle sample, the lower of the two middle ones for an even count", () => {
+    expect(median([5, 1, 3])).toBe(3);
+    expect(median([4, 1, 3, 2])).toBe(2);
+  });
+});
+
+describe("ratioMismatch", () => {
+  const times = (value: number): number[] => Array.from({ length: 30 }, () => value);
+
+  test("is undefined when the long note's median is under twice the short note's plus 0.5ms", () => {
+    expect(ratioMismatch(times(4.4), times(2))).toBeUndefined();
+    expect(ratioMismatch(times(0.55), times(0.04))).toBeUndefined();
+  });
+
+  test("gives both medians, their ratio and the limit when it is not", () => {
+    expect(ratioMismatch(times(4.5), times(2))).toBe(
+      "the long note's median is 4.50ms, the short note's 2.00ms (2.25 times); it must be under 2.00ms × 2 + 0.5ms = 4.50ms",
+    );
+  });
+});
+
+describe("interleavedSamples", () => {
+  test("alternates which note goes first, and keeps the samples after the warm-up", async () => {
+    const order: string[] = [];
+    let run = 0;
+    const sampler = (note: string) => async () => {
+      order.push(note);
+      return run++;
+    };
+    const samples = await interleavedSamples(sampler("long"), sampler("short"));
+    expect(order.slice(0, 6)).toEqual(["long", "short", "short", "long", "long", "short"]);
+    expect(order).toHaveLength(2 * (WARM_UP + SAMPLES));
+    expect(samples.long).toHaveLength(SAMPLES);
+    expect(samples.short).toHaveLength(SAMPLES);
+    // The first round after the warm-up: WARM_UP is odd, so short went first.
+    expect(samples.long[0]).toBe(2 * WARM_UP + 1);
+    expect(samples.short[0]).toBe(2 * WARM_UP);
+  });
+
+  test("runs the rounds after the warm-up through measured, once", async () => {
+    let inside = false;
+    const seen: boolean[] = [];
+    const sample = async () => {
+      seen.push(inside);
+      return 1;
+    };
+    await interleavedSamples(sample, sample, async (rounds) => {
+      inside = true;
+      try {
+        return await rounds();
+      } finally {
+        inside = false;
+      }
+    });
+    expect(seen).toEqual([
+      ...Array.from({ length: 2 * WARM_UP }, () => false),
+      ...Array.from({ length: 2 * SAMPLES }, () => true),
+    ]);
   });
 });

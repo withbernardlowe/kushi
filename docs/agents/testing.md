@@ -42,13 +42,23 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 ### 只能在 Chromium 跑的測試
 
-透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`）。依賴 headless Chromium 固定 vsync 的 `editor.performance.test.ts` 也是。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
+透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`）。`editor.performance.test.ts` 的時間關卡也只在 Chromium 跑（見下面的「編輯器的效能關卡」）。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
 
 用到路由的畫面，測試時用 `src/app/testing.tsx` 的 `renderApp(路徑, 筆記庫來源)` render 整個 app：它用 `createMemoryHistory` 建一個新的 router，不碰真的 `window.location`，每個測試也不共用同一個 router。筆記庫來源用 `src/adapters/fake-vault-source.ts` 的 `fakeVaultSource`，從「沒開過」「可以用」「要重新許可」「瀏覽器不支援」之中選一種狀態開始，「開啟目錄」打開的是記憶體筆記庫（`src/core/vault/` 的 `createMemoryVault`，或內含範例筆記的 `createSampleVault`），不碰真的目錄選擇器；「要重新許可」時按「繼續使用」得到什麼（許可、拒絕、目錄已經不在）也由測試決定。要模擬在 Kushi 外面（Obsidian、git）新增、修改或刪除檔案，用記憶體筆記庫的 `writeOutside(路徑, 內容)`、`deleteOutside(路徑)`；要讓 app 重讀目錄樹和打開的筆記（回到 Kushi），再發一個視窗的 `focus` 事件。寫法見 `src/app/vault.test.tsx`、`src/app/coming-back.test.tsx`。
 
 筆記庫轉接器的共同規格寫在 `src/core/vault/vault-contract.ts`，每個轉接器的測試都呼叫 `describeVaultContract` 跑一次。File System Access 轉接器用 OPFS（`navigator.storage.getDirectory()`）的 handle 測，Chromium 和 Firefox 都能跑。
 
 中文輸入法的測試方法另外寫在 [editor-input.md](editor-input.md)。
+
+### 編輯器的效能關卡
+
+效能關卡不用絕對毫秒當門檻。同樣的程式碼，在舊電腦、模擬執行的瀏覽器、忙碌的 CI runner 上可能慢好幾倍，在很快的開發機上又可能把「每次輸入整篇重來」的退步放過，所以「16ms 內」這種數字在不同機器上會得到不同結論。關卡改成證明**每次輸入的工作量跟筆記長度無關**：同一個輸入，在一萬字的長筆記（`LONG_NOTE`）和局部內容相同的短筆記（`SHORT_NOTE`，同樣的開頭加兩個 section）上做，游標放在同一個 section 的同一個位置，兩邊只差在長度。三種關卡各抓不同的退步：
+
+- **DOM 改動數**（`editor.dom-changes.test.ts`）：用 `MutationObserver` 數一次輸入新增、移除的節點數，加上文字與屬性的改動數，長、短兩邊要完全相等；游標以外的行，元素在輸入前後還是同一個物件。它抓的是「多畫了」：每次輸入重繪整篇或重繪不相干的行。改動數在任何機器上都一樣，所以沒有門檻要調，Chromium 與 Firefox 都跑（組字依賴 CDP，只在 Chromium）。失敗訊息列出兩邊的改動數、多出來的改動，以及被重繪的行。
+- **時間比值**（`editor.performance.test.ts`）：同一台機器上，長、短筆記交錯量測（每輪交換先後，各暖身 5 次、取 30 次樣本），長筆記的中位數要小於 `短 × 2 + 0.5ms`。機器快慢在比值裡抵消，交錯讓 runner 負載的變化同時落在兩邊；0.5ms 的寬限讓短筆記只有零點幾毫秒時，不會被計時器的解析度放大成誤報。它抓的是 DOM 改動數看不到、隨筆記長度增加的工作，例如每次按鍵重新解析整篇。只在 Chromium 跑，不自動重試，失敗訊息列出兩邊的中位數與比值。
+- **50ms 上限**：每個情境的 p95 小於 50ms，只擋災難性的退步，例如每次輸入多了一段跟長度無關、比值看不出來的固定重工作。`[[` 在一萬與十萬個檔案時打字的情境只受這個上限約束：照 ADR 0006，第一個字母幾乎符合所有名稱，搜尋本來就隨檔案數增加，超過上限就是該換二字索引的訊號。
+
+時間量的是主執行緒的工作，不是「按鍵到下一個 frame」：從事件的 `timeStamp` 量到編輯器處理完並強制排版，加上後續 `selectionchange` 的工作（詳見 `src/editor/view/performance-testing.ts`）。新增效能情境時，兩種長度都要能放游標的情境用長、短筆記寫進上面兩個檔案；只隨別的東西（例如檔案數）增加的情境，只用 50ms 上限。
 
 ### 效能關卡紅了：錄 Chromium trace
 

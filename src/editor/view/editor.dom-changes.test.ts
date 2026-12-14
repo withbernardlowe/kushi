@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
-import { lineCount, lineText } from "../core/index.ts";
 import type { EditorOptions, EditorView } from "./editor.ts";
 import {
   commit,
@@ -11,6 +10,8 @@ import {
   lineRanges,
   LONG_NOTE,
   mountWithImagesFor,
+  type Place,
+  placeCaretAt,
   SHORT_NOTE,
   sectionStart,
   vaultOf,
@@ -25,37 +26,13 @@ import { inChromium, lineElements, mountForTest, placeCaret, unmountAll } from "
 
 afterEach(unmountAll);
 
-/** How many sections `text` has. */
-const sectionsIn = (text: string): number =>
-  text.split("\n").filter((line) => line.startsWith("## 第 ")).length;
-
-/** The section the long note's caret goes in, near its middle; the short note's goes in its last. */
-const caretSection = (text: string): number => Math.ceil(sectionsIn(text) / 2);
-
-/** Where the caret goes: a line counted from the start of `caretSection`, or an end of the note. */
-type Place =
-  | { readonly inSection: number; readonly column: number }
-  | { readonly at: "start" | "end" };
-
-const caretOf = (view: EditorView, place: Place): { line: number; column: number } => {
-  const { note } = view.state();
-  if ("at" in place) {
-    if (place.at === "start") return { line: 0, column: 0 };
-    const last = lineCount(note) - 1;
-    return { line: last, column: lineText(note, last).length };
-  }
-  const text = view.text();
-  const section = text === SHORT_NOTE ? sectionsIn(text) : caretSection(text);
-  return { line: sectionStart(text, section) + place.inSection, column: place.column };
-};
-
 type Scenario = {
   readonly mount: (text: string) => Promise<EditorView>;
   readonly place: Place;
   /** Runs once the caret is in place, before the changes are counted. */
   readonly prepare?: (view: EditorView) => Promise<unknown>;
   readonly act: () => Promise<unknown>;
-  /** The caret's line once `prepare` ran, as a line count from the caret: the lines `act` may redraw. */
+  /** How many lines after the caret's `act` may draw anew, besides the caret's own. */
   readonly redraws?: number;
 };
 
@@ -66,12 +43,11 @@ const mountPlain =
 
 /** The DOM changes `act` made, and the lines other than the caret's it drew anew. */
 const run = async (
-  text: string,
+  note: "long" | "short",
   scenario: Scenario,
 ): Promise<{ changes: string[]; redrawn: number[] }> => {
-  const view = await scenario.mount(text);
-  const { line, column } = caretOf(view, scenario.place);
-  await placeCaret(view, line, column);
+  const view = await scenario.mount(note === "long" ? LONG_NOTE : SHORT_NOTE);
+  const { line } = await placeCaretAt(view, scenario.place, note);
   await scenario.prepare?.(view);
   const before = lineElements(view);
   const changes = await domChanges(view, scenario.act);
@@ -92,8 +68,8 @@ const run = async (
 const inBothNotes = async (
   scenario: Scenario,
 ): Promise<{ mismatch: string | undefined; redrawnInLong: string[]; redrawnInShort: string[] }> => {
-  const long = await run(LONG_NOTE, scenario);
-  const short = await run(SHORT_NOTE, scenario);
+  const long = await run("long", scenario);
+  const short = await run("short", scenario);
   return {
     mismatch: domChangesMismatch(long.changes, short.changes),
     redrawnInLong: lineRanges(long.redrawn),

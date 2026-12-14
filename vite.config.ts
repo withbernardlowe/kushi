@@ -38,8 +38,9 @@ if (tracing && testBrowserName !== "chromium") {
 }
 
 // Playwright ships only an x64 Chromium for Windows. On Windows on ARM it runs
-// emulated and misses the editor's frame budget (editor.performance.test.ts),
-// so there the browser tests use the native Edge, which is Chromium too.
+// emulated, so there the browser tests use the native Edge, which is Chromium
+// too: comparing the editor's versions should measure native speed, and
+// emulation makes the tests much slower.
 const browserProvider =
   testBrowserName === "chromium" && process.platform === "win32" && process.arch === "arm64"
     ? playwright({ launchOptions: { channel: "msedge" } })
