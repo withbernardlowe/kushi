@@ -103,9 +103,16 @@ describe("![alt](destination) embeds", () => {
     expect(vault.reads).toEqual(["我的 照片.png"]);
   });
 
-  test("a path that names no file says it is not found", async () => {
-    const view = mount("![說明](附件/沒有.png)", fakeVault({}));
-    await expect.poll(() => boxesBelow(view, 0)).toEqual(["找不到 附件/沒有.png"]);
+  test("a path that names no file says it is not found, by the name it writes", async () => {
+    const view = mount("![說明](附件/沒有.png)\n![說明](<我的 照片.png>)\n![[附件/也沒有.png]]", fakeVault({}));
+    await expect
+      .poll(() => [0, 1, 2].map((line) => boxesBelow(view, line)))
+      .toEqual([["找不到 沒有.png"], ["找不到 我的 照片.png"], ["找不到 也沒有.png"]]);
+  });
+
+  test("a name with %20 is shown decoded when not found", async () => {
+    const view = mount("![說明](附件/我的%20照片.png)", fakeVault({}));
+    await expect.poll(() => boxesBelow(view, 0)).toEqual(["找不到 我的 照片.png"]);
   });
 
   test("a line of them only hides its source while the caret is elsewhere", async () => {
@@ -133,14 +140,17 @@ describe("web images", () => {
     const view = mount("![](javascript:alert(1))\n![](file:///etc/a.png)", fakeVault({}));
     await expect
       .poll(() => [boxesBelow(view, 0), boxesBelow(view, 1)])
-      .toEqual([["無法載入 javascript:alert(1)"], ["無法載入 file:///etc/a.png"]]);
+      .toEqual([["無法載入 alert(1)"], ["無法載入 a.png"]]);
     expect(view.element.querySelector("img")).toBeNull();
   });
 
-  test("a URL that fails to load says it cannot be loaded", async () => {
-    const broken = new URL("./test-images/not-there.png", import.meta.url).href;
-    const view = mount(`![說明](${broken})`, fakeVault({}));
-    await expect.poll(() => boxesBelow(view, 0)).toEqual([`無法載入 ${broken}`]);
+  test("a URL that fails to load says it cannot be loaded, by its file name or else its host", async () => {
+    const broken = WEB_IMAGE.replace("web-50x40.png", "not%20there.png?size=2");
+    const host = `${new URL(import.meta.url).origin}/`;
+    const view = mount(`![說明](${broken})\n![說明](${host})`, fakeVault({}));
+    await expect
+      .poll(() => [boxesBelow(view, 0), boxesBelow(view, 1)])
+      .toEqual([["無法載入 not there.png"], [`無法載入 ${new URL(host).hostname}`]]);
   });
 
   test("shows even before the vault is listed", async () => {

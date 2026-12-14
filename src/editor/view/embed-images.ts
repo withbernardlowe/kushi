@@ -1,4 +1,9 @@
-import { resolveLink, resolveMarkdownDestination } from "../../core/links/index.ts";
+import {
+  markdownDestinationPath,
+  percentDecoded,
+  resolveLink,
+  resolveMarkdownDestination,
+} from "../../core/links/index.ts";
 import {
   nameOf,
   type NotePath,
@@ -100,6 +105,20 @@ const FAILURE_TEXT: Readonly<Record<Failure, string>> = {
   unloadable: "無法載入",
 };
 
+/**
+ * The name a box says it cannot show: the file name the embed writes, `%XX`
+ * decoded in a Markdown destination; for a web image, the URL's file name,
+ * else its host, else the URL as written.
+ */
+const nameShownFor = (embed: Embed): string => {
+  if (embed.syntax === "wiki") return nameOf(embed.target);
+  if (embed.syntax === "markdown") return nameOf(markdownDestinationPath(embed.target));
+  const url = URL.parse(embed.target);
+  if (url === null) return embed.target;
+  const name = percentDecoded(nameOf(url.pathname));
+  return name !== "" ? name : url.hostname !== "" ? url.hostname : embed.target;
+};
+
 /** A file's bytes as an object URL, or why there is none. */
 type Loaded = { readonly url: string } | { readonly failure: Failure };
 
@@ -196,7 +215,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
   const showFailure = (figure: HTMLElement, embed: Embed, failure: Failure) => {
     const box = document.createElement("span");
     box.className = FIGURE_FAILED_CLASS;
-    box.append(`${FAILURE_TEXT[failure]} ${embed.target}`);
+    box.append(`${FAILURE_TEXT[failure]} ${nameShownFor(embed)}`);
     figure.removeAttribute("style");
     figure.replaceChildren(box);
   };
