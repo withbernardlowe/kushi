@@ -65,11 +65,18 @@ describe("image embeds", () => {
   });
 
   test("![[a note]] and ![[x.pdf]] stay plain text, with nothing below them", async () => {
-    const vault = fakeVault({ "某筆記.md": "unreadable", "x.pdf": "unreadable" });
-    const view = mount("![[某筆記]]\n![[x.pdf]]", vault);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const vault = fakeVault({
+      "某筆記.md": "unreadable",
+      "x.pdf": "unreadable",
+      "a.png": await png(40, 30),
+    });
+    const view = mount("![[某筆記]]\n![[x.pdf]]\n![[a.png]]", vault);
+    // An embed's file is read as its figure is drawn, on mounting; the image
+    // shown below line 2 means reading is done, and only a.png was read.
+    await expect.poll(() => sizesBelow(view, 2)).toEqual(["40x30"]);
     expect(lineAt(view, 0).nextElementSibling).toBe(lineAt(view, 1));
-    expect(vault.reads).toEqual([]);
+    expect(lineAt(view, 1).nextElementSibling).toBe(lineAt(view, 2));
+    expect(vault.reads).toEqual(["a.png"]);
   });
 });
 
