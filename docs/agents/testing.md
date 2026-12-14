@@ -93,6 +93,7 @@ KUSHI_TRACE=1 pnpm exec vitest run --project browser src/editor/view/editor.perf
 改到編輯器輸入、算繪、選取的熱路徑（hot path）時，push 前在自己的機器上跑一次 `pnpm perf:compare`，確認沒有比錨點版本（anchor）慢。CI 跑的是同一個指令。
 
 - **它做什麼**：把量測頁面（`src/app/measurement/`，只放編輯器）分別從錨點 commit 與目前的工作目錄 build 出來，在同一個 headless Chromium 的兩個分頁裡，交錯量測核心情境（開頭打字、中間打字、組字結束、換行、貼上、`[[` 後打字），每個情境比較兩邊的中位數。任一情境超過錨點的 1.2 倍就失敗。兩邊在同一台機器、同一段時間量，機器快慢在比值裡抵消，所以任何機器都適用。本機約 20 秒，錨點的 build 會快取在 `node_modules/.cache/perf-compare/`。
+- **CI**：`.github/workflows/perf-compare.yml` 的 `perf-compare` job 在 PR 上跑同一個指令，跟 `check` 平行。它只在 PR 改到編輯器時跑：`src/editor/`、它往下依賴的 `src/core/` 與 `src/lib/`、量測頁面與 `src/app/styles/`、`scripts/perf/`（含錨點檔）、`vite.measurement.config.ts`、`package.json`、`pnpm-lock.yaml`，以及這個 workflow 本身。其他 PR 不會跑它。
 - **錨點**：`scripts/perf/anchor.txt` 裡的 commit hash。量測的是工作目錄，所以還沒 commit 的改動也算在內。
 - **失敗時**：失敗訊息列出每個情境兩邊的數字。先找出改動讓每次輸入多做了什麼，修好再跑。如果這個成本是刻意的（例如新功能本來就要多做事），就移動錨點。
 
