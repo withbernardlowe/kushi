@@ -5,6 +5,7 @@ import "@fontsource/lxgw-wenkai-tc/300.css";
 import "@fontsource/lxgw-wenkai-tc/400.css";
 import "@fontsource/lxgw-wenkai-tc/700.css";
 import "./editor.css";
+import type { NotePath } from "../../core/vault/index.ts";
 import { fromPromise, match } from "../../lib/result/index.ts";
 import {
   applyCommand,
@@ -42,6 +43,7 @@ import {
   readDomSelection,
   writeDomSelection,
 } from "./dom-position.ts";
+import { attachEmbedImages, type ReadImage } from "./embed-images.ts";
 import { attachInput, type HistoryMove, type Motion } from "./input.ts";
 import { attachLinkOpening, attachLinkPreview } from "./link.ts";
 import { attachLinkSuggestions, type LinkFiles } from "./link-suggestions.ts";
@@ -76,6 +78,13 @@ export type EditorView = {
 export type EditorOptions = {
   /** The vault's files, for the link suggestions; without them `[[` suggests nothing. */
   readonly linkFiles?: LinkFiles;
+  /** The Note Path of the note being edited, which its embeds are resolved from. */
+  readonly notePath?: NotePath;
+  /**
+   * Reads a file of the vault, for the images the note embeds. Without it,
+   * `linkFiles` or `notePath`, embeds show no images.
+   */
+  readonly readImage?: ReadImage;
 };
 
 /** The browser refused to write the clipboard, for example without permission. */
@@ -112,6 +121,11 @@ export const mountEditor = (
   host.append(container);
   renderNote(element, state.note);
   const caret = createCaret(container, element);
+  const { linkFiles, notePath, readImage } = options;
+  const images =
+    linkFiles === undefined || notePath === undefined || readImage === undefined
+      ? { sync: () => {}, destroy: () => {} }
+      : attachEmbedImages(element, { notePath, files: linkFiles, read: readImage });
 
   const select = (selection: Selection) => {
     state = setSelection(state, selection);
@@ -158,6 +172,7 @@ export const mountEditor = (
     history = recordEdit(history, target, edit, editKindOf(command), performance.now());
     state = edit.state;
     renderChange(element, state.note, edit.change);
+    images.sync();
     showSelection();
     if (changesText(target, edit)) textChanged();
   };
@@ -170,6 +185,7 @@ export const mountEditor = (
     history = moved.history;
     state = moved.edit.state;
     renderChange(element, state.note, moved.edit.change);
+    images.sync();
     showSelection();
     if (!caret.reveal()) {
       lineElementsOf(element)[state.selection.focus.line]?.scrollIntoView({ block: "nearest" });
@@ -271,6 +287,7 @@ export const mountEditor = (
       const before = state;
       state = ended.edit.state;
       renderChange(element, state.note, ended.redraw);
+      images.sync();
       showSelection();
       if (changesText(before, ended.edit)) textChanged();
     },
@@ -330,6 +347,7 @@ export const mountEditor = (
     destroy: () => {
       detachInput();
       suggestions.destroy();
+      images.destroy();
       detachLinkOpening();
       detachLinkPreview();
       element.removeEventListener("focus", onFocusChange);

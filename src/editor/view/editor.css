@@ -535,3 +535,59 @@
     animation: none;
   }
 }
+
+/*
+ * Figure: an embed's image, in the image area right after its line. The
+ * area is not editable and holds no text of the note. Images sit side by
+ * side and wrap; each is drawn at its natural size but never wider than the
+ * text column, so a small one is not enlarged. While one loads, a figure
+ * whose size is known keeps its place with the image-bg tint.
+ */
+.kushi-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  user-select: none;
+  white-space: normal;
+}
+
+.kushi-figure {
+  display: block;
+  max-inline-size: 100%;
+
+  &[style] {
+    inline-size: var(--figure-width);
+    border-radius: var(--radius-md);
+    background: var(--image-bg);
+  }
+
+  & img {
+    display: block;
+    max-inline-size: 100%;
+    block-size: auto;
+    border-radius: var(--radius-md);
+    cursor: default;
+  }
+}
+
+/* A figure that cannot show its image: an image-bg box of fixed height, saying why in faint text. */
+.kushi-figure-failed {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  block-size: var(--figure-failed-height, 3em);
+  border-radius: var(--radius-md);
+  padding-inline: var(--space-3);
+  background: var(--image-bg);
+  color: var(--ink-meta);
+  font: var(--ui-body);
+}
+
+/*
+ * A line of embeds only hides its source, keeping its place, so the caret
+ * coming in or leaving moves nothing; it shows while the caret is on it.
+ */
+.kushi-line[data-embed-only]:not([data-show-source]) {
+  visibility: hidden;
+}
