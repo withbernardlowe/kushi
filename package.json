@@ -11,7 +11,8 @@
     "format": "oxfmt",
     "test": "vitest run",
     "check": "node scripts/check.ts",
-    "check:fast": "node scripts/check.ts --fast"
+    "check:fast": "node scripts/check.ts --fast",
+    "perf:compare": "node scripts/perf/compare.ts"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",

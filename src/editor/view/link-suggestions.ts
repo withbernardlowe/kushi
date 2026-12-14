@@ -22,6 +22,12 @@ export type LinkFiles = {
   readonly onChange: (listener: () => void) => () => void;
 };
 
+/** `files`, listed once and never again: a vault nothing changes. */
+export const fixedLinkFiles = (files: VaultFiles): LinkFiles => ({
+  current: () => files,
+  onChange: () => () => {},
+});
+
 /** The floating list of link suggestions (LinkSuggest in docs/design-system.md, see editor.css). */
 export const LINK_SUGGESTIONS_CLASS = "kushi-link-suggestions";
 
