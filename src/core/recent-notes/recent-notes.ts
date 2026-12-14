@@ -54,6 +54,8 @@ export const recentToShow = (recent: RecentNotes, current: NotePath | undefined)
 export const parseRecentNotes = (stored: unknown): RecentNotes =>
   Array.isArray(stored)
     ? recentOf(
-        stored.flatMap((item: unknown) => (typeof item === "string" ? (notePathOf(item) ?? []) : [])),
+        stored.flatMap((item: unknown) =>
+          typeof item === "string" ? (notePathOf(item) ?? []) : [],
+        ),
       )
     : noRecentNotes;
