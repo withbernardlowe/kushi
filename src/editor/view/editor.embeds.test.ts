@@ -39,8 +39,11 @@ const NOTE_PATH = childPath(undefined, "筆記/旅行.md");
 const mount = (text: string, vault: FakeVault): EditorView =>
   mountForTest(text, {
     linkFiles: vault.linkFiles,
-    notePath: NOTE_PATH,
-    readImage: vault.readImage,
+    images: {
+      files: vault.linkFiles,
+      notePath: NOTE_PATH,
+      read: vault.readImage,
+    },
   });
 
 /** The images drawn below line `line`, once decoded. */
@@ -111,7 +114,10 @@ describe("![alt](destination) embeds", () => {
   });
 
   test("a path that names no file says it is not found, by the name it writes", async () => {
-    const view = mount("![說明](附件/沒有.png)\n![說明](<我的 照片.png>)\n![[附件/也沒有.png]]", fakeVault({}));
+    const view = mount(
+      "![說明](附件/沒有.png)\n![說明](<我的 照片.png>)\n![[附件/也沒有.png]]",
+      fakeVault({}),
+    );
     await expect
       .poll(() => [0, 1, 2].map((line) => boxesBelow(view, line)))
       .toEqual([["找不到 沒有.png"], ["找不到 我的 照片.png"], ["找不到 也沒有.png"]]);
@@ -162,9 +168,11 @@ describe("web images", () => {
 
   test("shows even before the vault is listed", async () => {
     const view = mountForTest(`![](${WEB_IMAGE})`, {
-      linkFiles: { current: () => undefined, onChange: () => () => {} },
-      notePath: NOTE_PATH,
-      readImage: () => new Promise(() => {}),
+      images: {
+        files: { current: () => undefined, onChange: () => () => {} },
+        notePath: NOTE_PATH,
+        read: () => new Promise(() => {}),
+      },
     });
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["50x40"]);
   });
@@ -253,8 +261,11 @@ describe("how images are laid out", () => {
     unmountAll();
     const view = mountForTest("![[seen.png]]", {
       linkFiles: vault.linkFiles,
-      notePath: NOTE_PATH,
-      readImage: () => new Promise(() => {}),
+      images: {
+        files: vault.linkFiles,
+        notePath: NOTE_PATH,
+        read: () => new Promise(() => {}),
+      },
     });
     const figure = figuresBelow(view, 0)[0] ?? panic("no figure");
     expect([rectOf(figure).width, rectOf(figure).height]).toEqual([64, 48]);
@@ -311,12 +322,14 @@ describe("scrolling", () => {
     let finish = () => {};
     const below = Array.from({ length: 80 }, (_, index) => `第 ${index + 1} 行`);
     const view = mountForTest(["![[a.png]]", ...below].join("\n"), {
-      linkFiles: fakeVault({ "a.png": bytes }).linkFiles,
-      notePath: NOTE_PATH,
-      readImage: () =>
-        new Promise((resolve) => {
-          finish = () => resolve(ok(bytes));
-        }),
+      images: {
+        files: fakeVault({ "a.png": bytes }).linkFiles,
+        notePath: NOTE_PATH,
+        read: () =>
+          new Promise((resolve) => {
+            finish = () => resolve(ok(bytes));
+          }),
+      },
     });
     await document.fonts.ready;
     const read = lineAt(view, 60);
@@ -474,7 +487,9 @@ describe("an embed's size", () => {
   test("|300 sets the width, the height following; |300x200 sets both", async () => {
     const vault = fakeVault({ "a.png": await png(60, 40) });
     const view = mount("![[a.png|300]]\n![[a.png|300x100]]\n![[a.png|abc]]", vault);
-    await expect.poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length)).toEqual([1, 1, 1]);
+    await expect
+      .poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length))
+      .toEqual([1, 1, 1]);
     expect(drawnSize(imagesBelow(view, 0)[0] ?? panic("no image"))).toEqual([300, 200]);
     expect(drawnSize(imagesBelow(view, 1)[0] ?? panic("no image"))).toEqual([300, 100]);
     expect(drawnSize(imagesBelow(view, 2)[0] ?? panic("no image"))).toEqual([60, 40]);
@@ -483,7 +498,9 @@ describe("an embed's size", () => {
   test("![說明|300](…) and ![說明|300x200](http://…) set it the same way", async () => {
     const vault = fakeVault({ "a.png": await png(60, 40) });
     const view = mount(`![說明|300](a.png)\n![|200x100](${WEB_IMAGE})\n![說明|abc](a.png)`, vault);
-    await expect.poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length)).toEqual([1, 1, 1]);
+    await expect
+      .poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length))
+      .toEqual([1, 1, 1]);
     expect(drawnSize(imagesBelow(view, 0)[0] ?? panic("no image"))).toEqual([300, 200]);
     expect(drawnSize(imagesBelow(view, 1)[0] ?? panic("no image"))).toEqual([200, 100]);
     expect(drawnSize(imagesBelow(view, 2)[0] ?? panic("no image"))).toEqual([60, 40]);
@@ -508,12 +525,14 @@ describe("an embed's size", () => {
     const bytes = await png(60, 40);
     let finish = () => {};
     const view = mountForTest("![[新.png|300x200]]\n下一行\n再下一行", {
-      linkFiles: fakeVault({ "新.png": bytes }).linkFiles,
-      notePath: NOTE_PATH,
-      readImage: () =>
-        new Promise((resolve) => {
-          finish = () => resolve(ok(bytes));
-        }),
+      images: {
+        files: fakeVault({ "新.png": bytes }).linkFiles,
+        notePath: NOTE_PATH,
+        read: () =>
+          new Promise((resolve) => {
+            finish = () => resolve(ok(bytes));
+          }),
+      },
     });
     await document.fonts.ready;
     expect(drawnSize(figuresBelow(view, 0)[0] ?? panic("no figure"))).toEqual([300, 200]);
@@ -530,8 +549,11 @@ describe("an embed's size", () => {
     unmountAll();
     const view = mountForTest("![[seen.png|300]]", {
       linkFiles: vault.linkFiles,
-      notePath: NOTE_PATH,
-      readImage: () => new Promise(() => {}),
+      images: {
+        files: vault.linkFiles,
+        notePath: NOTE_PATH,
+        read: () => new Promise(() => {}),
+      },
     });
     expect(drawnSize(figuresBelow(view, 0)[0] ?? panic("no figure"))).toEqual([300, 200]);
   });
