@@ -124,7 +124,7 @@ const unchangedSince = (
 ): Result<void, ChangedOutside> =>
   sameVersion(current, expected) ? ok(undefined) : err(new ChangedOutside(path));
 
-/** Ok when nothing is at `path` yet, so a new note can go there. */
+/** Ok when nothing is at `path` yet, so a new note or a moved file can go there. */
 const nothingAt = (path: NotePath, taken: boolean): Result<void, AlreadyExists> =>
   taken ? err(new AlreadyExists(path)) : ok(undefined);
 
@@ -142,6 +142,17 @@ const replaceBytes = async (
     },
   );
 };
+
+declare global {
+  interface FileSystemFileHandle {
+    /**
+     * Moves the file into `folder` as `name`. In Chromium and in OPFS in
+     * Firefox; not in lib.dom yet. It may write over a file already there,
+     * so callers check first.
+     */
+    move(folder: FileSystemDirectoryHandle, name: string): Promise<void>;
+  }
+}
 
 /**
  * The vault in a folder on this computer, through File System Access (local
@@ -194,5 +205,23 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
       );
       yield* await fromPromise(() => replaceBytes(handle, new TextEncoder().encode(text)), failed);
       return versionOf(yield* await fromPromise(() => handle.getFile(), failed));
+    }),
+  readVersion: (path) =>
+    gen(async function* () {
+      return versionOf(yield* await fileAt(root, path));
+    }),
+  moveFile: (from, to, expected) =>
+    gen(async function* () {
+      const handle = yield* await handleAt(root, from);
+      const current = versionOf(
+        yield* await fromPromise(() => handle.getFile(), missingOrFailed(from)),
+      );
+      yield* unchangedSince(from, current, expected);
+      const { folder, name } = yield* await parentOf(root, to, { create: true });
+      const failed = (cause: unknown) => new VaultAccessFailed(cause);
+      const taken = yield* await fromPromise(() => holds(folder, name), failed);
+      yield* nothingAt(to, taken);
+      yield* await fromPromise(() => handle.move(folder, name), missingOrFailed(from));
+      return undefined;
     }),
 });

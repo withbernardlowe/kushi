@@ -59,6 +59,12 @@ export type MemoryVault = Vault & {
   readonly deleteOutside: (path: string) => void;
   /** From now on every write fails with VaultAccessFailed, until called with false. */
   readonly failWrites: (fail: boolean) => void;
+  /**
+   * Changes the file at `path` to `content` as if from outside, just before
+   * Kushi next writes or moves it: after Kushi read its version, so that
+   * write or move finds it changed.
+   */
+  readonly changeBeforeNextWrite: (path: string, content: FileContent) => void;
 };
 
 export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
@@ -77,6 +83,14 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
   };
   for (const [path, content] of Object.entries(seed.files)) store(path, content);
   let writesFail = false;
+  /** Changes to make outside just before Kushi next writes or moves the file, by path. */
+  const changes = new Map<string, FileContent>();
+  const changeIfAsked = (path: string) => {
+    const content = changes.get(path);
+    if (content === undefined) return;
+    changes.delete(path);
+    store(path, content);
+  };
   const explicitFolders = (seed.folders ?? []).map(parsePath);
 
   const folders = (): Set<string> =>
@@ -117,6 +131,7 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     },
     writeNote: async (path, text, expected) => {
       if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      changeIfAsked(path);
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
       if (!sameVersion(file.version, expected)) return err(new ChangedOutside(path));
@@ -128,6 +143,23 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       // Missing folders come with the file; a file where a folder should be is in the way.
       if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
       return ok(store(path, text));
+    },
+    readVersion: async (path) => {
+      const file = files.get(path);
+      return file === undefined ? err(new FileNotFound(path)) : ok(file.version);
+    },
+    moveFile: async (from, to, expected) => {
+      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      changeIfAsked(from);
+      const file = files.get(from);
+      if (file === undefined) return err(new FileNotFound(from));
+      if (!sameVersion(file.version, expected)) return err(new ChangedOutside(from));
+      if (files.has(to) || folders().has(to)) return err(new AlreadyExists(to));
+      if (parentsOf(to).some((folder) => files.has(folder))) return err(new FileNotFound(to));
+      files.delete(from);
+      // A move keeps the file's version, as a real file keeps its modification time.
+      files.set(to, file);
+      return ok(undefined);
     },
     textOf: (path) => {
       const file = files.get(path);
@@ -143,6 +175,9 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     },
     failWrites: (fail) => {
       writesFail = fail;
+    },
+    changeBeforeNextWrite: (path, content) => {
+      changes.set(path, content);
     },
   };
 };

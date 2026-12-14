@@ -267,5 +267,106 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       );
       expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
     });
+
+    test.each([
+      ["a note", "a.md", "\uFEFF# 筆記\r\n", 13],
+      [
+        "an image",
+        "附件/咖啡豆.png",
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        8,
+      ],
+    ])(
+      "gives the version of %s, the one reading it as a note gives",
+      async (_, raw, content, size) => {
+        const vault = await open({ name: "v", files: { [raw]: content } });
+        const version = unwrap(await vault.readVersion(notePath(raw)));
+        expect(version.size).toBe(size);
+        if (typeof content === "string") {
+          expect(version).toEqual(unwrap(await vault.readNote(notePath(raw))).version);
+        }
+      },
+    );
+
+    test.each([
+      ["a file that is not there", "missing.png"],
+      ["a folder", "日記"],
+    ])("giving the version of %s fails with FileNotFound", async (_, raw) => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "" } });
+      const result = await vault.readVersion(notePath(raw));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+
+    test.each([
+      ["a note", "日記/a.md", "日記/b.md", encodeUtf8("\uFEFF# 筆記\r\n結尾空白  ")],
+      [
+        "an image, to another folder",
+        "日記/cover.png",
+        "附件/cover.png",
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]),
+      ],
+    ])("moves %s with its bytes unchanged", async (_, from, to, bytes) => {
+      const vault = await open({ name: "v", files: { [from]: bytes }, folders: ["附件"] });
+      const version = unwrap(await vault.readVersion(notePath(from)));
+      unwrap(await vault.moveFile(notePath(from), notePath(to), version));
+      expect(unwrap(await vault.readBytes(notePath(to)))).toEqual(bytes);
+      const gone = await vault.readBytes(notePath(from));
+      expect(gone._tag === "Err" && gone.error._tag).toBe("FileNotFound");
+    });
+
+    test("moving a file into folders that are not there creates them", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "內容" } });
+      const version = unwrap(await vault.readVersion(notePath("a.md")));
+      unwrap(await vault.moveFile(notePath("a.md"), notePath("專案/2026/a.md"), version));
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(
+        ["folder 專案 專案", "folder 專案/2026 2026", "file 專案/2026/a.md a.md"].toSorted(),
+      );
+      expect(unwrap(await vault.readNote(notePath("專案/2026/a.md"))).text).toBe("內容");
+    });
+
+    test.each([
+      ["a file", "b.md"],
+      ["a folder", "日記"],
+    ])(
+      "moving a file to where %s is fails with AlreadyExists, and moves nothing",
+      async (_, to) => {
+        const vault = await open({
+          name: "v",
+          files: { "a.md": "一", "b.md": "二", "日記/c.md": "" },
+        });
+        const version = unwrap(await vault.readVersion(notePath("a.md")));
+        const result = await vault.moveFile(notePath("a.md"), notePath(to), version);
+        expect(result._tag === "Err" && result.error).toEqual(
+          expect.objectContaining({ _tag: "AlreadyExists", path: to }),
+        );
+        expect(unwrap(await vault.readNote(notePath("a.md"))).text).toBe("一");
+        expect(unwrap(await vault.readNote(notePath("b.md"))).text).toBe("二");
+      },
+    );
+
+    test("moving a file that is not there fails with FileNotFound, and creates nothing", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "一" } });
+      const version = unwrap(await vault.readVersion(notePath("a.md")));
+      const result = await vault.moveFile(notePath("missing.md"), notePath("新的/b.md"), version);
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "missing.md" }),
+      );
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
+    });
+
+    test("moving a file that is no longer at the version given fails with ChangedOutside, and moves nothing", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "一" } });
+      const path = notePath("a.md");
+      const stale = unwrap(await vault.readVersion(path));
+      unwrap(await vault.writeNote(path, "外面改的", stale));
+      const result = await vault.moveFile(path, notePath("b.md"), stale);
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "ChangedOutside", path: "a.md" }),
+      );
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
+      expect(unwrap(await vault.readNote(path)).text).toBe("外面改的");
+    });
   });
 };
