@@ -84,6 +84,33 @@ describe("renaming a file rewrites the links to it", () => {
     await expect.poll(() => vault.textOf("寫作.md")).toBe("![[咖啡杯.png|300]]\n");
   });
 
+  test("in a note mixing every way of writing a link, each in its own style", async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: {
+        "筆記/想法.md": "# 想法\n",
+        "日記/混合.md": [
+          "﻿[[想法]] [[筆記/想法#節|那節]] [[../筆記/想法]] \r\n",
+          '[文字](../筆記/想法.md "標題") [x](<筆記/想法.md>) ![說明](%E7%AD%86%E8%A8%98/%E6%83%B3%E6%B3%95.md)\r\n',
+          "`[[想法]]` [網](https://example.com/筆記/想法.md)\r\n",
+        ].join(""),
+      },
+    });
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("筆記"));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect
+      .poll(() => vault.textOf("日記/混合.md"))
+      .toBe(
+        [
+          "﻿[[靈感]] [[筆記/靈感#節|那節]] [[../筆記/靈感]] \r\n",
+          '[文字](../筆記/靈感.md "標題") [x](<筆記/靈感.md>) ![說明](%E7%AD%86%E8%A8%98/%E9%9D%88%E6%84%9F.md)\r\n',
+          "`[[想法]]` [網](https://example.com/筆記/想法.md)\r\n",
+        ].join(""),
+      );
+  });
+
   test("shows how far it is while it reads the notes", async () => {
     const { vault, hold, heldReads, releaseReads } = withHeldReads(links());
     await renderApp("/", ready(vault));

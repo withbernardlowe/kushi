@@ -1,6 +1,12 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { filesAfterMoves, resolveLink, vaultFilesOf } from "../../core/links/index.ts";
+import {
+  filesAfterMoves,
+  resolveLink,
+  resolveMarkdownDestination,
+  type VaultFiles,
+  vaultFilesOf,
+} from "../../core/links/index.ts";
 import { treeOf } from "../../core/links/testing.ts";
 import { childPath, type NotePath } from "../../core/vault/index.ts";
 import { rewriteLinks } from "./index.ts";
@@ -69,32 +75,70 @@ const canMove = (paths: readonly string[], moves: ReadonlyMap<string, string>): 
   return changes && new Set(after.map((raw) => raw.toLowerCase())).size === paths.length;
 };
 
-/** A piece of a note's text: plain text, a line break, a code span, or a link written as a name alone. */
-type Piece = { readonly text: string; readonly destination?: string };
+/**
+ * A piece of a note's text: plain text, a line break, a code span, or a
+ * link: a `[[ ]]` or `![[ ]]` and what it names its file by, or a standard
+ * Markdown link or image and the path of its destination, as written.
+ */
+type Piece = {
+  readonly text: string;
+  readonly link?: { readonly syntax: "wiki" | "markdown"; readonly written: string };
+};
 
-const pieceOf = (names: readonly string[]): fc.Arbitrary<Piece> =>
+/** `path` as written in a Markdown destination: with `%20`, with every non-ASCII character as `%XX`, as it is or in `<` `>`. */
+const markdownPath = (raw: string): fc.Arbitrary<{ written: string; wrapped: boolean }> =>
+  fc.constantFrom(
+    { written: raw, wrapped: true },
+    { written: raw.replaceAll(" ", "%20"), wrapped: false },
+    { written: encodeURI(raw), wrapped: false },
+    ...(raw.includes(" ") ? [] : [{ written: raw, wrapped: false }]),
+  );
+
+const pieceOf = (destinations: readonly string[]): fc.Arbitrary<Piece> =>
   fc.oneof(
     fc.constantFrom("看", " ", "a", "日記", "\n", "\r\n", "\n# ", "\n- ", "\n> ").map((text) => ({
       text,
     })),
-    fc.constantFrom(...names).map((written) => ({ text: `\`[[${written}]]\`` })),
+    fc.constantFrom(...destinations).map((written) => ({ text: `\`[[${written}]]\`` })),
     fc
       .tuple(
-        fc.constantFrom(...names),
+        fc.constantFrom(...destinations),
         fc.constantFrom("[[", "![["),
         fc.constantFrom("", "#節", "#^abc", "|別名", "|300", "#節|別名"),
       )
       .map(([written, open, tail]) => ({
         text: `${open}${written}${tail}]]`,
-        destination: written,
+        link: { syntax: "wiki" as const, written },
+      })),
+    fc
+      .tuple(
+        fc.constantFrom(...destinations).chain(markdownPath),
+        fc.constantFrom("[說明](", "![圖]("),
+        fc.constantFrom("", "#節"),
+        fc.constantFrom("", ' "標題"'),
+      )
+      .map(([{ written, wrapped }, open, heading, title]) => ({
+        text: `${open}${wrapped ? `<${written}${heading}>` : `${written}${heading}`}${title})`,
+        link: { syntax: "markdown" as const, written },
       })),
   );
 
-/** The names links are written with: the vault's files', with and without `.md`, and some no file has. */
-const namesIn = (paths: readonly string[]): string[] => [
+/** `path`, a path from the vault's root, written from the folder of the note at `writer`. */
+const relativeTo = (writer: string, raw: string): string => {
+  const folders = writer.split("/").slice(0, -1);
+  return `${folders.length === 0 ? "./" : "../".repeat(folders.length)}${raw}`;
+};
+
+/**
+ * What the links of the note at `writer` name files by: the vault's files'
+ * names and whole paths, with and without `.md`, paths from the note's
+ * folder, and some no file has.
+ */
+const destinationsIn = (paths: readonly string[], writer: string): string[] => [
   ...paths.flatMap((raw) => {
     const own = raw.slice(raw.lastIndexOf("/") + 1);
-    return [own, own.replace(/\.md$/, "")];
+    const withoutMd = (text: string) => text.replace(/\.md$/, "");
+    return [own, withoutMd(own), raw, withoutMd(raw), relativeTo(writer, withoutMd(raw))];
   }),
   "不存在",
   "b",
@@ -104,24 +148,49 @@ const scenario = vaultPaths.chain((paths) =>
   fc.record({
     paths: fc.constant(paths),
     moves: moveIn(paths),
-    notes: fc.array(fc.array(pieceOf(namesIn(paths)), { maxLength: 12 }), {
-      minLength: paths.length,
-      maxLength: paths.length,
-    }),
+    notes: fc.tuple(
+      ...paths.map((writer) =>
+        fc.array(pieceOf(destinationsIn(paths, writer)), { maxLength: 12 }),
+      ),
+    ),
   }),
 );
 
-/** What is written in each `[[ ]]` and `![[ ]]` of `text` outside code spans, before a `#` or `|`. */
-const writtenIn = (text: string): string[] =>
-  [...text.matchAll(/`[^`\n]*`|!?\[\[([^\]|#\n]*)[^\]\n]*\]\]/g)].flatMap((found) =>
-    found[1] === undefined ? [] : [found[1]],
+const LINKS =
+  /`[^`\n]*`|!?\[\[([^\]|#\n]*)([^\]\n]*\]\])|(!?\[[^\]\n]*\]\()(?:<([^>#\n]*)([^>\n]*>)|([^)\s#]*))([^)\n]*\))/g;
+
+/** What each link of `text` outside code spans names its file by, as `Piece.link` has it. */
+const linksIn = (text: string): Piece["link"][] =>
+  [...text.matchAll(LINKS)].flatMap((found): Piece["link"][] => {
+    if (found[1] !== undefined) return [{ syntax: "wiki", written: found[1] }];
+    if (found[3] !== undefined) {
+      return [{ syntax: "markdown", written: found[4] ?? found[6] ?? "" }];
+    }
+    return [];
+  });
+
+/** `text` with what each link names its file by taken out, `<` `>` kept. */
+const withoutDestinations = (text: string): string =>
+  text.replaceAll(
+    LINKS,
+    (found, _wiki, wikiRest, markdownOpen, _wrapped, wrappedRest, _plain, markdownRest) => {
+      if (wikiRest !== undefined) return `${found.startsWith("!") ? "![[" : "[["}${wikiRest}`;
+      if (markdownOpen !== undefined) {
+        return `${markdownOpen}${wrappedRest === undefined ? "" : `<${wrappedRest}`}${markdownRest}`;
+      }
+      return found;
+    },
   );
 
-/** `text` with what is written in each `[[ ]]` and `![[ ]]` taken out. */
-const withoutDestinations = (text: string): string =>
-  text.replaceAll(/`[^`\n]*`|(!?\[\[)[^\]|#\n]*([^\]\n]*\]\])/g, (found, open, rest) =>
-    open === undefined ? found : `${open}${rest}`,
-  );
+/** The file `link`, written in the note at `writer`, points to in `files`. */
+const resolved = (
+  files: VaultFiles,
+  writer: NotePath,
+  link: NonNullable<Piece["link"]>,
+): NotePath | undefined =>
+  link.syntax === "wiki"
+    ? resolveLink(files, writer, link.written)
+    : resolveMarkdownDestination(files, writer, link.written);
 
 describe("rewriting links for any move", () => {
   test("every link that pointed to a file points to it where it moved; others stay as written; nothing else changes", () => {
@@ -141,26 +210,25 @@ describe("rewriting links for any move", () => {
         );
         for (const note of texts) {
           const rewritten = rewrites.get(note.path)?.text ?? note.text;
-          const written = writtenIn(rewritten);
-          const destinations = note.pieces.flatMap((part) =>
-            part.destination === undefined ? [] : [part.destination],
-          );
-          expect(written).toHaveLength(destinations.length);
+          const now = linksIn(rewritten);
+          const links = note.pieces.flatMap((part) => (part.link === undefined ? [] : [part.link]));
+          expect(now.map((link) => link?.syntax)).toEqual(links.map((link) => link.syntax));
           const writerAfter = moves.get(note.path) ?? note.path;
           // A link that pointed to a file resolves to it where it moved; one that did not stays as written.
-          const targets = destinations.map((destination) => {
-            const target = resolveLink(before, note.path, destination);
+          const targets = links.map((link) => {
+            const target = resolved(before, note.path, link);
             return target === undefined ? undefined : (moves.get(target) ?? target);
           });
           expect(
-            written.map((now, index) =>
-              targets[index] === undefined ? now : resolveLink(after, writerAfter, now),
+            now.map((link, index) =>
+              targets[index] === undefined || link === undefined
+                ? link?.written
+                : resolved(after, writerAfter, link),
             ),
-          ).toEqual(destinations.map((destination, index) => targets[index] ?? destination));
-          const changes = destinations.some(
-            (destination, index) =>
-              targets[index] !== undefined &&
-              resolveLink(after, writerAfter, destination) !== targets[index],
+          ).toEqual(links.map((link, index) => targets[index] ?? link.written));
+          const changes = links.some(
+            (link, index) =>
+              targets[index] !== undefined && resolved(after, writerAfter, link) !== targets[index],
           );
           expect(withoutDestinations(rewritten)).toBe(withoutDestinations(note.text));
           expect(rewrites.has(note.path)).toBe(changes);
