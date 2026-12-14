@@ -1,0 +1,3 @@
+# The editor version `pnpm perf:compare` measures the working tree against.
+# Move it only in a PR that says why; see docs/agents/testing.md.
+40965fee1ef67f343612afdc2787978876ac439f
