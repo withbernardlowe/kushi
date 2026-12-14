@@ -123,7 +123,6 @@ describe("rewriting links written as a name alone for a move", () => {
       rewritten({ "想法.md": "[[想法]] [[寫作]]", "寫作.md": "" }, { "想法.md": "日記/靈感.md" }),
     ).toEqual({ "想法.md": "[[靈感]] [[寫作]]" });
   });
-
 });
 
 describe("rewriting links written as a path for a move", () => {
@@ -200,8 +199,7 @@ describe("rewriting standard Markdown links for a move", () => {
         },
       ),
     ).toEqual({
-      "a.md":
-        "[x](<你的 想法.md>) ![y](附件/c%20d.png) [z](%E7%AD%86%E8%A8%98%20%E4%B8%80.md)",
+      "a.md": "[x](<你的 想法.md>) ![y](附件/c%20d.png) [z](%E7%AD%86%E8%A8%98%20%E4%B8%80.md)",
     });
   });
 
@@ -234,7 +232,8 @@ describe("rewriting standard Markdown links for a move", () => {
   });
 
   test("web links, links in code and links to no file stay as they are", () => {
-    const text = "[w](https://example.com/想法.md) `[c](想法.md)` [n](不存在.md)\n```\n[b](想法.md)\n```\n";
+    const text =
+      "[w](https://example.com/想法.md) `[c](想法.md)` [n](不存在.md)\n```\n[b](想法.md)\n```\n";
     expect(rewritten({ "想法.md": "", "a.md": text }, { "想法.md": "靈感.md" })).toEqual({});
   });
 });

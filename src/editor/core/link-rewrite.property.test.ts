@@ -149,9 +149,7 @@ const scenario = vaultPaths.chain((paths) =>
     paths: fc.constant(paths),
     moves: moveIn(paths),
     notes: fc.tuple(
-      ...paths.map((writer) =>
-        fc.array(pieceOf(destinationsIn(paths, writer)), { maxLength: 12 }),
-      ),
+      ...paths.map((writer) => fc.array(pieceOf(destinationsIn(paths, writer)), { maxLength: 12 })),
     ),
   }),
 );

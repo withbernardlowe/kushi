@@ -8,12 +8,14 @@ import { useParams, useRouter } from "@tanstack/react-router";
 import { vaultFilesOf } from "../../core/links/index.ts";
 import {
   folderOf,
-  type MoveFolderError,
+  type CreateFolderError,
+  type MoveError,
   moveFolder,
   moveOneFile,
   nameOf,
   type NotePath,
   parseNotePath,
+  type PartlyMoved,
   planFolderMove,
   type VaultEntry,
   type Vault,
@@ -22,7 +24,7 @@ import {
 } from "../../core/vault/index.ts";
 import { match, unreachable } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
-import { moveRewritingLinks, type Rewritten } from "./link-rewriting.ts";
+import { type LinkProgress, moveRewritingLinks, type Rewritten } from "./link-rewriting.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -31,7 +33,12 @@ import { useVaultListing } from "./vault-listing.ts";
 const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
 
 /** Says why the file at `from` was not moved to `to`; it stays until closed. */
-const showNotMoved = (notices: Notices, from: NotePath, to: NotePath, error: MoveFolderError) => {
+const showNotMoved = (
+  notices: Notices,
+  from: NotePath,
+  to: NotePath,
+  error: CreateFolderError | MoveError,
+) => {
   const key = `not-moved:${from}`;
   const why = match(error, {
     AlreadyExists: (): string => `已經有「${shownName(to)}」，`,
@@ -47,22 +54,43 @@ const showNotMoved = (notices: Notices, from: NotePath, to: NotePath, error: Mov
   });
 };
 
+/**
+ * Says a folder's move stopped partway: which file did not move, and why;
+ * it and the files after it are still in the folder. Stays until closed.
+ */
+const showPartlyMoved = (notices: Notices, folder: NotePath, stopped: PartlyMoved) => {
+  const key = `not-moved:${folder}`;
+  const name = shownName(stopped.failed);
+  const why = match(stopped.error, {
+    AlreadyExists: (): string => `「${name}」沒有搬過去：那裡已經有「${shownName(stopped.to)}」。`,
+    FileNotFound: () => `「${name}」已經不在原來的位置。`,
+    ChangedOutside: () => `「${name}」一直在別的地方被改，沒有搬過去。`,
+    VaultAccessFailed: () => `「${name}」沒有搬過去。`,
+  });
+  notices.show({
+    key,
+    tone: "warn",
+    text: `「${shownName(folder)}」只搬了一部分，${why}`,
+    actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
+  });
+};
+
 /** One notice for rewriting links: its progress, then how it went. */
 const LINKS_NOTICE = "moving-links";
 
 const count = new Intl.NumberFormat("zh-TW");
 
-/** How far rewriting links is: how many notes are read, of how many. */
-const showProgress = (notices: Notices, read: number, total: number) =>
+/** How far rewriting links is: how many notes are checked, then how many rewrites are written. */
+const showProgress = (notices: Notices, { stage, done, total }: LinkProgress) =>
   notices.show({
     key: LINKS_NOTICE,
     tone: "info",
-    text: `正在更新連結 ${count.format(read)}/${count.format(total)}`,
+    text: `${stage === "reading" ? "正在檢查連結" : "正在更新連結"} ${count.format(done)}/${count.format(total)}`,
   });
 
 /**
- * How rewriting the links went: how many notes changed, nothing to say when
- * none did. Notes whose links could not be written are listed by path
+ * How rewriting the links went: how many notes changed, or that none
+ * needed to, so the person knows nothing was left out. Notes whose links could not be written are listed by path
  * (two may share a name), each opening its note, and the notice stays
  * until closed.
  */
@@ -85,22 +113,19 @@ const showRewritten = (
     });
     return;
   }
-  if (rewritten === 0) {
-    notices.dismiss(LINKS_NOTICE);
-    return;
-  }
   notices.show({
     key: LINKS_NOTICE,
     tone: "info",
-    text: `更新了 ${count.format(rewritten)} 篇筆記的連結。`,
+    text:
+      rewritten === 0 ? "沒有需要更新的連結。" : `更新了 ${count.format(rewritten)} 篇筆記的連結。`,
   });
 };
 
 /** How often, in notes read, the progress is shown again. */
 const PROGRESS_EVERY = 16;
 
-/** The note the address has open, if any. */
-const openNote = (raw: string | undefined): NotePath | undefined =>
+/** The path of the note the address has open, if any. */
+const notePathOf = (raw: string | undefined): NotePath | undefined =>
   match(parseNotePath(raw ?? ""), {
     Ok: ({ value }): NotePath | undefined => value,
     Err: () => undefined,
@@ -136,12 +161,14 @@ const fileMoveOf = (from: NotePath, to: NotePath) => ({
  * (ADR 0009), all of a folder's moves at once, the progress and how many
  * notes changed shown in a notice, along with the notes whose links could
  * not be written; an open note moved goes on at its new path (address,
- * breadcrumb and saving); `onMoved` is called; and the
- * vault is listed again, so the tree, link suggestions and embeds have the
- * new names. A move that fails says why in a notice and rewrites no link.
- * Resolves to whether it moved.
+ * breadcrumb and saving); `onMoved` is called; and the vault is listed
+ * again, so the tree, link suggestions and embeds have the new names. A
+ * move that fails says why in a notice and rewrites no link; a folder's
+ * move that stops partway says which file stayed, and rewrites the links
+ * the files that moved change. Either way the vault is listed again.
+ * Resolves to whether everything moved.
  */
-export const useMoveFile = (): ((
+export const useMoveEntry = (): ((
   from: NotePath,
   to: NotePath,
   onMoved?: () => void,
@@ -152,41 +179,49 @@ export const useMoveFile = (): ((
   const notices = useNotices();
   const router = useRouter();
   const { _splat: raw } = useParams({ strict: false });
-  const current = openNote(raw);
+  const current = notePathOf(raw);
   return async (from, to, onMoved) => {
     await autosaves.flush();
     const folder = folderAt(listing.tree() ?? [], from);
     const { moves, move } = folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
-    const moved = await moveRewritingLinks({
+    const result = await moveRewritingLinks({
       vault,
       // Listed before a file can be picked to move; with no listing, no link is rewritten.
       files: listing.files() ?? vaultFilesOf([]),
       moves,
       move: () => move(vault),
-      openNote: openNotes.get,
-      onProgress: (read, total) => {
-        if (read % PROGRESS_EVERY === 0 || read === total) showProgress(notices, read, total);
+      editorAt: openNotes.get,
+      onProgress: (progress) => {
+        // Reads come fast and many; rewrites, fewer and slower, each show.
+        const often = progress.stage === "writing" || progress.done % PROGRESS_EVERY === 0;
+        if (often || progress.done === progress.total) {
+          showProgress(notices, progress);
+        }
       },
     });
-    switch (moved._tag) {
+    switch (result._tag) {
       case "Ok": {
-        showRewritten(notices, moved.value, (path) => {
+        const { moved, stopped } = result.value;
+        showRewritten(notices, result.value, (path) => {
           void router.navigate({ to: "/n/$", params: { _splat: path } });
         });
-        const movedCurrent = current === undefined ? undefined : moves.get(current);
+        const movedCurrent = current === undefined ? undefined : moved.get(current);
         if (movedCurrent !== undefined) {
           void router.navigate({ to: "/n/$", params: { _splat: movedCurrent }, replace: true });
         }
-        onMoved?.();
+        if (stopped !== undefined) showPartlyMoved(notices, from, stopped);
+        else onMoved?.();
         await listing.list();
-        return true;
+        return stopped === undefined;
       }
       case "Err":
         notices.dismiss(LINKS_NOTICE);
-        showNotMoved(notices, from, to, moved.error);
+        showNotMoved(notices, from, to, result.error);
+        // Some of it may have changed all the same (a folder created before a move failed).
+        await listing.list();
         return false;
       default:
-        return unreachable(moved);
+        return unreachable(result);
     }
   };
 };

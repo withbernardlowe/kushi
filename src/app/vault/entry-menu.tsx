@@ -68,7 +68,12 @@ export const EntryMenu = (props: {
         onClose(at.path);
       }}
     >
-      <div focusgroup="menu nomemory" role="menu" aria-label={at?.folder === true ? "目錄" : "檔案"} onKeyDown={moveFocus}>
+      <div
+        focusgroup="menu nomemory"
+        role="menu"
+        aria-label={at?.folder === true ? "目錄" : "檔案"}
+        onKeyDown={moveFocus}
+      >
         {menuItem(
           props.onRename,
           <>

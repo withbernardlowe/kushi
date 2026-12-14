@@ -3,7 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "../core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
-import { VaultAccessFailed } from "../core/vault/index.ts";
+import { ChangedOutside, VaultAccessFailed } from "../core/vault/index.ts";
 import { err, panic } from "../lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
@@ -133,13 +133,35 @@ describe("renaming a file rewrites the links to it", () => {
     hold();
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(heldReads).toBe(4);
-    expect(noticeText()).toBe("正在更新連結 0/4");
+    expect(noticeText()).toBe("正在檢查連結 0/4");
     releaseReads();
     await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
     expect(vault.textOf("日記/週一.md")).toContain("[[靈感|點子]]");
   });
 
-  test("a rename no link points to changes no note and says nothing", async () => {
+  test("goes on showing how far it is while it writes the rewrites", async () => {
+    const vault = links();
+    const held: (() => void)[] = [];
+    const heldWrites: MemoryVault = {
+      ...vault,
+      writeNote: async (path, text, expected) => {
+        await new Promise<void>((resolve) => held.push(resolve));
+        return vault.writeNote(path, text, expected);
+      },
+    };
+    await renderApp("/", ready(heldWrites));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(() => held.length).toBe(1);
+    expect(noticeText()).toBe("正在更新連結 0/2");
+    held.splice(0).forEach((release) => release());
+    await expect.poll(() => held.length).toBe(1);
+    expect(noticeText()).toBe("正在更新連結 1/2");
+    held.splice(0).forEach((release) => release());
+    await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
+  });
+
+  test("a rename no link points to changes no note and says no link needed updating", async () => {
     const vault = links();
     const before = vault.versionOf("日記/週一.md") ?? panic("no note");
     await renderApp("/", ready(vault));
@@ -147,8 +169,8 @@ describe("renaming a file rewrites the links to it", () => {
     await userEvent.click(row("週二.md"));
     await userEvent.keyboard("{F2}週三{Enter}");
     await expect.element(row("週三.md")).toBeVisible();
+    await expect.poll(noticeText).toBe("沒有需要更新的連結。");
     expect(vault.versionOf("日記/週一.md")).toEqual(before);
-    expect(noticeText()).toBe("");
   });
 
   test("a move that fails rewrites no link", async () => {
@@ -166,7 +188,10 @@ describe("renaming a file rewrites the links to it", () => {
   test("a note changed outside before its rewrite is written keeps that change and gets its links, without a conflict copy", async () => {
     const vault = links();
     await renderApp("/", ready(vault));
-    vault.changeBeforeNextWrite("日記/週一.md", "外面加的一行。\n今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n");
+    vault.changeBeforeNextWrite(
+      "日記/週一.md",
+      "外面加的一行。\n今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n",
+    );
     await userEvent.click(row("想法.md"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
@@ -191,6 +216,40 @@ describe("renaming a file rewrites the links to it", () => {
     await userEvent.click(noticeNote("日記/週一"));
     await expect.poll(() => addressOf(router)).toBe("/n/日記/週一.md");
     expect(noticeText()).toContain("這 2 篇筆記的連結沒有更新");
+  });
+
+  test("a note that cannot be read is listed with those whose links were not updated", async () => {
+    const vault = links();
+    const unreadable: MemoryVault = {
+      ...vault,
+      readNote: async (path) =>
+        path === "寫作.md" ? err(new VaultAccessFailed("cannot read")) : vault.readNote(path),
+    };
+    await renderApp("/", ready(unreadable));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(noticeText).toContain("更新了 1 篇筆記的連結，這 1 篇筆記的連結沒有更新");
+    await expect.element(noticeNote("寫作")).toBeVisible();
+  });
+
+  test("a note that keeps changing outside is given up on after a few tries, and listed", async () => {
+    const vault = links();
+    let tries = 0;
+    const alwaysChanged: MemoryVault = {
+      ...vault,
+      writeNote: async (path, text, expected) => {
+        if (path !== "寫作.md") return vault.writeNote(path, text, expected);
+        tries += 1;
+        return err(new ChangedOutside(path));
+      },
+    };
+    await renderApp("/", ready(alwaysChanged));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(noticeText).toContain("這 1 篇筆記的連結沒有更新");
+    await expect.element(noticeNote("寫作")).toBeVisible();
+    expect(tries).toBe(3);
+    expect(vault.textOf("寫作.md")).toBe("```\n[[想法]]\n```\n![[想法]] 和 [[寫作]]\n");
   });
 });
 
@@ -237,6 +296,41 @@ describe("renaming a file rewrites the links in the open note through the editor
     expect(tree._tag === "Ok" && tree.value.map((entry) => entry.name).toSorted()).toEqual([
       "寫作.md",
       "新的靈感.md",
+    ]);
+  });
+
+  test("moving the open note itself: what is typed while the notes are read goes to its new path, its links rewritten, with no conflict copy", async () => {
+    const { vault, hold, heldReads, releaseReads } = withHeldReads(
+      createMemoryVault({
+        name: "筆記庫",
+        files: { "想法.md": "# 想法\n", "日記/寫作.md": "見 [想法](../想法.md)。\n" },
+      }),
+    );
+    const clock = createManualClock();
+    const { router } = await renderApp("/n/日記/寫作.md", ready(vault), { clock });
+    await expect.poll(editorText).toBe("見 [想法](../想法.md)。\n");
+    await userEvent.click(row("寫作.md"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "搬移到…" }));
+    hold();
+    await userEvent.keyboard("/{Enter}");
+    await expect.poll(heldReads).toBe(2);
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}先");
+    // Written while the notes are read: to the path the note is still at.
+    clock.advance(1000);
+    await expect.poll(() => vault.textOf("日記/寫作.md")).toBe("先見 [想法](../想法.md)。\n");
+    await userEvent.keyboard("後");
+    releaseReads();
+    await expect.poll(() => addressOf(router)).toBe("/n/寫作.md");
+    await expect.poll(() => vault.textOf("寫作.md")).toBe("先後見 [想法](./想法.md)。\n");
+    await expect.poll(editorText).toBe("先後見 [想法](./想法.md)。\n");
+    expect(vault.textOf("日記/寫作.md")).toBeUndefined();
+    expect(noticeText()).not.toContain("位置");
+    const tree = await vault.listTree();
+    expect(tree._tag === "Ok" && tree.value.map((entry) => entry.name).toSorted()).toEqual([
+      "寫作.md",
+      "想法.md",
+      "日記",
     ]);
   });
 

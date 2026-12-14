@@ -24,7 +24,7 @@ import { match } from "../../lib/result/index.ts";
 import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
 import { MoveDialog } from "./move-dialog.tsx";
-import { useMoveFile } from "./moving.ts";
+import { useMoveEntry } from "./moving.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -280,7 +280,7 @@ export const FileTree = () => {
   const expanded = opened.folders;
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
-  const moveFile = useMoveFile();
+  const moveEntry = useMoveEntry();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   /** The entry the move dialog (搬移到…) is open for. */
@@ -343,7 +343,7 @@ export const FileTree = () => {
     // Under its new name, the row is on screen once the vault is listed again.
     if (refocus) focusNext.current = to;
     if (to === from) return;
-    void moveFile(from, to, keepOpen(from, to)).then((moved) => {
+    void moveEntry(from, to, keepOpen(from, to)).then((moved) => {
       if (moved || !refocus) return;
       focusNext.current = undefined;
       focusRow(from);
@@ -362,7 +362,7 @@ export const FileTree = () => {
   const endMoving = (from: NotePath, folder: NotePath | undefined) => {
     setMoving(undefined);
     const to = childPath(folder, nameOf(from));
-    void moveFile(from, to, keepOpen(from, to)).then((moved) => {
+    void moveEntry(from, to, keepOpen(from, to)).then((moved) => {
       if (!moved) {
         focusRow(from);
         return;

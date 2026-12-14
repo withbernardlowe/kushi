@@ -7,6 +7,14 @@ export type OpenNote = {
   readonly text: () => string;
   /** Makes the replacements given for the editor's text there (`EditorView.replace`). */
   readonly replace: (replacementsFor: (text: string) => readonly Replacement[]) => void;
+  /**
+   * Stops writing the note, for its file to move: resolves once the write
+   * in progress, if any, has ended, to a function that starts writing
+   * again, changes made meanwhile included. Until then they wait.
+   */
+  readonly hold: () => Promise<() => void>;
+  /** The note's file moved to `path`: its changes are written there from now on. */
+  readonly movedTo: (path: NotePath) => void;
 };
 
 /**

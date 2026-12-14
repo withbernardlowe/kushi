@@ -5,12 +5,7 @@ import {
   resolveMarkdownDestination,
   type VaultFiles,
 } from "../../core/links/index.ts";
-import {
-  folderOf,
-  isNote,
-  type NotePath,
-  withoutNoteExtension,
-} from "../../core/vault/index.ts";
+import { folderOf, isNote, type NotePath, withoutNoteExtension } from "../../core/vault/index.ts";
 import { unreachable } from "../../lib/result/index.ts";
 import { SCHEME, type TextRange } from "./inline.ts";
 import type { LineDescription } from "./line-description.ts";
@@ -197,13 +192,12 @@ const escapes: Record<Escaping, (char: string) => boolean> = {
 
 /** `path` with what `escaping` escapes written as `%XX`. */
 const escaped = (path: string, escaping: Escaping): string =>
-  Array.from(path, (char) => (escapes[escaping](char) ? encodeURIComponent(char) : char)).join(
-    "",
-  );
+  Array.from(path, (char) => (escapes[escaping](char) ? encodeURIComponent(char) : char)).join("");
 
 /** How to escape a new path for a destination written as `written`. */
 const escapingOf = (written: string, wrapped: boolean): Escaping => {
-  if (/%[\dA-Fa-f]{2}/.test(written)) return Array.from(written).some((char) => char > "\u007f") ? "ascii" : "all";
+  if (/%[\dA-Fa-f]{2}/.test(written))
+    return Array.from(written).some((char) => char > "\u007f") ? "ascii" : "all";
   return wrapped ? "wrapped" : "ascii";
 };
 

@@ -3,8 +3,9 @@
  * changes outside meanwhile, and a whole folder, which the vault does not
  * offer (see `Vault.removeEmptyFolder`), file by file.
  */
-import { type AsyncResult, match, ok, panic } from "../../lib/result/index.ts";
-import { type NotePath, parseNotePath } from "./note-path.ts";
+import { type AsyncResult, err, gen } from "../../lib/result/index.ts";
+import { movedAlong, type NotePath } from "./note-path.ts";
+import { retryingChangedOutside } from "./retrying.ts";
 import type {
   CreateFolderError,
   MoveFileError,
@@ -24,20 +25,17 @@ export type MoveError = MoveFileError | ReadVersionError;
  * file changed outside between reading its version and moving it is moved
  * at its new version, up to `MOVE_TRIES` times.
  */
-export const moveOneFile = async (
+export const moveOneFile = (
   vault: Vault,
   from: NotePath,
   to: NotePath,
-  tries = MOVE_TRIES,
-): AsyncResult<void, MoveError> => {
-  const version = await vault.readVersion(from);
-  if (version._tag === "Err") return version;
-  const moved = await vault.moveFile(from, to, version.value);
-  if (moved._tag === "Err" && moved.error._tag === "ChangedOutside" && tries > 1) {
-    return moveOneFile(vault, from, to, tries - 1);
-  }
-  return moved;
-};
+): AsyncResult<void, MoveError> =>
+  retryingChangedOutside(MOVE_TRIES, () =>
+    gen(async function* () {
+      const version = yield* await vault.readVersion(from);
+      return yield* await vault.moveFile(from, to, version);
+    }),
+  );
 
 /** What moving a folder does, step by step. */
 export type FolderMove = {
@@ -49,19 +47,12 @@ export type FolderMove = {
   readonly left: readonly NotePath[];
 };
 
-/** `path`, inside the folder `from`, as it is once `from` is at `to`. */
-const movedPath = (path: NotePath, from: NotePath, to: NotePath): NotePath =>
-  match(parseNotePath(`${to}${path.slice(from.length)}`), {
-    Ok: ({ value }) => value,
-    Err: () => panic(`"${path}" is not inside "${from}"`),
-  });
-
 /** The steps that move the folder `folder`, as listed, to `to`. */
 export const planFolderMove = (folder: VaultFolder, to: NotePath): FolderMove => {
   const folders: NotePath[] = [];
   const files = new Map<NotePath, NotePath>();
   const walk = (entry: VaultEntry) => {
-    const moved = movedPath(entry.path, folder.path, to);
+    const moved = movedAlong(entry.path, folder.path, to);
     if (entry.kind === "file") {
       files.set(entry.path, moved);
       return;
@@ -70,11 +61,40 @@ export const planFolderMove = (folder: VaultFolder, to: NotePath): FolderMove =>
     entry.children.forEach(walk);
   };
   walk(folder);
-  const left = folders.map((moved) => movedPath(moved, to, folder.path)).toReversed();
+  const left = folders.map((moved) => movedAlong(moved, to, folder.path)).toReversed();
   return { folders, files, left };
 };
 
-export type MoveFolderError = CreateFolderError | MoveError;
+/**
+ * A folder's move stopped at a file that failed to move, after others
+ * did: those stay moved, the failed one and those after it where they were.
+ */
+export class PartlyMoved {
+  readonly _tag = "PartlyMoved";
+  constructor(
+    /** The files that moved: path before to path after. */
+    readonly moved: ReadonlyMap<NotePath, NotePath>,
+    /** The file that failed to move. */
+    readonly failed: NotePath,
+    /** Where the failed file was to go. */
+    readonly to: NotePath,
+    readonly error: MoveError,
+  ) {}
+}
+
+export type MoveFolderError = CreateFolderError | MoveError | PartlyMoved;
+
+/** The move of `from`, failing as PartlyMoved once the files of `moved` have moved before it. */
+const movingAfter = async (
+  moving: AsyncResult<void, MoveError>,
+  moved: ReadonlyMap<NotePath, NotePath>,
+  from: NotePath,
+  to: NotePath,
+): AsyncResult<void, MoveError | PartlyMoved> => {
+  const result = await moving;
+  if (result._tag === "Ok" || moved.size === 0) return result;
+  return err(new PartlyMoved(new Map(moved), from, to, result.error));
+};
 
 /**
  * Moves a folder (`planFolderMove`): creates the folders at the
@@ -82,21 +102,17 @@ export type MoveFolderError = CreateFolderError | MoveError;
  * nothing moves; moves each file; then removes the folders left behind. A
  * folder that cannot be removed (it holds a dot entry the listing leaves
  * out, `.DS_Store`) stays: everything listed has moved all the same. A
- * file that fails to move stops the move there, the files before it
- * already moved.
+ * file that fails to move stops the move there: with files before it
+ * already moved, the move fails as PartlyMoved.
  */
-export const moveFolder = async (
-  vault: Vault,
-  move: FolderMove,
-): AsyncResult<void, MoveFolderError> => {
-  for (const folder of move.folders) {
-    const created = await vault.createFolder(folder);
-    if (created._tag === "Err") return created;
-  }
-  for (const [from, to] of move.files) {
-    const moved = await moveOneFile(vault, from, to);
-    if (moved._tag === "Err") return moved;
-  }
-  for (const folder of move.left) await vault.removeEmptyFolder(folder);
-  return ok(undefined);
-};
+export const moveFolder = (vault: Vault, move: FolderMove): AsyncResult<void, MoveFolderError> =>
+  gen(async function* () {
+    for (const folder of move.folders) yield* await vault.createFolder(folder);
+    const moved = new Map<NotePath, NotePath>();
+    for (const [from, to] of move.files) {
+      yield* await movingAfter(moveOneFile(vault, from, to), moved, from, to);
+      moved.set(from, to);
+    }
+    for (const folder of move.left) await vault.removeEmptyFolder(folder);
+    return undefined;
+  });

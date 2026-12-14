@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
-import type { VaultEntry } from "../core/vault/index.ts";
-import { panic } from "../lib/result/index.ts";
+import { type VaultEntry, VaultAccessFailed } from "../core/vault/index.ts";
+import { err, panic } from "../lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
@@ -166,6 +166,43 @@ describe("moving a folder", () => {
     await expect.poll(noticeText).toContain("「專案」沒有搬移。");
     expect(vault.textOf("想法.md")).toBe("[[專案/計畫]]\n");
     expect(vault.textOf("專案/計畫.md")).toBe("");
+  });
+});
+
+describe("a folder move that stops partway", () => {
+  /** `vault`, failing to move the file at `path`, as if access to it were lost. */
+  const failingMoveOf = (vault: MemoryVault, path: string): MemoryVault => ({
+    ...vault,
+    moveFile: async (from, to, expected) =>
+      from === path
+        ? err(new VaultAccessFailed(`cannot move ${from}`))
+        : vault.moveFile(from, to, expected),
+  });
+
+  test("rewrites the links to the files that moved, lists the vault again and says which file stayed", async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: {
+        "想法.md": "[[專案/第1章]] [[專案/第2章]]\n",
+        "專案/第1章.md": "",
+        "專案/第2章.md": "",
+      },
+      folders: ["封存"],
+    });
+    await renderApp("/", ready(failingMoveOf(vault, "專案/第2章.md")));
+    await moveFromMenu("專案");
+    await userEvent.keyboard("封存{Enter}");
+    await expect.poll(noticeText).toContain("「專案」只搬了一部分");
+    expect(noticeText()).toContain("「第2章」沒有搬過去");
+    await expect.poll(() => vault.textOf("想法.md")).toBe("[[封存/專案/第1章]] [[專案/第2章]]\n");
+    expect(noticeText()).toContain("更新了 1 篇筆記的連結。");
+    expect(await paths(vault)).toEqual(
+      ["想法.md", "封存/", "封存/專案/", "封存/專案/第1章.md", "專案/", "專案/第2章.md"].toSorted(),
+    );
+    await userEvent.click(row("封存"));
+    await expect
+      .poll(() => document.querySelector('[data-entry-path="封存/專案"]') !== null)
+      .toBe(true);
   });
 });
 

@@ -15,6 +15,8 @@ export {
   foldersAbove,
   InvalidNotePath,
   isNote,
+  isWithin,
+  movedAlong,
   nameOf,
   type NotePath,
   parseNotePath,
@@ -52,5 +54,7 @@ export {
   type MoveError,
   type MoveFolderError,
   moveOneFile,
+  PartlyMoved,
   planFolderMove,
 } from "./moving.ts";
+export { retryingChangedOutside } from "./retrying.ts";
