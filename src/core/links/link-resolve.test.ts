@@ -45,5 +45,38 @@ describe("resolving an internal link", () => {
 
   test("a file in a dot folder is not found", () => {
     expect(resolve([".obsidian/a.png", "散步.md"], "散步.md", "a.png")).toBeUndefined();
+    expect(resolve([".obsidian/a.png", "散步.md"], "散步.md", ".obsidian/a.png")).toBeUndefined();
+    expect(resolve([".git/a.png", "散步.md"], "散步.md", "./.git/a.png")).toBeUndefined();
+  });
+
+  test("a path is found from the vault's root, not from the note's folder", () => {
+    const paths = ["附件/a.png", "日記/附件/a.png", "日記/散步.md"];
+    expect(resolve(paths, "日記/散步.md", "附件/a.png")).toBe("附件/a.png");
+    expect(resolve(paths, "日記/散步.md", "日記/附件/A.PNG")).toBe("日記/附件/a.png");
+    expect(resolve(["日記/想法.md", "散步.md"], "散步.md", "日記/想法")).toBe("日記/想法.md");
+  });
+
+  test("a path is found only where it is written, not as the end of a longer path", () => {
+    expect(resolve(["日記/附件/a.png", "散步.md"], "散步.md", "附件/a.png")).toBeUndefined();
+  });
+
+  test("a path starting with `./` or `../` is found from the note's folder", () => {
+    const paths = ["a.png", "日記/a.png", "日記/2026/a.png", "日記/2026/散步.md"];
+    expect(resolve(paths, "日記/2026/散步.md", "./a.png")).toBe("日記/2026/a.png");
+    expect(resolve(paths, "日記/2026/散步.md", "../a.png")).toBe("日記/a.png");
+    expect(resolve(paths, "日記/2026/散步.md", "../../a.png")).toBe("a.png");
+    expect(resolve(paths, "日記/2026/散步.md", ".././../日記/./A.png")).toBe("日記/a.png");
+    expect(resolve(["散步.md", "a.png"], "散步.md", "./a.png")).toBe("a.png");
+  });
+
+  test("a relative path finds nothing where the file is not", () => {
+    const paths = ["a.png", "日記/散步.md"];
+    expect(resolve(paths, "日記/散步.md", "./a.png")).toBeUndefined();
+  });
+
+  test("a relative path above the vault's root finds nothing", () => {
+    const paths = ["a.png", "日記/散步.md"];
+    expect(resolve(paths, "日記/散步.md", "../../a.png")).toBeUndefined();
+    expect(resolve(paths, "日記/散步.md", "../../日記/../a.png")).toBeUndefined();
   });
 });

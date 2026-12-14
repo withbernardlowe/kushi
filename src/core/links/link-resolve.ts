@@ -1,4 +1,4 @@
-import { nameOf, type NotePath } from "../vault/index.ts";
+import { folderOf, nameOf, type NotePath } from "../vault/index.ts";
 import type { LinkTarget, VaultFiles } from "./vault-files.ts";
 
 /**
@@ -39,14 +39,41 @@ export const buildLinkIndex = (targets: readonly LinkTarget[]): LinkIndex => {
 const lookUp = (map: ReadonlyMap<string, NotePath>, written: string): NotePath | undefined =>
   map.get(keyOf(`${written}.md`)) ?? map.get(keyOf(written));
 
+/** Whether `destination` is written from the note's folder rather than from the vault's root. */
+const isRelative = (destination: string): boolean =>
+  destination.startsWith("./") || destination.startsWith("../");
+
+/**
+ * `destination` written from the folder of the note at `from`, as a path
+ * from the vault's root; undefined when it climbs above the root.
+ */
+const fromNoteFolder = (from: NotePath, destination: string): string | undefined => {
+  const segments = folderOf(from)?.split("/") ?? [];
+  for (const segment of destination.split("/")) {
+    if (segment === ".") continue;
+    if (segment !== "..") segments.push(segment);
+    else if (segments.pop() === undefined) return undefined;
+  }
+  return segments.join("/");
+};
+
 /**
  * The file an internal link or an embed written in the note at `from`
- * points to, or undefined when no file of `files` is there (ADR 0007).
- * `destination` is what is written between `[[` and `]]`, without a
- * heading or a display text. The reverse of `linkTextOf`.
+ * points to, or undefined when no file of `files` is there (ADR 0007):
+ * a path starting with `./` or `../` from the note's folder, another path
+ * from the vault's root, a name alone anywhere in the vault. `destination`
+ * is what is written between `[[` and `]]`, without a heading or a display
+ * text. The reverse of `linkTextOf`.
  */
 export const resolveLink = (
   files: VaultFiles,
-  _from: NotePath,
+  from: NotePath,
   destination: string,
-): NotePath | undefined => lookUp(files.linkIndex.byName, destination);
+): NotePath | undefined => {
+  const { byPath, byName } = files.linkIndex;
+  if (isRelative(destination)) {
+    const path = fromNoteFolder(from, destination);
+    return path === undefined ? undefined : lookUp(byPath, path);
+  }
+  return lookUp(destination.includes("/") ? byPath : byName, destination);
+};
