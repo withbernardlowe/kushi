@@ -298,6 +298,34 @@ describe("loading", () => {
   });
 });
 
+describe("scrolling", () => {
+  test("an image above the line being read, finishing loading, does not push that line away", async () => {
+    const bytes = await png(60, 400);
+    let finish = () => {};
+    const below = Array.from({ length: 80 }, (_, index) => `第 ${index + 1} 行`);
+    const view = mountForTest(["![[a.png]]", ...below].join("\n"), {
+      linkFiles: fakeVault({ "a.png": bytes }).linkFiles,
+      notePath: NOTE_PATH,
+      readImage: () =>
+        new Promise((resolve) => {
+          finish = () => resolve(ok(bytes));
+        }),
+    });
+    await document.fonts.ready;
+    const read = lineAt(view, 60);
+    read.scrollIntoView({ block: "center" });
+    expect(window.scrollY).toBeGreaterThan(0);
+    const before = read.getBoundingClientRect().top;
+    finish();
+    await expect.poll(() => imagesBelow(view, 0)).toHaveLength(1);
+    expect(rectOf(imagesBelow(view, 0)[0] ?? panic("no image")).height).toBe(400);
+    // Scroll anchoring adjusts the scroll position at the next layout.
+    await new Promise(requestAnimationFrame);
+    expect(read.getBoundingClientRect().top).toBe(before);
+    window.scrollTo(0, 0);
+  });
+});
+
 describe("a figure that cannot show its image", () => {
   test("says the file is not found, or cannot be loaded, in boxes of one fixed height", async () => {
     const vault = fakeVault({
