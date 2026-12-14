@@ -5,6 +5,7 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "../vault/index.ts";
+import { buildLinkIndex, type LinkIndex } from "./link-resolve.ts";
 import { countNames } from "./link-text.ts";
 import { buildMatchIndex, type MatchIndex } from "./match-index.ts";
 
@@ -42,6 +43,8 @@ export type VaultFiles = {
   readonly matchIndex: MatchIndex;
   /** How many files have each name, which tells when a link needs the whole path. */
   readonly nameCounts: ReadonlyMap<string, number>;
+  /** Every file by its path and its name, which a link is resolved against. */
+  readonly linkIndex: LinkIndex;
 };
 
 /**
@@ -76,5 +79,10 @@ export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles => {
   const targets = filesIn(tree).toSorted(
     (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
   );
-  return { targets, matchIndex: buildMatchIndex(targets), nameCounts: countNames(targets) };
+  return {
+    targets,
+    matchIndex: buildMatchIndex(targets),
+    nameCounts: countNames(targets),
+    linkIndex: buildLinkIndex(targets),
+  };
 };

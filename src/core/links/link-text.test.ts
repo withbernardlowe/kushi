@@ -1,30 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { childPath, type VaultEntry } from "../vault/index.ts";
+import { childPath } from "../vault/index.ts";
 import { linkTextOf, vaultFilesOf } from "./index.ts";
-
-/** A tree holding a file at each of `paths`, with the folders above them. */
-const treeOf = (paths: readonly string[], parent = ""): VaultEntry[] => {
-  const files = paths.filter((path) => !path.includes("/"));
-  const folders = [...new Set(paths.flatMap((path) => path.split("/").slice(0, -1).slice(0, 1)))];
-  return [
-    ...files.map((name): VaultEntry => ({
-      kind: "file",
-      name,
-      path: childPath(undefined, parent + name),
-    })),
-    ...folders.map((name): VaultEntry => ({
-      kind: "folder",
-      name,
-      path: childPath(undefined, parent + name),
-      children: treeOf(
-        paths
-          .filter((path) => path.startsWith(`${name}/`))
-          .map((path) => path.slice(name.length + 1)),
-        `${parent + name}/`,
-      ),
-    })),
-  ];
-};
+import { treeOf } from "./testing.ts";
 
 /** The link text of each of `paths` in a vault holding `paths` and `others`. */
 const linkTexts = (paths: readonly string[], others: readonly string[] = []): string[] => {
