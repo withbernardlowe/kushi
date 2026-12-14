@@ -1,5 +1,6 @@
 import {
   compareNames,
+  isNote,
   isDotEntry,
   nameOf,
   type NotePath,
@@ -106,3 +107,20 @@ export const filesAfterMoves = (
       return moved === undefined ? target : targetAt(moved);
     }),
   );
+
+/**
+ * Whether a note in `files` is named exactly what was `typed`, as matched
+ * (`matchKey`): a name alone against each note's name, a name with `/`
+ * against its path from the top. Spaces around it and `.md` after it do
+ * not count. The quick switcher offers to create a note only when none is.
+ */
+export const hasNoteNamed = (files: VaultFiles, typed: string): boolean => {
+  const key = matchKey(withoutNoteExtension(typed.trim()));
+  if (key === "") return false;
+  const byPath = key.includes("/");
+  return files.targets.some(
+    (target) =>
+      isNote(target.path) &&
+      (byPath ? target.pathKey === key : target.names.some((name) => name.key === key)),
+  );
+};

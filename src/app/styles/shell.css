@@ -199,3 +199,30 @@
   margin-inline-start: auto;
   color: var(--ink-muted);
 }
+
+/* The row creating a note: last, a line between it and the notes above. */
+.quick-switcher-create {
+  &:not(:first-child) {
+    position: relative;
+    margin-block-start: calc(2 * var(--space-1) + 1px);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block-start: calc(-1 * var(--space-1) - 1px);
+      border-block-start: 1px solid var(--line);
+    }
+  }
+
+  &[aria-disabled="true"] {
+    color: var(--ink-faint);
+  }
+}
+
+/* Why the create row cannot be chosen, under the list (as in 搬移到…). */
+.quick-switcher-problem {
+  margin: var(--space-2) 0 0;
+  font: var(--ui-section);
+  color: var(--danger);
+}

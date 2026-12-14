@@ -16,6 +16,7 @@ export {
   type LinkNameSource,
   type LinkTarget,
   filesAfterMoves,
+  hasNoteNamed,
   type VaultFiles,
   vaultFilesOf,
 } from "./vault-files.ts";

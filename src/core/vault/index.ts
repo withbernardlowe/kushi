@@ -8,6 +8,7 @@ export {
 } from "./entry-name.ts";
 export { compareNames, visibleTree } from "./file-tree.ts";
 export { type MoveDestination, moveDestinations } from "./move-destinations.ts";
+export { newNotePath } from "./new-note.ts";
 export { imageMimeTypeOf, isImagePath } from "./image-file.ts";
 export {
   childPath,

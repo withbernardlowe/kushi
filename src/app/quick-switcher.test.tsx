@@ -32,10 +32,14 @@ const switcher = () => page.getByRole("dialog", { name: "快速切換" });
 const searchBox = () => switcher().getByRole("combobox");
 /** What the quick switcher lists, each as its name and its folder. */
 const listed = () =>
-  Array.from(document.querySelectorAll("dialog[open] [role=option]"), (option) => [
-    option.querySelector(".quick-switcher-name")?.textContent,
-    option.querySelector(".quick-switcher-folder")?.textContent,
-  ]);
+  Array.from(
+    // The row creating a note has its own tests (quick-switcher-create.test.tsx).
+    document.querySelectorAll("dialog[open] [role=option]:not(.quick-switcher-create)"),
+    (option) => [
+      option.querySelector(".quick-switcher-name")?.textContent,
+      option.querySelector(".quick-switcher-folder")?.textContent,
+    ],
+  );
 const listedNames = () => listed().map(([name]) => name);
 /** The option chosen now, by its name. */
 const chosen = () => {
@@ -150,7 +154,10 @@ describe("what it lists", () => {
     expect(listed()).toEqual([["產品會議", "工作/會議"]]);
     await userEvent.keyboard("{Control>}a{/Control}沒有這篇");
     expect(listed()).toEqual([]);
-    await expect.element(switcher().getByText("沒有相符的筆記")).toBeVisible();
+    // Only the row creating a note is listed (quick-switcher-create.test.tsx).
+    await expect
+      .element(switcher().getByRole("option", { name: /^建立〈沒有這篇〉/ }))
+      .toBeVisible();
   });
 
   test("the box is a combobox over a listbox, the chosen option its active descendant", async () => {
@@ -200,8 +207,10 @@ describe("opening a note from it", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(chosen()).toBe("產品會議");
     await userEvent.keyboard("{ArrowDown}");
-    expect(chosen()).toBe("產品會議");
-    await userEvent.keyboard("{ArrowUp}{ArrowDown}{Enter}");
+    expect(chosen()).toBe("建立〈產品〉");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(chosen()).toBe("建立〈產品〉");
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowDown}{Enter}");
     await expect.poll(() => switcher().query()).toBeNull();
     await expect.poll(() => addressOf(router)).toBe("/n/工作/會議/產品會議.md");
     await expect.poll(editorText).toBe("# 產品\n");

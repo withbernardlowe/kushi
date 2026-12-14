@@ -356,6 +356,10 @@ const editAndSave = (
       saved = { ...saved, path: to };
       removeOpenNote = addOpenNote(to, thisNote);
     },
+    focusAtStart: () => {
+      view.focus();
+      view.select(caret(0, 0));
+    },
   };
   let removeOpenNote = addOpenNote(path, thisNote);
 
