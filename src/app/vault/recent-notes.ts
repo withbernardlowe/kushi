@@ -13,28 +13,18 @@ import {
   type RecentNotes,
 } from "../../core/recent-notes/index.ts";
 import type { NotePath } from "../../core/vault/index.ts";
-import { match, panic, tryCatch } from "../../lib/result/index.ts";
-import { readSetting, writeSetting } from "../storage/local-settings.ts";
+import { panic } from "../../lib/result/index.ts";
+import { readJsonSetting, writeSetting } from "../storage/local-settings.ts";
 
+/**
+ * Keyed by the vault's folder name, as the expanded folders are: Kushi
+ * keeps no other identity for a vault, so two vaults in folders of the same
+ * name share their recent notes (each list drops what its vault lacks).
+ */
 const storageKey = (vaultName: string) => `kushi-recent-notes:${vaultName}`;
 
-/** What was stored is not JSON: not written by this module. */
-class NotStoredRecentNotes {
-  readonly _tag = "NotStoredRecentNotes";
-  constructor(readonly cause: unknown) {}
-}
-
 const load = (vaultName: string): RecentNotes =>
-  match(
-    tryCatch(
-      (): unknown => JSON.parse(readSetting(storageKey(vaultName)) ?? "[]"),
-      (cause) => new NotStoredRecentNotes(cause),
-    ),
-    {
-      Ok: ({ value }) => parseRecentNotes(value),
-      Err: () => parseRecentNotes([]),
-    },
-  );
+  parseRecentNotes(readJsonSetting(storageKey(vaultName)));
 
 export type RecentNotesStore = {
   /** The recent notes now, the one opened last first. */

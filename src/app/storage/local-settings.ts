@@ -24,6 +24,31 @@ export const readSetting = (key: string): string | undefined =>
     },
   );
 
+/** What was stored is not JSON: not written by Kushi, or by an older version of it. */
+class NotJson {
+  readonly _tag = "NotJson";
+  constructor(readonly cause: unknown) {}
+}
+
+/**
+ * The setting stored under `key`, parsed as JSON; undefined when there is
+ * none, storage is unavailable, or it is not JSON.
+ */
+export const readJsonSetting = (key: string): unknown => {
+  const stored = readSetting(key);
+  if (stored === undefined) return undefined;
+  return match(
+    tryCatch(
+      (): unknown => JSON.parse(stored),
+      (cause) => new NotJson(cause),
+    ),
+    {
+      Ok: ({ value }) => value,
+      Err: () => undefined,
+    },
+  );
+};
+
 /** Stores `value` under `key`, or removes the setting when it is undefined. */
 export const writeSetting = (key: string, value: string | undefined): void => {
   tryCatch(
