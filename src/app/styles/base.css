@@ -160,3 +160,62 @@ body {
     block-size: 12px;
   }
 }
+
+/* Dialog (docs/design-system.md): modal, on the scrim, raised paper, at
+   most 400px wide; the title a question or what happens, buttons at the end. */
+.dialog:modal {
+  box-sizing: border-box;
+  inline-size: min(400px, 100% - 2 * var(--space-4));
+  max-block-size: calc(100% - 2 * var(--space-6));
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-dialog);
+  font: var(--ui-body);
+  color: var(--ink);
+  /* Scrolling inside it never scrolls the page behind. */
+  overscroll-behavior: contain;
+
+  &::backdrop {
+    background: var(--scrim);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
+.dialog-title {
+  margin: 0 0 var(--space-3);
+  font: var(--ui-body);
+  font-weight: 600;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+}
+
+/* TextField (docs/design-system.md). */
+.text-field {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-item);
+  background: var(--paper-raised);
+  font: var(--ui-body);
+  color: var(--ink);
+
+  &::placeholder {
+    color: var(--ink-meta);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0;
+  }
+}
