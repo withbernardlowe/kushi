@@ -103,6 +103,23 @@ describe("moving a file to another folder", () => {
     await expect.poll(() => vault.textOf("日記/旅行/想法.md")).toBe("# 想法\n");
   });
 
+  test.each([
+    ["isComposing", { isComposing: true }],
+    // Safari sends the composition's last keydown as keyCode 229 after compositionend.
+    ["keyCode 229", { keyCode: 229 }],
+  ])("an IME's Enter (%s) picks a candidate and does not move", async (_, composing) => {
+    const vault = notes();
+    await renderApp("/", ready(vault));
+    await moveFromMenu("想法.md");
+    await userEvent.keyboard("封存");
+    filterBox()
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composing }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(moveDialog()).toBeVisible();
+    expect(vault.textOf("想法.md")).toBe("# 想法\n");
+  });
+
   test("a click on a folder moves there", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));

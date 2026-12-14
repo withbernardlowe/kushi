@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { checkEntryName, type NameProblem, splitExtension } from "../../core/vault/index.ts";
+import { isCompositionEvent } from "../../editor/view/index.ts";
 import { match } from "../../lib/result/index.ts";
 
 /** What the box says about a name it cannot take (TextField in docs/design-system.md). */
@@ -71,7 +72,7 @@ export const RenameBox = (props: RenameBoxProps) => {
         onChange={(event) => setValue(event.currentTarget.value)}
         onKeyDown={(event) => {
           // An input method's Enter picks a candidate; it does not rename.
-          if (event.nativeEvent.isComposing) return;
+          if (isCompositionEvent(event.nativeEvent)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             if (problem === undefined) end(true, false);

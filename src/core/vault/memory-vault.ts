@@ -91,6 +91,8 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
   };
   for (const [path, content] of Object.entries(seed.files)) store(path, content);
   let writesFail = false;
+  /** What every write gives while writes fail (`failWrites`). */
+  const writesFailNow = () => err(new VaultAccessFailed("writes fail in this memory vault"));
   /** Changes to make outside just before Kushi next writes or moves the file, by path. */
   const changes = new Map<string, FileContent>();
   const changeIfAsked = (path: string) => {
@@ -146,7 +148,7 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       return file === undefined ? err(new FileNotFound(path)) : ok(bytesOf(file.content));
     },
     writeNote: async (path, text, expected) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
       changeIfAsked(path);
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
@@ -154,7 +156,7 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       return ok(store(path, text));
     },
     createNote: async (path, text) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
       if (files.has(path) || folders().has(path)) return err(new AlreadyExists(path));
       // Missing folders come with the file; a file where a folder should be is in the way.
       if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
@@ -165,7 +167,7 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       return file === undefined ? err(new FileNotFound(path)) : ok(file.version);
     },
     moveFile: async (from, to, expected) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
       changeIfAsked(from);
       const file = files.get(from);
       if (file === undefined) return err(new FileNotFound(from));
@@ -181,14 +183,14 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       return ok(undefined);
     },
     createFolder: async (path) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
       if (files.has(path) || folders().has(path)) return err(new AlreadyExists(path));
       if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
       keep(path);
       return ok(undefined);
     },
     removeEmptyFolder: async (path) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
       const all = folders();
       if (!all.has(path)) return err(new FileNotFound(path));
       const inside = (entry: string) => entry.startsWith(`${path}/`);

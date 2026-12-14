@@ -3,11 +3,15 @@ import {
   folderOf,
   foldersAbove,
   isNote,
+  isWithin,
+  movedAlong,
   nameOf,
+  type NotePath,
   parseNotePath,
   splitExtension,
   withoutNoteExtension,
 } from "./index.ts";
+import { panic } from "../../lib/result/index.ts";
 
 describe("a note path from outside", () => {
   test.each(["日記/2026-12-10.md", "README.md", "a/b/c.canvas", "有 空白.md"])(
@@ -64,4 +68,24 @@ test("the folders above a path come outermost first", () => {
   expect(path._tag === "Ok" && foldersAbove(path.value)).toEqual(["專案", "專案/Kushi"]);
   const top = parseNotePath("README.md");
   expect(top._tag === "Ok" && foldersAbove(top.value)).toEqual([]);
+});
+
+describe("a path moving along with a folder", () => {
+  const path = (raw: string): NotePath => {
+    const parsed = parseNotePath(raw);
+    return parsed._tag === "Ok" ? parsed.value : panic(`"${raw}" is not a note path`);
+  };
+
+  test("the folder itself and what is inside it are within it; a sibling sharing its start is not", () => {
+    expect(isWithin("專案", path("專案"))).toBe(true);
+    expect(isWithin("專案/草稿/a.md", path("專案"))).toBe(true);
+    expect(isWithin("專案二/a.md", path("專案"))).toBe(false);
+  });
+
+  test("moves what is within the folder, and leaves anything else as it is", () => {
+    const [from, to] = [path("專案"), path("封存/專案")];
+    expect(movedAlong(path("專案/草稿/a.md"), from, to)).toBe("封存/專案/草稿/a.md");
+    expect(movedAlong(path("專案"), from, to)).toBe("封存/專案");
+    expect(movedAlong(path("專案二/a.md"), from, to)).toBe("專案二/a.md");
+  });
 });

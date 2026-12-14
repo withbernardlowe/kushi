@@ -59,6 +59,23 @@ describe("renaming a file in the file tree", () => {
     ]);
   });
 
+  test.each([
+    ["isComposing", { isComposing: true }],
+    // Safari sends the composition's last keydown as keyCode 229 after compositionend.
+    ["keyCode 229", { keyCode: 229 }],
+  ])("an IME's Enter (%s) picks a candidate and does not rename", async (_, composing) => {
+    const vault = notes();
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感");
+    nameBox()
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composing }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(nameBox()).toBeVisible();
+    expect(vault.textOf("想法.md")).toBe("# 想法\n");
+  });
+
   test("Enter renames the note, and the tree lists it under its new name", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));

@@ -13,6 +13,7 @@ import {
   folderOf,
   foldersAbove,
   isNote,
+  movedAlong,
   nameOf,
   type NotePath,
   parseNotePath,
@@ -69,7 +70,10 @@ const movedFolders = (
 ): ReadonlySet<string> =>
   new Set(
     [...folders].map((path) =>
-      path === from || path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path,
+      match(parseNotePath(path), {
+        Ok: ({ value }): string => movedAlong(value, from, to),
+        Err: () => path,
+      }),
     ),
   );
 
@@ -285,6 +289,9 @@ export const FileTree = () => {
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   /** The entry the move dialog (搬移到…) is open for. */
   const [moving, setMoving] = useState<NotePath | undefined>(undefined);
+  /** Waiting for the button's release to open the menu; aborted once the tree goes. */
+  const pendingMenu = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => pendingMenu.current?.abort(), []);
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
 
@@ -447,8 +454,17 @@ export const FileTree = () => {
             };
             // Where the menu comes on pressing (Firefox on Linux), releasing
             // the button would close it at once: it opens on release instead.
-            if ((event.buttons & 2) === 0) setMenu(at);
-            else addEventListener("pointerup", () => setMenu(at), { once: true });
+            pendingMenu.current?.abort();
+            if ((event.buttons & 2) === 0) {
+              setMenu(at);
+              return;
+            }
+            const waiting = new AbortController();
+            pendingMenu.current = waiting;
+            addEventListener("pointerup", () => setMenu(at), {
+              once: true,
+              signal: waiting.signal,
+            });
           }}
         />
       </ul>

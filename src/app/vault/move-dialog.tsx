@@ -6,6 +6,7 @@ import {
   type NotePath,
   type VaultEntry,
 } from "../../core/vault/index.ts";
+import { isCompositionEvent } from "../../editor/view/index.ts";
 
 /** How the dialog shows a folder: its path from the root, the root itself as `/`. */
 const shownFolder = (folder: NotePath | undefined): string => folder ?? "/";
@@ -122,7 +123,7 @@ export const MoveDialog = (props: MoveDialogProps) => {
         }}
         onKeyDown={(event) => {
           // An input method's keys pick its candidates; they do not choose a folder.
-          if (event.nativeEvent.isComposing) return;
+          if (isCompositionEvent(event.nativeEvent)) return;
           const keys: Record<string, (() => void) | undefined> = {
             ArrowDown: () => step(1),
             ArrowUp: () => step(-1),

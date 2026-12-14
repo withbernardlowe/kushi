@@ -1,4 +1,4 @@
-import { nameOf, type NotePath } from "./note-path.ts";
+import { isWithin, nameOf, type NotePath } from "./note-path.ts";
 import type { VaultEntry } from "./vault.ts";
 
 /** A folder an entry can be moved to (搬移到…). */
@@ -32,7 +32,6 @@ export const moveDestinations = (
   moving: NotePath,
 ): MoveDestination[] => {
   const name = nameOf(moving).toLowerCase();
-  const inside = (folder: NotePath) => folder === moving || folder.startsWith(`${moving}/`);
   const destination = (
     folder: NotePath | undefined,
     children: readonly VaultEntry[],
@@ -43,7 +42,7 @@ export const moveDestinations = (
   });
   const below = (children: readonly VaultEntry[]): MoveDestination[] =>
     children.flatMap((entry) =>
-      entry.kind === "folder" && !inside(entry.path)
+      entry.kind === "folder" && !isWithin(entry.path, moving)
         ? [destination(entry.path, entry.children), ...below(entry.children)]
         : [],
     );

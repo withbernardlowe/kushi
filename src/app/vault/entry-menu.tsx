@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import type { NotePath } from "../../core/vault/index.ts";
-import { itemsIn, moveFocus } from "../shell/more-menu.tsx";
+import { itemsIn, moveFocus } from "../shell/menu.ts";
 
 /** Where a row's menu opens: for which entry, and at which point of the viewport. */
 export type MenuAt = {

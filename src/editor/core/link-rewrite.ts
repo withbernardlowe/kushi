@@ -62,6 +62,12 @@ type LinkSource =
   | { readonly range: TextRange; readonly syntax: "wiki" }
   | { readonly range: TextRange; readonly syntax: "markdown"; readonly wrapped: boolean };
 
+/** The part of `text[from, to)` before its first `#`: a link's path without its heading. */
+const beforeHeading = (text: string, from: number, to: number): TextRange => {
+  const heading = text.indexOf("#", from);
+  return { from, to: heading === -1 || heading > to ? to : heading };
+};
+
 /**
  * The source of a standard Markdown link or image whose destination is
  * `destination`: the path before any `#heading`, inside any `<` `>`.
@@ -71,10 +77,9 @@ const markdownSource = (text: string, destination: TextRange): LinkSource | unde
   const wrapped = text[destination.from] === "<";
   const from = wrapped ? destination.from + 1 : destination.from;
   const end = wrapped ? destination.to - 1 : destination.to;
-  const heading = text.indexOf("#", from);
-  const to = heading === -1 || heading > end ? end : heading;
-  if (SCHEME.test(text.slice(from, to))) return undefined;
-  return { range: { from, to }, syntax: "markdown", wrapped };
+  const range = beforeHeading(text, from, end);
+  if (SCHEME.test(text.slice(range.from, range.to))) return undefined;
+  return { range, syntax: "markdown", wrapped };
 };
 
 /** The link sources of a line, in the order they are written. */
@@ -93,9 +98,7 @@ const linkSourcesOf = (text: string, description: LineDescription): LinkSource[]
       continue;
     }
     // An internal link's destination holds its headings too: `想法#第一節`.
-    const { from, to } = link.destination;
-    const heading = text.indexOf("#", from);
-    wiki({ from, to: heading === -1 || heading > to ? to : heading });
+    wiki(beforeHeading(text, link.destination.from, link.destination.to));
   }
   for (const span of description.spans) {
     if (span.embed?.syntax === "wiki") wiki(span.embed.destination);
@@ -261,8 +264,14 @@ const replacementsIn = (plan: MovePlan, writer: Writer, note: NoteText): Replace
 
 const BOM = "﻿";
 
-/** `note` with `replacements` made, each within its line. */
-const replaced = (note: NoteText, replacements: readonly Replacement[]): NoteText => ({
+/**
+ * `note` with `replacements` made, each within its line; those on a line
+ * must come in the order they are on it, none overlapping.
+ */
+export const withReplacements = (
+  note: NoteText,
+  replacements: readonly Replacement[],
+): NoteText => ({
   lines: note.lines.map((line, index) => {
     let { text } = line;
     const onLine = replacements.filter((replacement) => replacement.line === index);
@@ -301,7 +310,7 @@ export const rewriteLinks = (plan: MovePlan, notes: Iterable<NoteToCheck>): Note
     if (replacements.length === 0) continue;
     rewrites.push({
       path,
-      text: serializeNoteText(replaced(parseNoteText(text), replacements)),
+      text: serializeNoteText(withReplacements(parseNoteText(text), replacements)),
       replacements,
     });
   }

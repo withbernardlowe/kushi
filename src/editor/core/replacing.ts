@@ -1,5 +1,5 @@
 import type { Edit, EditorState } from "./commands.ts";
-import type { Replacement } from "./link-rewrite.ts";
+import { type Replacement, withReplacements } from "./link-rewrite.ts";
 import type { Position } from "./selection.ts";
 
 /**
@@ -24,15 +24,7 @@ const shifted = (position: Position, replacements: readonly Replacement[]): Posi
  */
 export const replaceRanges = (state: EditorState, replacements: readonly Replacement[]): Edit => {
   const ordered = replacements.toSorted((a, b) => a.line - b.line || a.from - b.from);
-  const lines = state.note.lines.map((line, index) => {
-    let { text } = line;
-    for (const { from, to, text: inserted } of ordered
-      .filter((replacement) => replacement.line === index)
-      .toReversed()) {
-      text = text.slice(0, from) + inserted + text.slice(to);
-    }
-    return { ...line, text };
-  });
+  const { lines } = withReplacements(state.note, ordered);
   const first = ordered[0]?.line ?? state.selection.focus.line;
   const last = ordered.at(-1)?.line ?? first - 1;
   const touched = last - first + 1;

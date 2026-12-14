@@ -198,12 +198,13 @@
   display: flex;
   flex-direction: column;
   /* Held near the top, so it stays put while filtering shortens the list. */
-  margin-block: 15vh auto;
+  margin-block: var(--space-7) auto;
 }
 
 .move-dialog-list {
   overflow-y: auto;
-  max-block-size: calc(8 * (20px + 2 * var(--space-1)));
+  /* Eight rows: a line of the dialog's ui-body and the option's padding. */
+  max-block-size: calc(8 * (1lh + 2 * var(--space-1)));
   margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;

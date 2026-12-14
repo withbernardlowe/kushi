@@ -52,8 +52,11 @@ const collect = async (root: FileSystemDirectoryHandle): Promise<VaultEntry[]> =
   return entries;
 };
 
+/** Any other failure of File System Access: the folder could not be reached as asked. */
+const accessFailed = (cause: unknown) => new VaultAccessFailed(cause);
+
 const missingOrFailed = (path: NotePath) => (cause: unknown) =>
-  isMissing(cause) ? new FileNotFound(path) : new VaultAccessFailed(cause);
+  isMissing(cause) ? new FileNotFound(path) : accessFailed(cause);
 
 /**
  * Follows `path` from `root` to the folder it is in, and gives its name
@@ -105,10 +108,7 @@ const fileAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
 const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
   gen(async function* () {
     const file = yield* await fileAt(root, path);
-    const buffer = yield* await fromPromise(
-      () => file.arrayBuffer(),
-      (cause) => new VaultAccessFailed(cause),
-    );
+    const buffer = yield* await fromPromise(() => file.arrayBuffer(), accessFailed);
     return { file, bytes: new Uint8Array(buffer) };
   });
 
@@ -171,11 +171,7 @@ declare global {
  */
 export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   name: root.name,
-  listTree: () =>
-    fromPromise(
-      () => collect(root),
-      (cause) => new VaultAccessFailed(cause),
-    ),
+  listTree: () => fromPromise(() => collect(root), accessFailed),
   readNote: (path) =>
     gen(async function* () {
       const { file, bytes } = yield* await contentAt(root, path);
@@ -207,15 +203,17 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   createNote: (path, text) =>
     gen(async function* () {
       const { folder, name } = yield* await parentOf(root, path, { create: true });
-      const failed = (cause: unknown) => new VaultAccessFailed(cause);
-      const taken = yield* await fromPromise(() => holds(folder, name), failed);
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
       yield* nothingAt(path, taken);
       const handle = yield* await fromPromise(
         () => folder.getFileHandle(name, { create: true }),
-        failed,
+        accessFailed,
       );
-      yield* await fromPromise(() => replaceBytes(handle, new TextEncoder().encode(text)), failed);
-      return versionOf(yield* await fromPromise(() => handle.getFile(), failed));
+      yield* await fromPromise(
+        () => replaceBytes(handle, new TextEncoder().encode(text)),
+        accessFailed,
+      );
+      return versionOf(yield* await fromPromise(() => handle.getFile(), accessFailed));
     }),
   readVersion: (path) =>
     gen(async function* () {
@@ -229,8 +227,7 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
       );
       yield* unchangedSince(from, current, expected);
       const { folder, name } = yield* await parentOf(root, to, { create: true });
-      const failed = (cause: unknown) => new VaultAccessFailed(cause);
-      const taken = yield* await fromPromise(() => holds(folder, name), failed);
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
       yield* nothingAt(to, taken);
       yield* await fromPromise(() => handle.move(folder, name), missingOrFailed(from));
       return undefined;
@@ -238,10 +235,12 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   createFolder: (path) =>
     gen(async function* () {
       const { folder, name } = yield* await parentOf(root, path, { create: true });
-      const failed = (cause: unknown) => new VaultAccessFailed(cause);
-      const taken = yield* await fromPromise(() => holds(folder, name), failed);
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
       yield* nothingAt(path, taken);
-      yield* await fromPromise(() => folder.getDirectoryHandle(name, { create: true }), failed);
+      yield* await fromPromise(
+        () => folder.getDirectoryHandle(name, { create: true }),
+        accessFailed,
+      );
       return undefined;
     }),
   removeEmptyFolder: (path) =>
@@ -251,9 +250,8 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
         () => folder.getDirectoryHandle(name),
         missingOrFailed(path),
       );
-      const failed = (cause: unknown) => new VaultAccessFailed(cause);
       // Without `recursive`, removing a folder with anything in it throws; checked first to say so.
-      const empty = yield* await fromPromise(() => isEmpty(handle), failed);
+      const empty = yield* await fromPromise(() => isEmpty(handle), accessFailed);
       yield* emptyAt(path, empty);
       yield* await fromPromise(() => folder.removeEntry(name), missingOrFailed(path));
       return undefined;
