@@ -46,8 +46,11 @@ const mount = (text: string): EditorView => {
   const vault = fakeVault({ "附件/圖片.png": COFFEE_CUP_PNG });
   return mountForTest(text, {
     linkFiles: vault.linkFiles,
-    notePath: childPath(undefined, "筆記.md"),
-    readImage: vault.readImage,
+    images: {
+      files: vault.linkFiles,
+      notePath: childPath(undefined, "筆記.md"),
+      read: vault.readImage,
+    },
   });
 };
 

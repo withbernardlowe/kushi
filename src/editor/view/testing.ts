@@ -48,6 +48,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--paper-raised": "#ffffff",
   "--shadow-popover": "0 6px 18px rgba(43, 42, 39, 0.14)",
   "--radius-md": "6px",
+  "--figure-failed-height": "3em",
   "--radius-item": "5px",
   "--ui-body": "400 13px/20px sans-serif",
   "--ui-url": "400 12px/1.5 monospace",
@@ -64,8 +65,11 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--font-mono": "monospace",
 };
 
-/** What a file of the test vault reads as: its bytes, or a failure. */
-export type FakeFile = Uint8Array<ArrayBuffer> | "unreadable";
+/**
+ * What a file of the test vault reads as: its bytes, or a failure;
+ * `gone` is listed but no longer there when read.
+ */
+export type FakeFile = Uint8Array<ArrayBuffer> | "unreadable" | "gone";
 
 /**
  * A vault of `files` as the editor sees it for its embeds: listed for the
@@ -88,7 +92,7 @@ export const fakeVault = (files: Readonly<Record<string, FakeFile>>) => {
   ): AsyncResult<Uint8Array<ArrayBuffer>, ReadBytesError> => {
     reads.push(path);
     const content = contents.get(path);
-    if (content === undefined) return err(new FileNotFound(path));
+    if (content === undefined || content === "gone") return err(new FileNotFound(path));
     if (content === "unreadable") return err(new VaultAccessFailed("unreadable"));
     return ok(content);
   };

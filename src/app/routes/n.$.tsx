@@ -161,7 +161,10 @@ const editAndSave = (
 ): (() => void) => {
   const opened = openForEditing(path, file);
   // The editor reads the images the note embeds from the vault, by path.
-  const editorOptions = { linkFiles, notePath: path, readImage: vault.readBytes };
+  const editorOptions = {
+    linkFiles,
+    images: { files: linkFiles, notePath: path, read: vault.readBytes },
+  };
   let view = mountEditor(host, opened.text, editorOptions);
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";

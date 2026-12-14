@@ -5,7 +5,6 @@ import "@fontsource/lxgw-wenkai-tc/300.css";
 import "@fontsource/lxgw-wenkai-tc/400.css";
 import "@fontsource/lxgw-wenkai-tc/700.css";
 import "./editor.css";
-import type { NotePath } from "../../core/vault/index.ts";
 import { fromPromise, match } from "../../lib/result/index.ts";
 import {
   applyCommand,
@@ -44,7 +43,7 @@ import {
   readDomSelection,
   writeDomSelection,
 } from "./dom-position.ts";
-import { attachEmbedImages, type ReadImage } from "./embed-images.ts";
+import { attachEmbedImages, type ImageSource } from "./embed-images.ts";
 import { attachInput, type HistoryMove, type Motion } from "./input.ts";
 import { attachLinkOpening, attachLinkPreview } from "./link.ts";
 import { attachLinkSuggestions, type LinkFiles } from "./link-suggestions.ts";
@@ -80,13 +79,8 @@ export type EditorView = {
 export type EditorOptions = {
   /** The vault's files, for the link suggestions; without them `[[` suggests nothing. */
   readonly linkFiles?: LinkFiles;
-  /** The Note Path of the note being edited, which its embeds are resolved from. */
-  readonly notePath?: NotePath;
-  /**
-   * Reads a file of the vault, for the images the note embeds. Without it,
-   * `linkFiles` or `notePath`, embeds show no images.
-   */
-  readonly readImage?: ReadImage;
+  /** Where the images the note embeds come from; without it, embeds show no images. */
+  readonly images?: ImageSource;
 };
 
 /** The browser refused to write the clipboard, for example without permission. */
@@ -123,11 +117,10 @@ export const mountEditor = (
   host.append(container);
   renderNote(element, state.note);
   const caret = createCaret(container, element);
-  const { linkFiles, notePath, readImage } = options;
   const images =
-    linkFiles === undefined || notePath === undefined || readImage === undefined
+    options.images === undefined
       ? { sync: () => {}, destroy: () => {} }
-      : attachEmbedImages(element, { notePath, files: linkFiles, read: readImage });
+      : attachEmbedImages(element, options.images);
 
   const select = (selection: Selection) => {
     state = setSelection(state, selection);

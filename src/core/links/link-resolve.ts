@@ -79,19 +79,32 @@ export const resolveLink = (
   return lookUp(destination.includes("/") ? byPath : byName, destination);
 };
 
-/** `destination` with its `%XX` escapes decoded, or as written when they are not valid UTF-8. */
-const decoded = (destination: string): string =>
+/** Text whose `%XX` escapes are not valid UTF-8, which `decodeURIComponent` refuses. */
+class MalformedEscape {
+  readonly _tag = "MalformedEscape";
+  constructor(readonly cause: unknown) {}
+}
+
+/** `text` with its `%XX` escapes decoded; as written when they are not valid UTF-8. */
+export const percentDecoded = (text: string): string =>
   match(
     tryCatch(
-      () => decodeURIComponent(destination),
-      () => destination,
+      () => decodeURIComponent(text),
+      (cause) => new MalformedEscape(cause),
     ),
-    { Ok: ({ value }) => value, Err: ({ error }) => error },
+    { Ok: ({ value }) => value, Err: () => text },
   );
 
 /** `destination` without the `<>` CommonMark lets a destination holding spaces be wrapped in. */
 const unwrapped = (destination: string): string =>
   destination.startsWith("<") && destination.endsWith(">") ? destination.slice(1, -1) : destination;
+
+/**
+ * The path the destination of a standard Markdown image, `![…](destination)`,
+ * writes: unwrapped from `<>`, its `%XX` escapes decoded.
+ */
+export const markdownDestinationPath = (destination: string): string =>
+  percentDecoded(unwrapped(destination));
 
 /**
  * The file the destination of a standard Markdown image, `![…](destination)`,
@@ -106,7 +119,7 @@ export const resolveMarkdownDestination = (
   from: NotePath,
   destination: string,
 ): NotePath | undefined => {
-  const written = decoded(unwrapped(destination));
+  const written = markdownDestinationPath(destination);
   const fromFolder = fromNoteFolder(from, written);
   const fromNote =
     fromFolder === undefined ? undefined : lookUp(files.linkIndex.byPath, fromFolder);

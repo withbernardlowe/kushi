@@ -430,8 +430,11 @@ describe.runIf(inChromium)("in a 10,000-character note with many images", () => 
     const vault = fakeVault(files);
     const view = mountForTest(NOTE_WITH_IMAGES, {
       linkFiles: vault.linkFiles,
-      notePath: childPath(undefined, "筆記.md"),
-      readImage: vault.readImage,
+      images: {
+        files: vault.linkFiles,
+        notePath: childPath(undefined, "筆記.md"),
+        read: vault.readImage,
+      },
     });
     const embeds = NOTE_WITH_IMAGES.split("![[").length - 1;
     expect(embeds).toBeGreaterThanOrEqual(80);

@@ -29,7 +29,7 @@ const isNotePath = (raw: string): raw is NotePath =>
   raw.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 
 /** The last segment of a path: the file or folder name. */
-export const nameOf = (path: NotePath): string => path.slice(path.lastIndexOf("/") + 1);
+export const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 /** The folder `path` is in, or undefined at the vault's root: `a/b/c.md` → `a/b`. */
 export const folderOf = (path: NotePath): NotePath | undefined => {
