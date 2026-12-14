@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { vaultFilesOf } from "../../core/links/index.ts";
 import { treeOf } from "../../core/links/testing.ts";
 import {
@@ -12,9 +13,13 @@ import { type AsyncResult, err, match, ok, panic } from "../../lib/result/index.
 import type { EditorView, LinkFiles } from "./index.ts";
 import { lineAt, measureLayout, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
-afterEach(unmountAll);
+afterEach(() => {
+  vi.restoreAllMocks();
+  unmountAll();
+});
 
 const INK_FAINT = "rgb(179, 176, 170)";
+const INK_META = "rgb(154, 151, 146)";
 
 const pathOf = (raw: string): NotePath =>
   match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
@@ -148,5 +153,117 @@ describe("the source of a line of embeds only", () => {
     expect(image.getBoundingClientRect().top).toBeGreaterThanOrEqual(
       line.getBoundingClientRect().bottom,
     );
+  });
+});
+
+/** The figures drawn below line `line`. */
+const figuresBelow = (view: EditorView, line: number): HTMLElement[] =>
+  Array.from(lineAt(view, line).nextElementSibling?.querySelectorAll<HTMLElement>(".kushi-figure") ?? []);
+
+const rectOf = (element: Element) => element.getBoundingClientRect();
+
+describe("how images are laid out", () => {
+  test("several on one line sit side by side in order, and wrap when the column is full", async () => {
+    const vault = fakeVault({ "a.png": await png(100, 40), "b.png": await png(120, 40), "c.png": await png(700, 40) });
+    const view = mount("![[b.png]] ![[a.png]] ![[c.png]]", vault);
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["120x40", "100x40", "700x40"]);
+    const [b, a, c] = imagesBelow(view, 0).map(rectOf);
+    expect(a?.top).toBe(b?.top);
+    expect(a?.left).toBeGreaterThan(b?.right ?? Infinity);
+    expect(c?.top).toBeGreaterThan(a?.bottom ?? Infinity);
+  });
+
+  test("an image is never wider than the text column, and a small one is not enlarged", async () => {
+    const vault = fakeVault({ "wide.png": await png(2000, 1000), "small.png": await png(16, 12) });
+    const view = mount("![[wide.png]]\n![[small.png]]", vault);
+    await expect.poll(() => sizesBelow(view, 1)).toEqual(["16x12"]);
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["2000x1000"]);
+    const column = rectOf(view.element).width;
+    const wide = rectOf(imagesBelow(view, 0)[0] ?? panic("no wide image"));
+    expect(wide.width).toBeCloseTo(column, 0);
+    expect(wide.height).toBeCloseTo(column / 2, 0);
+    const small = rectOf(imagesBelow(view, 1)[0] ?? panic("no small image"));
+    expect([small.width, small.height]).toEqual([16, 12]);
+  });
+
+  test("an image seen before keeps its place before it loads again", async () => {
+    const vault = fakeVault({ "seen.png": await png(64, 48) });
+    const first = mount("![[seen.png]]", vault);
+    await expect.poll(() => sizesBelow(first, 0)).toEqual(["64x48"]);
+    unmountAll();
+    const view = mountForTest("![[seen.png]]", {
+      linkFiles: vault.linkFiles,
+      notePath: NOTE_PATH,
+      readImage: () => new Promise(() => {}),
+    });
+    const figure = figuresBelow(view, 0)[0] ?? panic("no figure");
+    expect([rectOf(figure).width, rectOf(figure).height]).toEqual([64, 48]);
+  });
+});
+
+describe("loading", () => {
+  test("an image embedded twice is read once, and its URL revoked once nothing shows it", async () => {
+    const revoked = vi.spyOn(URL, "revokeObjectURL");
+    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const view = mount("![[a.png]]\n看 ![[A.PNG]] 兩次 ![[a.png]]", vault);
+    await expect.poll(() => sizesBelow(view, 1)).toEqual(["40x30", "40x30"]);
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
+    expect(vault.reads).toEqual(["a.png"]);
+    const url = imagesBelow(view, 0)[0]?.src;
+    expect(new Set(imagesBelow(view, 1).map((image) => image.src))).toEqual(new Set([url]));
+    expect(revoked).not.toHaveBeenCalled();
+    view.destroy();
+    await expect.poll(() => revoked.mock.calls).toEqual([[url]]);
+  });
+
+  test("deleting an embed's source takes its image away, and revokes its URL", async () => {
+    const revoked = vi.spyOn(URL, "revokeObjectURL");
+    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const view = mount("看 ![[a.png]]", vault);
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
+    await placeCaret(view, 0, 12);
+    for (let index = 0; index < 10; index++) await userEvent.keyboard("{Backspace}");
+    expect(view.text()).toBe("看 ");
+    expect(lineAt(view, 0).nextElementSibling).toBeNull();
+    await expect.poll(() => revoked.mock.calls.length).toBe(1);
+  });
+
+  test("a file added to the vault later shows once the vault is listed again", async () => {
+    const vault = fakeVault({});
+    const view = mount("![[新.png]]", vault);
+    await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 新.png");
+    vault.add("附件/新.png", await png(30, 30));
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["30x30"]);
+  });
+});
+
+describe("a figure that cannot show its image", () => {
+  test("says the file is not found, or cannot be loaded, in boxes of one fixed height", async () => {
+    const vault = fakeVault({
+      "壞.png": "unreadable",
+      "假.png": new Uint8Array([1, 2, 3]),
+    });
+    const view = mount("![[沒有.png]]\n![[壞.png]]\n![[假.png]]", vault);
+    const texts = () => [0, 1, 2].map((line) => figuresBelow(view, line)[0]?.textContent);
+    await expect
+      .poll(texts)
+      .toEqual(["找不到 沒有.png", "無法載入 壞.png", "無法載入 假.png"]);
+    const boxes = [0, 1, 2].map((line) =>
+      rectOf(figuresBelow(view, line)[0]?.firstElementChild ?? panic("no box")),
+    );
+    expect(new Set(boxes.map((box) => box.height)).size).toBe(1);
+    expect(boxes[0]?.height).toBeGreaterThan(20);
+    const style = getComputedStyle(figuresBelow(view, 0)[0]?.firstElementChild ?? panic("no box"));
+    expect(style.color).toBe(INK_META);
+  });
+
+  test("fixing the file name shows the image at once", async () => {
+    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const view = mount("看 ![[b.png]]", vault);
+    await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 b.png");
+    view.select({ anchor: { line: 0, column: 5 }, focus: { line: 0, column: 6 } });
+    await userEvent.keyboard("a");
+    expect(view.text()).toBe("看 ![[a.png]]");
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
   });
 });

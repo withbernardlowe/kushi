@@ -47,6 +47,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--highlight": "rgba(47, 111, 176, 0.16)",
   "--label": "#e3e1dc",
   "--code-bg": "#ecebe7",
+  "--image-bg": "#e3e1dc",
   "--note-code": "400 14px/1.7 monospace",
   "--duration-reveal": "120ms",
   "--selection": "rgba(47, 111, 176, 0.22)",

@@ -76,12 +76,12 @@ type SharedUrl = {
 /**
  * What a figure is drawn for. `waiting`: nothing yet, before the vault is
  * first listed; `notFound`: no file matches; `file`: the file it shows (or
- * fails to), whose shared URL it holds.
+ * fails to), whose shared URL it holds, `done` once it is drawn.
  */
 type FigureState =
   | { readonly _tag: "waiting" }
   | { readonly _tag: "notFound" }
-  | { readonly _tag: "file"; readonly path: NotePath };
+  | { readonly _tag: "file"; readonly path: NotePath; readonly done: boolean };
 
 export type EmbedImages = {
   /** Fills the figures drawn since the last call and lets go of the ones no longer drawn. */
@@ -154,19 +154,19 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
     figure.style.aspectRatio = `${size.width} / ${size.height}`;
   };
 
-  /** Whether `figure` still waits for the image of `path`. */
-  const stillFor = (figure: HTMLElement, path: NotePath) => {
-    const state = states.get(figure);
-    return state?._tag === "file" && state.path === path && figure.childElementCount === 0;
-  };
-
   const load = (figure: HTMLElement, embed: Embed, path: NotePath) => {
-    states.set(figure, { _tag: "file", path });
+    const loading: FigureState = { _tag: "file", path, done: false };
+    states.set(figure, loading);
     reserve(figure, path);
+    // Whether the figure is still drawn for this load, which then may finish.
+    const stillFor = () => {
+      if (states.get(figure) !== loading) return false;
+      states.set(figure, { _tag: "file", path, done: true });
+      return true;
+    };
     void acquire(path).then(async (loaded) => {
-      if (!stillFor(figure, path)) return;
       if ("failure" in loaded) {
-        showFailure(figure, embed, loaded.failure);
+        if (stillFor()) showFailure(figure, embed, loaded.failure);
         return;
       }
       const image = new Image();
@@ -177,7 +177,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
         () => image.decode(),
         (cause) => new ImageDecodeFailed(cause),
       );
-      if (!stillFor(figure, path)) return;
+      if (!stillFor()) return;
       match(decoded, {
         Ok: () => {
           const size = { width: image.naturalWidth, height: image.naturalHeight };
@@ -215,14 +215,15 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
       load(figure, embed, path);
       return;
     }
+    const state = states.get(old);
     states.delete(old);
-    if (old.childElementCount === 0) {
+    if (state?._tag !== "file" || !state.done) {
       // Still loading: load again for the new figure, sharing the same read.
       load(figure, embed, path);
       release(path);
       return;
     }
-    states.set(figure, { _tag: "file", path });
+    states.set(figure, state);
     figure.replaceChildren(...old.childNodes);
   };
 
