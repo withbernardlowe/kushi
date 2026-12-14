@@ -389,11 +389,15 @@ export const FileTree = () => {
             const from = event.currentTarget.getBoundingClientRect();
             // From the keyboard (the menu key, Shift+F10) there is no pointer: open below the row.
             const byPointer = event.button === 2;
-            setMenu({
+            const at = {
               path: entry.path,
               x: byPointer ? event.clientX : from.left + from.width / 2,
               y: byPointer ? event.clientY : from.bottom,
-            });
+            };
+            // Where the menu comes on pressing (Firefox on Linux), releasing
+            // the button would close it at once: it opens on release instead.
+            if ((event.buttons & 2) === 0) setMenu(at);
+            else addEventListener("pointerup", () => setMenu(at), { once: true });
           }}
         />
       </ul>
