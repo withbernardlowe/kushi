@@ -1,3 +1,4 @@
+import { match, tryCatch } from "../../lib/result/index.ts";
 import { folderOf, nameOf, type NotePath } from "../vault/index.ts";
 import type { LinkTarget, VaultFiles } from "./vault-files.ts";
 
@@ -76,4 +77,38 @@ export const resolveLink = (
     return path === undefined ? undefined : lookUp(byPath, path);
   }
   return lookUp(destination.includes("/") ? byPath : byName, destination);
+};
+
+/** `destination` with its `%XX` escapes decoded, or as written when they are not valid UTF-8. */
+const decoded = (destination: string): string =>
+  match(
+    tryCatch(
+      () => decodeURIComponent(destination),
+      () => destination,
+    ),
+    { Ok: ({ value }) => value, Err: ({ error }) => error },
+  );
+
+/** `destination` without the `<>` CommonMark lets a destination holding spaces be wrapped in. */
+const unwrapped = (destination: string): string =>
+  destination.startsWith("<") && destination.endsWith(">") ? destination.slice(1, -1) : destination;
+
+/**
+ * The file the destination of a standard Markdown image, `![…](destination)`,
+ * written in the note at `from` points to, or undefined when no file of
+ * `files` is there. Wrapped in `<>` or not, `%XX` escapes decoded; a path
+ * starting with `./` or `../` from the note's folder, any other from the
+ * vault's root first, then from the note's folder. `destination` is
+ * without a title.
+ */
+export const resolveMarkdownDestination = (
+  files: VaultFiles,
+  from: NotePath,
+  destination: string,
+): NotePath | undefined => {
+  const written = decoded(unwrapped(destination));
+  const fromFolder = fromNoteFolder(from, written);
+  const fromNote =
+    fromFolder === undefined ? undefined : lookUp(files.linkIndex.byPath, fromFolder);
+  return isRelative(written) ? fromNote : (lookUp(files.linkIndex.byPath, written) ?? fromNote);
 };

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { childPath } from "../vault/index.ts";
-import { resolveLink, vaultFilesOf } from "./index.ts";
+import { resolveLink, resolveMarkdownDestination, vaultFilesOf } from "./index.ts";
 import { treeOf } from "./testing.ts";
 
 /** The file `destination`, written in the note at `from`, points to in a vault holding `paths`. */
@@ -78,5 +78,55 @@ describe("resolving an internal link", () => {
     const paths = ["a.png", "日記/散步.md"];
     expect(resolve(paths, "日記/散步.md", "../../a.png")).toBeUndefined();
     expect(resolve(paths, "日記/散步.md", "../../日記/../a.png")).toBeUndefined();
+  });
+});
+
+/** The file `destination`, written in `![…](destination)` in the note at `from`, points to in a vault holding `paths`. */
+const resolveImage = (paths: readonly string[], from: string, destination: string) =>
+  resolveMarkdownDestination(vaultFilesOf(treeOf(paths)), childPath(undefined, from), destination);
+
+// What Obsidian finds for the destination of a standard Markdown image.
+describe("resolving a standard Markdown image's destination", () => {
+  test("a path is found from the vault's root first, then from the note's folder", () => {
+    const paths = ["附件/a.png", "日記/附件/a.png", "日記/附件/b.png", "日記/散步.md"];
+    expect(resolveImage(paths, "日記/散步.md", "附件/a.png")).toBe("附件/a.png");
+    expect(resolveImage(paths, "日記/散步.md", "附件/b.png")).toBe("日記/附件/b.png");
+    expect(resolveImage(paths, "日記/散步.md", "附件/c.png")).toBeUndefined();
+  });
+
+  test("a name alone is found at the root or in the note's folder, not elsewhere", () => {
+    const paths = ["a.png", "日記/b.png", "附件/c.png", "日記/散步.md"];
+    expect(resolveImage(paths, "日記/散步.md", "a.png")).toBe("a.png");
+    expect(resolveImage(paths, "日記/散步.md", "b.png")).toBe("日記/b.png");
+    expect(resolveImage(paths, "日記/散步.md", "c.png")).toBeUndefined();
+  });
+
+  test("a path starting with `./` or `../` is found from the note's folder", () => {
+    const paths = ["a.png", "日記/a.png", "日記/散步.md"];
+    expect(resolveImage(paths, "日記/散步.md", "./a.png")).toBe("日記/a.png");
+    expect(resolveImage(paths, "日記/散步.md", "../a.png")).toBe("a.png");
+    expect(resolveImage(paths, "日記/散步.md", "../../a.png")).toBeUndefined();
+  });
+
+  test("`%XX` escapes are decoded", () => {
+    const paths = ["附件/我的 照片.png", "散步.md"];
+    expect(resolveImage(paths, "散步.md", "附件/我的%20照片.png")).toBe("附件/我的 照片.png");
+    expect(resolveImage(paths, "散步.md", "%E9%99%84%E4%BB%B6/我的%20照片.png")).toBe(
+      "附件/我的 照片.png",
+    );
+  });
+
+  test("a destination that is not a valid escape is looked up as written", () => {
+    const paths = ["100%.png", "散步.md"];
+    expect(resolveImage(paths, "散步.md", "100%.png")).toBe("100%.png");
+  });
+
+  test("a destination wrapped in `<>` is found without them", () => {
+    const paths = ["附件/我的 照片.png", "散步.md"];
+    expect(resolveImage(paths, "散步.md", "<附件/我的 照片.png>")).toBe("附件/我的 照片.png");
+  });
+
+  test("names are found without regard to case", () => {
+    expect(resolveImage(["附件/A.png", "散步.md"], "散步.md", "附件/a.PNG")).toBe("附件/A.png");
   });
 });
