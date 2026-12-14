@@ -42,13 +42,46 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 ### 只能在 Chromium 跑的測試
 
-透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`）。依賴 headless Chromium 固定 vsync 的 `editor.performance.test.ts` 也是。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
+透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`）。`editor.performance.test.ts` 的時間關卡也只在 Chromium 跑（見下面的「編輯器的效能關卡」）。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
 
 用到路由的畫面，測試時用 `src/app/testing.tsx` 的 `renderApp(路徑, 筆記庫來源)` render 整個 app：它用 `createMemoryHistory` 建一個新的 router，不碰真的 `window.location`，每個測試也不共用同一個 router。筆記庫來源用 `src/adapters/fake-vault-source.ts` 的 `fakeVaultSource`，從「沒開過」「可以用」「要重新許可」「瀏覽器不支援」之中選一種狀態開始，「開啟目錄」打開的是記憶體筆記庫（`src/core/vault/` 的 `createMemoryVault`，或內含範例筆記的 `createSampleVault`），不碰真的目錄選擇器；「要重新許可」時按「繼續使用」得到什麼（許可、拒絕、目錄已經不在）也由測試決定。要模擬在 Kushi 外面（Obsidian、git）新增、修改或刪除檔案，用記憶體筆記庫的 `writeOutside(路徑, 內容)`、`deleteOutside(路徑)`；要讓 app 重讀目錄樹和打開的筆記（回到 Kushi），再發一個視窗的 `focus` 事件。寫法見 `src/app/vault.test.tsx`、`src/app/coming-back.test.tsx`。
 
 筆記庫轉接器的共同規格寫在 `src/core/vault/vault-contract.ts`，每個轉接器的測試都呼叫 `describeVaultContract` 跑一次。File System Access 轉接器用 OPFS（`navigator.storage.getDirectory()`）的 handle 測，Chromium 和 Firefox 都能跑。
 
 中文輸入法的測試方法另外寫在 [editor-input.md](editor-input.md)。
+
+### 編輯器的效能關卡
+
+效能關卡不用絕對毫秒當門檻。同樣的程式碼，在舊電腦、模擬執行的瀏覽器、忙碌的 CI runner 上可能慢好幾倍，在很快的開發機上又可能把「每次輸入整篇重來」的退步放過，所以「16ms 內」這種數字在不同機器上會得到不同結論。改由三種任何機器都得到同樣結論的關卡守門，各抓不同的退步：
+
+- **DOM 改動數**（`editor.dom-changes.test.ts`，在 `pnpm check` 裡）：證明每次輸入的工作量跟筆記長度無關。同一個輸入，在一萬字的長筆記（`LONG_NOTE`）和局部內容相同的短筆記（`SHORT_NOTE`，同樣的開頭加兩個 section）上做，游標放在同一個 section 的同一個位置，兩邊只差在長度。用 `MutationObserver` 數新增、移除的節點數，加上文字與屬性的改動數，兩邊要完全相等；游標以外的行，元素在輸入前後還是同一個物件。它抓的是「多畫了」：每次輸入重繪整篇或重繪不相干的行。改動數在任何機器上都一樣，所以沒有門檻要調，Chromium 與 Firefox 都跑（組字依賴 CDP，只在 Chromium）。失敗訊息列出兩邊的改動數、多出來的改動，以及被重繪的行。
+- **50ms 上限**（`editor.performance.test.ts`，在 `pnpm check` 裡，只在 Chromium）：一萬字筆記裡每個情境的 p95 小於 50ms，只擋任何機器上都看得出來的災難性退步。`[[` 在一萬與十萬個檔案時打字的情境也只受這個上限約束：照 ADR 0006，第一個字母幾乎符合所有名稱，搜尋本來就隨檔案數增加，超過上限就是該換二字索引的訊號。
+- **版本比較**（`pnpm perf:compare`，見下面）：同一台機器上交錯量測錨點版本與目前的版本，超過 1.2 倍就失敗。它抓的是 DOM 改動數看不到的變慢，例如每次按鍵重新解析整篇，或一點一點累積的退步。
+
+長、短筆記的**時間比值**關卡延後到 #108：現在的編輯器每次輸入本來就有隨長度增加的工作（強制排版、對所有行的查詢），長短比已經在 2 倍左右，分不出現況和「每次重新解析整篇」這類退步，要等這些工作去掉後再上。
+
+時間量的是主執行緒的工作，不是「按鍵到下一個 frame」：從事件的 `timeStamp` 量到編輯器處理完並強制排版，加上後續 `selectionchange` 的工作（詳見 `src/editor/view/performance-testing.ts`）。新增效能情境時，能在長、短筆記同一個位置做的輸入，加進 `editor.dom-changes.test.ts`，並在 `editor.performance.test.ts` 加上 50ms 上限；只隨別的東西（例如檔案數）增加的情境，只用 50ms 上限。
+
+最糟情況（worst case，`WORST_CASES`，在 `src/editor/core/performance-testing.ts`）是一行或一個區塊大到極端的筆記：幾千字的單一長行、五層清單與三層引用、一百列表格、每幾個字就有連結或粗體的段落、一千行的 code block。每種都有長、短兩則筆記，由同一種 section 組成（短的兩個 section，長的至少五個、一萬字以上），在 section 裡同一個位置打字，跑 DOM 改動數與 50ms 上限。單一長行每次輸入會重新算繪整行，成本隨行長增加是設計上接受的，所以 DOM 改動數只比長短筆記（同一行）是否相等、其他行是否不變。
+
+### 效能關卡紅了：錄 Chromium trace
+
+效能測試紅了、想知道時間花在哪裡時，設 `KUSHI_TRACE=1` 再跑一次：
+
+```sh
+KUSHI_TRACE=1 pnpm exec vitest run --project browser src/editor/view/editor.performance.test.ts -t "typing in the middle"
+```
+
+每個情境量測樣本的期間（暖身之後）錄成一個 Chromium trace（追蹤記錄），存到 `.vitest/traces/<測試檔>--<測試名稱>.json`（git 忽略這個目錄），路徑印在輸出裡。同一個測試錄第二次時，檔名加上 `-2`、`-3`。錄 trace 時測試檔一次只跑一個，因為 trace 錄的是整個瀏覽器；只能在 Chromium 錄，搭配 `KUSHI_TEST_BROWSER=firefox` 會直接報錯。沒設 `KUSHI_TRACE` 時不錄，量測方式和耗時都不變。
+
+錄 trace 的是 `performance-testing.ts` 的 `traced`，`workSamples`（以及用它的 `workPerInput`）已經包好。新的效能情境沿用這兩個就自動有 trace；自己寫量測迴圈的，把迴圈包進 `traced(…)`。
+
+找一次輸入做了哪些事：
+
+1. 打開 Chrome DevTools 的 Performance 面板，把 trace 檔拖進去（或按「Load profile」）。
+2. **Timings** 軌道上每個 `input: keydown`（或 `compositionend`、`paste`）是一個樣本算進去的時間：從事件建立到編輯器處理完並強制排版；`input: selectionchange` 是後面的 selectionchange 工作。點一個，下方的 Summary 會列出那段時間裡腳本、排版、繪製各花多少。
+3. 在 **Main** 軌道把那段時間拉大，看 `Event: beforeinput` 等事件底下的呼叫堆疊；Bottom-Up 分頁依函式加總，最容易看出是哪個函式或是 Recalculate Style、Layout 吃掉時間。
+4. 跟一個沒有退步的版本（例如 `main`）各錄一份比較，差在哪裡通常一眼就看得出來。
 
 ## 交給人之前先自己驗證
 
@@ -58,6 +91,23 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - **操作**：點擊、按鍵、選取、剪貼簿、組字這類行為，用 Playwright 在真的頁面上操作一次，檢查結果。會重複用到的確認寫成瀏覽器測試；一次性的確認，script 放在 repo 外的暫存目錄。
 - **手感**才需要人親自試：打字的節奏和延遲感、真實輸入法的表現（候選視窗的位置與閃動、各平台的事件順序）、讀起來舒不舒服。報告或 PR 裡「需要人親自試」的項目只列這些。
 - repo 外的 script 解析不到 `playwright` 這個套件名稱，要用絕對路徑載入 repo 裡的：`import { chromium } from "<repo>/node_modules/playwright/index.mjs"`。
+
+## 版本比較（`pnpm perf:compare`）
+
+改到編輯器輸入、算繪、選取的熱路徑（hot path）時，push 前在自己的機器上跑一次 `pnpm perf:compare`，確認沒有比錨點版本（anchor）慢。CI 跑的是同一個指令。
+
+- **它做什麼**：把量測頁面（`src/app/measurement/`，只放編輯器）分別從錨點 commit 與目前的工作目錄 build 出來，在同一個 headless Chromium 的兩個分頁裡，交錯量測核心情境（開頭打字、中間打字、組字結束、換行、貼上、`[[` 後打字），每個情境比較兩邊的中位數。任一情境超過錨點的 1.2 倍就失敗。兩邊在同一台機器、同一段時間量，機器快慢在比值裡抵消，所以任何機器都適用。本機約 20 秒，錨點的 build 會快取在 `node_modules/.cache/perf-compare/`。
+- **CI**：`.github/workflows/perf-compare.yml` 的 `perf-compare` job 在 PR 上跑同一個指令，跟 `check` 平行。它只在 PR 改到編輯器時跑：`src/editor/`、它往下依賴的 `src/core/` 與 `src/lib/`、量測頁面與 `src/app/styles/`、`scripts/perf/`（含錨點檔）、`vite.measurement.config.ts`、`package.json`、`pnpm-lock.yaml`，以及這個 workflow 本身。其他 PR 不會跑它。
+- **錨點**：`scripts/perf/anchor.txt` 裡的 commit hash。量測的是工作目錄，所以還沒 commit 的改動也算在內。
+- **失敗時**：失敗訊息列出每個情境兩邊的數字。先找出改動讓每次輸入多做了什麼，修好再跑。如果這個成本是刻意的（例如新功能本來就要多做事），就移動錨點。
+
+### 移動錨點
+
+移動錨點就是在 PR 裡把 `scripts/perf/anchor.txt` 的 hash 改成這個 PR 分支上的 commit，並在 PR 描述寫明為何接受這次的成本。擁有者審核 PR 時核准。
+
+量測頁面的介面（`window.kushiMeasurement` 的 `mount(text, files)`、`placeCaret(line, column)`）要保持小而穩定：版本比較用同一套程式驅動錨點與目前的版本，介面的形狀一改，舊錨點就跑不了。真的要改時，同一個 PR 也要移動錨點，並說明理由。
+
+錨點的頁面是用目前 checkout 的 `node_modules` build 的；依賴升級讓舊錨點 build 不起來時，也是移動錨點。
 
 ## E2E
 
