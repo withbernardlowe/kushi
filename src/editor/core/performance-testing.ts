@@ -1,8 +1,9 @@
 /**
  * The pure half of the editor's performance-test helpers: statistics over
- * samples, and the notes and vaults the tests type into. Test-only: nothing
- * in the editor imports this module. The tests import it through
- * `editor/view/performance-testing.ts`, which adds the measuring.
+ * samples, and the notes and vaults the tests type into. Test-only: besides
+ * the tests, only the measurement page (src/app/measurement/) imports it.
+ * The tests import it through `editor/view/performance-testing.ts`, which
+ * adds the measuring.
  */
 import { type VaultFiles, vaultFilesOf } from "../../core/links/index.ts";
 import { childPath, type VaultEntry } from "../../core/vault/index.ts";
@@ -12,7 +13,21 @@ import { panic } from "../../lib/result/index.ts";
 // Node script) can load them too.
 import { heading, noteOf, section } from "./performance-notes.ts";
 
-export { heading, LONG_NOTE, noteOf, section } from "./performance-notes.ts";
+export {
+  caretSection,
+  COMPOSITION_END,
+  heading,
+  KEY,
+  LONG_NOTE,
+  type NoteLength,
+  noteOf,
+  PASSAGE,
+  PASTE,
+  SAMPLES,
+  section,
+  type Trigger,
+  WARM_UP,
+} from "./performance-notes.ts";
 
 /**
  * The nearest-rank percentile: the smallest sample that at least `fraction`
@@ -26,21 +41,12 @@ export const percentile = (samples: readonly number[], fraction: number): number
 /** The value below which 95% of `samples` fall. */
 export const p95 = (samples: readonly number[]): number => percentile(samples, 0.95);
 
-/** Samples taken and thrown away before measuring, so the JIT and caches are warm. */
-export const WARM_UP = 5;
-/** Samples measured per scenario. */
-export const SAMPLES = 30;
-
 /**
  * The long note's opening and its first two sections, about a tenth of its
  * length. Typing in it and in `LONG_NOTE` at the same place in a section
  * must cost the same.
  */
 export const SHORT_NOTE = noteOf(noteOf(0).length + section(1).length + 1);
-
-/** The first section's heading, a blank line, and the start of its first paragraph: a passage to paste. */
-export const PASSAGE = ((lines: string[]) =>
-  `${lines[0] ?? ""}\n\n${(lines[2] ?? "").slice(0, 30)}`)(section(1).split("\n"));
 
 /** Where a worst case puts the caret: a line counted from its section's heading, and a column. */
 export type SectionCaret = { readonly inSection: number; readonly column: number };
@@ -182,15 +188,25 @@ const TOPICS = [
 ];
 const FOLDERS = ["日記", "專案/kushi", "讀書", "附件", "收件匣/2026"];
 
+/** A vault of the files at `paths`, vault paths such as `日記/今天.md`. */
+export const vaultFilesAt = (paths: readonly string[]): VaultFiles =>
+  vaultFilesOf(
+    paths.map((path): VaultEntry => ({
+      kind: "file",
+      name: path.slice(path.lastIndexOf("/") + 1),
+      path: childPath(undefined, path),
+    })),
+  );
+
 /** A vault of `count` files spread over a few folders, notes and pictures, Chinese and English. */
 export const vaultOf = (count: number): VaultFiles =>
-  vaultFilesOf(
-    Array.from({ length: count }, (_, index): VaultEntry => {
+  vaultFilesAt(
+    Array.from({ length: count }, (_, index) => {
       const folder = FOLDERS[index % FOLDERS.length] ?? "";
       const name =
         folder === "附件"
           ? `IMG_${index}.jpeg`
           : `${TOPICS[index % TOPICS.length] ?? ""} ${2000 + (index % 27)}-${index}.md`;
-      return { kind: "file", name, path: childPath(undefined, `${folder}/${name}`) };
+      return `${folder}/${name}`;
     }),
   );

@@ -1,7 +1,11 @@
 /**
  * Helpers for the editor's performance tests: measuring the main-thread
- * work one input causes, and the notes and vaults those tests type into.
- * Test-only: nothing in the editor imports this module.
+ * work one input causes and the DOM changes it makes, putting the caret
+ * where a scenario types, and the inputs and notes with images the tests
+ * use. The notes, vaults and statistics are the pure half, in
+ * `editor/core/performance-testing.ts`; this module passes them on, so
+ * tests import everything from here. Test-only: nothing in the editor
+ * imports this module.
  *
  * What is measured is main-thread work, not "key press to next frame":
  * headless Chromium paints at a fixed 16.6ms vsync, so waiting for the next
@@ -15,24 +19,37 @@ import { expect, inject } from "vitest";
 import { cdp, commands } from "vitest/browser";
 import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
-import { p95, SAMPLES, sectionStart, WARM_UP } from "../core/performance-testing.ts";
-import type { EditorView } from "./editor.ts";
+import {
+  caretSection,
+  type NoteLength,
+  p95,
+  SAMPLES,
+  type SectionCaret,
+  sectionStart,
+  type Trigger,
+  WARM_UP,
+} from "../core/performance-testing.ts";
+import { CARET_CLASS } from "./caret.ts";
+import type { EditorOptions, EditorView } from "./editor.ts";
 import { fakeVault, mountForTest } from "./testing.ts";
 
-// The pure half (statistics, notes, vaults) runs in Node and is tested
-// there; tests import everything from this module.
+// The pure half runs in Node and is tested there.
 export {
+  COMPOSITION_END,
   domChangesMismatch,
+  KEY,
   lineRanges,
   LONG_NOTE,
   noteOf,
   p95,
   PASSAGE,
+  PASTE,
   percentile,
   SAMPLES,
   SHORT_NOTE,
   section,
   sectionStart,
+  type Trigger,
   vaultOf,
   WARM_UP,
   WORST_CASES,
@@ -77,20 +94,6 @@ export const traced = async <T>(run: () => Promise<T>): Promise<T> => {
 /** Resolves after the next frame and the tasks queued before it (such as selectionchange). */
 export const settle = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-
-export type Trigger = {
-  /** The event that starts the work; its timeStamp is the start of the sample. */
-  readonly startsOn: "keydown" | "compositionend" | "paste";
-  /** The event the editor does the work in; the sample ends once it has bubbled. */
-  readonly handledOn: "beforeinput" | "compositionend" | "paste";
-};
-
-/** A key press: from keydown until the editor has handled its beforeinput. */
-export const KEY: Trigger = { startsOn: "keydown", handledOn: "beforeinput" };
-/** The end of a composition, handled in the compositionend itself. */
-export const COMPOSITION_END: Trigger = { startsOn: "compositionend", handledOn: "compositionend" };
-/** A paste, handled in the paste event itself. */
-export const PASTE: Trigger = { startsOn: "paste", handledOn: "paste" };
 
 /**
  * How long the main thread is busy because of `act`: from the start event's
@@ -182,35 +185,43 @@ export const workPerInput = async (
   undo?: () => Promise<unknown>,
 ): Promise<number> => p95(await workSamples(view, trigger, act, undo));
 
-/** How many sections `text`, a note `noteOf` made, has. */
-const sectionsIn = (text: string): number =>
-  text.split("\n").filter((line) => line.startsWith("## 第 ")).length;
-
 /** Where a scenario puts the caret: a line counted from the start of a section, or an end of the note. */
-export type Place =
-  | { readonly inSection: number; readonly column: number }
-  | { readonly at: "start" | "end" };
+export type Place = SectionCaret | { readonly at: "start" | "end" };
+
+/** A line in the middle of the section's second paragraph. */
+export const PARAGRAPH: Place = { inSection: 4, column: 20 };
+
+/** What a scenario does, in either note: mount it, put the caret, get ready, and the input. */
+export type Scenario = {
+  readonly mount: (text: string) => Promise<EditorView>;
+  readonly place: Place;
+  /** Runs once the caret is in place, before the input is measured. */
+  readonly prepare?: (view: EditorView) => Promise<unknown>;
+  readonly act: (view: EditorView) => Promise<unknown>;
+};
+
+/** Mounts a note as it is, with `options`. */
+export const mountPlain =
+  (options: EditorOptions = {}) =>
+  async (text: string): Promise<EditorView> =>
+    mountForTest(text, options);
 
 /**
  * Puts the caret at `place` in `view`, which shows the long or the short
- * note (or either with images). A section's lines go in the long note's
- * middle section and in the short note's last, so both have text after it.
+ * note (or either with images). A section's lines go in the section
+ * `caretSection` picks.
  */
 export const placeCaretAt = async (
   view: EditorView,
   place: Place,
-  note: "long" | "short",
+  note: NoteLength,
 ): Promise<{ line: number; column: number }> => {
   const text = view.text();
   const lines = text.split("\n");
   const caret =
     "inSection" in place
       ? {
-          line:
-            sectionStart(
-              text,
-              note === "short" ? sectionsIn(text) : Math.ceil(sectionsIn(text) / 2),
-            ) + place.inSection,
+          line: sectionStart(text, caretSection(text, note)) + place.inSection,
           column: place.column,
         }
       : place.at === "start"
@@ -269,17 +280,35 @@ const changesIn = (record: MutationRecord): string[] => {
   ];
 };
 
+/** Whether `node` is the drawn caret or inside it. */
+const inCaret = (node: Node | null): boolean =>
+  (node instanceof Element ? node : (node?.parentElement ?? null))?.closest(`.${CARET_CLASS}`) !==
+  null;
+
+/**
+ * Gives `view` the focus, and waits until it has it: a test file running at
+ * the same time can take it, and keys then go elsewhere.
+ */
+const focused = async (view: EditorView): Promise<void> => {
+  if (document.activeElement !== view.element) view.focus();
+  await expect.poll(() => document.activeElement).toBe(view.element);
+  await settle();
+};
+
 /**
  * The DOM changes `act` makes to the editor, its line elements and what it
- * draws around them (the caret, the link suggestions): one entry per node
- * added or removed and per text or attribute changed. Counting nodes, not
- * records, matters: redrawing the whole note can be one record.
+ * draws around them (the link suggestions): one entry per node added or
+ * removed and per text or attribute changed. Counting nodes, not records,
+ * matters: redrawing the whole note can be one record. The drawn caret is
+ * left out: it is drawn over the text, not part of it, and it hides and
+ * shows as the focus comes and goes. The editor gets the focus first.
  */
 export const domChanges = async (
   view: EditorView,
   act: () => Promise<unknown>,
 ): Promise<string[]> => {
   const root = view.element.parentElement ?? panic("the editor is not mounted");
+  await focused(view);
   const records: MutationRecord[] = [];
   const observer = new MutationObserver((batch) => records.push(...batch));
   observer.observe(root, {
@@ -292,7 +321,7 @@ export const domChanges = async (
     await act();
     await settle();
     records.push(...observer.takeRecords());
-    return records.flatMap(changesIn);
+    return records.filter((record) => !inCaret(record.target)).flatMap(changesIn);
   } finally {
     observer.disconnect();
   }

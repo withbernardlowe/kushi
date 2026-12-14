@@ -10,10 +10,9 @@
 import "../styles/fonts.css";
 import "../styles/tokens.css";
 import "../styles/base.css";
-import { vaultFilesOf } from "../../core/links/index.ts";
-import { childPath, type VaultEntry } from "../../core/vault/index.ts";
 import { caret } from "../../editor/core/index.ts";
-import { type EditorView, mountEditor } from "../../editor/view/index.ts";
+import { vaultFilesAt } from "../../editor/core/performance-testing.ts";
+import { type EditorView, fixedLinkFiles, mountEditor } from "../../editor/view/index.ts";
 import { panic } from "../../lib/result/index.ts";
 
 export type MeasurementPage = {
@@ -43,16 +42,7 @@ window.kushiMeasurement = {
     host.style.maxWidth = "42rem";
     host.style.margin = "0 auto";
     document.body.append(host);
-    const vault = vaultFilesOf(
-      files.map((path): VaultEntry => ({
-        kind: "file",
-        name: path.slice(path.lastIndexOf("/") + 1),
-        path: childPath(undefined, path),
-      })),
-    );
-    view = mountEditor(host, text, {
-      linkFiles: { current: () => vault, onChange: () => () => {} },
-    });
+    view = mountEditor(host, text, { linkFiles: fixedLinkFiles(vaultFilesAt(files)) });
     view.focus();
     return view.element;
   },

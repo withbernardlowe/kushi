@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
-import type { EditorOptions, EditorView } from "./editor.ts";
+import { fixedLinkFiles } from "./link-suggestions.ts";
 import {
   commit,
   compose,
@@ -9,11 +9,15 @@ import {
   domChangesMismatch,
   lineRanges,
   LONG_NOTE,
+  mountPlain,
   mountWithImagesFor,
+  PARAGRAPH,
   PASSAGE,
   pasteText,
   type Place,
   placeCaretAt,
+  type Scenario,
+  settle,
   SHORT_NOTE,
   vaultOf,
   WORST_CASES,
@@ -29,27 +33,17 @@ import { inChromium, lineElements, mountForTest, unmountAll } from "./testing.ts
 
 afterEach(unmountAll);
 
-type Scenario = {
+type InBothNotes = Scenario & {
   /** The long and the short note; LONG_NOTE and SHORT_NOTE when not given. */
   readonly notes?: Pick<WorstCase, "long" | "short">;
-  readonly mount: (text: string) => Promise<EditorView>;
-  readonly place: Place;
-  /** Runs once the caret is in place, before the changes are counted. */
-  readonly prepare?: (view: EditorView) => Promise<unknown>;
-  readonly act: (view: EditorView) => Promise<unknown>;
   /** How many lines after the caret's `act` may draw anew, besides the caret's own. */
   readonly redraws?: number;
 };
 
-const mountPlain =
-  (options: EditorOptions = {}) =>
-  async (text: string): Promise<EditorView> =>
-    mountForTest(text, options);
-
 /** The DOM changes `act` made, and the lines other than the caret's it drew anew. */
 const run = async (
   note: "long" | "short",
-  scenario: Scenario,
+  scenario: InBothNotes,
 ): Promise<{ changes: string[]; redrawn: number[] }> => {
   const { long, short } = scenario.notes ?? { long: LONG_NOTE, short: SHORT_NOTE };
   const view = await scenario.mount(note === "long" ? long : short);
@@ -72,7 +66,7 @@ const run = async (
  * caret's each drew anew.
  */
 const inBothNotes = async (
-  scenario: Scenario,
+  scenario: InBothNotes,
 ): Promise<{ mismatch: string | undefined; redrawnInLong: string[]; redrawnInShort: string[] }> => {
   const long = await run("long", scenario);
   const short = await run("short", scenario);
@@ -85,8 +79,26 @@ const inBothNotes = async (
 
 const LENGTH_FREE = { mismatch: undefined, redrawnInLong: [], redrawnInShort: [] };
 
-// A line in the middle of the section's second paragraph.
-const PARAGRAPH: Place = { inSection: 4, column: 20 };
+describe("domChanges", () => {
+  test("leaves out the drawn caret, which is drawn over the text, not part of it", async () => {
+    const view = mountForTest(SHORT_NOTE);
+    await placeCaretAt(view, PARAGRAPH, "short");
+    const changes = await domChanges(view, async () => {
+      view.element.blur();
+      await settle();
+      view.focus();
+    });
+    expect(changes).toEqual([]);
+  });
+
+  test("gives the editor the focus before the input", async () => {
+    const view = mountForTest(SHORT_NOTE);
+    await placeCaretAt(view, PARAGRAPH, "short");
+    view.element.blur();
+    await domChanges(view, () => userEvent.keyboard("a"));
+    expect(view.text()).not.toBe(SHORT_NOTE);
+  });
+});
 
 test("the long and the short note share their opening and differ tenfold in length", () => {
   expect(LONG_NOTE.startsWith(SHORT_NOTE)).toBe(true);
@@ -165,7 +177,7 @@ describe("one input makes as many DOM changes in a long note as in a short one",
     const files = vaultOf(1_000);
     expect(
       await inBothNotes({
-        mount: mountPlain({ linkFiles: { current: () => files, onChange: () => () => {} } }),
+        mount: mountPlain({ linkFiles: fixedLinkFiles(files) }),
         place: PARAGRAPH,
         prepare: async () => {
           // userEvent writes a literal `[` as `[[`.
@@ -208,7 +220,7 @@ describe("one input makes as many DOM changes in a long note as in a short one",
 // drawn again; how that cost grows is left to the 50ms limit (and to #108).
 
 describe("in the worst cases, one key makes as many DOM changes in a long note as in a short one", () => {
-  const typing = (notes: WorstCase, place: Place = notes.caret): Scenario => ({
+  const typing = (notes: WorstCase, place: Place = notes.caret): InBothNotes => ({
     notes,
     mount: mountPlain(),
     place,

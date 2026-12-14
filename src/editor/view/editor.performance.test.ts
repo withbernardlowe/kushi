@@ -2,19 +2,23 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { type VaultFiles, vaultFilesOf } from "../../core/links/index.ts";
 import { panic } from "../../lib/result/index.ts";
-import type { EditorOptions, EditorView } from "./editor.ts";
+import type { EditorView } from "./editor.ts";
+import { fixedLinkFiles } from "./link-suggestions.ts";
 import {
   COMPOSITION_END,
   commit,
   compose,
   KEY,
   LONG_NOTE,
+  mountPlain,
   mountWithImagesFor,
+  PARAGRAPH,
   PASSAGE,
   PASTE,
   pasteText,
   type Place,
   placeCaretAt,
+  type Scenario,
   SAMPLES,
   type Trigger,
   vaultOf,
@@ -43,26 +47,16 @@ const shownSuggestions = (view: EditorView): number =>
   view.element.parentElement?.querySelectorAll(".kushi-link-suggestions:popover-open [role=option]")
     .length ?? 0;
 
-type Scenario = {
+type Timed = Scenario & {
   /** The note typed into; LONG_NOTE when not given. */
   readonly note?: string;
-  readonly mount: (text: string) => Promise<EditorView>;
-  readonly place: Place;
-  /** Runs once the caret is in place, before sampling. */
-  readonly prepare?: (view: EditorView) => Promise<unknown>;
   readonly trigger: Trigger;
-  readonly act: (view: EditorView) => Promise<unknown>;
   /** Runs after each sample, unmeasured. */
   readonly undo?: (view: EditorView) => Promise<unknown>;
 };
 
-const mountPlain =
-  (options: EditorOptions = {}) =>
-  async (text: string): Promise<EditorView> =>
-    mountForTest(text, options);
-
 /** Mounts the long note, puts the caret at `scenario.place`, and returns the p95 of `scenario.act`'s work. */
-const workInLongNote = async (scenario: Scenario): Promise<number> => {
+const workInLongNote = async (scenario: Timed): Promise<number> => {
   const view = await scenario.mount(scenario.note ?? LONG_NOTE);
   expect(view.text().length).toBeGreaterThanOrEqual(10_000);
   await placeCaretAt(view, scenario.place, "long");
@@ -75,9 +69,6 @@ const workInLongNote = async (scenario: Scenario): Promise<number> => {
     undo === undefined ? undefined : () => undo(view),
   );
 };
-
-// A line in the middle of the section's second paragraph.
-const PARAGRAPH: Place = { inSection: 4, column: 20 };
 
 describe.runIf(inChromium)(
   "in a 10,000-character note, one input's work stays under the limit",
@@ -163,7 +154,7 @@ describe.runIf(inChromium)(
       const files = vaultOf(1_000);
       expect(
         await workInLongNote({
-          mount: mountPlain({ linkFiles: { current: () => files, onChange: () => () => {} } }),
+          mount: mountPlain({ linkFiles: fixedLinkFiles(files) }),
           place: PARAGRAPH,
           prepare: async (view) => {
             // userEvent writes a literal `[` as `[[`.
@@ -211,7 +202,7 @@ describe.runIf(inChromium)(
 // as it gets. A timing ratio between the long and the short note waits for #108.
 
 describe.runIf(inChromium)("in the worst cases, one key's work stays under the limit", () => {
-  const typing = ({ long, caret }: WorstCase, place: Place = caret): Scenario => ({
+  const typing = ({ long, caret }: WorstCase, place: Place = caret): Timed => ({
     note: long,
     mount: mountPlain(),
     place,
@@ -254,7 +245,7 @@ describe.runIf(inChromium)("in the worst cases, one key's work stays under the l
 /** Mounts a one-line note with `files` listed, the caret after `[[m`. */
 const mountTypingLink = async (files: VaultFiles): Promise<EditorView> => {
   const view = mountForTest("短的筆記，一行字而已。", {
-    linkFiles: { current: () => files, onChange: () => () => {} },
+    linkFiles: fixedLinkFiles(files),
   });
   await placeCaret(view, 0, 3);
   // userEvent writes a literal `[` as `[[`.
