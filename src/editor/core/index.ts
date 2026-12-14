@@ -79,3 +79,4 @@ export {
   type Replacement,
   rewriteLinks,
 } from "./link-rewrite.ts";
+export { replaceRanges } from "./replacing.ts";

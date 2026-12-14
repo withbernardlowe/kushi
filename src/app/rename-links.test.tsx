@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createManualClock } from "../core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
 import { panic } from "../lib/result/index.ts";
 import { renderApp, unmountApps } from "./testing.tsx";
@@ -146,5 +147,63 @@ describe("renaming a file rewrites the links to it", () => {
     expect(noticeText()).not.toContain("更新");
     vault.failWrites(false);
     expect(vault.textOf("日記/週一.md")).toBe("今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n");
+  });
+});
+
+describe("renaming a file rewrites the links in the open note through the editor", () => {
+  const editorText = () =>
+    Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
+  const editor = () =>
+    document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  const undoKeys = "{ControlOrMeta>}z{/ControlOrMeta}";
+
+  /** Opens 寫作.md, which links to 想法, and types 新 at its start, not yet written. */
+  const typedInOpenNote = async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: { "想法.md": "# 想法\n", "寫作.md": "見 [[想法]]。\n" },
+    });
+    const clock = createManualClock();
+    await renderApp("/n/寫作.md", ready(vault), { clock });
+    await expect.poll(editorText).toBe("見 [[想法]]。\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    await expect.poll(editorText).toBe("新見 [[想法]]。\n");
+    return { vault, clock };
+  };
+
+  const renameIdea = async () => {
+    await userEvent.click(row("想法.md"), { button: "right", force: true });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+    await userEvent.keyboard("新的靈感{Enter}");
+    await expect.poll(noticeText).toBe("更新了 1 篇筆記的連結。");
+  };
+
+  test("keeps what was typed, saves both together and keeps no conflict copy", async () => {
+    const { vault, clock } = await typedInOpenNote();
+    await renameIdea();
+    await expect.poll(editorText).toBe("新見 [[新的靈感]]。\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}再");
+    await expect.poll(editorText).toBe("再新見 [[新的靈感]]。\n");
+    clock.advance(1000);
+    await expect.poll(() => vault.textOf("寫作.md")).toBe("再新見 [[新的靈感]]。\n");
+    expect(noticeText()).not.toContain("另存成");
+    const tree = await vault.listTree();
+    expect(tree._tag === "Ok" && tree.value.map((entry) => entry.name).toSorted()).toEqual([
+      "寫作.md",
+      "新的靈感.md",
+    ]);
+  });
+
+  test("one undo takes back the rewrite, the next what was typed", async () => {
+    await typedInOpenNote();
+    await renameIdea();
+    await expect.poll(editorText).toBe("新見 [[新的靈感]]。\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard(undoKeys);
+    await expect.poll(editorText).toBe("新見 [[想法]]。\n");
+    await userEvent.keyboard(undoKeys);
+    await expect.poll(editorText).toBe("見 [[想法]]。\n");
   });
 });

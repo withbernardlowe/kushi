@@ -25,6 +25,8 @@ import {
   type Position,
   recordEdit,
   redo,
+  type Replacement,
+  replaceRanges,
   type Selection,
   selectAll,
   selectedText,
@@ -71,6 +73,13 @@ export type EditorView = {
    * composition, only once it ends. Returns a function that unsubscribes.
    */
   readonly onTextChange: (listener: () => void) => () => void;
+  /**
+   * Makes the replacements `replacementsFor` gives for the note's text, an
+   * edit from outside the editor (links a move rewrote): one undo step of
+   * its own, the selection moving with the text around it. Made at once,
+   * or during a composition once it ends, on the text as it is then.
+   */
+  readonly replace: (replacementsFor: (text: string) => readonly Replacement[]) => void;
   readonly focus: () => void;
   readonly destroy: () => void;
 };
@@ -170,6 +179,28 @@ export const mountEditor = (
     images.sync();
     showSelection();
     if (changesText(target, edit)) textChanged();
+  };
+
+  /** Edits from outside waiting for a composition to end. */
+  const waiting: ((text: string) => readonly Replacement[])[] = [];
+
+  const replace = (replacementsFor: (text: string) => readonly Replacement[]) => {
+    if (composition !== undefined) {
+      waiting.push(replacementsFor);
+      return;
+    }
+    const replacements = replacementsFor(serializeNoteText(state.note));
+    if (replacements.length === 0) return;
+    const before = syncedState();
+    const edit = replaceRanges(before, replacements);
+    history = recordEdit(history, before, edit, "alone", performance.now());
+    state = edit.state;
+    renderChange(element, state.note, edit.change);
+    images.sync();
+    // Writing the DOM selection would take the focus from wherever it is.
+    if (element.contains(document.activeElement)) showSelection();
+    else showSource();
+    textChanged();
   };
 
   /** Undo or redo: back to the state before or after a step, scrolled to its caret. */
@@ -285,6 +316,7 @@ export const mountEditor = (
       images.sync();
       showSelection();
       if (changesText(before, ended.edit)) textChanged();
+      for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
     },
   });
   const detachLinkOpening = attachLinkOpening(element);
@@ -342,6 +374,7 @@ export const mountEditor = (
     state: () => state,
     text: () => serializeNoteText(state.note),
     select,
+    replace,
     onTextChange: (listener) => {
       textListeners.add(listener);
       return () => textListeners.delete(listener);
