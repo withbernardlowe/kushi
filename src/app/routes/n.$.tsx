@@ -450,11 +450,7 @@ const NotePage = () => {
     void openNote(vault, autosaves, raw).then((read) => {
       if (!live) return;
       const state = match(read, {
-        Ok: ({ value }): Loaded => {
-          // However it was opened (the tree, a link, the quick switcher, the app loaded again).
-          recentNotes.opened(value.path);
-          return { _tag: "Opened", ...value };
-        },
+        Ok: ({ value }): Loaded => ({ _tag: "Opened", ...value }),
         Err: ({ error }): Loaded =>
           match(error, {
             InvalidNotePath: () => ({ _tag: "NotFound" }),
@@ -464,6 +460,8 @@ const NotePage = () => {
             VaultAccessFailed: () => ({ _tag: "Unreadable" }),
           }),
       });
+      // However it was opened (the tree, a link, the quick switcher, the app loaded again).
+      if (state._tag === "Opened") recentNotes.opened(state.path);
       setLoaded({ raw, state });
     });
     return () => {
