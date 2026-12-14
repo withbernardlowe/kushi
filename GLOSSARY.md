@@ -93,6 +93,14 @@ _Avoid_: 取消復原、再做一次
 一次復原會退回的一組變更，例如一口氣打完的一句話，而不是其中的每個字。
 _Avoid_: 歷史紀錄、History entry
 
+**快速鍵 / Keyboard Shortcut**:
+不用滑鼠、按一組按鍵就做一件事的方式，例如用命令鍵加 Z 復原。
+_Avoid_: 熱鍵、Hotkey、Keybinding
+
+**命令鍵 / Command Key**:
+快速鍵裡的主要修飾鍵：在 Apple 平台是 ⌘，在其他平台是 Ctrl。
+_Avoid_: Mod、Primary key、Meta key
+
 ## 筆記的格式
 
 **外部連結 / Link**:
