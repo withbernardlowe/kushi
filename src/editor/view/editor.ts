@@ -22,6 +22,7 @@ import {
   openingMarkLineStart,
   indentsItems,
   isCollapsed,
+  lineText,
   type Position,
   recordEdit,
   redo,
@@ -49,6 +50,7 @@ import { attachLinkOpening, attachLinkPreview } from "./link.ts";
 import { attachLinkSuggestions, type LinkFiles } from "./link-suggestions.ts";
 import {
   CODE_COPY_CLASS,
+  FIGURES_CLASS,
   renderChange,
   renderNote,
   revealFocusInCodeBlock,
@@ -307,8 +309,19 @@ export const mountEditor = (
   const copyButtonOf = (target: EventTarget | null): Element | null =>
     target instanceof Element ? target.closest(`.${CODE_COPY_CLASS}`) : null;
   // Pressing the copy button must not move the caret or take the focus.
+  // Pressing an image area puts the caret at the end of the line above it.
   const onMouseDown = (event: MouseEvent) => {
     if (copyButtonOf(event.target) !== null) event.preventDefault();
+    const figures =
+      event.target instanceof Element ? event.target.closest(`.${FIGURES_CLASS}`) : null;
+    if (figures === null || event.button !== 0) return;
+    event.preventDefault();
+    const line = lineElementsOf(element).findIndex(
+      (candidate) => candidate === figures.previousElementSibling,
+    );
+    if (line === -1) return;
+    element.focus({ preventScroll: true });
+    select(caretAt(line, lineText(state.note, line).length));
   };
   const onClick = (event: MouseEvent) => {
     const button = copyButtonOf(event.target);

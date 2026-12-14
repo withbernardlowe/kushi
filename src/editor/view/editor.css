@@ -587,7 +587,9 @@
 /*
  * A line of embeds only hides its source, keeping its place, so the caret
  * coming in or leaving moves nothing; it shows while the caret is on it.
+ * Transparent rather than visibility: hidden, which Chromium's up and down
+ * arrows skip, so the caret could not reach the line to show it.
  */
 .kushi-line[data-embed-only]:not([data-show-source]) {
-  visibility: hidden;
+  opacity: 0;
 }

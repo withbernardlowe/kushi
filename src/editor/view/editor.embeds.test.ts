@@ -11,7 +11,15 @@ import {
 } from "../../core/vault/index.ts";
 import { type AsyncResult, err, match, ok, panic } from "../../lib/result/index.ts";
 import type { EditorView, LinkFiles } from "./index.ts";
-import { lineAt, measureLayout, mountForTest, placeCaret, unmountAll } from "./testing.ts";
+import { caret } from "../core/index.ts";
+import {
+  lineAt,
+  measureLayout,
+  mountForTest,
+  mouse,
+  placeCaret,
+  unmountAll,
+} from "./testing.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -123,19 +131,19 @@ describe("the source of a line of embeds only", () => {
     await placeCaret(view, 0, 0);
     await expect.poll(() => sizesBelow(view, 1)).toEqual(["40x30", "30x20"]);
     await document.fonts.ready;
-    expect(getComputedStyle(lineAt(view, 1)).visibility).toBe("hidden");
+    expect(getComputedStyle(lineAt(view, 1)).opacity).toBe("0");
     const before = measureLayout(view.element);
     const imagesBefore = imagesBelow(view, 1).map((image) => image.getBoundingClientRect().top);
     for (const column of [0, 5, 10, 21]) {
       await placeCaret(view, 1, column);
-      expect(getComputedStyle(lineAt(view, 1)).visibility, `at ${column}`).toBe("visible");
+      expect(getComputedStyle(lineAt(view, 1)).opacity, `at ${column}`).toBe("1");
       expect(measureLayout(view.element), `at ${column}`).toEqual(before);
       expect(imagesBelow(view, 1).map((image) => image.getBoundingClientRect().top)).toEqual(
         imagesBefore,
       );
     }
     await placeCaret(view, 2, 1);
-    expect(getComputedStyle(lineAt(view, 1)).visibility).toBe("hidden");
+    expect(getComputedStyle(lineAt(view, 1)).opacity).toBe("0");
     expect(measureLayout(view.element)).toEqual(before);
   });
 
@@ -145,7 +153,7 @@ describe("the source of a line of embeds only", () => {
     await placeCaret(view, 1, 0);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
     const line = lineAt(view, 0);
-    expect(getComputedStyle(line).visibility).toBe("visible");
+    expect(getComputedStyle(line).opacity).toBe("1");
     const source = line.querySelector(".kushi-mark") ?? panic("no faint source");
     expect(source.textContent).toBe("![[a.png]]");
     expect(getComputedStyle(source).color).toBe(INK_FAINT);
@@ -264,6 +272,64 @@ describe("a figure that cannot show its image", () => {
     view.select({ anchor: { line: 0, column: 5 }, focus: { line: 0, column: 6 } });
     await userEvent.keyboard("a");
     expect(view.text()).toBe("看 ![[a.png]]");
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
+  });
+});
+
+describe("editing around images", () => {
+  test("clicking an image puts the caret at the end of its line, showing the source", async () => {
+    const vault = fakeVault({ "a.png": await png(80, 60), "b.png": await png(80, 60) });
+    const view = mount("第一行\n![[a.png]] ![[b.png]]\n第三行", vault);
+    await placeCaret(view, 0, 0);
+    await expect.poll(() => sizesBelow(view, 1)).toHaveLength(2);
+    const image = rectOf(imagesBelow(view, 1)[1] ?? panic("no image"));
+    await mouse.click(image.left + 10, image.top + 10);
+    await expect.poll(() => view.state().selection).toEqual(caret(1, 21));
+    expect(getComputedStyle(lineAt(view, 1)).opacity).toBe("1");
+    expect(document.activeElement).toBe(view.element);
+  });
+
+  test("the up and down arrows pass over images to the text above and below", async () => {
+    const vault = fakeVault({ "a.png": await png(80, 60) });
+    const view = mount("第一行\n看 ![[a.png]]\n第三行\n![[a.png]]\n第五行", vault);
+    await expect.poll(() => sizesBelow(view, 3)).toHaveLength(1);
+    // Column 0, so the caret never lands right after a ![[, where ↑↓ choose a link suggestion.
+    await placeCaret(view, 0, 0);
+    const lines: number[] = [];
+    for (let step = 0; step < 4; step++) {
+      await userEvent.keyboard("{ArrowDown}");
+      lines.push(view.state().selection.focus.line);
+    }
+    for (let step = 0; step < 4; step++) {
+      await userEvent.keyboard("{ArrowUp}");
+      lines.push(view.state().selection.focus.line);
+    }
+    expect(lines).toEqual([1, 2, 3, 4, 3, 2, 1, 0]);
+  });
+
+  test("copying puts the source on the clipboard, not the image", async () => {
+    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const view = mount("前\n![[a.png]]\n後", vault);
+    await expect.poll(() => sizesBelow(view, 1)).toHaveLength(1);
+    view.select({ anchor: { line: 0, column: 0 }, focus: { line: 2, column: 1 } });
+    await userEvent.copy();
+    await placeCaret(view, 2, 1);
+    await userEvent.paste();
+    expect(view.text()).toBe("前\n![[a.png]]\n後前\n![[a.png]]\n後");
+    await expect.poll(() => sizesBelow(view, 3)).toHaveLength(1);
+  });
+
+  test("undo and redo take the image away and bring it back", async () => {
+    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const view = mount("", vault);
+    await userEvent.keyboard("![[[[a.png]]");
+    expect(view.text()).toBe("![[a.png]]");
+    await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(view.text()).toBe("");
+    expect(lineAt(view, 0).nextElementSibling).toBeNull();
+    await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    expect(view.text()).toBe("![[a.png]]");
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
   });
 });
