@@ -26,7 +26,10 @@ describe("image embeds in the app", () => {
   test("a note shows the vault's image an embed points to", async () => {
     const vault = createMemoryVault({
       name: "筆記庫",
-      files: { "日記/咖啡.md": "今天的豆子：\n![[咖啡豆.jpg]]\n", "附件/咖啡豆.jpg": COFFEE_BEANS_JPG },
+      files: {
+        "日記/咖啡.md": "今天的豆子：\n![[咖啡豆.jpg]]\n",
+        "附件/咖啡豆.jpg": COFFEE_BEANS_JPG,
+      },
     });
     await renderApp("/n/日記/咖啡.md", ready(vault));
     await expect.poll(shownImages).toEqual(["240x160"]);

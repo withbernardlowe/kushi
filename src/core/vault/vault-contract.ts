@@ -136,7 +136,11 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
 
     test.each([
       ["a note", "日記/a.md", encodeUtf8("\uFEFF# 筆記\r\n")],
-      ["an image", "附件/咖啡豆.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      [
+        "an image",
+        "附件/咖啡豆.png",
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      ],
       ["a file that is not UTF-8", "latin1.txt", new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0xff])],
       ["an empty file", "空的.bin", new Uint8Array([])],
     ])("reads the bytes of %s exactly as they are", async (_, raw, bytes) => {
