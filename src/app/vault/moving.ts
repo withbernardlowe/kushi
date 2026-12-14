@@ -6,6 +6,7 @@
  */
 import { useParams, useRouter } from "@tanstack/react-router";
 import {
+  folderOf,
   type MoveFileError,
   nameOf,
   type NotePath,
@@ -60,7 +61,7 @@ const showNotMoved = (notices: Notices, from: NotePath, to: NotePath, error: Mov
   notices.show({
     key,
     tone: "warn",
-    text: `${why}「${shownName(from)}」沒有改名。`,
+    text: `${why}「${shownName(from)}」沒有${folderOf(from) === folderOf(to) ? "改名" : "搬移"}。`,
     actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
   });
 };

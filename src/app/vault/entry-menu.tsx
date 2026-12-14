@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { NotePath } from "../../core/vault/index.ts";
 import { itemsIn, moveFocus } from "../shell/more-menu.tsx";
 
@@ -7,13 +7,14 @@ export type MenuAt = { readonly path: NotePath; readonly x: number; readonly y: 
 
 /**
  * The menu of a file tree row (右鍵選單; Menu in docs/design-system.md),
- * opened at the pointer, or under the row from the keyboard. For now only
- * 改名. Focus goes to its first item; Esc or a click outside closes it,
+ * opened at the pointer, or under the row from the keyboard: 改名 and
+ * 搬移到…. Focus goes to its first item; Esc or a click outside closes it,
  * focus going back to the row.
  */
 export const EntryMenu = (props: {
   readonly at: MenuAt | undefined;
   readonly onRename: (path: NotePath) => void;
+  readonly onMove: (path: NotePath) => void;
   readonly onClose: (path: NotePath) => void;
 }) => {
   const { at, onClose } = props;
@@ -33,6 +34,23 @@ export const EntryMenu = (props: {
     itemsIn(element)[0]?.focus();
   }, [at]);
 
+  /** An item that closes the menu and does `onChoose` for its entry. */
+  const menuItem = (onChoose: (path: NotePath) => void, content: ReactNode) => (
+    <button
+      type="button"
+      className="menu-item"
+      role="menuitem"
+      onClick={() => {
+        if (at === undefined) return;
+        chosen.current = true;
+        menu.current?.hidePopover();
+        onChoose(at.path);
+      }}
+    >
+      {content}
+    </button>
+  );
+
   return (
     <div
       ref={menu}
@@ -45,20 +63,14 @@ export const EntryMenu = (props: {
       }}
     >
       <div focusgroup="menu nomemory" role="menu" aria-label="檔案" onKeyDown={moveFocus}>
-        <button
-          type="button"
-          className="menu-item"
-          role="menuitem"
-          onClick={() => {
-            if (at === undefined) return;
-            chosen.current = true;
-            menu.current?.hidePopover();
-            props.onRename(at.path);
-          }}
-        >
-          改名
-          <span className="menu-shortcut">F2</span>
-        </button>
+        {menuItem(
+          props.onRename,
+          <>
+            改名
+            <span className="menu-shortcut">F2</span>
+          </>,
+        )}
+        {menuItem(props.onMove, "搬移到…")}
       </div>
     </div>
   );

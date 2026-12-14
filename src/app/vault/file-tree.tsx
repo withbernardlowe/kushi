@@ -13,6 +13,7 @@ import {
   folderOf,
   foldersAbove,
   isNote,
+  nameOf,
   type NotePath,
   parseNotePath,
   splitExtension,
@@ -22,6 +23,7 @@ import {
 import { match } from "../../lib/result/index.ts";
 import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
+import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveFile } from "./moving.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useVault } from "./vault-context.ts";
@@ -209,7 +211,8 @@ type Opened = {
  * The file tree (目錄樹) in the sidebar, an ARIA tree: folders open and close
  * on click or with the arrow keys and are remembered for each vault; notes
  * open on click or Enter; other files are only listed. Any file is renamed
- * in place, from F2 or its menu (右鍵選單). It shows the vault as last
+ * in place, from F2 or its menu (右鍵選單), and moved to another folder from
+ * its menu (搬移到…). It shows the vault as last
  * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
@@ -262,6 +265,8 @@ export const FileTree = () => {
   const moveFile = useMoveFile();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
+  /** The entry the move dialog (搬移到…) is open for. */
+  const [moving, setMoving] = useState<NotePath | undefined>(undefined);
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
 
@@ -320,6 +325,31 @@ export const FileTree = () => {
       if (moved || !refocus) return;
       focusNext.current = undefined;
       focusRow(from);
+    });
+  };
+
+  const startMoving = (path: NotePath) => {
+    setMenu(undefined);
+    setMoving(path);
+  };
+
+  /**
+   * Moves `from` into `folder` (the root when undefined). Once moved, the
+   * folders above it open, so its row is on screen, and focus goes there.
+   */
+  const endMoving = (from: NotePath, folder: NotePath | undefined) => {
+    setMoving(undefined);
+    const to = childPath(folder, nameOf(from));
+    void moveFile(from, to).then((moved) => {
+      if (!moved) {
+        focusRow(from);
+        return;
+      }
+      focusNext.current = to;
+      setOpened((state) => ({
+        ...state,
+        folders: new Set([...state.folders, ...foldersAbove(to)]),
+      }));
     });
   };
 
@@ -404,8 +434,18 @@ export const FileTree = () => {
       <EntryMenu
         at={menu}
         onRename={startRenaming}
+        onMove={startMoving}
         onClose={(path) => {
           setMenu(undefined);
+          focusRow(path);
+        }}
+      />
+      <MoveDialog
+        moving={moving}
+        entries={entries}
+        onMove={endMoving}
+        onClose={(path) => {
+          setMoving(undefined);
           focusRow(path);
         }}
       />
