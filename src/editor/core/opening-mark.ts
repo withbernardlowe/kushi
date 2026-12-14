@@ -56,11 +56,11 @@ export const openingMarkLineStart = (note: NoteText, position: Position): number
 };
 
 /**
- * Whether line `line` of `note` holds embeds only (see `embedOnly`), whose
+ * Whether line `line` of `note` is marked `embedOnly` when described, whose
  * source hides while the caret is elsewhere. Lines without `![` are told
  * apart without describing them.
  */
-const holdsEmbedsOnly = (note: NoteText, line: number): boolean =>
+const isEmbedOnlyLine = (note: NoteText, line: number): boolean =>
   lineText(note, line).includes("![") && describeNoteLine(note, line).embedOnly === true;
 
 /**
@@ -77,7 +77,7 @@ export const linesShowingSource = (note: NoteText, selection: Selection): number
   for (let line = start.line; line <= end.line; line++) {
     const markEnd = openingMarkEnd(note, line);
     if (markEnd === undefined) {
-      if (holdsEmbedsOnly(note, line)) lines.push(line);
+      if (isEmbedOnlyLine(note, line)) lines.push(line);
       continue;
     }
     const caretInMark = selection.focus.line === line && selection.focus.column <= markEnd;

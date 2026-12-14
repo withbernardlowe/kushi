@@ -404,15 +404,15 @@ export const describeLine = (
   block?: BlockLine,
 ): LineDescription => {
   const description = describeShape(text, indentUnit, block);
-  return holdsEmbedsOnly(text, description) ? { ...description, embedOnly: true } : description;
+  return spansAreEmbedsOnly(text, description) ? { ...description, embedOnly: true } : description;
 };
 
 /** The embeds of a line, in the order they are written. */
 export const embedsOf = (description: LineDescription): Embed[] =>
   description.spans.flatMap((span) => (span.embed === undefined ? [] : [span.embed]));
 
-/** Whether `text` holds at least one embed, and nothing but whitespace besides. */
-const holdsEmbedsOnly = (text: string, description: LineDescription): boolean =>
+/** Whether the spans `description` finds in `text` are at least one embed, and nothing but whitespace besides. */
+const spansAreEmbedsOnly = (text: string, description: LineDescription): boolean =>
   description.spans.some((span) => span.embed !== undefined) &&
   description.spans.every(
     (span) => span.embed !== undefined || BLANK.test(text.slice(span.from, span.to)),
