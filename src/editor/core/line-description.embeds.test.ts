@@ -127,3 +127,54 @@ describe("an embed's size", () => {
     expect(sizes("![[a.png#標題|120]]")).toEqual([{ width: 120 }]);
   });
 });
+
+/** What each embed of the line is written in, and where it points. */
+const pointers = (text: string): string[] =>
+  embedsOf(describeLine(text)).map((embed) => `${embed.syntax} ${embed.target}`);
+
+describe("![alt](destination) embeds", () => {
+  test("![說明](附件/a.png) is an embed: one faint mark over its whole source", () => {
+    expect(shape("看 ![說明](附件/a.png) 這張")).toBe("看 <!![說明](附件/a.png)> 這張");
+    expect(pointers("![說明](附件/a.png)")).toEqual(["markdown 附件/a.png"]);
+  });
+
+  test("its destination may be relative, %-encoded, or in < >, with a title", () => {
+    expect(pointers("![](./a.png)![](../a.png)")).toEqual([
+      "markdown ./a.png",
+      "markdown ../a.png",
+    ]);
+    expect(pointers("![說明](我的%20照片.png)")).toEqual(["markdown 我的%20照片.png"]);
+    expect(pointers("![說明](<我的 照片.png>)")).toEqual(["markdown 我的 照片.png"]);
+    expect(pointers('![說明](a.png "標題")')).toEqual(["markdown a.png"]);
+  });
+
+  test("only a path naming an image is an embed; any other stays plain ! and a link", () => {
+    expect(shape("![說明](筆記.md)")).toBe(`!${shape("[說明](筆記.md)")}`);
+    expect(pointers("![說明](x.pdf)")).toEqual([]);
+  });
+
+  test("a destination with a scheme is a web image, whatever its extension", () => {
+    expect(pointers("![](https://example.com/photo?id=1)")).toEqual([
+      "web https://example.com/photo?id=1",
+    ]);
+    expect(pointers("![](http://example.com/a.png)")).toEqual(["web http://example.com/a.png"]);
+    expect(pointers("![](javascript:alert(1))")).toEqual(["web javascript:alert(1)"]);
+  });
+
+  test("an unclosed ![alt](destination) is plain text (ADR 0005)", () => {
+    for (const text of ["![說明](a.png", "![說明]", "![說明(a.png)", "![a.png"]) {
+      expect(pointers(text)).toEqual([]);
+    }
+  });
+
+  test("a link [text](url) right next to it is still a link", () => {
+    const link = shape("[說明](https://x.tw)");
+    expect(link).toBe("{link:[}{link:說明}{link:](https://x.tw)}");
+    expect(shape("![](a.png)[說明](https://x.tw)")).toBe(`<!![](a.png)>${link}`);
+    expect(shape("! [說明](https://x.tw)")).toBe(`! ${link}`);
+  });
+
+  test("a line of ![alt](destination) embeds only holds embeds only", () => {
+    expect(describeLine("![](a.png) ![](https://x.tw/b)").embedOnly).toBe(true);
+  });
+});

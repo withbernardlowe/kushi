@@ -64,13 +64,24 @@ export type InternalLink = LinkParts & {
  * - `wiki`: `![[destination]]`, `![[destination|…]]` or
  *   `![[destination#…]]`, whose destination names an image (see
  *   `IMAGE_EXTENSIONS`). Its source is `![[` up to `]]`.
+ * - `markdown`: `![alt](destination "title")` whose destination is a path
+ *   naming an image. Its source is all of it.
+ * - `web`: `![alt](destination)` whose destination has a scheme, such as
+ *   `https://…`, whatever its extension. Which schemes load is up to the view.
  */
 export type Embed = TextRange & {
   readonly kind: "embed";
-  readonly syntax: "wiki";
-  /** Where it points, as written: what is between `![[` and a `|`, `#` or the `]]`. */
+  readonly syntax: "wiki" | "markdown" | "web";
+  /**
+   * Where it points, as written: what is between `![[` and a `|`, `#` or the
+   * `]]`, or between the `(` and the title or `)`, `<` `>` included.
+   */
   readonly destination: TextRange;
-  /** The destination's text, which a link resolver looks up. */
+  /**
+   * The destination's text, which a link resolver looks up, or the URL of a
+   * web image: for `markdown` and `web`, without its `<` `>` and backslash
+   * escapes (`%XX` is left for the resolver).
+   */
   readonly target: string;
   /** The size written after a `|`, if what follows it is one (see `parseImageSize`). */
   readonly size?: ImageSize;
@@ -554,6 +565,34 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
   };
 };
 
+/** A scheme such as `https:` or `javascript:` at the start of a destination. */
+const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
+/**
+ * The embed `![alt](destination "title")` starting at the `!` at `from`, or
+ * undefined when none does: its `](` must follow on the line with no `[` or
+ * `]` in the alt text, its `(…)` must close as a link's does, and its
+ * destination must be a URL with a scheme or a path naming an image. Any
+ * other `![alt](…)` stays a `!` before a link. Nothing inside is parsed.
+ */
+const markdownEmbed = (text: string, from: number, to: number): Embed | undefined => {
+  const close = text.indexOf("]", from + 2);
+  if (close === -1 || close >= to) return undefined;
+  if (text.slice(from + 2, close).includes("[")) return undefined;
+  const tail = linkTail(text, close + 1, to);
+  if (tail === undefined) return undefined;
+  const web = SCHEME.test(tail.url);
+  if (!web && !isImagePath(tail.url)) return undefined;
+  return {
+    kind: "embed",
+    syntax: web ? "web" : "markdown",
+    from,
+    to: tail.end,
+    destination: tail.destination,
+    target: tail.url,
+  };
+};
+
 /** Finds the code spans, links, embeds and emphasis in `text[from, to)`. */
 export const parseInline = (text: string, from: number, to: number): Inline => {
   const ranges: StyledRange[] = [];
@@ -594,6 +633,16 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
         continue;
       }
       embeds.push(embed);
+      index = embed.to;
+    } else if (char === "!" && line[index + 1] === "[") {
+      const embed = markdownEmbed(line, index, to);
+      if (embed === undefined) {
+        index += 1;
+        continue;
+      }
+      embeds.push(embed);
+      // Like a link, an embed is never inside a link's text.
+      for (const earlier of brackets) earlier.active = false;
       index = embed.to;
     } else if (char === "[" && line[index + 1] === "[" && line[index - 1] !== "!") {
       const link = internalLink(line, index, to);

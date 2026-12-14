@@ -4,21 +4,14 @@ import { COFFEE_CUP_PNG } from "../../core/vault/sample-images.ts";
 import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
-import {
-  fakeVault,
-  lineAt,
-  mountForTest,
-  placeCaret,
-  inChromium,
-  unmountAll,
-} from "./testing.ts";
+import { fakeVault, lineAt, mountForTest, placeCaret, inChromium, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
 // Story 63: however a note is drawn, what is saved is exactly what was
 // read. Every format the editor draws differently from its source is here:
 // hidden source, generated ` › `, boxes, hanging marks, the copy button,
-// embedded images and the box of one that is not found.
+// embedded images and the boxes of ones that are not found or not loaded.
 const NOTE = [
   "---",
   "title: 筆記",
@@ -44,6 +37,7 @@ const NOTE = [
   "```",
   "![[圖片.png]]  ",
   "看 ![[不在.png]] 和 ![[圖片.png|300]] ![[圖片.png|120x80]]",
+  '![說明](附件/圖片.png) 與 ![](<不在 這裡.png> "t") ![](javascript:x)',
   "\t結尾沒有換行",
 ].join("\r\n");
 
@@ -154,7 +148,7 @@ describe("a note with every format, read and written back (story 63)", () => {
     "composing in lines of embeds, next to their images and boxes, gives exactly the composed text",
     async () => {
       const view = mount(NOTE);
-      await expect.poll(() => view.element.querySelectorAll(".kushi-figure img").length).toBe(3);
+      await expect.poll(() => view.element.querySelectorAll(".kushi-figure img").length).toBe(4);
       for (const [line, column] of [
         [22, 13],
         [23, 2],

@@ -202,4 +202,10 @@ describe("a line of embeds only", () => {
     expect(linesShowingSource(note, caret(2, 0))).toEqual([]);
     expect(linesShowingSource(note, caret(4, 0))).toEqual([]);
   });
+
+  test("of ![alt](destination) embeds shows its source with the caret on it", () => {
+    const markdown = parseNoteText("正文\n![說明](a.png) ![](https://x.tw/b)");
+    expect(linesShowingSource(markdown, caret(1, 0))).toEqual([1]);
+    expect(linesShowingSource(markdown, caret(0, 0))).toEqual([]);
+  });
 });
