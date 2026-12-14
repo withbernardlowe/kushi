@@ -97,3 +97,35 @@ describe("a line of embeds only", () => {
     expect(describeLine(text).embedOnly).toBeUndefined();
   });
 });
+
+describe("an embed's size", () => {
+  const sizes = (text: string) => embedsOf(describeLine(text)).map((embed) => embed.size);
+
+  test("|300 sets the width, |300x200 the width and the height", () => {
+    expect(sizes("![[a.png|300]] ![[b.png|300x200]] ![[c.png]]")).toEqual([
+      { width: 300 },
+      { width: 300, height: 200 },
+      undefined,
+    ]);
+  });
+
+  test("other text after the | is no size, and the embed stays an embed", () => {
+    for (const text of [
+      "![[a.png|abc]]",
+      "![[a.png|300px]]",
+      "![[a.png|x200]]",
+      "![[a.png|300x]]",
+      "![[a.png|300X200]]",
+      "![[a.png| 300]]",
+      "![[a.png|0]]",
+      "![[a.png|300x0]]",
+      "![[a.png|]]",
+    ]) {
+      expect(sizes(text), text).toEqual([undefined]);
+    }
+  });
+
+  test("a size after a heading counts too", () => {
+    expect(sizes("![[a.png#標題|120]]")).toEqual([{ width: 120 }]);
+  });
+});

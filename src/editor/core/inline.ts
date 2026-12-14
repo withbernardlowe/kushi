@@ -72,7 +72,15 @@ export type Embed = TextRange & {
   readonly destination: TextRange;
   /** The destination's text, which a link resolver looks up. */
   readonly target: string;
+  /** The size written after a `|`, if what follows it is one (see `parseImageSize`). */
+  readonly size?: ImageSize;
 };
+
+/**
+ * The size an embed asks its image to be drawn at, in CSS pixels: a width,
+ * the height then following the image's own proportions, or both.
+ */
+export type ImageSize = { readonly width: number; readonly height?: number };
 
 /** What inline parsing found: the styled ranges, their delimiters, the links and the embeds. */
 export type Inline = {
@@ -505,11 +513,24 @@ const isImagePath = (path: string): boolean => {
 };
 
 /**
+ * The size `text` writes, as Obsidian does after an embed's `|`: `300` for
+ * a width, `300x200` for a width and a height, in whole pixels above zero.
+ * Anything else (`abc`, `300px`, ` 300`) is no size, and undefined; Obsidian
+ * takes such text as the image's alternative text.
+ */
+const parseImageSize = (text: string): ImageSize | undefined => {
+  const found = /^([1-9]\d*)(?:x([1-9]\d*))?$/.exec(text);
+  if (found === null) return undefined;
+  const width = Number(found[1]);
+  return found[2] === undefined ? { width } : { width, height: Number(found[2]) };
+};
+
+/**
  * The embed `![[destination]]` starting at the `!` at `from`, or undefined
  * when none does: its `]]` must follow on the line with no `[` or `]` before
  * it, and its destination must name an image. Any other `![[ ]]` stays
  * plain text for now. What follows a `|` or `#` is not part of the
- * destination; nothing inside is parsed.
+ * destination; what follows the first `|` is the size, if it is one.
  */
 const wikiEmbed = (text: string, from: number, to: number): Embed | undefined => {
   const open = from + 3;
@@ -520,6 +541,8 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
   const end = inside.search(/[|#]/);
   const target = end === -1 ? inside : inside.slice(0, end);
   if (!isImagePath(target)) return undefined;
+  const bar = inside.indexOf("|");
+  const size = bar === -1 ? undefined : parseImageSize(inside.slice(bar + 1));
   return {
     kind: "embed",
     syntax: "wiki",
@@ -527,6 +550,7 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
     to: close + 2,
     destination: { from: open, to: open + target.length },
     target,
+    ...(size === undefined ? {} : { size }),
   };
 };
 

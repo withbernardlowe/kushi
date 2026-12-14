@@ -30,6 +30,7 @@ export {
 export {
   describeLine,
   type Embed,
+  type ImageSize,
   embedsOf,
   isListLine,
   type HeadingLevel,
