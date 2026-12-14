@@ -73,6 +73,7 @@ export class AlreadyExists {
 
 export type ListTreeError = VaultAccessFailed;
 export type ReadNoteError = FileNotFound | NotUtf8 | VaultAccessFailed;
+export type ReadBytesError = FileNotFound | VaultAccessFailed;
 export type WriteNoteError = ChangedOutside | FileNotFound | VaultAccessFailed;
 /** FileNotFound: a file stands where one of the folders above the note should be. */
 export type CreateNoteError = AlreadyExists | FileNotFound | VaultAccessFailed;
@@ -97,6 +98,8 @@ export interface Vault {
   readonly listTree: () => AsyncResult<readonly VaultEntry[], ListTreeError>;
   /** The text and version of the file at `path`. */
   readonly readNote: (path: NotePath) => AsyncResult<NoteFile, ReadNoteError>;
+  /** The bytes of the file at `path` as they are, any kind of file (an image), never decoded. */
+  readonly readBytes: (path: NotePath) => AsyncResult<Uint8Array<ArrayBuffer>, ReadBytesError>;
   /**
    * Replaces the text of the existing file at `path`, stored as UTF-8 (a
    * leading U+FEFF becomes a BOM), only if the file is still at `expected`,

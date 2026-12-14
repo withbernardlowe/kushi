@@ -1,4 +1,5 @@
 import { createMemoryVault, type MemoryVault } from "./memory-vault.ts";
+import { COFFEE_BEANS_JPG, COFFEE_CUP_PNG, STEAM_GIF } from "./sample-images.ts";
 
 /**
  * The sample note, a fixture for tests and screenshots: about two thousand characters of real-sounding
@@ -144,8 +145,9 @@ export const SAMPLE_NOTE_PATH = "在咖啡店寫字的一年.md";
 
 /**
  * A small vault to open the app on without a real folder: the sample note,
- * nested folders, files that are not notes, a hidden `.obsidian`, an empty
- * folder, numbered names that sort by value, and a long name.
+ * nested folders, files that are not notes (real images among them, one the
+ * sample note embeds), a hidden `.obsidian`, an empty folder, numbered names
+ * that sort by value, and a long name.
  */
 export const createSampleVault = (): MemoryVault =>
   createMemoryVault({
@@ -159,7 +161,9 @@ export const createSampleVault = (): MemoryVault =>
       "專案/Kushi/白板.canvas": "{}",
       "專案/讀書會/第 2 次.md": "# 第 2 次\n",
       "專案/讀書會/第 10 次.md": "# 第 10 次\n",
-      "附件/咖啡豆.jpg": "",
+      "附件/咖啡豆.jpg": COFFEE_BEANS_JPG,
+      "附件/咖啡杯.png": COFFEE_CUP_PNG,
+      "附件/蒸氣.gif": STEAM_GIF,
       "一個名字很長很長很長很長很長很長的筆記，長到側欄放不下.md": "# 長名字\n",
       "README.md": "# 我的筆記\n",
       ".obsidian/app.json": "{}",

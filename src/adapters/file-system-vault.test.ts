@@ -33,21 +33,18 @@ const writeBytes = async (root: FileSystemDirectoryHandle, path: string, bytes: 
 
 const seedFolder = async (seed: VaultSeed): Promise<FileSystemDirectoryHandle> => {
   const root = await (await scratch()).getDirectoryHandle(seed.name, { create: true });
-  for (const [path, text] of Object.entries(seed.files)) {
-    await writeBytes(root, path, new TextEncoder().encode(text));
+  for (const [path, content] of Object.entries(seed.files)) {
+    await writeBytes(
+      root,
+      path,
+      typeof content === "string" ? new TextEncoder().encode(content) : content,
+    );
   }
   for (const folder of seed.folders ?? []) await folderAt(root, folder.split("/"));
   return root;
 };
 
 describeVaultContract(async (seed) => fileSystemVault(await seedFolder(seed)));
-
-test("a file that is not UTF-8 cannot be read as a note", async () => {
-  const root = await seedFolder({ name: "v", files: {} });
-  await writeBytes(root, "latin1.md", new Uint8Array([0x63, 0x61, 0x66, 0xe9]));
-  const result = await fileSystemVault(root).readNote(notePath("latin1.md"));
-  expect(result._tag === "Err" && result.error._tag).toBe("NotUtf8");
-});
 
 test("the version is the file's modification time and size", async () => {
   const root = await seedFolder({ name: "v", files: { "a.md": "abc" } });
