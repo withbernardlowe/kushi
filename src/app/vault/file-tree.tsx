@@ -58,6 +58,21 @@ const forgetGoneFolders = (state: Opened, there: ReadonlySet<string>): Opened =>
   };
 };
 
+/**
+ * The open folders once the folder `from` is at `to`: it and the folders in
+ * it stay open under their new paths.
+ */
+const movedFolders = (
+  folders: ReadonlySet<string>,
+  from: NotePath,
+  to: NotePath,
+): ReadonlySet<string> =>
+  new Set(
+    [...folders].map((path) =>
+      path === from || path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path,
+    ),
+  );
+
 /** A row on screen: an entry whose folders above are all open. */
 type Row = {
   readonly entry: VaultEntry;
@@ -132,6 +147,7 @@ const Entries = (props: LevelProps) =>
         <li key={entry.path} role="none">
           <RenameBox
             name={entry.name}
+            wholeName={entry.kind === "folder"}
             others={others}
             style={indent(props.depth)}
             onEnd={(name, refocus) => props.endRenaming(entry.path, name, refocus)}
@@ -151,6 +167,7 @@ const Entries = (props: LevelProps) =>
             aria-expanded={open}
             aria-owns={open ? props.groupId(entry.path) : undefined}
             onClick={() => props.toggle(entry.path)}
+            onContextMenu={(event) => props.openMenu(entry, event)}
           >
             {entry.name}
           </span>
@@ -210,9 +227,10 @@ type Opened = {
 /**
  * The file tree (目錄樹) in the sidebar, an ARIA tree: folders open and close
  * on click or with the arrow keys and are remembered for each vault; notes
- * open on click or Enter; other files are only listed. Any file is renamed
- * in place, from F2 or its menu (右鍵選單), and moved to another folder from
- * its menu (搬移到…). It shows the vault as last
+ * open on click or Enter; other files are only listed. Any file or folder
+ * is renamed in place, from F2 or its menu (右鍵選單), and moved to another
+ * folder from its menu (搬移到…), a folder with everything in it and
+ * staying open if it was. It shows the vault as last
  * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
@@ -311,6 +329,10 @@ export const FileTree = () => {
     setRenaming(path);
   };
 
+  /** Once `from` has moved to `to`: a folder open there stays open, with the folders in it. */
+  const keepOpen = (from: NotePath, to: NotePath) => () =>
+    setOpened((state) => ({ ...state, folders: movedFolders(state.folders, from, to) }));
+
   /**
    * Ends renaming `from`: to `name` (undefined to leave it as it is). Ended
    * from the keyboard, focus goes back to the row, under its new name.
@@ -321,7 +343,7 @@ export const FileTree = () => {
     // Under its new name, the row is on screen once the vault is listed again.
     if (refocus) focusNext.current = to;
     if (to === from) return;
-    void moveFile(from, to).then((moved) => {
+    void moveFile(from, to, keepOpen(from, to)).then((moved) => {
       if (moved || !refocus) return;
       focusNext.current = undefined;
       focusRow(from);
@@ -340,7 +362,7 @@ export const FileTree = () => {
   const endMoving = (from: NotePath, folder: NotePath | undefined) => {
     setMoving(undefined);
     const to = childPath(folder, nameOf(from));
-    void moveFile(from, to).then((moved) => {
+    void moveFile(from, to, keepOpen(from, to)).then((moved) => {
       if (!moved) {
         focusRow(from);
         return;
@@ -379,7 +401,7 @@ export const FileTree = () => {
             : () => toggle(entry.path),
       ArrowLeft: isOpenFolder ? () => toggle(entry.path) : () => focusRow(here.parent),
       Enter: entry.kind === "folder" ? () => toggle(entry.path) : undefined,
-      F2: entry.kind === "file" ? () => startRenaming(entry.path) : undefined,
+      F2: () => startRenaming(entry.path),
     };
     const action = keys[event.key];
     if (action === undefined) return;
@@ -413,8 +435,6 @@ export const FileTree = () => {
           renaming={renaming}
           endRenaming={endRenaming}
           openMenu={(entry, event) => {
-            // Folders get their menu with moving folders; for now theirs is the browser's.
-            if (entry.kind === "folder") return;
             event.preventDefault();
             const from = event.currentTarget.getBoundingClientRect();
             // From the keyboard (the menu key, Shift+F10) there is no pointer: open below the row.

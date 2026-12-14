@@ -24,9 +24,11 @@ export {
 export {
   AlreadyExists,
   ChangedOutside,
+  type CreateFolderError,
   type CreateNoteError,
   type FileVersion,
   FileNotFound,
+  FolderNotEmpty,
   type ListTreeError,
   type MoveFileError,
   type NoteFile,
@@ -34,6 +36,7 @@ export {
   type ReadBytesError,
   type ReadNoteError,
   type ReadVersionError,
+  type RemoveEmptyFolderError,
   isDotEntry,
   sameVersion,
   type Vault,
@@ -43,3 +46,11 @@ export {
   type VaultFolder,
   type WriteNoteError,
 } from "./vault.ts";
+export {
+  type FolderMove,
+  moveFolder,
+  type MoveError,
+  type MoveFolderError,
+  moveOneFile,
+  planFolderMove,
+} from "./moving.ts";
