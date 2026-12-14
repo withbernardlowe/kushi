@@ -51,15 +51,25 @@ describe("the sidebar", () => {
 });
 
 describe("the sidebar shortcut", () => {
-  test("Ctrl+\\ closes and opens the sidebar, from the editor too", async () => {
+  test("Ctrl+Shift+\\ closes and opens the sidebar, from the editor too", async () => {
+    await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
+    const editor = await editorOnPage();
+    editor.focus();
+    await userEvent.keyboard("{Control>}{Shift>}\\{/Shift}{/Control}");
+    await expect.poll(sidebarShown).toBe(false);
+    await userEvent.keyboard("{Control>}{Shift>}\\{/Shift}{/Control}");
+    await expect.poll(sidebarShown).toBe(true);
+    expect(document.activeElement).toBe(editor);
+  });
+
+  // Ctrl+\ and ⌘\ are 1Password's fill shortcut (docs/keyboard-shortcuts.md).
+  test("leaves Ctrl+\\ alone", async () => {
     await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
     const editor = await editorOnPage();
     editor.focus();
     await userEvent.keyboard("{Control>}\\{/Control}");
-    await expect.poll(sidebarShown).toBe(false);
-    await userEvent.keyboard("{Control>}\\{/Control}");
-    await expect.poll(sidebarShown).toBe(true);
-    expect(document.activeElement).toBe(editor);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sidebarShown()).toBe(true);
   });
 
   test.each([
@@ -71,9 +81,10 @@ describe("the sidebar shortcut", () => {
     const editor = await editorOnPage();
     editor.dispatchEvent(
       new KeyboardEvent("keydown", {
-        key: "\\",
+        key: "|",
         code: "Backslash",
         ctrlKey: true,
+        shiftKey: true,
         bubbles: true,
         ...composing,
       }),
