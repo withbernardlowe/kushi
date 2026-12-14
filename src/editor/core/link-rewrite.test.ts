@@ -124,13 +124,118 @@ describe("rewriting links written as a name alone for a move", () => {
     ).toEqual({ "想法.md": "[[靈感]] [[寫作]]" });
   });
 
-  test("paths are left for now", () => {
+});
+
+describe("rewriting links written as a path for a move", () => {
+  test("a path from the vault's root is written as the new whole path, leaving out .md as it did", () => {
     expect(
       rewritten(
-        { "日記/想法.md": "", "a.md": "[[日記/想法]] [[./日記/想法]]" },
-        { "日記/想法.md": "日記/靈感.md" },
+        {
+          "日記/想法.md": "",
+          "附件/a.png": null,
+          "a.md": "[[日記/想法]] [[日記/想法.md#節|那節]] ![[附件/a.png|300]]",
+        },
+        { "日記/想法.md": "工作/靈感.md", "附件/a.png": "圖/b.png" },
       ),
-    ).toEqual({});
+    ).toEqual({ "a.md": "[[工作/靈感]] [[工作/靈感.md#節|那節]] ![[圖/b.png|300]]" });
+  });
+
+  test("a path from the note's folder is written from the note's folder", () => {
+    expect(
+      rewritten(
+        {
+          "日記/想法.md": "",
+          "寫作.md": "",
+          "日記/a.md": "[[./想法]] [[../寫作.md]]",
+        },
+        { "日記/想法.md": "工作/想法.md", "寫作.md": "日記/寫作.md" },
+      ),
+    ).toEqual({ "日記/a.md": "[[../工作/想法]] [[./寫作.md]]" });
+  });
+
+  test("a moved note's paths from its folder are written from where it moved, though their files stay", () => {
+    expect(
+      rewritten(
+        {
+          "日記/想法.md": "",
+          "寫作.md": "",
+          "日記/a.md": "[[./想法]] [[../寫作]] [[日記/想法]] [[寫作]]",
+        },
+        { "日記/a.md": "日記/深/a.md" },
+      ),
+    ).toEqual({ "日記/a.md": "[[../想法]] [[../../寫作]] [[日記/想法]] [[寫作]]" });
+  });
+});
+
+describe("rewriting standard Markdown links for a move", () => {
+  test("[text](path) and ![alt](path) are written with the new path, keeping .md, a title and a heading as they were", () => {
+    expect(
+      rewritten(
+        {
+          "日記/想法.md": "",
+          "附件/a.png": null,
+          "x.pdf": null,
+          "a.md": '[那篇](日記/想法.md "標題") [節](日記/想法#一) ![圖](附件/a.png) ![檔](x.pdf)',
+        },
+        { "日記/想法.md": "工作/靈感.md", "附件/a.png": "圖/b.png", "x.pdf": "檔案/y.pdf" },
+      ),
+    ).toEqual({
+      "a.md": '[那篇](工作/靈感.md "標題") [節](工作/靈感#一) ![圖](圖/b.png) ![檔](檔案/y.pdf)',
+    });
+  });
+
+  test("a destination in < > stays in them, and one written with %XX is written with %XX the same way", () => {
+    expect(
+      rewritten(
+        {
+          "我的 想法.md": "",
+          "附件/a b.png": null,
+          "note one.md": "",
+          "a.md": "[x](<我的 想法.md>) ![y](附件/a%20b.png) [z](note%20one.md)",
+        },
+        {
+          "我的 想法.md": "你的 想法.md",
+          "附件/a b.png": "附件/c d.png",
+          "note one.md": "筆記 一.md",
+        },
+      ),
+    ).toEqual({
+      "a.md":
+        "[x](<你的 想法.md>) ![y](附件/c%20d.png) [z](%E7%AD%86%E8%A8%98%20%E4%B8%80.md)",
+    });
+  });
+
+  test("a path that needs escaping gets %20 when it had none", () => {
+    expect(
+      rewritten({ "想法.md": "", "a.md": "[x](想法.md)" }, { "想法.md": "我的 想法.md" }),
+    ).toEqual({ "a.md": "[x](我的%20想法.md)" });
+  });
+
+  test("a path from the note's folder is written from it, whether it starts with ./ or not", () => {
+    expect(
+      rewritten(
+        {
+          "日記/想法.md": "",
+          "日記/圖.png": null,
+          "日記/a.md": "[x](./想法.md) ![y](圖.png)",
+        },
+        { "日記/想法.md": "工作/想法.md", "日記/圖.png": "日記/附件/圖.png" },
+      ),
+    ).toEqual({ "日記/a.md": "[x](../工作/想法.md) ![y](附件/圖.png)" });
+  });
+
+  test("a moved note's paths from its folder are written from where it moved", () => {
+    expect(
+      rewritten(
+        { "寫作.md": "", "日記/a.md": "[x](../寫作.md) [y](寫作.md)" },
+        { "日記/a.md": "a.md" },
+      ),
+    ).toEqual({ "日記/a.md": "[x](./寫作.md) [y](寫作.md)" });
+  });
+
+  test("web links, links in code and links to no file stay as they are", () => {
+    const text = "[w](https://example.com/想法.md) `[c](想法.md)` [n](不存在.md)\n```\n[b](想法.md)\n```\n";
+    expect(rewritten({ "想法.md": "", "a.md": text }, { "想法.md": "靈感.md" })).toEqual({});
   });
 });
 

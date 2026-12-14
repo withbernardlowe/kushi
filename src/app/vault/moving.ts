@@ -128,7 +128,7 @@ export const useMoveFile = (): ((
   onMoved?: () => void,
 ) => Promise<boolean>) => {
   const vault = useVault();
-  const { autosaves } = useSaving();
+  const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const notices = useNotices();
   const router = useRouter();
@@ -144,6 +144,7 @@ export const useMoveFile = (): ((
       files: listing.files() ?? vaultFilesOf([]),
       moves,
       move: () => move(vault),
+      openNote: openNotes.get,
       onProgress: (read, total) => {
         if (read % PROGRESS_EVERY === 0 || read === total) showProgress(notices, read, total);
       },

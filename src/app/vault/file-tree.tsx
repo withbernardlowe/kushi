@@ -441,6 +441,7 @@ export const FileTree = () => {
             const byPointer = event.button === 2;
             const at = {
               path: entry.path,
+              folder: entry.kind === "folder",
               x: byPointer ? event.clientX : from.left + from.width / 2,
               y: byPointer ? event.clientY : from.bottom,
             };

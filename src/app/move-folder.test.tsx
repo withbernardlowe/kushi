@@ -140,6 +140,12 @@ describe("moving a folder", () => {
     await expect.poll(focusedRow).toBe("封存/專案");
   });
 
+  test("its row's menu is named for a folder", async () => {
+    await renderApp("/", ready(notes()));
+    await userEvent.click(row("專案"), { button: "right" });
+    await expect.element(page.getByRole("menu", { name: "目錄" })).toBeVisible();
+  });
+
   test("never lists the folder itself or a folder inside it as where to go", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
@@ -185,8 +191,7 @@ describe("links to and from a folder that moves", () => {
     await expect.poll(noticeText).toBe("更新了 1 篇筆記的連結。");
   });
 
-  // Links written as paths are rewritten with #104: `test` once it is in.
-  test.fails("a note outside linking to files inside by their paths is rewritten", async () => {
+  test("a note outside linking to files inside by their paths is rewritten", async () => {
     const vault = createMemoryVault({
       name: "筆記庫",
       files: {
@@ -207,8 +212,7 @@ describe("links to and from a folder that moves", () => {
     await expect.poll(noticeText).toBe("更新了 1 篇筆記的連結。");
   });
 
-  // Links written as paths are rewritten with #104: `test` once it is in.
-  test.fails("a note inside linking outside by a relative path is rewritten from its new place", async () => {
+  test("a note inside linking outside by a relative path is rewritten from its new place", async () => {
     const vault = createMemoryVault({
       name: "筆記庫",
       files: {
