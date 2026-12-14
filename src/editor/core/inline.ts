@@ -57,11 +57,29 @@ export type InternalLink = LinkParts & {
   readonly separators: readonly TextRange[];
 };
 
-/** What inline parsing found: the styled ranges, their delimiters, and the links. */
+/**
+ * An embed (嵌入): a file drawn in the note, below its line. `from` and
+ * `to` cover its whole source, which is drawn as one faint mark.
+ *
+ * - `wiki`: `![[destination]]`, `![[destination|…]]` or
+ *   `![[destination#…]]`, whose destination names an image (see
+ *   `IMAGE_EXTENSIONS`). Its source is `![[` up to `]]`.
+ */
+export type Embed = TextRange & {
+  readonly kind: "embed";
+  readonly syntax: "wiki";
+  /** Where it points, as written: what is between `![[` and a `|`, `#` or the `]]`. */
+  readonly destination: TextRange;
+  /** The destination's text, which a link resolver looks up. */
+  readonly target: string;
+};
+
+/** What inline parsing found: the styled ranges, their delimiters, the links and the embeds. */
 export type Inline = {
   readonly ranges: readonly StyledRange[];
   readonly marks: readonly TextRange[];
   readonly links: readonly Link[];
+  readonly embeds: readonly Embed[];
 };
 
 /** The characters whose runs open and close emphasis-like pairs. */
@@ -476,11 +494,48 @@ const internalLink = (text: string, from: number, to: number): InternalLink | un
   return { kind: "internal", from, to: close + 2, text: shown, destination, separators };
 };
 
-/** Finds the code spans, links and emphasis in `text[from, to)`. */
+/** The file extensions an embed draws as an image, in lower case. */
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]);
+
+/** Whether `path` names an image: a name before the dot, and one of `IMAGE_EXTENSIONS` after it. */
+const isImagePath = (path: string): boolean => {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+};
+
+/**
+ * The embed `![[destination]]` starting at the `!` at `from`, or undefined
+ * when none does: its `]]` must follow on the line with no `[` or `]` before
+ * it, and its destination must name an image. Any other `![[ ]]` stays
+ * plain text for now. What follows a `|` or `#` is not part of the
+ * destination; nothing inside is parsed.
+ */
+const wikiEmbed = (text: string, from: number, to: number): Embed | undefined => {
+  const open = from + 3;
+  const close = text.indexOf("]]", open);
+  if (close === -1 || close + 2 > to) return undefined;
+  const inside = text.slice(open, close);
+  if (/[[\]]/.test(inside)) return undefined;
+  const end = inside.search(/[|#]/);
+  const target = end === -1 ? inside : inside.slice(0, end);
+  if (!isImagePath(target)) return undefined;
+  return {
+    kind: "embed",
+    syntax: "wiki",
+    from,
+    to: close + 2,
+    destination: { from: open, to: open + target.length },
+    target,
+  };
+};
+
+/** Finds the code spans, links, embeds and emphasis in `text[from, to)`. */
 export const parseInline = (text: string, from: number, to: number): Inline => {
   const ranges: StyledRange[] = [];
   const marks: TextRange[] = [];
   const links: Link[] = [];
+  const embeds: Embed[] = [];
   const delimiters: Delimiter[] = [];
   const brackets: Bracket[] = [];
   const line = text.slice(0, to);
@@ -508,6 +563,14 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
       const end = runEnd(line, index, char);
       if (end - index === 2) delimiters.push(classifyDelimiterRun(line, char, index, end));
       index = end;
+    } else if (char === "!" && line.startsWith("[[", index + 1)) {
+      const embed = wikiEmbed(line, index, to);
+      if (embed === undefined) {
+        index += 1;
+        continue;
+      }
+      embeds.push(embed);
+      index = embed.to;
     } else if (char === "[" && line[index + 1] === "[" && line[index - 1] !== "!") {
       const link = internalLink(line, index, to);
       if (link === undefined) {
@@ -568,5 +631,5 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
     }
   }
   matchEmphasis(delimiters, ranges, marks);
-  return { ranges, marks, links };
+  return { ranges, marks, links, embeds };
 };
