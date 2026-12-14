@@ -1,6 +1,6 @@
 import { panic } from "../../lib/result/index.ts";
 import {
-  applyCommand,
+  applyEditIntent,
   type Edit,
   type EditorState,
   type LineChange,
@@ -63,7 +63,7 @@ export const endComposition = (
     focus: positionIn(state, start.line, before.length - suffix),
   };
   const text = after.slice(prefix, after.length - suffix);
-  const edit = applyCommand(setSelection(state, replaced), { _tag: "InsertText", text });
+  const edit = applyEditIntent(setSelection(state, replaced), { _tag: "InsertText", text });
   return {
     edit,
     redraw: {

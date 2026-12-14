@@ -38,7 +38,7 @@ export type LinkSuggestionsHost = {
   readonly state: () => EditorState;
   /** Whether an IME composition is in progress: the list then stays as it was. */
   readonly composing: () => boolean;
-  /** Writes `linkText` in place of the link name being typed (the `CompleteLink` command). */
+  /** Writes `linkText` in place of the link name being typed (the `CompleteLink` intent). */
   readonly complete: (linkText: string) => void;
 };
 

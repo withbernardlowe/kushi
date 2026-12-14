@@ -21,6 +21,7 @@ import {
   type Vault,
   type VaultEntry,
 } from "../../core/vault/index.ts";
+import { isShortcut } from "../../editor/view/index.ts";
 import { match } from "../../lib/result/index.ts";
 import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
@@ -382,7 +383,7 @@ export const FileTree = () => {
     });
   };
 
-  // The keys of the ARIA tree pattern; Enter on a note is the link's own.
+  // The keys of the ARIA tree pattern, and the tree's shortcuts; Enter on a note is the link's own.
   const onKeyDown = (event: KeyboardEvent) => {
     const { target } = event;
     if (!(target instanceof HTMLElement)) return;
@@ -408,9 +409,10 @@ export const FileTree = () => {
             : () => toggle(entry.path),
       ArrowLeft: isOpenFolder ? () => toggle(entry.path) : () => focusRow(here.parent),
       Enter: entry.kind === "folder" ? () => toggle(entry.path) : undefined,
-      F2: () => startRenaming(entry.path),
     };
-    const action = keys[event.key];
+    const action = isShortcut("renameEntry", event.nativeEvent)
+      ? () => startRenaming(entry.path)
+      : keys[event.key];
     if (action === undefined) return;
     event.preventDefault();
     action();

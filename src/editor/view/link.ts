@@ -1,7 +1,7 @@
 import { panic } from "../../lib/result/index.ts";
 import type { Position } from "../core/index.ts";
 import { positionFromDom } from "./dom-position.ts";
-import { isCommandKeyOnly } from "./input.ts";
+import { isCommandKeyOnly } from "./keyboard.ts";
 import { LINK_CLASS } from "./render.ts";
 
 /**

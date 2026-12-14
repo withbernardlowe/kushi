@@ -1,5 +1,5 @@
 import { lineText } from "./note-text.ts";
-import type { EditorState } from "./commands.ts";
+import type { EditorState } from "./edit-intents.ts";
 import { isCollapsed, type Position } from "./selection.ts";
 
 /** A link name being typed: what follows `[[` (or `![[`) up to the caret. */

@@ -1,6 +1,6 @@
 export {
-  applyCommand,
-  type Command,
+  applyEditIntent,
+  type EditIntent,
   createState,
   type Edit,
   type EditorState,
@@ -9,7 +9,7 @@ export {
   selectAll,
   selectedText,
   setSelection,
-} from "./commands.ts";
+} from "./edit-intents.ts";
 export {
   type NoteText,
   type Line,

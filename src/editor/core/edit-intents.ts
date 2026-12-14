@@ -16,7 +16,7 @@ import {
 export type EditorState = { readonly note: NoteText; readonly selection: Selection };
 
 /** An editing intent, independent of the keys or events that produced it. */
-export type Command =
+export type EditIntent =
   /**
    * Typing or pasting: replaces the selection. Newlines in `text` (LF or CRLF)
    * start new lines that take the note's own line ending.
@@ -102,14 +102,14 @@ export const selectAll = (state: EditorState): EditorState => {
   });
 };
 
-export const applyCommand = (state: EditorState, command: Command): Edit => {
+export const applyEditIntent = (state: EditorState, intent: EditIntent): Edit => {
   const { note, selection } = state;
   const { start, end } = orderedRange(selection);
-  switch (command._tag) {
+  switch (intent._tag) {
     case "InsertText":
-      return replaceRange(note, start, end, command.text);
+      return replaceRange(note, start, end, intent.text);
     case "Paste":
-      return replaceRange(note, start, end, pastedText(state, command.text));
+      return replaceRange(note, start, end, pastedText(state, intent.text));
     case "InsertLineBreak":
       return continueItem(note, start, end);
     case "InsertBreakInItem":
@@ -119,7 +119,7 @@ export const applyCommand = (state: EditorState, command: Command): Edit => {
     case "OutdentItem":
       return reindent(state, -1);
     case "ToggleTask":
-      return toggleTask(state, command.line);
+      return toggleTask(state, intent.line);
     case "DeleteSelection":
       return replaceRange(note, start, end, "");
     case "DeleteBackward":
@@ -131,9 +131,9 @@ export const applyCommand = (state: EditorState, command: Command): Edit => {
         ? deleteRange(state, start, positionAfter(note, start))
         : replaceRange(note, start, end, "");
     case "CompleteLink":
-      return completeLink(state, command.text);
+      return completeLink(state, intent.text);
     default:
-      return unreachable(command);
+      return unreachable(intent);
   }
 };
 

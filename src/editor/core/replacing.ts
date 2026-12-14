@@ -1,4 +1,4 @@
-import type { Edit, EditorState } from "./commands.ts";
+import type { Edit, EditorState } from "./edit-intents.ts";
 import { type Replacement, withReplacements } from "./link-rewrite.ts";
 import type { Position } from "./selection.ts";
 

@@ -1,8 +1,8 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
-  applyCommand,
-  type Command,
+  applyEditIntent,
+  type EditIntent,
   createState,
   type Edit,
   editKindOf,
@@ -29,15 +29,15 @@ const text = fc
   .map((pieces) => pieces.join(""));
 
 // Typing and deleting weigh more, so runs of them often merge into one step.
-const command: fc.Arbitrary<Command> = fc.oneof(
+const intent: fc.Arbitrary<EditIntent> = fc.oneof(
   { arbitrary: fc.record({ _tag: fc.constant("InsertText" as const), text }), weight: 6 },
   {
-    arbitrary: fc.constantFrom<Command>({ _tag: "DeleteBackward" }, { _tag: "DeleteForward" }),
+    arbitrary: fc.constantFrom<EditIntent>({ _tag: "DeleteBackward" }, { _tag: "DeleteForward" }),
     weight: 3,
   },
   fc.record({ _tag: fc.constant("Paste" as const), text }),
   fc.record({ _tag: fc.constant("ToggleTask" as const), line: fc.nat({ max: 20 }) }),
-  fc.constantFrom<Command>(
+  fc.constantFrom<EditIntent>(
     { _tag: "InsertLineBreak" },
     { _tag: "InsertBreakInItem" },
     { _tag: "IndentItem" },
@@ -51,11 +51,11 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 /**
  * One thing the writer does: maybe move the selection first (to points
  * picked by fractions of the note, so they always fall inside it), then
- * run a command, some milliseconds after the last.
+ * run an intent, some milliseconds after the last.
  */
 type Action = {
   readonly move: readonly [number, number] | null;
-  readonly command: Command;
+  readonly intent: EditIntent;
   readonly gap: number;
 };
 
@@ -64,7 +64,7 @@ const share = fc.double({ min: 0, max: 1, noNaN: true });
 const action: fc.Arbitrary<Action> = fc.record({
   // Half the time the selection stays where the last edit left it.
   move: fc.option(fc.tuple(share, share), { freq: 1 }),
-  command,
+  intent,
   gap: fc.nat({ max: 1500 }),
 });
 
@@ -86,7 +86,7 @@ const runAll = (start: EditorState, actions: readonly Action[]) => {
   let edited: EditorState | undefined;
   let history = emptyHistory;
   let at = 0;
-  for (const { move, command: next, gap } of actions) {
+  for (const { move, intent: next, gap } of actions) {
     if (move !== null) {
       state = setSelection(state, {
         anchor: positionAt(state, move[0]),
@@ -95,7 +95,7 @@ const runAll = (start: EditorState, actions: readonly Action[]) => {
     }
     const target =
       next._tag === "ToggleTask" ? { ...next, line: next.line % state.note.lines.length } : next;
-    const edit = applyCommand(state, target);
+    const edit = applyEditIntent(state, target);
     at += gap;
     const recorded = recordEdit(history, state, edit, editKindOf(target), at);
     if (recorded !== history) edited = edit.state;
