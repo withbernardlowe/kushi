@@ -70,7 +70,8 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     clock += 1;
     // Bytes are copied, so a caller changing its array later does not change the file.
     const kept = typeof content === "string" ? content : content.slice();
-    const version = { modifiedAt: clock, size: bytesOf(kept).length };
+    const size = typeof kept === "string" ? encodeUtf8(kept).length : kept.length;
+    const version = { modifiedAt: clock, size };
     files.set(path, { content: kept, version });
     return version;
   };
