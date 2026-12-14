@@ -50,6 +50,25 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 中文輸入法的測試方法另外寫在 [editor-input.md](editor-input.md)。
 
+### 效能關卡紅了：錄 Chromium trace
+
+效能測試紅了、想知道時間花在哪裡時，設 `KUSHI_TRACE=1` 再跑一次：
+
+```sh
+KUSHI_TRACE=1 pnpm exec vitest run --project browser src/editor/view/editor.performance.test.ts -t "typing in the middle"
+```
+
+每個情境量測樣本的期間（暖身之後）錄成一個 Chromium trace（追蹤記錄），存到 `.vitest/traces/<測試檔>--<測試名稱>.json`（git 忽略這個目錄），路徑印在輸出裡。同一個測試錄第二次時，檔名加上 `-2`、`-3`。錄 trace 時測試檔一次只跑一個，因為 trace 錄的是整個瀏覽器；只能在 Chromium 錄，搭配 `KUSHI_TEST_BROWSER=firefox` 會直接報錯。沒設 `KUSHI_TRACE` 時不錄，量測方式和耗時都不變。
+
+錄 trace 的是 `performance-testing.ts` 的 `traced`，`workSamples`（以及用它的 `workPerInput`）已經包好。新的效能情境沿用這兩個就自動有 trace；自己寫量測迴圈的，把迴圈包進 `traced(…)`。
+
+找一次輸入做了哪些事：
+
+1. 打開 Chrome DevTools 的 Performance 面板，把 trace 檔拖進去（或按「Load profile」）。
+2. **Timings** 軌道上每個 `input: keydown`（或 `compositionend`、`paste`）是一個樣本算進去的時間：從事件建立到編輯器處理完並強制排版；`input: selectionchange` 是後面的 selectionchange 工作。點一個，下方的 Summary 會列出那段時間裡腳本、排版、繪製各花多少。
+3. 在 **Main** 軌道把那段時間拉大，看 `Event: beforeinput` 等事件底下的呼叫堆疊；Bottom-Up 分頁依函式加總，最容易看出是哪個函式或是 Recalculate Style、Layout 吃掉時間。
+4. 跟一個沒有退步的版本（例如 `main`）各錄一份比較，差在哪裡通常一眼就看得出來。
+
 ## 交給人之前先自己驗證
 
 機器能確認的，自己先確認、先修好，再交給人。
