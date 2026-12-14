@@ -62,6 +62,8 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 時間量的是主執行緒的工作，不是「按鍵到下一個 frame」：從事件的 `timeStamp` 量到編輯器處理完並強制排版，加上後續 `selectionchange` 的工作（詳見 `src/editor/view/performance-testing.ts`）。新增效能情境時，能在長、短筆記同一個位置做的輸入，加進 `editor.dom-changes.test.ts`，並在 `editor.performance.test.ts` 加上 50ms 上限；只隨別的東西（例如檔案數）增加的情境，只用 50ms 上限。
 
+最糟情況（worst case，`WORST_CASES`，在 `src/editor/core/performance-testing.ts`）是一行或一個區塊大到極端的筆記：幾千字的單一長行、五層清單與三層引用、一百列表格、每幾個字就有連結或粗體的段落、一千行的 code block。每種都有長、短兩則筆記，由同一種 section 組成（短的兩個 section，長的至少五個、一萬字以上），在 section 裡同一個位置打字，跑 DOM 改動數與 50ms 上限。單一長行每次輸入會重新算繪整行，成本隨行長增加是設計上接受的，所以 DOM 改動數只比長短筆記（同一行）是否相等、其他行是否不變。
+
 ### 效能關卡紅了：錄 Chromium trace
 
 效能測試紅了、想知道時間花在哪裡時，設 `KUSHI_TRACE=1` 再跑一次：

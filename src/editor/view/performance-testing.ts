@@ -35,6 +35,8 @@ export {
   sectionStart,
   vaultOf,
   WARM_UP,
+  WORST_CASES,
+  type WorstCase,
 } from "../core/performance-testing.ts";
 
 declare module "vitest" {

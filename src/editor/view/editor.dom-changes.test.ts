@@ -16,6 +16,8 @@ import {
   placeCaretAt,
   SHORT_NOTE,
   vaultOf,
+  WORST_CASES,
+  type WorstCase,
 } from "./performance-testing.ts";
 import { inChromium, lineElements, mountForTest, unmountAll } from "./testing.ts";
 
@@ -28,6 +30,8 @@ import { inChromium, lineElements, mountForTest, unmountAll } from "./testing.ts
 afterEach(unmountAll);
 
 type Scenario = {
+  /** The long and the short note; LONG_NOTE and SHORT_NOTE when not given. */
+  readonly notes?: Pick<WorstCase, "long" | "short">;
   readonly mount: (text: string) => Promise<EditorView>;
   readonly place: Place;
   /** Runs once the caret is in place, before the changes are counted. */
@@ -47,7 +51,8 @@ const run = async (
   note: "long" | "short",
   scenario: Scenario,
 ): Promise<{ changes: string[]; redrawn: number[] }> => {
-  const view = await scenario.mount(note === "long" ? LONG_NOTE : SHORT_NOTE);
+  const { long, short } = scenario.notes ?? { long: LONG_NOTE, short: SHORT_NOTE };
+  const view = await scenario.mount(note === "long" ? long : short);
   const { line } = await placeCaretAt(view, scenario.place, note);
   await scenario.prepare?.(view);
   const before = lineElements(view);
@@ -193,5 +198,45 @@ describe("one input makes as many DOM changes in a long note as in a short one",
         act: () => userEvent.keyboard("a"),
       }),
     ).toEqual(LENGTH_FREE);
+  });
+});
+
+// The worst cases (#90): one line or one block as large as it gets. Typing
+// in it makes as many DOM changes in a long note made of such sections as in
+// a short one, and draws no line but the caret's anew. A long line costs
+// more to draw than a short one by design, since the caret's whole line is
+// drawn again; how that cost grows is left to the 50ms limit (and to #108).
+
+describe("in the worst cases, one key makes as many DOM changes in a long note as in a short one", () => {
+  const typing = (notes: WorstCase, place: Place = notes.caret): Scenario => ({
+    notes,
+    mount: mountPlain(),
+    place,
+    act: () => userEvent.keyboard("a"),
+  });
+
+  test("in the middle of a line of several thousand characters", async () => {
+    expect(await inBothNotes(typing(WORST_CASES.longLine))).toEqual(LENGTH_FREE);
+  });
+
+  test("in a list five levels deep", async () => {
+    expect(await inBothNotes(typing(WORST_CASES.nesting))).toEqual(LENGTH_FREE);
+  });
+
+  test("in a quote three levels deep", async () => {
+    const { nesting } = WORST_CASES;
+    expect(await inBothNotes(typing(nesting, nesting.quoteCaret))).toEqual(LENGTH_FREE);
+  });
+
+  test("in a cell in the middle of a hundred-row table", async () => {
+    expect(await inBothNotes(typing(WORST_CASES.table))).toEqual(LENGTH_FREE);
+  });
+
+  test("in a paragraph with a link or bold every few characters", async () => {
+    expect(await inBothNotes(typing(WORST_CASES.denseInline))).toEqual(LENGTH_FREE);
+  });
+
+  test("in the middle of a thousand-line code block", async () => {
+    expect(await inBothNotes(typing(WORST_CASES.codeBlock))).toEqual(LENGTH_FREE);
   });
 });
