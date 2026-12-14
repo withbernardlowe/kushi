@@ -6,6 +6,7 @@
  */
 import { type VaultFiles, vaultFilesOf } from "../../core/links/index.ts";
 import { childPath, type VaultEntry } from "../../core/vault/index.ts";
+import { panic } from "../../lib/result/index.ts";
 
 /**
  * The nearest-rank percentile: the smallest sample that at least `fraction`
@@ -73,6 +74,57 @@ export const noteOf = (minLength: number): string => {
  * links, dividers, tables, lists, task lines, quotes and code blocks.
  */
 export const LONG_NOTE = noteOf(10_000);
+
+/**
+ * The long note's opening and its first two sections, about a tenth of its
+ * length. Typing in it and in `LONG_NOTE` at the same place in a section
+ * must cost the same.
+ */
+export const SHORT_NOTE = noteOf(noteOf(0).length + section(1).length + 1);
+
+/** The line of `section(index)`'s heading in `text`, a note `noteOf` made. */
+export const sectionStart = (text: string, index: number): number => {
+  const line = text.split("\n").indexOf(section(index).split("\n")[0] ?? "");
+  return line === -1 ? panic(`the note has no section ${index}`) : line;
+};
+
+/**
+ * Undefined when one input made as many DOM changes in the long note as in
+ * the short note. Otherwise both counts, then the changes only one side
+ * made, each with how many more times it made them, most first.
+ */
+export const domChangesMismatch = (
+  long: readonly string[],
+  short: readonly string[],
+): string | undefined => {
+  if (long.length === short.length) return undefined;
+  const surplus = new Map<string, number>();
+  for (const change of long) surplus.set(change, (surplus.get(change) ?? 0) + 1);
+  for (const change of short) surplus.set(change, (surplus.get(change) ?? 0) - 1);
+  const only = (sign: 1 | -1): string[] =>
+    [...surplus]
+      .filter(([, count]) => count * sign > 0)
+      .toSorted(([, a], [, b]) => Math.abs(b) - Math.abs(a))
+      .map(([change, count]) => `  ${Math.abs(count)} × ${change}`);
+  const inLong = only(1);
+  const inShort = only(-1);
+  return [
+    `the long note made ${long.length} DOM changes, the short note ${short.length}`,
+    ...(inLong.length > 0 ? ["only in the long note:", ...inLong] : []),
+    ...(inShort.length > 0 ? ["only in the short note:", ...inShort] : []),
+  ].join("\n");
+};
+
+/** Ascending line numbers as ranges of consecutive lines, such as `["0-3", "5"]`. */
+export const lineRanges = (lines: readonly number[]): string[] => {
+  const ranges: [number, number][] = [];
+  for (const line of lines) {
+    const last = ranges.at(-1);
+    if (last !== undefined && last[1] === line - 1) last[1] = line;
+    else ranges.push([line, line]);
+  }
+  return ranges.map(([first, last]) => (first === last ? `${first}` : `${first}-${last}`));
+};
 
 const TOPICS = [
   "會議記錄",

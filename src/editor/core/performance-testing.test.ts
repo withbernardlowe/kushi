@@ -1,5 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { LONG_NOTE, noteOf, p95, percentile, section } from "./performance-testing.ts";
+import {
+  domChangesMismatch,
+  lineRanges,
+  LONG_NOTE,
+  noteOf,
+  p95,
+  percentile,
+  SHORT_NOTE,
+  section,
+  sectionStart,
+} from "./performance-testing.ts";
 
 describe("percentile", () => {
   test("is the nearest-rank value: the smallest sample at or above the fraction", () => {
@@ -49,5 +59,68 @@ describe("noteOf", () => {
 
   test("the long note is at least 10,000 characters", () => {
     expect(LONG_NOTE.length).toBeGreaterThanOrEqual(10_000);
+  });
+});
+
+describe("SHORT_NOTE", () => {
+  test("is the long note's opening and its first two sections", () => {
+    expect(SHORT_NOTE).toBe(noteOf(0) + section(1) + section(2));
+    expect(LONG_NOTE.startsWith(SHORT_NOTE)).toBe(true);
+  });
+});
+
+describe("sectionStart", () => {
+  test("is the line of the section's heading", () => {
+    const lines = LONG_NOTE.split("\n");
+    expect(lines[sectionStart(LONG_NOTE, 1)]).toBe("## 第 1 節：整理筆記的想法");
+    expect(lines[sectionStart(LONG_NOTE, 7)]).toBe("## 第 7 節：整理筆記的想法");
+    expect(sectionStart(LONG_NOTE, 2) - sectionStart(LONG_NOTE, 1)).toBe(
+      section(1).split("\n").length - 1,
+    );
+  });
+
+  test("of a section the note does not have is a defect", () => {
+    expect(() => sectionStart(SHORT_NOTE, 3)).toThrow("no section 3");
+  });
+});
+
+describe("domChangesMismatch", () => {
+  test("is undefined when both notes made as many changes", () => {
+    expect(domChangesMismatch(["+ div", "- div"], ["- div", "+ div"])).toBeUndefined();
+  });
+
+  test("gives both counts", () => {
+    expect(domChangesMismatch(["+ div", "- div"], ["+ div"])).toBe(
+      [
+        "the long note made 2 DOM changes, the short note 1",
+        "only in the long note:",
+        "  1 × - div",
+      ].join("\n"),
+    );
+  });
+
+  test("lists the changes only one side made, how many of each, most first", () => {
+    const long = ["+ div.kushi-line", "- div.kushi-line", "- div.kushi-line", "#text in span"];
+    const short = ["+ div.kushi-line", "@class on div"];
+    expect(domChangesMismatch(long, short)).toBe(
+      [
+        "the long note made 4 DOM changes, the short note 2",
+        "only in the long note:",
+        "  2 × - div.kushi-line",
+        "  1 × #text in span",
+        "only in the short note:",
+        "  1 × @class on div",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("lineRanges", () => {
+  test("joins consecutive lines into ranges", () => {
+    expect(lineRanges([0, 1, 2, 3, 5, 7, 8])).toEqual(["0-3", "5", "7-8"]);
+  });
+
+  test("of no lines is empty", () => {
+    expect(lineRanges([])).toEqual([]);
   });
 });

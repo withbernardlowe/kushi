@@ -1,8 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { type VaultFiles, vaultFilesOf } from "../../core/links/index.ts";
-import { childPath } from "../../core/vault/index.ts";
-import { panic } from "../../lib/result/index.ts";
 import { lineCount, lineText } from "../core/index.ts";
 import type { EditorView } from "./editor.ts";
 import {
@@ -12,13 +10,14 @@ import {
   KEY,
   LONG_NOTE,
   middleOf,
+  mountWithImagesFor,
   PASTE,
   SAMPLES,
   vaultOf,
   WARM_UP,
   workPerInput,
 } from "./performance-testing.ts";
-import { fakeVault, inChromium, mountForTest, placeCaret, unmountAll } from "./testing.ts";
+import { inChromium, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 // The performance budget: in a 10,000-character note, the work one key press
 // causes fits in a frame (16ms). See issue #28. How the work is measured is
@@ -218,49 +217,10 @@ describe.runIf(inChromium)("in a 10,000-character note with [[ open", () => {
 // A note full of images (#81): typing never reloads them, so a key still fits
 // in a frame however many images the note embeds.
 
-/** A PNG `width` by `height`, filled with one colour. */
-const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffer>> => {
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d") ?? panic("no 2d context");
-  context.fillRect(0, 0, width, height);
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  return new Uint8Array(await blob.arrayBuffer());
-};
-
-const IMAGES = 20;
-
-/** `LONG_NOTE` with a line of two embeds after every paragraph, and one among text after each heading. */
-const NOTE_WITH_IMAGES = LONG_NOTE.split("\n")
-  .flatMap((line, index) => {
-    const image = `圖${index % IMAGES}.png`;
-    if (line.startsWith("今天") || line.startsWith("第二段")) {
-      return [line, "", `![[${image}]] ![[圖${(index + 1) % IMAGES}.png]]`];
-    }
-    if (line.startsWith("## ")) return [line, `看這張 ![[${image}]] 很美`];
-    return [line];
-  })
-  .join("\n");
-
 describe.runIf(inChromium)("in a 10,000-character note with many images", () => {
   const mountWithImages = async (): Promise<EditorView> => {
-    const files: Record<string, Uint8Array<ArrayBuffer>> = {};
-    for (let index = 0; index < IMAGES; index++) {
-      files[`附件/圖${index}.png`] = await png(200 + index * 10, 120);
-    }
-    const vault = fakeVault(files);
-    const view = mountForTest(NOTE_WITH_IMAGES, {
-      linkFiles: vault.linkFiles,
-      images: {
-        files: vault.linkFiles,
-        notePath: childPath(undefined, "筆記.md"),
-        read: vault.readImage,
-      },
-    });
-    const embeds = NOTE_WITH_IMAGES.split("![[").length - 1;
-    expect(embeds).toBeGreaterThanOrEqual(80);
-    await expect
-      .poll(() => view.element.querySelectorAll(".kushi-figure img").length, { timeout: 5000 })
-      .toBe(embeds);
+    const view = await mountWithImagesFor(LONG_NOTE);
+    expect(view.element.querySelectorAll(".kushi-figure img").length).toBeGreaterThanOrEqual(80);
     return view;
   };
 

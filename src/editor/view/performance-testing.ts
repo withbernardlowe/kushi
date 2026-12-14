@@ -11,20 +11,27 @@
  * handled it and the layout is forced, plus the editor's work on the
  * selectionchange that follows. That is the time the frame has to absorb.
  */
+import { expect } from "vitest";
 import { cdp } from "vitest/browser";
+import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
 import { lineCount, lineText } from "../core/index.ts";
 import { p95 } from "../core/performance-testing.ts";
 import type { EditorView } from "./editor.ts";
+import { fakeVault, mountForTest } from "./testing.ts";
 
 // The pure half (statistics, notes, vaults) runs in Node and is tested
 // there; tests import everything from this module.
 export {
+  domChangesMismatch,
+  lineRanges,
   LONG_NOTE,
   noteOf,
   p95,
   percentile,
+  SHORT_NOTE,
   section,
+  sectionStart,
   vaultOf,
 } from "../core/performance-testing.ts";
 
@@ -154,4 +161,108 @@ export const compose = async (text: string): Promise<void> => {
 /** Ends the composition with `text`, as picking a candidate does. Chromium only. */
 export const commit = async (text: string): Promise<void> => {
   await cdp().send("Input.insertText", { text });
+};
+
+/** How a node shows in a DOM change: an element's tag and classes, or the node's name. */
+const nameOf = (node: Node | null): string =>
+  node === null
+    ? "nothing"
+    : node instanceof Element
+      ? [node.localName, ...node.classList].join(".")
+      : node.nodeName;
+
+/** One line per node a record added or removed, per text it changed, per attribute it set. */
+const changesIn = (record: MutationRecord): string[] => {
+  const where = nameOf(record.target);
+  if (record.type === "characterData") return [`text in ${nameOf(record.target.parentNode)}`];
+  if (record.type === "attributes") return [`@${record.attributeName ?? ""} on ${where}`];
+  return [
+    ...Array.from(record.addedNodes, (node) => `+ ${nameOf(node)} in ${where}`),
+    ...Array.from(record.removedNodes, (node) => `- ${nameOf(node)} in ${where}`),
+  ];
+};
+
+/**
+ * The DOM changes `act` makes to the editor, its line elements and what it
+ * draws around them (the caret, the link suggestions): one entry per node
+ * added or removed and per text or attribute changed. Counting nodes, not
+ * records, matters: redrawing the whole note can be one record.
+ */
+export const domChanges = async (
+  view: EditorView,
+  act: () => Promise<unknown>,
+): Promise<string[]> => {
+  const root = view.element.parentElement ?? panic("the editor is not mounted");
+  const records: MutationRecord[] = [];
+  const observer = new MutationObserver((batch) => records.push(...batch));
+  observer.observe(root, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  });
+  try {
+    await act();
+    await settle();
+    records.push(...observer.takeRecords());
+    return records.flatMap(changesIn);
+  } finally {
+    observer.disconnect();
+  }
+};
+
+/** A PNG `width` by `height`, filled with one colour. */
+const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffer>> => {
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d") ?? panic("no 2d context");
+  context.fillRect(0, 0, width, height);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  return new Uint8Array(await blob.arrayBuffer());
+};
+
+const IMAGES = 20;
+
+/**
+ * `text` with a line of two embeds after every paragraph, and one among text
+ * after each heading. The pictures are counted from each heading, so notes
+ * that share sections embed the same pictures in them.
+ */
+export const withImages = (text: string): string => {
+  let index = 0;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      if (line.startsWith("## ")) index = 0;
+      index++;
+      const image = `圖${index % IMAGES}.png`;
+      if (line.startsWith("今天") || line.startsWith("第二段")) {
+        return [line, "", `![[${image}]] ![[圖${(index + 1) % IMAGES}.png]]`];
+      }
+      if (line.startsWith("## ")) return [line, `看這張 ![[${image}]] 很美`];
+      return [line];
+    })
+    .join("\n");
+};
+
+/** Mounts `withImages(text)` with every picture in the vault, and waits until all are shown. */
+export const mountWithImagesFor = async (text: string): Promise<EditorView> => {
+  const note = withImages(text);
+  const files: Record<string, Uint8Array<ArrayBuffer>> = {};
+  for (let index = 0; index < IMAGES; index++) {
+    files[`附件/圖${index}.png`] = await png(200 + index * 10, 120);
+  }
+  const vault = fakeVault(files);
+  const view = mountForTest(note, {
+    linkFiles: vault.linkFiles,
+    images: {
+      files: vault.linkFiles,
+      notePath: childPath(undefined, "筆記.md"),
+      read: vault.readImage,
+    },
+  });
+  const embeds = note.split("![[").length - 1;
+  await expect
+    .poll(() => view.element.querySelectorAll(".kushi-figure img").length, { timeout: 5000 })
+    .toBe(embeds);
+  return view;
 };
