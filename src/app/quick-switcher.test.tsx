@@ -361,6 +361,14 @@ describe("the notes opened last, with nothing typed", () => {
     await expect.poll(editorText).toBe("# 想法\n");
   });
 
+  test("with only the note open now opened yet, lists the other notes by name, not it", async () => {
+    await renderApp("/n/想法.md", ready(notes()));
+    await expect.poll(editorText).toBe("# 想法\n");
+    await openSwitcher();
+    await expect.poll(listedNames).toHaveLength(4);
+    expect(listedNames()).not.toContain("想法");
+  });
+
   test("lists 8 at most", async () => {
     const files: Record<string, string> = {};
     for (let index = 1; index <= 10; index++) files[`筆記${index}.md`] = `# ${index}\n`;

@@ -7,6 +7,7 @@ import {
   movedAlong,
   nameOf,
   type NotePath,
+  notePathOf,
   parseNotePath,
   splitExtension,
   withoutNoteExtension,
@@ -68,6 +69,18 @@ test("the folders above a path come outermost first", () => {
   expect(path._tag === "Ok" && foldersAbove(path.value)).toEqual(["專案", "專案/Kushi"]);
   const top = parseNotePath("README.md");
   expect(top._tag === "Ok" && foldersAbove(top.value)).toEqual([]);
+});
+
+describe("a note's path from outside", () => {
+  test("is the path when it names a note", () => {
+    expect(notePathOf("日記/2026-12-10.md")).toBe("日記/2026-12-10.md");
+  });
+
+  test("is nothing when it is not a path, or names something other than a note", () => {
+    expect(notePathOf("../a.md")).toBeUndefined();
+    expect(notePathOf("日記")).toBeUndefined();
+    expect(notePathOf("附件/a.png")).toBeUndefined();
+  });
 });
 
 describe("a path moving along with a folder", () => {

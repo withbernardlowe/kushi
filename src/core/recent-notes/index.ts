@@ -8,5 +8,4 @@ export {
   RECENT_SHOWN,
   type RecentNotes,
   recentToShow,
-  removedNotes,
 } from "./recent-notes.ts";

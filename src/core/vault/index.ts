@@ -21,6 +21,7 @@ export {
   movedAlong,
   nameOf,
   type NotePath,
+  notePathOf,
   parseNotePath,
   splitExtension,
   withoutNoteExtension,

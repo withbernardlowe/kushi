@@ -7,6 +7,7 @@ import {
   type LinkTarget,
   markedPieces,
   type MatchRange,
+  SUGGESTION_LIMIT,
   type VaultFiles,
 } from "../../core/links/index.ts";
 import { recentToShow } from "../../core/recent-notes/index.ts";
@@ -18,7 +19,7 @@ import {
   newNotePath,
   type NotePath,
   nameOf,
-  parseNotePath,
+  notePathOf,
   type VaultEntry,
   withoutNoteExtension,
 } from "../../core/vault/index.ts";
@@ -38,15 +39,6 @@ const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
  * note has that name: where the note goes, or why it cannot be created.
  */
 type Creating = { readonly name: string; readonly path: Result<NotePath, NameProblem> };
-
-/** The note open now, if the address names one. */
-const openNoteOf = (raw: string | undefined): NotePath | undefined =>
-  raw === undefined
-    ? undefined
-    : match(parseNotePath(raw), {
-        Ok: ({ value }) => (isNote(value) ? value : undefined),
-        Err: () => undefined,
-      });
 
 /** The create row for `query`, or undefined when nothing is typed or a note has the name. */
 const creatingFor = (
@@ -108,22 +100,32 @@ const useNoteSearch = (files: VaultFiles | undefined) =>
 /** Every file of a listing by its path, made once per listing. */
 const useTargetsByPath = (files: VaultFiles | undefined) =>
   useMemo(
-    () => new Map<string, LinkTarget>(files?.targets.map((target) => [target.path, target])),
+    () => new Map<NotePath, LinkTarget>(files?.targets.map((target) => [target.path, target])),
     [files],
   );
 
-/** The recent notes as the search lists notes, those not in the listing left out, nothing marked. */
-const recentSuggestions = (
-  recent: readonly string[],
-  targets: ReadonlyMap<string, LinkTarget>,
+/** The notes at `paths` as the search lists notes, those not in the listing left out, nothing marked. */
+const unmarked = (
+  paths: readonly NotePath[],
+  targets: ReadonlyMap<NotePath, LinkTarget>,
 ): LinkSuggestion[] =>
-  recent.flatMap((path) => {
+  paths.flatMap((path) => {
     const target = targets.get(path);
     const name = target?.names[0];
     return target === undefined || name === undefined
       ? []
       : [{ target, name, nameMatches: [], folderMatches: [] }];
   });
+
+/** The first `SUGGESTION_LIMIT` notes of `files` by name, not `open`, the note open now. */
+const notesByName = (files: VaultFiles | undefined, open: NotePath | undefined): NotePath[] => {
+  const paths: NotePath[] = [];
+  for (const { path } of files?.targets ?? []) {
+    if (paths.length === SUGGESTION_LIMIT) break;
+    if (isNote(path) && path !== open) paths.push(path);
+  }
+  return paths;
+};
 
 type QuickSwitcherProps = {
   /** Whether it is open. */
@@ -162,6 +164,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const recentNotes = useRecentNotes();
   const navigate = useNavigate();
   const { _splat: current } = useParams({ strict: false });
+  const openNote = current === undefined ? undefined : notePathOf(current);
   /** What the box shows, a composition in progress included. */
   const [typed, setTyped] = useState("");
   /** What the list is filtered by: what was typed, as of the last composition's end. */
@@ -184,16 +187,14 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   }, [open]);
 
   const found = (): readonly LinkSuggestion[] => {
-    const recent =
-      query.trim() === ""
-        ? recentSuggestions(recentToShow(recentNotes.list(), current), targets)
-        : [];
-    return recent.length > 0 ? recent : (search?.search(query) ?? []);
+    if (query.trim() !== "") return search?.search(query) ?? [];
+    const recent = unmarked(recentToShow(recentNotes.list(), openNote), targets);
+    return recent.length > 0 ? recent : unmarked(notesByName(files, openNote), targets);
   };
   const shown: Shown =
     search === undefined ? { _tag: "Listing" } : { _tag: "Found", notes: found() };
   const notes = shown._tag === "Found" ? shown.notes : [];
-  const creating = creatingFor(query, openNoteOf(current), files, tree);
+  const creating = creatingFor(query, openNote, files, tree);
   /** Where the created note goes, when the create row can be chosen. */
   const creatable = creating?.path._tag === "Ok" ? creating.path.value : undefined;
   const choices = notes.length + (creatable === undefined ? 0 : 1);

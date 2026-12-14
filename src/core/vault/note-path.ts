@@ -23,6 +23,10 @@ export class InvalidNotePath {
 export const parseNotePath = (raw: string): Result<NotePath, InvalidNotePath> =>
   isNotePath(raw) ? ok(raw) : err(new InvalidNotePath(raw));
 
+/** A note's path from `raw`: undefined when it is not a path, or names something other than a note. */
+export const notePathOf = (raw: string): NotePath | undefined =>
+  isNotePath(raw) && isNote(raw) ? raw : undefined;
+
 const isNotePath = (raw: string): raw is NotePath =>
   raw !== "" &&
   !raw.includes("\\") &&

@@ -8,7 +8,6 @@ import {
   parseRecentNotes,
   type RecentNotes,
   recentToShow,
-  removedNotes,
 } from "./index.ts";
 
 const path = (raw: string): NotePath => childPath(undefined, raw);
@@ -65,16 +64,6 @@ describe("moving or renaming notes", () => {
 });
 
 describe("removing notes", () => {
-  test("a deleted note is no longer listed", () => {
-    const recent = openedInTurn("a.md", "b.md", "c.md");
-    expect(removedNotes(recent, path("b.md"))).toEqual(["c.md", "a.md"]);
-  });
-
-  test("a deleted folder takes the notes in it, at any depth, and no other", () => {
-    const recent = openedInTurn("工作/a.md", "工作們.md", "工作/會議/c.md", "d.md");
-    expect(removedNotes(recent, path("工作"))).toEqual(["d.md", "工作們.md"]);
-  });
-
   test("listing the vault again keeps only the notes it lists, in their order", () => {
     const recent = openedInTurn("a.md", "日記/b.md", "c.md", "d.md");
     const listed = new Set([path("a.md"), path("d.md"), path("c.md"), path("e.md")]);
