@@ -1,5 +1,5 @@
 import { unreachable } from "../../lib/result/index.ts";
-import type { Command, Edit, EditorState, LineChange } from "./commands.ts";
+import type { EditIntent, Edit, EditorState, LineChange } from "./edit-intents.ts";
 import { comparePositions } from "./selection.ts";
 
 /**
@@ -41,8 +41,8 @@ export const UNDO_STEP_LIMIT = 500;
 /** A pause longer than this, in milliseconds, starts a new undo step. */
 export const STEP_PAUSE_MS = 1000;
 
-export const editKindOf = (command: Command): EditKind => {
-  switch (command._tag) {
+export const editKindOf = (intent: EditIntent): EditKind => {
+  switch (intent._tag) {
     case "InsertText":
       return "typing";
     case "DeleteBackward":
@@ -59,7 +59,7 @@ export const editKindOf = (command: Command): EditKind => {
     case "CompleteLink":
       return "alone";
     default:
-      return unreachable(command);
+      return unreachable(intent);
   }
 };
 

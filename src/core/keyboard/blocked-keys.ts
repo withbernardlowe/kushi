@@ -1,5 +1,5 @@
 import { type Chord, chordOf, sameChord } from "./matching.ts";
-import type { AppleBinding, Binding, Platform } from "./shortcuts.ts";
+import { type AppleBinding, type Binding, type Platform, platforms } from "./shortcuts.ts";
 
 /**
  * How a key is lost to Kushi: 1, the browser keeps it whatever the page does;
@@ -16,12 +16,17 @@ export type BlockedKey = {
   readonly blocks: (chord: Chord) => boolean;
 };
 
-type Keys = { readonly apple?: readonly AppleBinding[]; readonly other?: readonly Binding[] };
+type BindingsByPlatform = {
+  readonly apple?: readonly AppleBinding[];
+  readonly other?: readonly Binding[];
+};
 
-const platforms: readonly Platform[] = ["apple", "other"];
-
-/** Blocks exactly these bindings, on the platforms they are given for. */
-const exactly = (level: Level, reason: string, keys: Keys): readonly BlockedKey[] =>
+/** Blocks these bindings and no other keys, on the platforms they are given for. */
+const blockedBindings = (
+  level: Level,
+  reason: string,
+  keys: BindingsByPlatform,
+): readonly BlockedKey[] =>
   platforms.flatMap((platform) => {
     const bindings = keys[platform];
     if (bindings === undefined) return [];
@@ -32,10 +37,16 @@ const exactly = (level: Level, reason: string, keys: Keys): readonly BlockedKey[
   });
 
 /** The same bindings on both platforms. */
-const both = (...bindings: readonly Binding[]): Keys => ({ apple: bindings, other: bindings });
+const onBothPlatforms = (...bindings: readonly Binding[]): BindingsByPlatform => ({
+  apple: bindings,
+  other: bindings,
+});
 
-/** Ctrl itself on both platforms: it is the command key off Apple platforms. */
-const ctrlBoth = (...bindings: readonly Binding[]): Keys => ({
+/**
+ * Bindings written with the command key that mean the Ctrl key itself on both
+ * platforms: ⌃ on Apple platforms, where the command key is ⌘.
+ */
+const withCtrlItself = (...bindings: readonly Binding[]): BindingsByPlatform => ({
   apple: bindings.map((binding) => {
     const { command: _, ...rest } = binding;
     return { ...rest, ctrl: true };
@@ -43,19 +54,16 @@ const ctrlBoth = (...bindings: readonly Binding[]): Keys => ({
   other: bindings,
 });
 
-const codeOf = (chord: Chord): string | undefined =>
-  "code" in chord.target ? chord.target.code : undefined;
-
 /**
  * The keys the doc lists under 不能用的鍵 (docs/keyboard-shortcuts.md). This
  * list is the one that counts: change the doc with it.
  */
 export const blockedKeys: readonly BlockedKey[] = [
   // Level 1: the browser keeps these.
-  ...exactly(
+  ...blockedBindings(
     1,
     "preventDefault() does not stop it",
-    both(
+    onBothPlatforms(
       { command: true, key: "n" },
       { command: true, key: "t" },
       { command: true, key: "w" },
@@ -64,25 +72,25 @@ export const blockedKeys: readonly BlockedKey[] = [
       { command: true, shift: true, key: "w" },
     ),
   ),
-  ...exactly(
+  ...blockedBindings(
     1,
     "preventDefault() does not stop it",
-    ctrlBoth(
+    withCtrlItself(
       { command: true, code: "Tab" },
       { command: true, shift: true, code: "Tab" },
       { command: true, code: "PageUp" },
       { command: true, code: "PageDown" },
     ),
   ),
-  ...exactly(1, "it quits the browser", { apple: [{ command: true, key: "q" }] }),
+  ...blockedBindings(1, "it quits the browser", { apple: [{ command: true, key: "q" }] }),
 
   // Level 2: macOS takes these.
-  ...exactly(2, "it opens Spotlight", { apple: [{ command: true, code: "Space" }] }),
-  ...exactly(2, "it switches apps", { apple: [{ command: true, code: "Tab" }] }),
-  ...exactly(2, "it switches windows", { apple: [{ command: true, code: "Backquote" }] }),
-  ...exactly(2, "it hides the app", { apple: [{ command: true, key: "h" }] }),
-  ...exactly(2, "it minimises the window", { apple: [{ command: true, key: "m" }] }),
-  ...exactly(2, "it takes a screenshot", {
+  ...blockedBindings(2, "it opens Spotlight", { apple: [{ command: true, code: "Space" }] }),
+  ...blockedBindings(2, "it switches apps", { apple: [{ command: true, code: "Tab" }] }),
+  ...blockedBindings(2, "it switches windows", { apple: [{ command: true, code: "Backquote" }] }),
+  ...blockedBindings(2, "it hides the app", { apple: [{ command: true, key: "h" }] }),
+  ...blockedBindings(2, "it minimises the window", { apple: [{ command: true, key: "m" }] }),
+  ...blockedBindings(2, "it takes a screenshot", {
     apple: [
       { command: true, shift: true, code: "Digit3" },
       { command: true, shift: true, code: "Digit4" },
@@ -93,10 +101,10 @@ export const blockedKeys: readonly BlockedKey[] = [
     level: 2,
     platform: "apple",
     reason: "Mission Control moves between spaces with it",
-    blocks: (chord) => chord.ctrlKey && (codeOf(chord)?.startsWith("Arrow") ?? false),
+    blocks: (chord) => chord.ctrlKey && (chord.target.code?.startsWith("Arrow") ?? false),
   },
-  ...exactly(2, "it switches the input method", { apple: [{ ctrl: true, code: "Space" }] }),
-  ...exactly(2, "it searches the Help menu", {
+  ...blockedBindings(2, "it switches the input method", { apple: [{ ctrl: true, code: "Space" }] }),
+  ...blockedBindings(2, "it searches the Help menu", {
     apple: [{ command: true, shift: true, code: "Slash" }],
   }),
 
@@ -107,28 +115,41 @@ export const blockedKeys: readonly BlockedKey[] = [
     reason: "the Windows key belongs to the system",
     blocks: (chord) => chord.metaKey,
   },
-  ...exactly(2, "it switches windows", { other: [{ alt: true, code: "Tab" }] }),
-  ...exactly(2, "it closes the window", { other: [{ alt: true, code: "F4" }] }),
-  ...exactly(2, "it opens the security screen", {
+  ...blockedBindings(2, "it switches windows", { other: [{ alt: true, code: "Tab" }] }),
+  ...blockedBindings(2, "it closes the window", { other: [{ alt: true, code: "F4" }] }),
+  ...blockedBindings(2, "it opens the security screen", {
     other: [{ command: true, alt: true, code: "Delete" }],
   }),
-  ...exactly(2, "it switches the input method", { other: [{ command: true, code: "Space" }] }),
+  ...blockedBindings(2, "it switches the input method", {
+    other: [{ command: true, code: "Space" }],
+  }),
   {
     level: 2,
     platform: "other",
     reason: "the IME switches on Shift, Ctrl+Shift and Alt+Shift",
-    blocks: (chord) => codeOf(chord)?.startsWith("Shift") ?? false,
+    blocks: (chord) => {
+      const code = chord.target.code ?? "";
+      return code.startsWith("Shift") || (chord.shiftKey && /^(Control|Alt)/u.test(code));
+    },
   },
-  ...exactly(2, "it switches between full and half width", {
+  ...blockedBindings(2, "it switches between full and half width", {
     other: [{ shift: true, code: "Space" }],
   }),
 
   // Level 3: tools that take keys before the page; add each one found.
-  ...exactly(3, "1Password fills in", both({ command: true, code: "Backslash" })),
-  ...exactly(
+  ...blockedBindings(
+    3,
+    "1Password fills in",
+    onBothPlatforms({ command: true, code: "Backslash" }),
+  ),
+  ...blockedBindings(
     3,
     "1Password opens Quick Access",
-    both({ command: true, shift: true, code: "Space" }),
+    onBothPlatforms({ command: true, shift: true, code: "Space" }),
   ),
-  ...exactly(3, "Bitwarden fills in", ctrlBoth({ command: true, shift: true, key: "l" })),
+  ...blockedBindings(
+    3,
+    "Bitwarden fills in",
+    withCtrlItself({ command: true, shift: true, key: "l" }),
+  ),
 ];

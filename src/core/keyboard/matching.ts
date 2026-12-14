@@ -1,9 +1,7 @@
 import {
   type AppleBinding,
-  type Binding,
   type CommandName,
   type Platform,
-  type Shortcut,
   shortcuts,
   type Target,
 } from "./shortcuts.ts";
@@ -28,23 +26,17 @@ export type KeyPress = Modifiers & {
 export type Chord = Modifiers & { readonly target: Target };
 
 /** The keys a binding is pressed with on a platform. */
-export const chordOf = (binding: Binding | AppleBinding, platform: Platform): Chord => {
+export const chordOf = (binding: AppleBinding, platform: Platform): Chord => {
   const command = binding.command === true;
-  const ctrl = "ctrl" in binding;
+  const ctrl = binding.ctrl === true;
   return {
     metaKey: platform === "apple" && command,
     ctrlKey: platform === "apple" ? ctrl : command,
     altKey: binding.alt === true,
     shiftKey: binding.shift === true,
-    target: "key" in binding ? { key: binding.key } : { code: binding.code },
+    target: binding.key === undefined ? { code: binding.code } : { key: binding.key },
   };
 };
-
-/** The bindings of a shortcut on a platform. */
-export const bindingsOf = (
-  shortcut: Shortcut,
-  platform: Platform,
-): readonly (Binding | AppleBinding)[] => shortcut.keys[platform];
 
 const sameModifiers = (a: Modifiers, b: Modifiers): boolean =>
   a.metaKey === b.metaKey &&
@@ -54,32 +46,37 @@ const sameModifiers = (a: Modifiers, b: Modifiers): boolean =>
 
 /** The code of a target, a letter by the place it has on a QWERTY keyboard ("KeyW" for w). */
 const codeOfTarget = (target: Target): string =>
-  "key" in target ? `Key${target.key.toUpperCase()}` : target.code;
+  target.key === undefined ? target.code : `Key${target.key.toUpperCase()}`;
 
 /** Whether two chords are the same keys held, a letter's key the same as its code. */
 export const sameChord = (a: Chord, b: Chord): boolean =>
   sameModifiers(a, b) && codeOfTarget(a.target) === codeOfTarget(b.target);
 
 const pressesTarget = (press: KeyPress, target: Target): boolean =>
-  "key" in target ? press.key.toLowerCase() === target.key : press.code === target.code;
+  target.key === undefined ? press.code === target.code : press.key.toLowerCase() === target.key;
 
 /**
  * Whether a key press belongs to an IME composition (docs/agents/editor-input.md):
  * a key an IME swallowed has keyCode 229. Such a key is the IME's, never a shortcut's.
  */
-const isComposition = (press: KeyPress): boolean => press.isComposing || press.keyCode === 229;
+export const isComposition = (press: Pick<KeyPress, "isComposing" | "keyCode">): boolean =>
+  press.isComposing || press.keyCode === 229;
 
 /** Whether a key press is one of the bindings of a command on a platform. */
 export const matches = (command: CommandName, press: KeyPress, platform: Platform): boolean =>
   !isComposition(press) &&
-  bindingsOf(shortcuts[command], platform).some((binding) => {
+  shortcuts[command].keys[platform].some((binding) => {
     const chord = chordOf(binding, platform);
     return sameModifiers(press, chord) && pressesTarget(press, chord.target);
   });
 
-/**
- * Whether only the command key is held, ⌘ on Apple platforms and Ctrl
- * elsewhere, for a click as much as a key press.
- */
+/** Whether the command key is held: ⌘ on Apple platforms, Ctrl elsewhere. */
+export const holdsCommandKey = (held: Modifiers, platform: Platform): boolean =>
+  platform === "apple" ? held.metaKey : held.ctrlKey;
+
+/** Whether the command key is held and no other modifier, for a click as much as a key press. */
 export const isCommandKeyOnly = (held: Modifiers, platform: Platform): boolean =>
-  sameModifiers(held, chordOf({ command: true, code: "" }, platform));
+  held.metaKey === (platform === "apple") &&
+  held.ctrlKey === (platform === "other") &&
+  !held.altKey &&
+  !held.shiftKey;

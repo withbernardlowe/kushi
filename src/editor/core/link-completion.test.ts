@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  applyCommand,
+  applyEditIntent,
   caret,
   createState,
   editKindOf,
@@ -62,7 +62,7 @@ describe("where link suggestions open", () => {
 
 describe("picking a link suggestion", () => {
   const pick = (marked: string, text: string) =>
-    markedOf(applyCommand(stateOf(marked), { _tag: "CompleteLink", text }).state);
+    markedOf(applyEditIntent(stateOf(marked), { _tag: "CompleteLink", text }).state);
 
   test("writes the link text in place of what was typed, closes the link, and puts the caret after ]]", () => {
     expect(pick("寫到[[想‸", "想法")).toBe("寫到[[想法]]‸");
@@ -85,7 +85,7 @@ describe("picking a link suggestion", () => {
 
   test("away from [[ nothing changes", () => {
     const state = stateOf("沒有連結‸");
-    expect(applyCommand(state, { _tag: "CompleteLink", text: "想法" }).state).toEqual(state);
+    expect(applyEditIntent(state, { _tag: "CompleteLink", text: "想法" }).state).toEqual(state);
   });
 
   test("is an undo step of its own, never joined with the typing before it", () => {

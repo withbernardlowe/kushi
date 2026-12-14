@@ -1,4 +1,5 @@
-import type { Command, Position, Selection } from "../core/index.ts";
+import { isComposition } from "../../core/keyboard/index.ts";
+import type { EditIntent, Position, Selection } from "../core/index.ts";
 import { HANGING_ATTRIBUTE, LINE_CLASS, positionFromDom } from "./dom-position.ts";
 import { isShortcut, platform } from "./keyboard.ts";
 
@@ -12,17 +13,17 @@ export type Motion = "left" | "right" | "lineStart";
 export type HistoryMove = "undo" | "redo";
 
 /**
- * The input layer: turns browser events into editing commands and nothing
+ * The input layer: turns browser events into edit intents and nothing
  * else. It never changes the model or the DOM itself, so it can be swapped
  * for one built on the EditContext API without touching the rest of the view.
  */
 export type InputHandlers = {
   /**
-   * A command to apply. `range` is set when the browser says exactly what it
+   * An intent to apply. `range` is set when the browser says exactly what it
    * will change (for example Ctrl+Backspace deleting a word); otherwise the
-   * command applies to the current selection.
+   * intent applies to the current selection.
    */
-  readonly onCommand: (command: Command, range: Selection | undefined) => void;
+  readonly onEditIntent: (intent: EditIntent, range: Selection | undefined) => void;
   /**
    * The browser moved the selection on its own (arrow keys, Home/End, mouse),
    * or, during a composition, as the composed text changed.
@@ -70,11 +71,11 @@ export type InputHandlers = {
   readonly onHistory: (move: HistoryMove) => void;
 };
 
-/** The command for a `beforeinput` input type, or undefined to ignore the event. */
-export const commandForInput = (
+/** The intent for a `beforeinput` input type, or undefined to ignore the event. */
+export const editIntentForInput = (
   inputType: string,
   text: string | undefined,
-): Command | undefined => {
+): EditIntent | undefined => {
   switch (inputType) {
     case "insertText":
     case "insertReplacementText":
@@ -111,7 +112,10 @@ const textOf = (event: InputEvent): string | undefined =>
  * docs/agents/editor-input.md): a key an IME swallowed has keyCode 229.
  */
 export const isCompositionEvent = (event: InputEvent | KeyboardEvent): boolean =>
-  event.isComposing || ("keyCode" in event && event.keyCode === 229);
+  isComposition({
+    isComposing: event.isComposing,
+    keyCode: "keyCode" in event ? event.keyCode : 0,
+  });
 
 /** Whether the event belongs to an IME composition, by its own say or the composition in progress. */
 const isComposing = (event: InputEvent | KeyboardEvent, composing: boolean): boolean =>
@@ -191,7 +195,7 @@ const hangingStartPast = (root: HTMLElement, x: number, y: number): Position | u
 };
 
 /**
- * Listens to `root` and reports commands and selection changes. During a
+ * Listens to `root` and reports edit intents and selection changes. During a
  * composition the browser edits the DOM itself and nothing is reported.
  * Returns a function that stops listening.
  */
@@ -209,9 +213,9 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
       handlers.onHistory(move);
       return;
     }
-    const command = commandForInput(event.inputType, textOf(event));
-    if (command === undefined) return;
-    handlers.onCommand(command, targetRange(root, event, command));
+    const intent = editIntentForInput(event.inputType, textOf(event));
+    if (intent === undefined) return;
+    handlers.onEditIntent(intent, targetRange(root, event, intent));
   };
 
   const onCompositionStart = () => {
@@ -268,7 +272,7 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
     }
     if (isTab(event) && handlers.indentsItems()) {
       event.preventDefault();
-      handlers.onCommand({ _tag: event.shiftKey ? "OutdentItem" : "IndentItem" }, undefined);
+      handlers.onEditIntent({ _tag: event.shiftKey ? "OutdentItem" : "IndentItem" }, undefined);
       return;
     }
     const motion = motionOf(event);
@@ -298,7 +302,7 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   };
   const onCut = (event: ClipboardEvent) => {
     onCopy(event);
-    if (event.defaultPrevented) handlers.onCommand({ _tag: "DeleteSelection" }, undefined);
+    if (event.defaultPrevented) handlers.onEditIntent({ _tag: "DeleteSelection" }, undefined);
   };
   // Drag and drop is not supported yet: text can neither be dragged out nor dropped in.
   const onDrag = (event: DragEvent) => event.preventDefault();
@@ -306,8 +310,8 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   const onPaste = (event: ClipboardEvent) => {
     if (composing || event.clipboardData === null) return;
     event.preventDefault();
-    const command = commandForInput("insertFromPaste", event.clipboardData.getData("text/plain"));
-    if (command !== undefined) handlers.onCommand(command, undefined);
+    const intent = editIntentForInput("insertFromPaste", event.clipboardData.getData("text/plain"));
+    if (intent !== undefined) handlers.onEditIntent(intent, undefined);
   };
 
   root.addEventListener("beforeinput", onBeforeInput);
@@ -341,13 +345,13 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   };
 };
 
-/** The range a selection-deleting command targets, when the browser names one. */
+/** The range a selection-deleting intent targets, when the browser names one. */
 const targetRange = (
   root: HTMLElement,
   event: InputEvent,
-  command: Command,
+  intent: EditIntent,
 ): Selection | undefined => {
-  if (command._tag !== "DeleteSelection") return undefined;
+  if (intent._tag !== "DeleteSelection") return undefined;
   const [range] = event.getTargetRanges();
   if (range === undefined) return undefined;
   const anchor = positionFromDom(root, range.startContainer, range.startOffset);

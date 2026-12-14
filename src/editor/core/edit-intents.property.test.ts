@@ -1,8 +1,8 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
-  applyCommand,
-  type Command,
+  applyEditIntent,
+  type EditIntent,
   createState,
   describeLine,
   type EditorState,
@@ -41,13 +41,13 @@ const stateArbitrary = text.chain((raw) =>
     .map(([anchor, focus]): EditorState => createState(raw, { anchor, focus })),
 );
 
-const command: fc.Arbitrary<Command> = fc.oneof(
+const intent: fc.Arbitrary<EditIntent> = fc.oneof(
   fc.record({ _tag: fc.constant("InsertText" as const), text }),
   fc.record({
     _tag: fc.constant("Paste" as const),
     text: fc.oneof(text, fc.webUrl({ withQueryParameters: true, withFragments: true })),
   }),
-  fc.constantFrom<Command>(
+  fc.constantFrom<EditIntent>(
     { _tag: "InsertLineBreak" },
     { _tag: "InsertBreakInItem" },
     { _tag: "IndentItem" },
@@ -61,8 +61,8 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 describe("any edit", () => {
   test("changes only the lines it touched; every other line keeps its text and ending", () => {
     fc.assert(
-      fc.property(stateArbitrary, command, (state, cmd) => {
-        const { state: next, change } = applyCommand(state, cmd);
+      fc.property(stateArbitrary, intent, (state, cmd) => {
+        const { state: next, change } = applyEditIntent(state, cmd);
         const old = state.note.lines;
         const now = next.note.lines;
         expect(now.slice(0, change.from)).toEqual(old.slice(0, change.from));
@@ -79,8 +79,8 @@ describe("any edit", () => {
 
   test("leaves the caret inside the note", () => {
     fc.assert(
-      fc.property(stateArbitrary, command, (state, cmd) => {
-        const { state: next } = applyCommand(state, cmd);
+      fc.property(stateArbitrary, intent, (state, cmd) => {
+        const { state: next } = applyEditIntent(state, cmd);
         const { line, column } = next.selection.focus;
         expect(column).toBeLessThanOrEqual(next.note.lines[line]?.text.length ?? -1);
       }),
@@ -96,7 +96,7 @@ describe("toggling a task", () => {
           fc.tuple(fc.constant(state), fc.nat({ max: state.note.lines.length - 1 })),
         ),
         ([state, line]) => {
-          const { state: next, change } = applyCommand(state, { _tag: "ToggleTask", line });
+          const { state: next, change } = applyEditIntent(state, { _tag: "ToggleTask", line });
           expect(next.selection).toEqual(state.selection);
           const before = serializeNoteText(state.note);
           const after = serializeNoteText(next.note);
@@ -130,7 +130,7 @@ describe("pasting", () => {
         const noteEnding = state.note.lines.find((line) => line.ending !== "")?.ending ?? "\n";
         const normalized = pasted.replaceAll(/\r\n|\n/g, noteEnding);
         const { start, end } = orderedRange(state.selection);
-        const { state: next } = applyCommand(state, { _tag: "InsertText", text: pasted });
+        const { state: next } = applyEditIntent(state, { _tag: "InsertText", text: pasted });
         const expected =
           before.slice(0, offsetOf(state, start)) + normalized + before.slice(offsetOf(state, end));
         expect(serializeNoteText(next.note)).toBe(expected);
@@ -168,7 +168,7 @@ describe("deleting", () => {
         graphemeList.chain((list) => fc.tuple(fc.constant(list), fc.nat({ max: list.length - 1 }))),
         ([list, index]) => {
           const column = list.slice(0, index + 1).join("").length;
-          const { state } = applyCommand(createState(list.join(""), caretAt(column)), {
+          const { state } = applyEditIntent(createState(list.join(""), caretAt(column)), {
             _tag: "DeleteBackward",
           });
           expect(serializeNoteText(state.note)).toBe(list.toSpliced(index, 1).join(""));
@@ -184,7 +184,7 @@ describe("deleting", () => {
         graphemeList.chain((list) => fc.tuple(fc.constant(list), fc.nat({ max: list.length - 1 }))),
         ([list, index]) => {
           const column = list.slice(0, index).join("").length;
-          const { state } = applyCommand(createState(list.join(""), caretAt(column)), {
+          const { state } = applyEditIntent(createState(list.join(""), caretAt(column)), {
             _tag: "DeleteForward",
           });
           expect(serializeNoteText(state.note)).toBe(list.toSpliced(index, 1).join(""));
@@ -215,7 +215,7 @@ describe("pasting a URL over selected text", () => {
             anchor: { line: 0, column: 1 },
             focus: { line: 0, column: 1 + word.length },
           };
-          const { state } = applyCommand(createState(`「${word}」`, selection), {
+          const { state } = applyEditIntent(createState(`「${word}」`, selection), {
             _tag: "Paste",
             text: url,
           });

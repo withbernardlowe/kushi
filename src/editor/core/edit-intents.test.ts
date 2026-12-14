@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
-  applyCommand,
+  applyEditIntent,
   caret,
-  type Command,
+  type EditIntent,
   createState,
   type EditorState,
   indentsItems,
@@ -56,8 +56,8 @@ const marked = (state: EditorState): string => {
   return lines.map((text, i) => text + (state.note.lines[i]?.ending ?? "")).join("");
 };
 
-const run = (before: string, ...commands: Command[]): string =>
-  marked(commands.reduce((state, command) => applyCommand(state, command).state, stateOf(before)));
+const run = (before: string, ...intents: EditIntent[]): string =>
+  marked(intents.reduce((state, intent) => applyEditIntent(state, intent).state, stateOf(before)));
 
 describe("typing", () => {
   test("inserts text at the caret and moves the caret after it", () => {
@@ -94,7 +94,7 @@ describe("the selected text", () => {
 
 describe("line breaks", () => {
   test("Enter inserts one newline: a line break, not a new paragraph", () => {
-    const { state } = applyCommand(stateOf("ab|cd"), { _tag: "InsertLineBreak" });
+    const { state } = applyEditIntent(stateOf("ab|cd"), { _tag: "InsertLineBreak" });
     expect(serializeNoteText(state.note)).toBe("ab\ncd");
     expect(marked(state)).toBe("ab\n|cd");
   });
@@ -111,7 +111,7 @@ describe("line breaks", () => {
 });
 
 describe("Enter in a list", () => {
-  const enter: Command = { _tag: "InsertLineBreak" };
+  const enter: EditIntent = { _tag: "InsertLineBreak" };
 
   test("starts a new item at the same level with the same marker", () => {
     expect(run("- 一|", enter)).toBe("- 一\n- |");
@@ -158,7 +158,7 @@ describe("Enter in a list", () => {
 });
 
 describe("Shift+Enter in a list", () => {
-  const shiftEnter: Command = { _tag: "InsertBreakInItem" };
+  const shiftEnter: EditIntent = { _tag: "InsertBreakInItem" };
 
   test("breaks the line inside the item, indenting the new line to the item's text", () => {
     expect(run("- 一|二", shiftEnter)).toBe("- 一\n  |二");
@@ -176,8 +176,8 @@ describe("Shift+Enter in a list", () => {
 });
 
 describe("Tab and Shift+Tab in a list", () => {
-  const indent: Command = { _tag: "IndentItem" };
-  const outdent: Command = { _tag: "OutdentItem" };
+  const indent: EditIntent = { _tag: "IndentItem" };
+  const outdent: EditIntent = { _tag: "OutdentItem" };
 
   test("Tab indents an item by two spaces when the note has no indented items", () => {
     expect(run("- 一\n- 二|", indent)).toBe("- 一\n  - 二|");
@@ -212,15 +212,15 @@ describe("Tab and Shift+Tab in a list", () => {
 });
 
 describe("task lines", () => {
-  const enter: Command = { _tag: "InsertLineBreak" };
-  const toggle = (line: number): Command => ({ _tag: "ToggleTask", line });
+  const enter: EditIntent = { _tag: "InsertLineBreak" };
+  const toggle = (line: number): EditIntent => ({ _tag: "ToggleTask", line });
 
   /**
    * Like `run`, for text with boxes, whose `[` and `]` `stateOf` would read
    * as a selection: `|` marks the caret, and each `☐` (`☒`) in the text and
    * the result stands for `[ ]` (`[x]`).
    */
-  const runTasks = (before: string, ...commands: Command[]): string => {
+  const runTasks = (before: string, ...intents: EditIntent[]): string => {
     const state = stateOf(before.replaceAll("☐", "\0").replaceAll("☒", "\u0001"));
     const unboxed = (text: string) => text.replaceAll("\0", "[ ]").replaceAll("\u0001", "[x]");
     // Each box is one character in the marked text and three in the note, so shift columns past it.
@@ -236,7 +236,7 @@ describe("task lines", () => {
         focus: { line: focus.line, column: boxedColumn(focus.line, focus.column) },
       },
     );
-    const after = commands.reduce((s, command) => applyCommand(s, command).state, boxed);
+    const after = intents.reduce((s, intent) => applyEditIntent(s, intent).state, boxed);
     const { line, column } = after.selection.focus;
     const lines = after.note.lines.map((l) => l.text);
     const text = lines[line] ?? "";
@@ -252,20 +252,20 @@ describe("task lines", () => {
     expect(runTasks("正文|\n- ☐ 一", toggle(1))).toBe("正文|\n- ☒ 一");
     expect(runTasks("- ☒ 一\n正|文", toggle(0))).toBe("- ☐ 一\n正|文");
     expect(runTasks("- ☒ 一|", toggle(0))).toBe("- ☐ 一|");
-    const upper = applyCommand(createState("  1. [X] 一", caret(0, 3)), toggle(0)).state;
+    const upper = applyEditIntent(createState("  1. [X] 一", caret(0, 3)), toggle(0)).state;
     expect(serializeNoteText(upper.note)).toBe("  1. [ ] 一");
     expect(upper.selection).toEqual(caret(0, 3));
   });
 
   test("toggling keeps a selection as it is", () => {
     const selection = { anchor: { line: 0, column: 1 }, focus: { line: 1, column: 4 } };
-    const after = applyCommand(createState("正文\n- [ ] 一", selection), toggle(1)).state;
+    const after = applyEditIntent(createState("正文\n- [ ] 一", selection), toggle(1)).state;
     expect(serializeNoteText(after.note)).toBe("正文\n- [x] 一");
     expect(after.selection).toEqual(selection);
   });
 
   test("toggling reports only the task's line as changed", () => {
-    expect(applyCommand(createState("正文\n- [ ] 一\n下"), toggle(1)).change).toEqual({
+    expect(applyEditIntent(createState("正文\n- [ ] 一\n下"), toggle(1)).change).toEqual({
       from: 1,
       removed: 1,
       inserted: 1,
@@ -311,7 +311,7 @@ describe("task lines", () => {
 });
 
 describe("Enter in a quote", () => {
-  const enter: Command = { _tag: "InsertLineBreak" };
+  const enter: EditIntent = { _tag: "InsertLineBreak" };
 
   test("starts the next line in the quote, as many levels deep", () => {
     expect(run("> 一|", enter)).toBe("> 一\n> |");
@@ -356,7 +356,7 @@ describe("Shift+Enter and Tab in a quote", () => {
   });
 });
 
-describe("list commands in a code block", () => {
+describe("list intents in a code block", () => {
   const block = (line: string) => `\`\`\`\n${line}\n\`\`\``;
 
   test("Enter and Shift+Enter are just a newline", () => {
@@ -377,7 +377,7 @@ describe("list commands in a code block", () => {
   });
 });
 
-describe("list commands in frontmatter", () => {
+describe("list intents in frontmatter", () => {
   const frontmatter = (line: string) => `---\ntags:\n${line}\n---`;
 
   test("Enter is just a newline and Tab is left to the browser: a YAML list is no Markdown list", () => {
@@ -425,17 +425,17 @@ describe("deleting", () => {
 
 describe("the change an edit reports", () => {
   test("names the lines it replaced and how many took their place", () => {
-    expect(applyCommand(stateOf("0\n1|\n2"), { _tag: "InsertText", text: "x" }).change).toEqual({
+    expect(applyEditIntent(stateOf("0\n1|\n2"), { _tag: "InsertText", text: "x" }).change).toEqual({
       from: 1,
       removed: 1,
       inserted: 1,
     });
-    expect(applyCommand(stateOf("0\n1|\n2"), { _tag: "InsertLineBreak" }).change).toEqual({
+    expect(applyEditIntent(stateOf("0\n1|\n2"), { _tag: "InsertLineBreak" }).change).toEqual({
       from: 1,
       removed: 1,
       inserted: 2,
     });
-    expect(applyCommand(stateOf("0\n|1\n2"), { _tag: "DeleteBackward" }).change).toEqual({
+    expect(applyEditIntent(stateOf("0\n|1\n2"), { _tag: "DeleteBackward" }).change).toEqual({
       from: 0,
       removed: 2,
       inserted: 1,
@@ -443,7 +443,7 @@ describe("the change an edit reports", () => {
   });
 
   test("reports no lines when nothing changed", () => {
-    expect(applyCommand(stateOf("|a"), { _tag: "DeleteBackward" }).change).toEqual({
+    expect(applyEditIntent(stateOf("|a"), { _tag: "DeleteBackward" }).change).toEqual({
       from: 0,
       removed: 0,
       inserted: 0,
@@ -467,7 +467,7 @@ describe("selecting all", () => {
 });
 
 describe("pasting", () => {
-  const paste = (text: string): Command => ({ _tag: "Paste", text });
+  const paste = (text: string): EditIntent => ({ _tag: "Paste", text });
 
   test("a URL pasted over selected text links that text to it", () => {
     expect(run("讀[這篇]文章", paste("https://example.com/a?b=1"))).toBe(

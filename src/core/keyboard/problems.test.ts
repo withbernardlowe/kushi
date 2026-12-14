@@ -31,6 +31,25 @@ describe("problemsOf", () => {
     ]);
   });
 
+  test("refuses the IME's Shift keys off Apple platforms, Shift first or last", () => {
+    const shiftThenCtrl: Shortcut = {
+      scope: { component: "fileTree" },
+      keys: { apple: [], other: [{ shift: true, code: "ControlLeft" }] },
+    };
+    expect(problemsOf({ shiftThenCtrl })).toEqual([
+      "shiftThenCtrl: Shift+ControlLeft on other platforms is a key the system takes (level 2): the IME switches on Shift, Ctrl+Shift and Alt+Shift",
+    ]);
+  });
+
+  test("lets a binding name its key by key or by code, not both", () => {
+    const keyAndCode: Shortcut = {
+      scope: "global",
+      // @ts-expect-error A letter is matched by its key alone.
+      keys: { apple: [{ command: true, key: "a", code: "KeyA" }], other: [] },
+    };
+    expect(keyAndCode.scope).toBe("global");
+  });
+
   test("refuses a key a known tool takes first", () => {
     const fill: Shortcut = {
       scope: "global",

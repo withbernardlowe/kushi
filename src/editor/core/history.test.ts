@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { panic } from "../../lib/result/index.ts";
 import {
-  applyCommand,
+  applyEditIntent,
   caret,
-  type Command,
+  type EditIntent,
   createState,
   editKindOf,
   type EditorState,
@@ -15,16 +15,16 @@ import {
   undo,
 } from "./index.ts";
 
-/** Applies `command` to `state` and records it at time `at`. */
-const step = (history: History, state: EditorState, command: Command, at: number) => {
-  const edit = applyCommand(state, command);
+/** Applies `intent` to `state` and records it at time `at`. */
+const step = (history: History, state: EditorState, intent: EditIntent, at: number) => {
+  const edit = applyEditIntent(state, intent);
   return {
-    history: recordEdit(history, state, edit, editKindOf(command), at),
+    history: recordEdit(history, state, edit, editKindOf(intent), at),
     state: edit.state,
   };
 };
 
-const type = (text: string): Command => ({ _tag: "InsertText", text });
+const type = (text: string): EditIntent => ({ _tag: "InsertText", text });
 
 describe("undo", () => {
   test("puts back the text and selection from before the edit", () => {
@@ -40,9 +40,9 @@ describe("undo", () => {
   });
 });
 
-/** Runs `commands` from `state`, one every `gap` ms, each from where the last left the selection. */
-const run = (state: EditorState, commands: readonly Command[], gap = 100) =>
-  commands.reduce((done, command, index) => step(done.history, done.state, command, index * gap), {
+/** Runs `intents` from `state`, one every `gap` ms, each from where the last left the selection. */
+const run = (state: EditorState, intents: readonly EditIntent[], gap = 100) =>
+  intents.reduce((done, intent, index) => step(done.history, done.state, intent, index * gap), {
     history: emptyHistory,
     state,
   });
@@ -63,8 +63,8 @@ describe("undo steps", () => {
   });
 
   test("a run of Backspace is one step, and a run of Delete another", () => {
-    const backspace: Command = { _tag: "DeleteBackward" };
-    const del: Command = { _tag: "DeleteForward" };
+    const backspace: EditIntent = { _tag: "DeleteBackward" };
+    const del: EditIntent = { _tag: "DeleteForward" };
     const { history } = run(createState("abcdef", caret(0, 3)), [backspace, backspace, del, del]);
     expect(undoAll(history)).toEqual(["adef", "abcdef"]);
   });
@@ -87,13 +87,13 @@ describe("undo steps", () => {
     expect(undoAll(second.history)).toEqual(["axy", "xy"]);
   });
 
-  test.each<[string, Command]>([
+  test.each<[string, EditIntent]>([
     ["Enter", { _tag: "InsertLineBreak" }],
     ["paste", { _tag: "Paste", text: "p" }],
     ["cut", { _tag: "DeleteSelection" }],
-  ])("%s is a step of its own, every time", (_, command) => {
-    const { history } = run(createState("- [ ] abc", caret(0, 9)), [command, command, type("a")]);
-    expect(undoAll(history)).toHaveLength(command._tag === "DeleteSelection" ? 1 : 3);
+  ])("%s is a step of its own, every time", (_, intent) => {
+    const { history } = run(createState("- [ ] abc", caret(0, 9)), [intent, intent, type("a")]);
+    expect(undoAll(history)).toHaveLength(intent._tag === "DeleteSelection" ? 1 : 3);
   });
 
   test("toggling a task and indenting are each a step of their own", () => {
@@ -117,8 +117,8 @@ describe("undo steps", () => {
   });
 
   test("keeps the newest 500 steps", () => {
-    const commands = Array.from({ length: 501 }, (): Command => ({ _tag: "InsertLineBreak" }));
-    const { history } = run(createState(""), commands);
+    const intents = Array.from({ length: 501 }, (): EditIntent => ({ _tag: "InsertLineBreak" }));
+    const { history } = run(createState(""), intents);
     const texts = undoAll(history);
     expect(texts).toHaveLength(500);
     expect(texts.at(-1)).toBe("\n");

@@ -85,7 +85,7 @@ export const scanBlocks = (note: NoteText): readonly (BlockLine | undefined)[] =
 
 /**
  * Each note's blocks, kept while the note lives: notes are immutable, and
- * drawing, caret moves and commands all ask for the same note's blocks.
+ * drawing, caret moves and edit intents all ask for the same note's blocks.
  */
 const scanned = new WeakMap<NoteText, readonly (BlockLine | undefined)[]>();
 

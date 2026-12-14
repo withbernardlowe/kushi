@@ -1,8 +1,6 @@
 import { type BlockedKey, blockedKeys, type Level } from "./blocked-keys.ts";
-import { bindingsOf, type Chord, chordOf, sameChord } from "./matching.ts";
-import type { Platform, Scope, Shortcut } from "./shortcuts.ts";
-
-const platforms: readonly Platform[] = ["apple", "other"];
+import { type Chord, chordOf, holdsCommandKey, sameChord } from "./matching.ts";
+import { type Platform, platforms, type Scope, type Shortcut } from "./shortcuts.ts";
 
 const platformNames: Record<Platform, string> = {
   apple: "Apple platforms",
@@ -23,8 +21,8 @@ const keyNames: Record<string, string> = {
 };
 
 const keyNameOf = (chord: Chord): string => {
-  if ("key" in chord.target) return chord.target.key.toUpperCase();
-  const { code } = chord.target;
+  const { key, code } = chord.target;
+  if (key !== undefined) return key.toUpperCase();
   return keyNames[code] ?? code.replace(/^(Key|Digit)/u, "");
 };
 
@@ -70,7 +68,7 @@ const narrower = (a: Scope, b: Scope): Scope => (isGlobal(a) ? b : a);
 type Pressed = { readonly chord: Chord; readonly name: string };
 
 const pressedOf = (shortcut: Shortcut, platform: Platform): readonly Pressed[] =>
-  bindingsOf(shortcut, platform).map((binding) => {
+  shortcut.keys[platform].map((binding) => {
     const chord = chordOf(binding, platform);
     return { chord, name: nameOf(chord, platform) };
   });
@@ -90,7 +88,7 @@ const bindingProblems = (command: string, shortcut: Shortcut): readonly string[]
           : [
               `${where} is ${levelNames[blocker.level]} (level ${blocker.level}): ${blocker.reason}`,
             ];
-      const commandKey = platform === "apple" ? chord.metaKey : chord.ctrlKey;
+      const commandKey = holdsCommandKey(chord, platform);
       const scope = shortcut.scope;
       const unmodified =
         typeof scope === "string" && !commandKey

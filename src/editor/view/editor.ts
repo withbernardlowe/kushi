@@ -7,11 +7,11 @@ import "@fontsource/lxgw-wenkai-tc/700.css";
 import "./editor.css";
 import { fromPromise, match } from "../../lib/result/index.ts";
 import {
-  applyCommand,
+  applyEditIntent,
   caret as caretAt,
   changesText,
   codeBlockContent,
-  type Command,
+  type EditIntent,
   createState,
   editKindOf,
   type EditorState,
@@ -100,8 +100,8 @@ class ClipboardWriteFailed {
 
 /**
  * Mounts an editor for `text` inside `host`. The model is the only source
- * of truth: input becomes commands, commands change the model, and only the
- * lines a command touched are redrawn.
+ * of truth: input becomes edit intents, edit intents change the model, and only the
+ * lines an intent touched are redrawn.
  */
 export const mountEditor = (
   host: HTMLElement,
@@ -170,10 +170,10 @@ export const mountEditor = (
     for (const listener of textListeners) listener();
   };
 
-  const applyAndRender = (command: Command, range: Selection | undefined) => {
+  const applyAndRender = (intent: EditIntent, range: Selection | undefined) => {
     const target = range === undefined ? syncedState() : setSelection(state, range);
-    const edit = applyCommand(target, command);
-    history = recordEdit(history, target, edit, editKindOf(command), performance.now());
+    const edit = applyEditIntent(target, intent);
+    history = recordEdit(history, target, edit, editKindOf(intent), performance.now());
     state = edit.state;
     renderChange(element, state.note, edit.change);
     images.sync();
@@ -270,7 +270,7 @@ export const mountEditor = (
         });
 
   const detachInput = attachInput(element, {
-    onCommand: applyAndRender,
+    onEditIntent: applyAndRender,
     selectedText: () => selectedText(syncedState()),
     onSelectAll: () => select(selectAll(state).selection),
     indentsItems: () => indentsItems(syncedState()),
