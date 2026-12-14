@@ -16,6 +16,7 @@ import { cdp, commands } from "vitest/browser";
 import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
 import { p95, SAMPLES, sectionStart, WARM_UP } from "../core/performance-testing.ts";
+import { CARET_CLASS } from "./caret.ts";
 import type { EditorView } from "./editor.ts";
 import { fakeVault, mountForTest } from "./testing.ts";
 
@@ -269,17 +270,35 @@ const changesIn = (record: MutationRecord): string[] => {
   ];
 };
 
+/** Whether `node` is the drawn caret or inside it. */
+const inCaret = (node: Node | null): boolean =>
+  (node instanceof Element ? node : (node?.parentElement ?? null))?.closest(`.${CARET_CLASS}`) !==
+  null;
+
+/**
+ * Gives `view` the focus, and waits until it has it: a test file running at
+ * the same time can take it, and keys then go elsewhere.
+ */
+const focused = async (view: EditorView): Promise<void> => {
+  if (document.activeElement !== view.element) view.focus();
+  await expect.poll(() => document.activeElement).toBe(view.element);
+  await settle();
+};
+
 /**
  * The DOM changes `act` makes to the editor, its line elements and what it
- * draws around them (the caret, the link suggestions): one entry per node
- * added or removed and per text or attribute changed. Counting nodes, not
- * records, matters: redrawing the whole note can be one record.
+ * draws around them (the link suggestions): one entry per node added or
+ * removed and per text or attribute changed. Counting nodes, not records,
+ * matters: redrawing the whole note can be one record. The drawn caret is
+ * left out: it is drawn over the text, not part of it, and it hides and
+ * shows as the focus comes and goes. The editor gets the focus first.
  */
 export const domChanges = async (
   view: EditorView,
   act: () => Promise<unknown>,
 ): Promise<string[]> => {
   const root = view.element.parentElement ?? panic("the editor is not mounted");
+  await focused(view);
   const records: MutationRecord[] = [];
   const observer = new MutationObserver((batch) => records.push(...batch));
   observer.observe(root, {
@@ -292,7 +311,7 @@ export const domChanges = async (
     await act();
     await settle();
     records.push(...observer.takeRecords());
-    return records.flatMap(changesIn);
+    return records.filter((record) => !inCaret(record.target)).flatMap(changesIn);
   } finally {
     observer.disconnect();
   }

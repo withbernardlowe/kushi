@@ -14,6 +14,7 @@ import {
   pasteText,
   type Place,
   placeCaretAt,
+  settle,
   SHORT_NOTE,
   vaultOf,
   WORST_CASES,
@@ -87,6 +88,27 @@ const LENGTH_FREE = { mismatch: undefined, redrawnInLong: [], redrawnInShort: []
 
 // A line in the middle of the section's second paragraph.
 const PARAGRAPH: Place = { inSection: 4, column: 20 };
+
+describe("domChanges", () => {
+  test("leaves out the drawn caret, which is drawn over the text, not part of it", async () => {
+    const view = mountForTest(SHORT_NOTE);
+    await placeCaretAt(view, PARAGRAPH, "short");
+    const changes = await domChanges(view, async () => {
+      view.element.blur();
+      await settle();
+      view.focus();
+    });
+    expect(changes).toEqual([]);
+  });
+
+  test("gives the editor the focus before the input", async () => {
+    const view = mountForTest(SHORT_NOTE);
+    await placeCaretAt(view, PARAGRAPH, "short");
+    view.element.blur();
+    await domChanges(view, () => userEvent.keyboard("a"));
+    expect(view.text()).not.toBe(SHORT_NOTE);
+  });
+});
 
 test("the long and the short note share their opening and differ tenfold in length", () => {
   expect(LONG_NOTE.startsWith(SHORT_NOTE)).toBe(true);
