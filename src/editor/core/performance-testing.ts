@@ -26,62 +26,10 @@ export const percentile = (samples: readonly number[], fraction: number): number
 /** The value below which 95% of `samples` fall. */
 export const p95 = (samples: readonly number[]): number => percentile(samples, 0.95);
 
-/** The middle sample; of an even count, the lower of the two middle ones. */
-export const median = (samples: readonly number[]): number => percentile(samples, 0.5);
-
 /** Samples taken and thrown away before measuring, so the JIT and caches are warm. */
 export const WARM_UP = 5;
 /** Samples measured per scenario. */
 export const SAMPLES = 30;
-
-/**
- * Samples the long and the short note in turn, `WARM_UP` rounds and then
- * `SAMPLES` rounds that are kept, the note that goes first swapping each
- * round, so a machine that slows down or speeds up meanwhile weighs on both
- * alike. `measured` runs the kept rounds (to trace them, say).
- */
-export const interleavedSamples = async (
-  long: () => Promise<number>,
-  short: () => Promise<number>,
-  measured: <T>(rounds: () => Promise<T>) => Promise<T> = (rounds) => rounds(),
-): Promise<{ long: number[]; short: number[] }> => {
-  const samples: { long: number[]; short: number[] } = { long: [], short: [] };
-  const round = async (index: number) => {
-    if (index % 2 === 0) {
-      samples.long.push(await long());
-      samples.short.push(await short());
-    } else {
-      samples.short.push(await short());
-      samples.long.push(await long());
-    }
-  };
-  for (let index = 0; index < WARM_UP; index++) await round(index);
-  samples.long.length = 0;
-  samples.short.length = 0;
-  await measured(async () => {
-    for (let index = WARM_UP; index < WARM_UP + SAMPLES; index++) await round(index);
-  });
-  return samples;
-};
-
-/**
- * Undefined when the long note's median is under the short note's times 2
- * plus 0.5ms: the work one input causes does not grow with the note. The
- * 0.5ms keeps a short note's tenths of a millisecond, near the timer's
- * resolution, from failing it. Otherwise both medians, their ratio and
- * the limit.
- */
-export const ratioMismatch = (
-  long: readonly number[],
-  short: readonly number[],
-): string | undefined => {
-  const longMedian = median(long);
-  const shortMedian = median(short);
-  const limit = shortMedian * 2 + 0.5;
-  if (longMedian < limit) return undefined;
-  const ms = (value: number) => `${value.toFixed(2)}ms`;
-  return `the long note's median is ${ms(longMedian)}, the short note's ${ms(shortMedian)} (${(longMedian / shortMedian).toFixed(2)} times); it must be under ${ms(shortMedian)} × 2 + 0.5ms = ${ms(limit)}`;
-};
 
 /**
  * The long note's opening and its first two sections, about a tenth of its
@@ -89,6 +37,10 @@ export const ratioMismatch = (
  * must cost the same.
  */
 export const SHORT_NOTE = noteOf(noteOf(0).length + section(1).length + 1);
+
+/** The first section's heading, a blank line, and the start of its first paragraph: a passage to paste. */
+export const PASSAGE = ((lines: string[]) =>
+  `${lines[0] ?? ""}\n\n${(lines[2] ?? "").slice(0, 30)}`)(section(1).split("\n"));
 
 /** The line of `section(index)`'s heading in `text`, a note `noteOf` made. */
 export const sectionStart = (text: string, index: number): number => {

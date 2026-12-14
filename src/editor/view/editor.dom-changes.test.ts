@@ -10,13 +10,14 @@ import {
   lineRanges,
   LONG_NOTE,
   mountWithImagesFor,
+  PASSAGE,
+  pasteText,
   type Place,
   placeCaretAt,
   SHORT_NOTE,
-  sectionStart,
   vaultOf,
 } from "./performance-testing.ts";
-import { inChromium, lineElements, mountForTest, placeCaret, unmountAll } from "./testing.ts";
+import { inChromium, lineElements, mountForTest, unmountAll } from "./testing.ts";
 
 // The work one input causes does not grow with the note (#88). The same input,
 // at the same place in the same section, makes exactly as many DOM changes in
@@ -31,7 +32,7 @@ type Scenario = {
   readonly place: Place;
   /** Runs once the caret is in place, before the changes are counted. */
   readonly prepare?: (view: EditorView) => Promise<unknown>;
-  readonly act: () => Promise<unknown>;
+  readonly act: (view: EditorView) => Promise<unknown>;
   /** How many lines after the caret's `act` may draw anew, besides the caret's own. */
   readonly redraws?: number;
 };
@@ -50,7 +51,7 @@ const run = async (
   const { line } = await placeCaretAt(view, scenario.place, note);
   await scenario.prepare?.(view);
   const before = lineElements(view);
-  const changes = await domChanges(view, scenario.act);
+  const changes = await domChanges(view, () => scenario.act(view));
   // An input that changed nothing would pass without measuring anything.
   if (changes.length === 0) panic("the input changed nothing in the editor");
   const redrawn = before
@@ -150,19 +151,7 @@ describe("one input makes as many DOM changes in a long note as in a short one",
       await inBothNotes({
         mount: mountPlain(),
         place: PARAGRAPH,
-        prepare: async (view) => {
-          // Copy the first section's heading, a blank line, and part of a
-          // paragraph, then put the caret back.
-          const { line, column } = view.state().selection.focus;
-          const heading = sectionStart(view.text(), 1);
-          view.select({
-            anchor: { line: heading, column: 0 },
-            focus: { line: heading + 2, column: 30 },
-          });
-          await userEvent.copy();
-          await placeCaret(view, line, column);
-        },
-        act: () => userEvent.paste(),
+        act: (view) => pasteText(view, PASSAGE),
       }),
     ).toEqual(LENGTH_FREE);
   });

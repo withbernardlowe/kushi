@@ -15,13 +15,7 @@ import { expect, inject } from "vitest";
 import { cdp, commands } from "vitest/browser";
 import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
-import {
-  interleavedSamples,
-  p95,
-  SAMPLES,
-  sectionStart,
-  WARM_UP,
-} from "../core/performance-testing.ts";
+import { p95, SAMPLES, sectionStart, WARM_UP } from "../core/performance-testing.ts";
 import type { EditorView } from "./editor.ts";
 import { fakeVault, mountForTest } from "./testing.ts";
 
@@ -29,14 +23,12 @@ import { fakeVault, mountForTest } from "./testing.ts";
 // there; tests import everything from this module.
 export {
   domChangesMismatch,
-  interleavedSamples,
   lineRanges,
   LONG_NOTE,
-  median,
   noteOf,
   p95,
+  PASSAGE,
   percentile,
-  ratioMismatch,
   SAMPLES,
   SHORT_NOTE,
   section,
@@ -188,39 +180,6 @@ export const workPerInput = async (
   undo?: () => Promise<unknown>,
 ): Promise<number> => p95(await workSamples(view, trigger, act, undo));
 
-/**
- * Makes `view` the editor being typed in, with its selection as it was: the
- * timing tests type into a long and a short note in turn, both mounted.
- */
-const activate = async (view: EditorView): Promise<void> => {
-  const { selection } = view.state();
-  view.focus();
-  view.select(selection);
-  await settle();
-};
-
-/**
- * The work `act` causes in the long and in the short note, sampled in turn
- * (see `interleavedSamples`), each after making its editor the one typed
- * in. `undo`, when given, runs after each sample, unmeasured. With
- * KUSHI_TRACE set, the rounds after the warm-up are traced.
- */
-export const workInBoth = async (
-  notes: { readonly long: EditorView; readonly short: EditorView },
-  trigger: Trigger,
-  act: (view: EditorView) => Promise<unknown>,
-  undo?: (view: EditorView) => Promise<unknown>,
-): Promise<{ long: number[]; short: number[] }> => {
-  const sample = (view: EditorView) => async () => {
-    await activate(view);
-    const work = await measure(view, trigger, () => act(view));
-    await undo?.(view);
-    await settle();
-    return work;
-  };
-  return interleavedSamples(sample(notes.long), sample(notes.short), traced);
-};
-
 /** How many sections `text`, a note `noteOf` made, has. */
 const sectionsIn = (text: string): number =>
   text.split("\n").filter((line) => line.startsWith("## 第 ")).length;
@@ -258,6 +217,21 @@ export const placeCaretAt = async (
   view.select({ anchor: caret, focus: caret });
   await expect.poll(() => view.state().selection).toEqual({ anchor: caret, focus: caret });
   return caret;
+};
+
+/**
+ * Pastes `text` as plain text, the way the browser fires a paste, without
+ * the system clipboard: test files running at once share it, so a copy in
+ * one could land in another's paste.
+ */
+export const pasteText = async (view: EditorView, text: string): Promise<void> => {
+  const data = new DataTransfer();
+  data.setData("text/plain", text);
+  const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+  // Firefox drops `clipboardData` given to the constructor of an event a
+  // page makes, so it is set on the event itself.
+  Object.defineProperty(event, "clipboardData", { value: data });
+  view.element.dispatchEvent(event);
 };
 
 /** Shows `text` as the composition in progress, the way an IME does for each key. Chromium only. */
