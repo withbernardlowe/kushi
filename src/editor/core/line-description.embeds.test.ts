@@ -109,7 +109,10 @@ describe("![alt](destination) embeds", () => {
   });
 
   test("its destination may be relative, %-encoded, or in < >, with a title", () => {
-    expect(pointers("![](./a.png)![](../a.png)")).toEqual(["markdown ./a.png", "markdown ../a.png"]);
+    expect(pointers("![](./a.png)![](../a.png)")).toEqual([
+      "markdown ./a.png",
+      "markdown ../a.png",
+    ]);
     expect(pointers("![說明](我的%20照片.png)")).toEqual(["markdown 我的%20照片.png"]);
     expect(pointers("![說明](<我的 照片.png>)")).toEqual(["markdown 我的 照片.png"]);
     expect(pointers('![說明](a.png "標題")')).toEqual(["markdown a.png"]);
