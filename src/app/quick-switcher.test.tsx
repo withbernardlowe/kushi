@@ -37,6 +37,19 @@ const listed = () =>
     option.querySelector(".quick-switcher-folder")?.textContent,
   ]);
 const listedNames = () => listed().map(([name]) => name);
+/** `element`'s text, each bold run of it in brackets. */
+const boldIn = (element: Element | null | undefined): string =>
+  Array.from(element?.childNodes ?? [], (node) =>
+    node instanceof HTMLElement && getComputedStyle(node).fontWeight === "600"
+      ? `[${node.textContent}]`
+      : node.textContent,
+  ).join("");
+/** What the quick switcher lists, each as its name and its folder, what matched in brackets. */
+const listedBold = () =>
+  Array.from(document.querySelectorAll("dialog[open] [role=option]"), (option) => [
+    boldIn(option.querySelector(".quick-switcher-name")),
+    boldIn(option.querySelector(".quick-switcher-folder")),
+  ]);
 /** The option chosen now, by its name. */
 const chosen = () => {
   const id = searchBox().element().getAttribute("aria-activedescendant");
@@ -151,6 +164,27 @@ describe("what it lists", () => {
     await userEvent.keyboard("{Control>}a{/Control}沒有這篇");
     expect(listed()).toEqual([]);
     await expect.element(switcher().getByText("沒有相符的筆記")).toBeVisible();
+  });
+
+  test("what matched is bold in the name and the folder, in ink", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("會議 產品");
+    await expect.poll(listedBold).toEqual([["[產品][會議]", "工作/[會議]"]]);
+    const bold = document.querySelector("dialog[open] .quick-switcher-folder mark");
+    const option = document.querySelector("dialog[open] [role=option]");
+    expect(bold && getComputedStyle(bold).color).toBe(option && getComputedStyle(option).color);
+    expect(bold && getComputedStyle(bold).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  });
+
+  test("a letter matched in another width or case is bold as written", async () => {
+    await renderApp(
+      "/",
+      ready(createMemoryVault({ name: "筆記庫", files: { "ＡＢＣ筆記.md": "" } })),
+    );
+    await openSwitcher();
+    await userEvent.keyboard("abc");
+    await expect.poll(listedBold).toEqual([["[ＡＢＣ]筆記", "/"]]);
   });
 
   test("the box is a combobox over a listbox, the chosen option its active descendant", async () => {

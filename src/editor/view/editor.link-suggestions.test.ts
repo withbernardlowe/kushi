@@ -51,6 +51,31 @@ const shown = (): string[] =>
 const chosen = (): string | null | undefined =>
   list()?.querySelector("[role=option][aria-selected=true]")?.textContent;
 
+/** `element`'s text, each bold run of it in brackets. */
+const boldIn = (element: Element | null | undefined): string => {
+  let text = "";
+  let bold = false;
+  const walker = document.createTreeWalker(
+    element ?? document.createElement("div"),
+    NodeFilter.SHOW_TEXT,
+  );
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const weight =
+      node.parentElement === null ? "" : getComputedStyle(node.parentElement).fontWeight;
+    if ((weight === "600") !== bold) text += bold ? "]" : "[";
+    bold = weight === "600";
+    text += node.textContent;
+  }
+  return bold ? `${text}]` : text;
+};
+
+/** What the open link suggestions list, each as its name and its folder, what matched in brackets. */
+const shownBold = (): string[][] =>
+  Array.from(list()?.querySelectorAll("[role=option]") ?? [], (option) => [
+    boldIn(option.querySelector(".kushi-link-suggestions-name")),
+    boldIn(option.querySelector(".kushi-link-suggestions-folder")),
+  ]);
+
 /** Types `[[` (userEvent writes a literal `[` as `[[`). */
 const OPEN = "[[[[";
 
@@ -151,6 +176,32 @@ describe("link suggestions", () => {
       for (let step = 0; step < index; step++) await userEvent.keyboard("{ArrowDown}");
       await userEvent.keyboard("{Enter}");
       expect(view.text()).toBe("[[2026/想法|別名]] 後");
+    });
+  });
+
+  describe("what matched is bold", () => {
+    test("in the name, as written, whatever its case", async () => {
+      mount("");
+      await userEvent.keyboard(`${OPEN}kushi`);
+      await expect.poll(shownBold).toEqual([["[Kushi] 設計", ""]]);
+    });
+
+    test("across a file's extension", async () => {
+      mount("");
+      await userEvent.keyboard(`${OPEN}a.j`);
+      await expect.poll(shownBold).toEqual([["aa[a.j]peg", ""]]);
+    });
+
+    test("in the folder shown for a name several files share", async () => {
+      mount("", ["2026/想法.md", "想法.md", "日記/散步/想法.md"]);
+      await userEvent.keyboard(`${OPEN}散步 想法`);
+      await expect.poll(shownBold).toEqual([["[想法]", "日記/[散步]"]]);
+    });
+
+    test("nothing typed: nothing bold", async () => {
+      mount("", ["想法.md"]);
+      await userEvent.keyboard(OPEN);
+      await expect.poll(shownBold).toEqual([["想法", ""]]);
     });
   });
 

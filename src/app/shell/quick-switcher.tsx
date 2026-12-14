@@ -1,12 +1,24 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createLinkSearch, type LinkSuggestion, type VaultFiles } from "../../core/links/index.ts";
+import {
+  createLinkSearch,
+  type LinkSuggestion,
+  markedPieces,
+  type MatchRange,
+  type VaultFiles,
+} from "../../core/links/index.ts";
 import { folderOf, type NotePath } from "../../core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
 const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
+
+/** `text`, what matched in it bold. */
+const Marked = (props: { readonly text: string; readonly ranges: readonly MatchRange[] }) =>
+  markedPieces(props.text, props.ranges).map((piece, index) =>
+    piece.matched ? <mark key={index}>{piece.text}</mark> : piece.text,
+  );
 
 /** What the quick switcher lists: nothing yet while the vault is first listed, then the notes found. */
 type Shown =
@@ -151,8 +163,12 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => close(note.target.path)}
           >
-            <span className="quick-switcher-name">{note.name.text}</span>
-            <span className="quick-switcher-folder">{shownFolder(note.target.path)}</span>
+            <span className="quick-switcher-name">
+              <Marked text={note.name.text} ranges={note.nameMatches} />
+            </span>
+            <span className="quick-switcher-folder">
+              <Marked text={shownFolder(note.target.path)} ranges={note.folderMatches} />
+            </span>
           </li>
         ))}
       </ul>
