@@ -13,20 +13,28 @@
  */
 import { expect, inject } from "vitest";
 import { cdp, commands } from "vitest/browser";
+import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
-import { lineCount, lineText } from "../core/index.ts";
-import { p95 } from "../core/performance-testing.ts";
+import { p95, SAMPLES, sectionStart, WARM_UP } from "../core/performance-testing.ts";
 import type { EditorView } from "./editor.ts";
+import { fakeVault, mountForTest } from "./testing.ts";
 
 // The pure half (statistics, notes, vaults) runs in Node and is tested
 // there; tests import everything from this module.
 export {
+  domChangesMismatch,
+  lineRanges,
   LONG_NOTE,
   noteOf,
   p95,
+  PASSAGE,
   percentile,
+  SAMPLES,
+  SHORT_NOTE,
   section,
+  sectionStart,
   vaultOf,
+  WARM_UP,
 } from "../core/performance-testing.ts";
 
 declare module "vitest" {
@@ -63,11 +71,6 @@ export const traced = async <T>(run: () => Promise<T>): Promise<T> => {
     await commands.stopTrace(expect.getState().currentTestName ?? "unnamed");
   }
 };
-
-/** Samples taken and thrown away before measuring, so the JIT and caches are warm. */
-export const WARM_UP = 5;
-/** Samples measured per scenario. */
-export const SAMPLES = 30;
 
 /** Resolves after the next frame and the tasks queued before it (such as selectionchange). */
 export const settle = () =>
@@ -177,12 +180,58 @@ export const workPerInput = async (
   undo?: () => Promise<unknown>,
 ): Promise<number> => p95(await workSamples(view, trigger, act, undo));
 
-/** A body line near the middle of the note, with the caret in the middle of it. */
-export const middleOf = (view: EditorView): { line: number; column: number } => {
-  const { note } = view.state();
-  let line = Math.floor(lineCount(note) / 2);
-  while (lineText(note, line).length < 20) line++;
-  return { line, column: Math.floor(lineText(note, line).length / 2) };
+/** How many sections `text`, a note `noteOf` made, has. */
+const sectionsIn = (text: string): number =>
+  text.split("\n").filter((line) => line.startsWith("## 第 ")).length;
+
+/** Where a scenario puts the caret: a line counted from the start of a section, or an end of the note. */
+export type Place =
+  | { readonly inSection: number; readonly column: number }
+  | { readonly at: "start" | "end" };
+
+/**
+ * Puts the caret at `place` in `view`, which shows the long or the short
+ * note (or either with images). A section's lines go in the long note's
+ * middle section and in the short note's last, so both have text after it.
+ */
+export const placeCaretAt = async (
+  view: EditorView,
+  place: Place,
+  note: "long" | "short",
+): Promise<{ line: number; column: number }> => {
+  const text = view.text();
+  const lines = text.split("\n");
+  const caret =
+    "inSection" in place
+      ? {
+          line:
+            sectionStart(
+              text,
+              note === "short" ? sectionsIn(text) : Math.ceil(sectionsIn(text) / 2),
+            ) + place.inSection,
+          column: place.column,
+        }
+      : place.at === "start"
+        ? { line: 0, column: 0 }
+        : { line: lines.length - 1, column: lines.at(-1)?.length ?? 0 };
+  view.select({ anchor: caret, focus: caret });
+  await expect.poll(() => view.state().selection).toEqual({ anchor: caret, focus: caret });
+  return caret;
+};
+
+/**
+ * Pastes `text` as plain text, the way the browser fires a paste, without
+ * the system clipboard: test files running at once share it, so a copy in
+ * one could land in another's paste.
+ */
+export const pasteText = async (view: EditorView, text: string): Promise<void> => {
+  const data = new DataTransfer();
+  data.setData("text/plain", text);
+  const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+  // Firefox drops `clipboardData` given to the constructor of an event a
+  // page makes, so it is set on the event itself.
+  Object.defineProperty(event, "clipboardData", { value: data });
+  view.element.dispatchEvent(event);
 };
 
 /** Shows `text` as the composition in progress, the way an IME does for each key. Chromium only. */
@@ -197,4 +246,108 @@ export const compose = async (text: string): Promise<void> => {
 /** Ends the composition with `text`, as picking a candidate does. Chromium only. */
 export const commit = async (text: string): Promise<void> => {
   await cdp().send("Input.insertText", { text });
+};
+
+/** How a node shows in a DOM change: an element's tag and classes, or the node's name. */
+const nameOf = (node: Node | null): string =>
+  node === null
+    ? "nothing"
+    : node instanceof Element
+      ? [node.localName, ...node.classList].join(".")
+      : node.nodeName;
+
+/** One line per node a record added or removed, per text it changed, per attribute it set. */
+const changesIn = (record: MutationRecord): string[] => {
+  const where = nameOf(record.target);
+  if (record.type === "characterData") return [`text in ${nameOf(record.target.parentNode)}`];
+  if (record.type === "attributes") return [`@${record.attributeName ?? ""} on ${where}`];
+  return [
+    ...Array.from(record.addedNodes, (node) => `+ ${nameOf(node)} in ${where}`),
+    ...Array.from(record.removedNodes, (node) => `- ${nameOf(node)} in ${where}`),
+  ];
+};
+
+/**
+ * The DOM changes `act` makes to the editor, its line elements and what it
+ * draws around them (the caret, the link suggestions): one entry per node
+ * added or removed and per text or attribute changed. Counting nodes, not
+ * records, matters: redrawing the whole note can be one record.
+ */
+export const domChanges = async (
+  view: EditorView,
+  act: () => Promise<unknown>,
+): Promise<string[]> => {
+  const root = view.element.parentElement ?? panic("the editor is not mounted");
+  const records: MutationRecord[] = [];
+  const observer = new MutationObserver((batch) => records.push(...batch));
+  observer.observe(root, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  });
+  try {
+    await act();
+    await settle();
+    records.push(...observer.takeRecords());
+    return records.flatMap(changesIn);
+  } finally {
+    observer.disconnect();
+  }
+};
+
+/** A PNG `width` by `height`, filled with one colour. */
+const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffer>> => {
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d") ?? panic("no 2d context");
+  context.fillRect(0, 0, width, height);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  return new Uint8Array(await blob.arrayBuffer());
+};
+
+const IMAGES = 20;
+
+/**
+ * `text` with a line of two embeds after every paragraph, and one among text
+ * after each heading. The pictures are counted from each heading, so notes
+ * that share sections embed the same pictures in them.
+ */
+export const withImages = (text: string): string => {
+  let index = 0;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      if (line.startsWith("## ")) index = 0;
+      index++;
+      const image = `圖${index % IMAGES}.png`;
+      if (line.startsWith("今天") || line.startsWith("第二段")) {
+        return [line, "", `![[${image}]] ![[圖${(index + 1) % IMAGES}.png]]`];
+      }
+      if (line.startsWith("## ")) return [line, `看這張 ![[${image}]] 很美`];
+      return [line];
+    })
+    .join("\n");
+};
+
+/** Mounts `withImages(text)` with every picture in the vault, and waits until all are shown. */
+export const mountWithImagesFor = async (text: string): Promise<EditorView> => {
+  const note = withImages(text);
+  const files: Record<string, Uint8Array<ArrayBuffer>> = {};
+  for (let index = 0; index < IMAGES; index++) {
+    files[`附件/圖${index}.png`] = await png(200 + index * 10, 120);
+  }
+  const vault = fakeVault(files);
+  const view = mountForTest(note, {
+    linkFiles: vault.linkFiles,
+    images: {
+      files: vault.linkFiles,
+      notePath: childPath(undefined, "筆記.md"),
+      read: vault.readImage,
+    },
+  });
+  const embeds = note.split("![[").length - 1;
+  await expect
+    .poll(() => view.element.querySelectorAll(".kushi-figure img").length, { timeout: 5000 })
+    .toBe(embeds);
+  return view;
 };
