@@ -62,6 +62,12 @@ const sameShown = (a: Shown, b: Shown): boolean =>
     ? b._tag === "Listing"
     : b._tag === "Suggestions" && a.suggestions === b.suggestions;
 
+/**
+ * The class of a `<mark>` around what matched what was typed, bold in ink
+ * (see editor.css): the link suggestions' and the quick switcher's.
+ */
+export const MATCH_CLASS = "kushi-match";
+
 /** Appends `text` from `start` up to `end` to `parent`, what matched in `<mark>`, bold. */
 const appendMarked = (
   parent: HTMLElement,
@@ -76,6 +82,7 @@ const appendMarked = (
       continue;
     }
     const mark = document.createElement("mark");
+    mark.className = MATCH_CLASS;
     mark.textContent = piece.text;
     parent.append(mark);
   }

@@ -177,13 +177,6 @@
   }
 }
 
-/* What matched what was typed, in the name and the folder. */
-.quick-switcher-option mark {
-  font-weight: 600;
-  color: var(--ink);
-  background: none;
-}
-
 .quick-switcher-status {
   margin: var(--space-2) 0 0;
   color: var(--ink-muted);

@@ -23,7 +23,7 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "../../core/vault/index.ts";
-import { isCompositionEvent } from "../../editor/view/index.ts";
+import { isCompositionEvent, MATCH_CLASS } from "../../editor/view/index.ts";
 import { match, type Result } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
@@ -82,7 +82,13 @@ const showNotCreated = (notices: Notices, path: NotePath, error: CreateNoteError
 /** `text`, what matched in it bold. */
 const Marked = (props: { readonly text: string; readonly ranges: readonly MatchRange[] }) =>
   markedPieces(props.text, props.ranges).map((piece, index) =>
-    piece.matched ? <mark key={index}>{piece.text}</mark> : piece.text,
+    piece.matched ? (
+      <mark key={index} className={MATCH_CLASS}>
+        {piece.text}
+      </mark>
+    ) : (
+      piece.text
+    ),
   );
 
 /** What the quick switcher lists: nothing yet while the vault is first listed, then the notes found. */
