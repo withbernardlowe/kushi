@@ -34,6 +34,7 @@ import {
 } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
+import type { OpenNote } from "../vault/open-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
@@ -54,6 +55,8 @@ type VaultServices = {
   readonly checkOnComingBack: (check: ComingBackCheck) => () => void;
   /** Leaves the open note for the main area's 「從左邊選一篇筆記。」. */
   readonly leave: () => void;
+  /** Adds the note's editor for edits from outside it; returns a function that removes it. */
+  readonly addOpenNote: (note: OpenNote) => () => void;
 };
 
 const saveFailedKey = (path: NotePath) => `save-failed:${path}`;
@@ -157,7 +160,16 @@ const catchUpCopy = async (
 const editAndSave = (
   host: HTMLElement,
   { vault, path, file }: { vault: Vault; path: NotePath; file: NoteFile },
-  { autosaves, clock, notices, relistVault, linkFiles, checkOnComingBack, leave }: VaultServices,
+  {
+    autosaves,
+    clock,
+    notices,
+    relistVault,
+    linkFiles,
+    checkOnComingBack,
+    leave,
+    addOpenNote,
+  }: VaultServices,
 ): (() => void) => {
   const opened = openForEditing(path, file);
   // The editor reads the images the note embeds from the vault, by path.
@@ -319,8 +331,14 @@ const editAndSave = (
   const tracked = autosaves.track(autosave);
   let unsubscribe = view.onTextChange(autosave.changed);
   const stopChecking = checkOnComingBack(checkFile);
+  // Through the editor, an edit from outside is saved like typing, with what is not yet written.
+  const removeOpenNote = addOpenNote({
+    text: () => view.text(),
+    replace: (replacementsFor) => view.replace(replacementsFor),
+  });
 
   return () => {
+    removeOpenNote();
     stopChecking();
     unsubscribe();
     closedWith = view.text();
@@ -333,7 +351,7 @@ const editAndSave = (
 const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile }) => {
   const host = useRef<HTMLDivElement>(null);
   const vault = useVault();
-  const { autosaves, clock } = useSaving();
+  const { autosaves, clock, openNotes } = useSaving();
   const notices = useNotices();
   const listing = useVaultListing();
   const comingBack = useComingBack();
@@ -352,9 +370,10 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),
+        addOpenNote: (note) => openNotes.add(path, note),
       },
     );
-  }, [vault, path, file, autosaves, clock, notices, listing, comingBack, router]);
+  }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);
   return <div ref={host} />;
 };
 

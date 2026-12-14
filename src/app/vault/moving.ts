@@ -116,7 +116,7 @@ const openNote = (raw: string | undefined): NotePath | undefined =>
  */
 export const useMoveFile = (): ((from: NotePath, to: NotePath) => Promise<boolean>) => {
   const vault = useVault();
-  const { autosaves } = useSaving();
+  const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const notices = useNotices();
   const router = useRouter();
@@ -130,6 +130,7 @@ export const useMoveFile = (): ((from: NotePath, to: NotePath) => Promise<boolea
       files: listing.files() ?? vaultFilesOf([]),
       moves: new Map([[from, to]]),
       move: () => moveOneFile(vault, from, to),
+      openNote: openNotes.get,
       onProgress: (read, total) => {
         if (read % PROGRESS_EVERY === 0 || read === total) showProgress(notices, read, total);
       },
