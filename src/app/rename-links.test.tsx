@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createManualClock } from "../core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
 import { VaultAccessFailed } from "../core/vault/index.ts";
 import { err, panic } from "../lib/result/index.ts";
@@ -98,6 +99,33 @@ describe("renaming a file rewrites the links to it", () => {
     await expect.poll(() => vault.textOf("寫作.md")).toBe("![[咖啡杯.png|300]]\n");
   });
 
+  test("in a note mixing every way of writing a link, each in its own style", async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: {
+        "筆記/想法.md": "# 想法\n",
+        "日記/混合.md": [
+          "﻿[[想法]] [[筆記/想法#節|那節]] [[../筆記/想法]] \r\n",
+          '[文字](../筆記/想法.md "標題") [x](<筆記/想法.md>) ![說明](%E7%AD%86%E8%A8%98/%E6%83%B3%E6%B3%95.md)\r\n',
+          "`[[想法]]` [網](https://example.com/筆記/想法.md)\r\n",
+        ].join(""),
+      },
+    });
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("筆記"));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect
+      .poll(() => vault.textOf("日記/混合.md"))
+      .toBe(
+        [
+          "﻿[[靈感]] [[筆記/靈感#節|那節]] [[../筆記/靈感]] \r\n",
+          '[文字](../筆記/靈感.md "標題") [x](<筆記/靈感.md>) ![說明](%E7%AD%86%E8%A8%98/%E9%9D%88%E6%84%9F.md)\r\n',
+          "`[[想法]]` [網](https://example.com/筆記/想法.md)\r\n",
+        ].join(""),
+      );
+  });
+
   test("shows how far it is while it reads the notes", async () => {
     const { vault, hold, heldReads, releaseReads } = withHeldReads(links());
     await renderApp("/", ready(vault));
@@ -163,5 +191,63 @@ describe("renaming a file rewrites the links to it", () => {
     await userEvent.click(noticeNote("日記/週一"));
     await expect.poll(() => addressOf(router)).toBe("/n/日記/週一.md");
     expect(noticeText()).toContain("這 2 篇筆記的連結沒有更新");
+  });
+});
+
+describe("renaming a file rewrites the links in the open note through the editor", () => {
+  const editorText = () =>
+    Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
+  const editor = () =>
+    document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  const undoKeys = "{ControlOrMeta>}z{/ControlOrMeta}";
+
+  /** Opens 寫作.md, which links to 想法, and types 新 at its start, not yet written. */
+  const typedInOpenNote = async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: { "想法.md": "# 想法\n", "寫作.md": "見 [[想法]]。\n" },
+    });
+    const clock = createManualClock();
+    await renderApp("/n/寫作.md", ready(vault), { clock });
+    await expect.poll(editorText).toBe("見 [[想法]]。\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    await expect.poll(editorText).toBe("新見 [[想法]]。\n");
+    return { vault, clock };
+  };
+
+  const renameIdea = async () => {
+    await userEvent.click(row("想法.md"), { button: "right", force: true });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+    await userEvent.keyboard("新的靈感{Enter}");
+    await expect.poll(noticeText).toBe("更新了 1 篇筆記的連結。");
+  };
+
+  test("keeps what was typed, saves both together and keeps no conflict copy", async () => {
+    const { vault, clock } = await typedInOpenNote();
+    await renameIdea();
+    await expect.poll(editorText).toBe("新見 [[新的靈感]]。\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}再");
+    await expect.poll(editorText).toBe("再新見 [[新的靈感]]。\n");
+    clock.advance(1000);
+    await expect.poll(() => vault.textOf("寫作.md")).toBe("再新見 [[新的靈感]]。\n");
+    expect(noticeText()).not.toContain("另存成");
+    const tree = await vault.listTree();
+    expect(tree._tag === "Ok" && tree.value.map((entry) => entry.name).toSorted()).toEqual([
+      "寫作.md",
+      "新的靈感.md",
+    ]);
+  });
+
+  test("one undo takes back the rewrite, the next what was typed", async () => {
+    await typedInOpenNote();
+    await renameIdea();
+    await expect.poll(editorText).toBe("新見 [[新的靈感]]。\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard(undoKeys);
+    await expect.poll(editorText).toBe("新見 [[想法]]。\n");
+    await userEvent.keyboard(undoKeys);
+    await expect.poll(editorText).toBe("見 [[想法]]。\n");
   });
 });

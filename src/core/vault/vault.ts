@@ -71,6 +71,12 @@ export class AlreadyExists {
   constructor(readonly path: NotePath) {}
 }
 
+/** A folder was to be removed only if empty, and something is in it. */
+export class FolderNotEmpty {
+  readonly _tag = "FolderNotEmpty";
+  constructor(readonly path: NotePath) {}
+}
+
 export type ListTreeError = VaultAccessFailed;
 export type ReadNoteError = FileNotFound | NotUtf8 | VaultAccessFailed;
 export type ReadBytesError = FileNotFound | VaultAccessFailed;
@@ -84,6 +90,10 @@ export type ReadVersionError = FileNotFound | VaultAccessFailed;
  * should be. ChangedOutside: the source is not the version expected.
  */
 export type MoveFileError = AlreadyExists | ChangedOutside | FileNotFound | VaultAccessFailed;
+/** FileNotFound: a file stands where one of the folders above should be. */
+export type CreateFolderError = AlreadyExists | FileNotFound | VaultAccessFailed;
+/** FileNotFound: no folder is at the path, nothing or a file. */
+export type RemoveEmptyFolderError = FolderNotEmpty | FileNotFound | VaultAccessFailed;
 
 /**
  * Whether a folder or file named `name` is a dot entry (`.git`, `.obsidian`,
@@ -137,4 +147,17 @@ export interface Vault {
     to: NotePath,
     expected: FileVersion,
   ) => AsyncResult<void, MoveFileError>;
+  /**
+   * Creates a folder at `path`, empty, along with the folders above it that
+   * are missing. Never stands in for anything already there, a folder
+   * either. A folder move uses it so empty folders move too.
+   */
+  readonly createFolder: (path: NotePath) => AsyncResult<void, CreateFolderError>;
+  /**
+   * Removes the folder at `path` only if nothing is in it. The vault offers
+   * no folder move (Chromium's `move()` moves files only, and a remote
+   * drive may have no folders): a folder moves file by file, and the
+   * folders left behind are removed with this, deepest first.
+   */
+  readonly removeEmptyFolder: (path: NotePath) => AsyncResult<void, RemoveEmptyFolderError>;
 }

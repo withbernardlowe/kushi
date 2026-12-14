@@ -14,6 +14,8 @@ const problemText = (problem: NameProblem): string =>
 type RenameBoxProps = {
   /** The name now. */
   readonly name: string;
+  /** Whether the whole name is selected at first, a folder's: otherwise the part before the extension. */
+  readonly wholeName?: boolean;
   /** The names of everything else in the same folder. */
   readonly others: readonly string[];
   readonly style: CSSProperties;
@@ -27,13 +29,13 @@ type RenameBoxProps = {
 
 /**
  * A file tree row while it is renamed, in place: a box holding the name,
- * the part before the extension selected. Enter renames, Esc leaves it as
+ * the part before the extension selected (a folder's whole name). Enter renames, Esc leaves it as
  * it was, and leaving the box renames too. A name it cannot take is said
  * under the box as it is typed; Enter then does nothing, and leaving the
  * box leaves the name as it was.
  */
 export const RenameBox = (props: RenameBoxProps) => {
-  const { name, others, onEnd } = props;
+  const { name, wholeName = false, others, onEnd } = props;
   const box = useRef<HTMLInputElement>(null);
   const messageId = useId();
   const [value, setValue] = useState(name);
@@ -46,8 +48,8 @@ export const RenameBox = (props: RenameBoxProps) => {
     const input = box.current;
     if (input === null) return;
     input.focus();
-    input.setSelectionRange(0, splitExtension(name)[0].length);
-  }, [name]);
+    input.setSelectionRange(0, wholeName ? name.length : splitExtension(name)[0].length);
+  }, [name, wholeName]);
 
   const end = (refocus: boolean, keep: boolean) => {
     if (ended.current) return;

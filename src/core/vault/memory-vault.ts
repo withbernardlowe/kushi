@@ -1,11 +1,19 @@
 import { err, match, ok, panic, type Result } from "../../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8, type InvalidUtf8 } from "../../lib/utf8/index.ts";
-import { childPath, foldersAbove, type NotePath, nameOf, parseNotePath } from "./note-path.ts";
+import {
+  childPath,
+  folderOf,
+  foldersAbove,
+  type NotePath,
+  nameOf,
+  parseNotePath,
+} from "./note-path.ts";
 import {
   AlreadyExists,
   ChangedOutside,
   type FileVersion,
   FileNotFound,
+  FolderNotEmpty,
   isDotEntry,
   NotUtf8,
   sameVersion,
@@ -91,10 +99,18 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     changes.delete(path);
     store(path, content);
   };
-  const explicitFolders = (seed.folders ?? []).map(parsePath);
+  /**
+   * Folders that stay with nothing in them, with every folder above them:
+   * those seeded, created, or left by a file moved out. Folders above files
+   * are there anyway.
+   */
+  const kept = new Set<string>();
+  const keep = (path: NotePath) => {
+    for (const folder of [...foldersAbove(path), path]) kept.add(folder);
+  };
+  for (const raw of seed.folders ?? []) keep(parsePath(raw));
 
-  const folders = (): Set<string> =>
-    new Set([...explicitFolders, ...[...explicitFolders, ...files.keys()].flatMap(parentsOf)]);
+  const folders = (): Set<string> => new Set([...kept, ...[...files.keys()].flatMap(parentsOf)]);
 
   const entriesIn = (parent: NotePath | undefined, allFolders: Set<string>): VaultEntry[] => {
     // A dot entry is left out, and what is inside it is never reached.
@@ -159,6 +175,25 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       files.delete(from);
       // A move keeps the file's version, as a real file keeps its modification time.
       files.set(to, file);
+      // The folders it was in stay, empty or not, as real ones do.
+      const left = folderOf(from);
+      if (left !== undefined) keep(left);
+      return ok(undefined);
+    },
+    createFolder: async (path) => {
+      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (files.has(path) || folders().has(path)) return err(new AlreadyExists(path));
+      if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
+      keep(path);
+      return ok(undefined);
+    },
+    removeEmptyFolder: async (path) => {
+      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      const all = folders();
+      if (!all.has(path)) return err(new FileNotFound(path));
+      const inside = (entry: string) => entry.startsWith(`${path}/`);
+      if ([...files.keys(), ...all].some(inside)) return err(new FolderNotEmpty(path));
+      kept.delete(path);
       return ok(undefined);
     },
     textOf: (path) => {

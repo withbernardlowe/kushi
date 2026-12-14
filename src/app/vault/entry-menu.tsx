@@ -3,7 +3,13 @@ import type { NotePath } from "../../core/vault/index.ts";
 import { itemsIn, moveFocus } from "../shell/more-menu.tsx";
 
 /** Where a row's menu opens: for which entry, and at which point of the viewport. */
-export type MenuAt = { readonly path: NotePath; readonly x: number; readonly y: number };
+export type MenuAt = {
+  readonly path: NotePath;
+  /** Whether the entry is a folder, which the menu is named after. */
+  readonly folder: boolean;
+  readonly x: number;
+  readonly y: number;
+};
 
 /**
  * The menu of a file tree row (右鍵選單; Menu in docs/design-system.md),
@@ -62,7 +68,7 @@ export const EntryMenu = (props: {
         onClose(at.path);
       }}
     >
-      <div focusgroup="menu nomemory" role="menu" aria-label="檔案" onKeyDown={moveFocus}>
+      <div focusgroup="menu nomemory" role="menu" aria-label={at?.folder === true ? "目錄" : "檔案"} onKeyDown={moveFocus}>
         {menuItem(
           props.onRename,
           <>

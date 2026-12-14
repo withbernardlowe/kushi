@@ -7,8 +7,14 @@
  */
 import { filesAfterMoves, type VaultFiles } from "../../core/links/index.ts";
 import { type FileVersion, isNote, type NotePath, type Vault } from "../../core/vault/index.ts";
-import { type MovePlan, type Moves, rewriteLinks } from "../../editor/core/index.ts";
+import {
+  linkReplacements,
+  type MovePlan,
+  type Moves,
+  rewriteLinks,
+} from "../../editor/core/index.ts";
 import { type AsyncResult, ok } from "../../lib/result/index.ts";
+import type { OpenNote } from "./open-notes.ts";
 
 /** How many notes are read at once: about 1.4 s for a vault of 4,000 notes (docs/research/2026-12-vault-file-discovery.md). */
 const READS_AT_ONCE = 16;
@@ -55,6 +61,8 @@ export type LinkedMove<E> = {
   readonly move: () => AsyncResult<void, E>;
   /** Called as notes are read: how many are, of how many. */
   readonly onProgress: (read: number, total: number) => void;
+  /** The editor on the note at a path, if one is open. */
+  readonly openNote: (path: NotePath) => OpenNote | undefined;
 };
 
 /** How many times a rewrite is written when the note keeps changing outside in between. */
@@ -97,9 +105,11 @@ export type Rewritten = {
  * Moves files (`move`) and rewrites the links a move changes in every
  * note. The notes are read before the move; a move that fails rewrites
  * nothing. Each rewrite is written to the note's path after the move,
- * only if it is still the version read, else on the note read again.
- * Resolves to how the rewriting went, or the move's error; a note that
- * cannot be written does not undo the move.
+ * only if it is still the version read, else on the note read again; a
+ * note open in an editor, and not moved, is rewritten there instead, in
+ * its text with what is not yet written, and saved as typing is. Resolves
+ * to how the rewriting went, or the move's error; a note that cannot be
+ * written does not undo the move.
  */
 export const moveRewritingLinks = async <E>(linked: LinkedMove<E>): AsyncResult<Rewritten, E> => {
   const { vault, files, moves } = linked;
@@ -110,8 +120,19 @@ export const moveRewritingLinks = async <E>(linked: LinkedMove<E>): AsyncResult<
   if (moved._tag === "Err") return moved;
   const plan = { before: files, after: filesAfterMoves(files, moves), moves };
   let rewritten = 0;
+  // Written under its editor, the next save would find the file changed and keep both.
+  const toWrite = notes.filter(({ path }) => {
+    const open = moves.has(path) ? undefined : linked.openNote(path);
+    if (open === undefined) return true;
+    const replacementsFor = (text: string) => linkReplacements(plan, path, text);
+    if (replacementsFor(open.text()).length > 0) {
+      open.replace(replacementsFor);
+      rewritten += 1;
+    }
+    return false;
+  });
   const notRewritten: NotePath[] = [];
-  for (const note of notes) {
+  for (const note of toWrite) {
     const written = await writeRewrite(vault, plan, note);
     if (written === "Written") rewritten += 1;
     if (written === "Failed") notRewritten.push(moves.get(note.path) ?? note.path);

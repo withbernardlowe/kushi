@@ -3,6 +3,7 @@ import {
   ChangedOutside,
   childPath,
   FileNotFound,
+  FolderNotEmpty,
   isDotEntry,
   type FileVersion,
   type NotePath,
@@ -128,6 +129,16 @@ const unchangedSince = (
 const nothingAt = (path: NotePath, taken: boolean): Result<void, AlreadyExists> =>
   taken ? err(new AlreadyExists(path)) : ok(undefined);
 
+/** Whether nothing is in `folder`, dot entries counted: removing it would lose nothing. */
+const isEmpty = async (folder: FileSystemDirectoryHandle): Promise<boolean> => {
+  for await (const _ of folder.keys()) return false;
+  return true;
+};
+
+/** Ok when nothing is in the folder at `path`, so removing it loses nothing. */
+const emptyAt = (path: NotePath, empty: boolean): Result<void, FolderNotEmpty> =>
+  empty ? ok(undefined) : err(new FolderNotEmpty(path));
+
 /** Replaces the file's bytes; the browser swaps them in only once all are written. */
 const replaceBytes = async (
   handle: FileSystemFileHandle,
@@ -222,6 +233,29 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
       const taken = yield* await fromPromise(() => holds(folder, name), failed);
       yield* nothingAt(to, taken);
       yield* await fromPromise(() => handle.move(folder, name), missingOrFailed(from));
+      return undefined;
+    }),
+  createFolder: (path) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path, { create: true });
+      const failed = (cause: unknown) => new VaultAccessFailed(cause);
+      const taken = yield* await fromPromise(() => holds(folder, name), failed);
+      yield* nothingAt(path, taken);
+      yield* await fromPromise(() => folder.getDirectoryHandle(name, { create: true }), failed);
+      return undefined;
+    }),
+  removeEmptyFolder: (path) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path);
+      const handle = yield* await fromPromise(
+        () => folder.getDirectoryHandle(name),
+        missingOrFailed(path),
+      );
+      const failed = (cause: unknown) => new VaultAccessFailed(cause);
+      // Without `recursive`, removing a folder with anything in it throws; checked first to say so.
+      const empty = yield* await fromPromise(() => isEmpty(handle), failed);
+      yield* emptyAt(path, empty);
+      yield* await fromPromise(() => folder.removeEntry(name), missingOrFailed(path));
       return undefined;
     }),
 });

@@ -8,51 +8,30 @@ import { useParams, useRouter } from "@tanstack/react-router";
 import { vaultFilesOf } from "../../core/links/index.ts";
 import {
   folderOf,
-  type MoveFileError,
+  type MoveFolderError,
+  moveFolder,
+  moveOneFile,
   nameOf,
   type NotePath,
   parseNotePath,
-  type ReadVersionError,
+  planFolderMove,
+  type VaultEntry,
   type Vault,
+  type VaultFolder,
   withoutNoteExtension,
 } from "../../core/vault/index.ts";
-import { type AsyncResult, match, unreachable } from "../../lib/result/index.ts";
+import { match, unreachable } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { moveRewritingLinks, type Rewritten } from "./link-rewriting.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
-/** How many times a move is tried when the file keeps changing outside in between. */
-const MOVE_TRIES = 3;
-
-export type MoveError = MoveFileError | ReadVersionError;
-
-/**
- * Moves the file at `from` to `to`. A move does not touch the content, so a
- * file changed outside between reading its version and moving it is moved
- * at its new version, up to `MOVE_TRIES` times.
- */
-export const moveOneFile = async (
-  vault: Vault,
-  from: NotePath,
-  to: NotePath,
-  tries = MOVE_TRIES,
-): AsyncResult<void, MoveError> => {
-  const version = await vault.readVersion(from);
-  if (version._tag === "Err") return version;
-  const moved = await vault.moveFile(from, to, version.value);
-  if (moved._tag === "Err" && moved.error._tag === "ChangedOutside" && tries > 1) {
-    return moveOneFile(vault, from, to, tries - 1);
-  }
-  return moved;
-};
-
-/** A file's name as notices say it: a note's without `.md`, any other file's whole. */
+/** A file's or folder's name as notices say it: a note's without `.md`, anything else's whole. */
 const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
 
 /** Says why the file at `from` was not moved to `to`; it stays until closed. */
-const showNotMoved = (notices: Notices, from: NotePath, to: NotePath, error: MoveError) => {
+const showNotMoved = (notices: Notices, from: NotePath, to: NotePath, error: MoveFolderError) => {
   const key = `not-moved:${from}`;
   const why = match(error, {
     AlreadyExists: (): string => `已經有「${shownName(to)}」，`,
@@ -127,47 +106,81 @@ const openNote = (raw: string | undefined): NotePath | undefined =>
     Err: () => undefined,
   });
 
+/** The folder at `path` in `entries`, at any level, if there is one. */
+const folderAt = (entries: readonly VaultEntry[], path: NotePath): VaultFolder | undefined => {
+  for (const entry of entries) {
+    if (entry.kind !== "folder") continue;
+    if (entry.path === path) return entry;
+    if (path.startsWith(`${entry.path}/`)) return folderAt(entry.children, path);
+  }
+  return undefined;
+};
+
+/** Moving files in a folder: the steps, and every file's path before and after. */
+const folderMoveOf = (folder: VaultFolder, to: NotePath) => {
+  const plan = planFolderMove(folder, to);
+  return { moves: plan.files, move: (vault: Vault) => moveFolder(vault, plan) };
+};
+
+/** Moving one file. */
+const fileMoveOf = (from: NotePath, to: NotePath) => ({
+  moves: new Map([[from, to]]),
+  move: (vault: Vault) => moveOneFile(vault, from, to),
+});
+
 /**
- * Moves a file of the open vault, for the file tree. First every change
- * typed is written, so nothing is left to write to the old path; then the
- * file moves, and the links to it in every note are rewritten (ADR 0009),
- * the progress and how many notes changed shown in a notice, along with
- * the notes whose links could not be written; an open note
- * moved goes on at its new path (address, breadcrumb and saving); and the
+ * Moves a file or a folder of the open vault, for the file tree; a folder
+ * moves with everything in it, file by file (`moveFolder`). First every
+ * change typed is written, so nothing is left to write to an old path;
+ * then the files move, and the links to them in every note are rewritten
+ * (ADR 0009), all of a folder's moves at once, the progress and how many
+ * notes changed shown in a notice, along with the notes whose links could
+ * not be written; an open note moved goes on at its new path (address,
+ * breadcrumb and saving); `onMoved` is called; and the
  * vault is listed again, so the tree, link suggestions and embeds have the
- * new name. A move that fails says why in a notice and changes nothing.
- * Resolves to whether the file moved.
+ * new names. A move that fails says why in a notice and rewrites no link.
+ * Resolves to whether it moved.
  */
-export const useMoveFile = (): ((from: NotePath, to: NotePath) => Promise<boolean>) => {
+export const useMoveFile = (): ((
+  from: NotePath,
+  to: NotePath,
+  onMoved?: () => void,
+) => Promise<boolean>) => {
   const vault = useVault();
-  const { autosaves } = useSaving();
+  const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const notices = useNotices();
   const router = useRouter();
   const { _splat: raw } = useParams({ strict: false });
   const current = openNote(raw);
-  return async (from, to) => {
+  return async (from, to, onMoved) => {
     await autosaves.flush();
+    const folder = folderAt(listing.tree() ?? [], from);
+    const { moves, move } = folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
     const moved = await moveRewritingLinks({
       vault,
       // Listed before a file can be picked to move; with no listing, no link is rewritten.
       files: listing.files() ?? vaultFilesOf([]),
-      moves: new Map([[from, to]]),
-      move: () => moveOneFile(vault, from, to),
+      moves,
+      move: () => move(vault),
+      openNote: openNotes.get,
       onProgress: (read, total) => {
         if (read % PROGRESS_EVERY === 0 || read === total) showProgress(notices, read, total);
       },
     });
     switch (moved._tag) {
-      case "Ok":
+      case "Ok": {
         showRewritten(notices, moved.value, (path) => {
           void router.navigate({ to: "/n/$", params: { _splat: path } });
         });
-        if (current === from) {
-          void router.navigate({ to: "/n/$", params: { _splat: to }, replace: true });
+        const movedCurrent = current === undefined ? undefined : moves.get(current);
+        if (movedCurrent !== undefined) {
+          void router.navigate({ to: "/n/$", params: { _splat: movedCurrent }, replace: true });
         }
+        onMoved?.();
         await listing.list();
         return true;
+      }
       case "Err":
         notices.dismiss(LINKS_NOTICE);
         showNotMoved(notices, from, to, moved.error);

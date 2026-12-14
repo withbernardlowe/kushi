@@ -1,11 +1,16 @@
 import { createContext, useContext } from "react";
 import type { AutosaveGroup, Clock } from "../../core/saving/index.ts";
 import { panic } from "../../lib/result/index.ts";
+import type { OpenNotes } from "./open-notes.ts";
 
-/** How notes in the open vault are saved: the vault's autosaves, and the clock they wait on. */
+/**
+ * How notes in the open vault are saved: the vault's autosaves, the clock
+ * they wait on, and the notes open in an editor.
+ */
 export type Saving = {
   readonly autosaves: AutosaveGroup;
   readonly clock: Clock;
+  readonly openNotes: OpenNotes;
 };
 
 /** The root route provides it along with the open vault. */

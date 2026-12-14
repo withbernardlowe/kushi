@@ -361,5 +361,86 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
       expect(unwrap(await vault.readNote(path)).text).toBe("外面改的");
     });
+    test("creates a folder, along with the folders above it that are missing, empty", async () => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "" } });
+      unwrap(await vault.createFolder(notePath("專案/2026/空的")));
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(
+        [
+          "folder 日記 日記",
+          "file 日記/a.md a.md",
+          "folder 專案 專案",
+          "folder 專案/2026 2026",
+          "folder 專案/2026/空的 空的",
+        ].toSorted(),
+      );
+    });
+
+    test.each([
+      ["a folder", "日記"],
+      ["a file", "日記/a.md"],
+    ])("creating a folder where %s is fails with AlreadyExists", async (_, raw) => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "內容" } });
+      const result = await vault.createFolder(notePath(raw));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "AlreadyExists", path: raw }),
+      );
+      expect(unwrap(await vault.readNote(notePath("日記/a.md"))).text).toBe("內容");
+    });
+
+    test("creating a folder where a file stands in place of one above it fails with FileNotFound", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "" } });
+      const result = await vault.createFolder(notePath("a.md/b"));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "a.md/b" }),
+      );
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
+    });
+
+    test("removes an empty folder, and only it", async () => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "" }, folders: ["日記/空的"] });
+      unwrap(await vault.removeEmptyFolder(notePath("日記/空的")));
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(
+        ["folder 日記 日記", "file 日記/a.md a.md"].toSorted(),
+      );
+    });
+
+    test("a folder a file was moved out of stays, empty, until it is removed", async () => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "" } });
+      const version = unwrap(await vault.readVersion(notePath("日記/a.md")));
+      unwrap(await vault.moveFile(notePath("日記/a.md"), notePath("a.md"), version));
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(
+        ["folder 日記 日記", "file a.md a.md"].toSorted(),
+      );
+      unwrap(await vault.removeEmptyFolder(notePath("日記")));
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
+    });
+
+    test.each([
+      ["a file", { "日記/a.md": "內容" }, []],
+      ["an empty folder", {}, ["日記/空的"]],
+    ])(
+      "removing a folder holding %s fails with FolderNotEmpty, and removes nothing",
+      async (_, files: Record<string, string>, folders: string[]) => {
+        const vault = await open({ name: "v", files, folders });
+        const before = flatten(unwrap(await vault.listTree()));
+        const result = await vault.removeEmptyFolder(notePath("日記"));
+        expect(result._tag === "Err" && result.error).toEqual(
+          expect.objectContaining({ _tag: "FolderNotEmpty", path: "日記" }),
+        );
+        expect(flatten(unwrap(await vault.listTree()))).toEqual(before);
+      },
+    );
+
+    test.each([
+      ["nothing", "missing"],
+      ["a file", "a.md"],
+    ])("removing a folder where %s is fails with FileNotFound", async (_, raw) => {
+      const vault = await open({ name: "v", files: { "a.md": "內容" } });
+      const result = await vault.removeEmptyFolder(notePath(raw));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+      expect(unwrap(await vault.readNote(notePath("a.md"))).text).toBe("內容");
+    });
   });
 };

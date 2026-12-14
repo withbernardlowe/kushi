@@ -576,7 +576,7 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
 };
 
 /** A scheme such as `https:` or `javascript:` at the start of a destination. */
-const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+export const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 /**
  * The embed `![alt](destination "title")` starting at the `!` at `from`, or

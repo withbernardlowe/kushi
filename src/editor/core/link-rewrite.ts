@@ -1,7 +1,18 @@
-import { linkTextOf, resolveLink, type VaultFiles } from "../../core/links/index.ts";
-import { type NotePath, withoutNoteExtension } from "../../core/vault/index.ts";
+import {
+  linkTextOf,
+  markdownDestinationPath,
+  resolveLink,
+  resolveMarkdownDestination,
+  type VaultFiles,
+} from "../../core/links/index.ts";
+import {
+  folderOf,
+  isNote,
+  type NotePath,
+  withoutNoteExtension,
+} from "../../core/vault/index.ts";
 import { unreachable } from "../../lib/result/index.ts";
-import type { TextRange } from "./inline.ts";
+import { SCHEME, type TextRange } from "./inline.ts";
 import type { LineDescription } from "./line-description.ts";
 import { describeNoteLine } from "./note-context.ts";
 import { type NoteText, parseNoteText, serializeNoteText } from "./note-text.ts";
@@ -48,31 +59,93 @@ type Writer = { readonly before: NotePath; readonly after: NotePath };
 
 /**
  * Where a link names its file: the range of its line holding that part of
- * it alone (no heading, alias or size), and how the link is written. Only
- * `[[ ]]` and `![[ ]]` for now; standard Markdown links will be another
- * syntax, rewritten their own way.
+ * it alone (no heading, alias, size, title or `<` `>`), and how the link is
+ * written: `[[ ]]` and `![[ ]]`, or a standard Markdown link or image,
+ * whose destination may be wrapped in `<` `>`.
  */
-type LinkSource = { readonly range: TextRange; readonly syntax: "wiki" };
+type LinkSource =
+  | { readonly range: TextRange; readonly syntax: "wiki" }
+  | { readonly range: TextRange; readonly syntax: "markdown"; readonly wrapped: boolean };
+
+/**
+ * The source of a standard Markdown link or image whose destination is
+ * `destination`: the path before any `#heading`, inside any `<` `>`.
+ * Undefined for a URL with a scheme, which points to no file of the vault.
+ */
+const markdownSource = (text: string, destination: TextRange): LinkSource | undefined => {
+  const wrapped = text[destination.from] === "<";
+  const from = wrapped ? destination.from + 1 : destination.from;
+  const end = wrapped ? destination.to - 1 : destination.to;
+  const heading = text.indexOf("#", from);
+  const to = heading === -1 || heading > end ? end : heading;
+  if (SCHEME.test(text.slice(from, to))) return undefined;
+  return { range: { from, to }, syntax: "markdown", wrapped };
+};
 
 /** The link sources of a line, in the order they are written. */
 const linkSourcesOf = (text: string, description: LineDescription): LinkSource[] => {
-  const ranges: TextRange[] = [];
+  const sources: LinkSource[] = [];
+  const wiki = (range: TextRange) => sources.push({ range, syntax: "wiki" });
+  const markdown = (destination: TextRange) => {
+    const source = markdownSource(text, destination);
+    if (source !== undefined) sources.push(source);
+  };
   const links = new Set(description.spans.flatMap((span) => (span.link ? [span.link] : [])));
   for (const link of links) {
-    if (link.kind !== "internal") continue;
+    if (link.kind === "external") {
+      // A bare URL is its own destination; it is never a path.
+      if (link.destination.from !== link.from) markdown(link.destination);
+      continue;
+    }
     // An internal link's destination holds its headings too: `想法#第一節`.
     const { from, to } = link.destination;
     const heading = text.indexOf("#", from);
-    ranges.push({ from, to: heading === -1 || heading > to ? to : heading });
+    wiki({ from, to: heading === -1 || heading > to ? to : heading });
   }
   for (const span of description.spans) {
-    if (span.embed?.syntax === "wiki") ranges.push(span.embed.destination);
+    if (span.embed?.syntax === "wiki") wiki(span.embed.destination);
+    if (span.embed?.syntax === "markdown") markdown(span.embed.destination);
   }
-  for (const embed of description.fileEmbeds ?? []) ranges.push(embed.destination);
-  return ranges
-    .filter((range) => range.to > range.from)
-    .toSorted((a, b) => a.from - b.from)
-    .map((range) => ({ range, syntax: "wiki" }));
+  for (const embed of description.fileEmbeds ?? []) wiki(embed.destination);
+  return sources
+    .filter((source) => source.range.to > source.range.from)
+    .toSorted((a, b) => a.range.from - b.range.from);
+};
+
+/** Whether a path is written from the note's folder rather than from the vault's root. */
+const isRelative = (written: string): boolean =>
+  written.startsWith("./") || written.startsWith("../");
+
+/** Whether `written` names `path` from the vault's root, with or without `.md`. */
+const namesWhole = (written: string, path: NotePath): boolean => {
+  const key = path.toLowerCase();
+  return written.toLowerCase() === key || `${written}.md`.toLowerCase() === key;
+};
+
+/** `path`, without `.md` if it is a note and `written` left it out. */
+const inStyleOf = (written: string, path: NotePath): string =>
+  isNote(path) && !written.toLowerCase().endsWith(".md") ? withoutNoteExtension(path) : path;
+
+/**
+ * `path`, a path from the vault's root, written from the folder of the note
+ * at `writer`: `./` before it when it is in that folder or below, else as
+ * many `../` as it climbs, `./` left out when `dotted` is false.
+ */
+const fromFolderOf = (writer: NotePath, path: string, dotted: boolean): string => {
+  const folders = folderOf(writer)?.split("/") ?? [];
+  const segments = path.split("/");
+  let common = 0;
+  while (
+    common < folders.length &&
+    common < segments.length - 1 &&
+    folders[common] === segments[common]
+  ) {
+    common += 1;
+  }
+  const rest = segments.slice(common).join("/");
+  const climbs = folders.length - common;
+  if (climbs > 0) return "../".repeat(climbs) + rest;
+  return dotted ? `./${rest}` : rest;
 };
 
 /** Characters a link between `[[` and `]]` cannot hold in the path it writes. */
@@ -83,18 +156,86 @@ const NOT_IN_WIKI_LINK = /[#|[\]^]/;
  * its file by, so it points to the file it pointed to before the move:
  * undefined when it needs no change or pointed to no file. Written as a
  * name alone, it is written again the shortest way that tells the file
- * apart (`linkTextOf`). Written as a path, it is left for now.
+ * apart (`linkTextOf`); as a path from the vault's root, as the new whole
+ * path; as a path from the note's folder, from the folder the note is in
+ * after the move. A path leaves out `.md` if it did.
  */
 const rewriteWiki = (plan: MovePlan, writer: Writer, written: string): string | undefined => {
-  if (written.includes("/")) return undefined;
   const target = resolveLink(plan.before, writer.before, written);
   if (target === undefined) return undefined;
   const moved = plan.moves.get(target) ?? target;
   if (resolveLink(plan.after, writer.after, written) === moved) return undefined;
-  // Should the shortest way point elsewhere (`x.png` beside `x.png.md`), the whole path.
-  return [linkTextOf(plan.after, moved), withoutNoteExtension(moved), moved].find(
+  const path = inStyleOf(written, moved);
+  const inStyle = isRelative(written)
+    ? [fromFolderOf(writer.after, path, true)]
+    : written.includes("/")
+      ? [path]
+      : [];
+  // Should the style point elsewhere (`x.png` beside `x.png.md`), the shortest way, then the whole path.
+  return [...inStyle, linkTextOf(plan.after, moved), withoutNoteExtension(moved), moved].find(
     (text) => !NOT_IN_WIKI_LINK.test(text) && resolveLink(plan.after, writer.after, text) === moved,
   );
+};
+
+/**
+ * How a standard Markdown destination escapes its characters: `all` every
+ * character but ASCII letters, digits and the few a path keeps, as
+ * `encodeURI` does; `ascii` only the ASCII characters a destination cannot
+ * hold as they are, such as a space; `wrapped` only those `<` `>` cannot.
+ */
+type Escaping = "all" | "ascii" | "wrapped";
+
+/** A control character, which no destination holds as it is. */
+const isControl = (char: string): boolean => char < " " || char === "\u007f";
+
+/** Whether `escaping` writes `char` as `%XX`. */
+const escapes: Record<Escaping, (char: string) => boolean> = {
+  all: (char) => !/[\w\-.~!$&'*+,;=:@/]/u.test(char),
+  ascii: (char) => isControl(char) || ' "%<>#\\()^`{|}'.includes(char),
+  wrapped: (char) => isControl(char) || "<>#\\".includes(char),
+};
+
+/** `path` with what `escaping` escapes written as `%XX`. */
+const escaped = (path: string, escaping: Escaping): string =>
+  Array.from(path, (char) => (escapes[escaping](char) ? encodeURIComponent(char) : char)).join(
+    "",
+  );
+
+/** How to escape a new path for a destination written as `written`. */
+const escapingOf = (written: string, wrapped: boolean): Escaping => {
+  if (/%[\dA-Fa-f]{2}/.test(written)) return Array.from(written).some((char) => char > "\u007f") ? "ascii" : "all";
+  return wrapped ? "wrapped" : "ascii";
+};
+
+/**
+ * What to write in place of `written`, the path of a standard Markdown
+ * destination before any `#heading`, inside its `<` `>` when `wrapped`:
+ * undefined when it needs no change or pointed to no file. A path from the
+ * note's folder (written with `./` or `../`, or found only from there) is
+ * written from the folder the note is in after the move, any other as the
+ * new whole path; `.md` is left out if it was, and `%XX` written as it was.
+ */
+const rewriteMarkdown = (
+  plan: MovePlan,
+  writer: Writer,
+  written: string,
+  wrapped: boolean,
+): string | undefined => {
+  const target = resolveMarkdownDestination(plan.before, writer.before, written);
+  if (target === undefined) return undefined;
+  const moved = plan.moves.get(target) ?? target;
+  if (resolveMarkdownDestination(plan.after, writer.after, written) === moved) return undefined;
+  const decoded = markdownDestinationPath(written);
+  const path = inStyleOf(decoded, moved);
+  const inStyle = isRelative(decoded)
+    ? [fromFolderOf(writer.after, path, true)]
+    : namesWhole(decoded, target)
+      ? [path]
+      : [fromFolderOf(writer.after, path, false), path];
+  const escaping = escapingOf(written, wrapped);
+  return [...inStyle, moved]
+    .map((text) => escaped(text, escaping))
+    .find((text) => resolveMarkdownDestination(plan.after, writer.after, text) === moved);
 };
 
 /** What to write in place of `source`, written in `line`; undefined to leave it as it is. */
@@ -108,8 +249,10 @@ const rewriteSource = (
   switch (source.syntax) {
     case "wiki":
       return rewriteWiki(plan, writer, written);
+    case "markdown":
+      return rewriteMarkdown(plan, writer, written, source.wrapped);
     default:
-      return unreachable(source.syntax);
+      return unreachable(source);
   }
 };
 
