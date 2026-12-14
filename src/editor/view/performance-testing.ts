@@ -11,7 +11,8 @@
  * handled it and the layout is forced, plus the editor's work on the
  * selectionchange that follows. That is the time the frame has to absorb.
  */
-import { cdp } from "vitest/browser";
+import { expect, inject } from "vitest";
+import { cdp, commands } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { lineCount, lineText } from "../core/index.ts";
 import { p95 } from "../core/performance-testing.ts";
@@ -27,6 +28,41 @@ export {
   section,
   vaultOf,
 } from "../core/performance-testing.ts";
+
+declare module "vitest" {
+  interface ProvidedContext {
+    /** KUSHI_TRACE is set: record a Chromium trace of each scenario (vite.config.ts). */
+    tracing: boolean;
+  }
+}
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    /** Starts a Chromium trace of the test page (scripts/trace.ts). */
+    startTrace: () => Promise<void>;
+    /** Stops it, writes it under .vitest/traces/ and prints the file's path. */
+    stopTrace: (testName: string) => Promise<void>;
+  }
+}
+
+const tracing = inject("tracing");
+
+/**
+ * Runs `run`, and when KUSHI_TRACE is set records a Chromium trace of it,
+ * written to a file named after the current test and printed. Without
+ * KUSHI_TRACE it only runs `run`. `workSamples` traces its measured
+ * samples with it; a scenario that measures some other way wraps its
+ * measuring in it too.
+ */
+export const traced = async <T>(run: () => Promise<T>): Promise<T> => {
+  if (!tracing) return run();
+  await commands.startTrace();
+  try {
+    return await run();
+  } finally {
+    await commands.stopTrace(expect.getState().currentTestName ?? "unnamed");
+  }
+};
 
 /** Samples taken and thrown away before measuring, so the JIT and caches are warm. */
 export const WARM_UP = 5;
@@ -73,6 +109,8 @@ export const measure = async (
     if (start === undefined || handled !== undefined) return;
     view.element.getBoundingClientRect();
     handled = performance.now() - start;
+    // In a trace, the Timings track shows what each sample counted.
+    if (tracing) performance.measure(`input: ${trigger.startsOn}`, { start, duration: handled });
   };
   // Window capture runs before the editor's document listener, a document
   // listener added after mounting runs after it.
@@ -83,6 +121,7 @@ export const measure = async (
     if (handled === undefined) return;
     view.element.getBoundingClientRect();
     selectionWork += performance.now() - selectionStart;
+    if (tracing) performance.measure("input: selectionchange", { start: selectionStart });
   };
 
   window.addEventListener(trigger.startsOn, onStart, { capture: true });
@@ -105,7 +144,7 @@ export const measure = async (
 /**
  * Repeats `act` `WARM_UP + SAMPLES` times and returns the work, in ms, of
  * each run after the warm-up. `undo`, when given, runs after each run,
- * unmeasured.
+ * unmeasured. With KUSHI_TRACE set, the runs after the warm-up are traced.
  */
 export const workSamples = async (
   view: EditorView,
@@ -113,14 +152,18 @@ export const workSamples = async (
   act: () => Promise<unknown>,
   undo?: () => Promise<unknown>,
 ): Promise<number[]> => {
-  const samples: number[] = [];
-  for (let index = 0; index < WARM_UP + SAMPLES; index++) {
+  const run = async () => {
     const work = await measure(view, trigger, act);
-    if (index >= WARM_UP) samples.push(work);
     await undo?.();
     await settle();
-  }
-  return samples;
+    return work;
+  };
+  for (let index = 0; index < WARM_UP; index++) await run();
+  return traced(async () => {
+    const samples: number[] = [];
+    for (let index = 0; index < SAMPLES; index++) samples.push(await run());
+    return samples;
+  });
 };
 
 /**

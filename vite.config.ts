@@ -7,6 +7,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vitest/config";
 import { browserCommands } from "./scripts/browser-commands.ts";
 import { colorToken, readTokensCss } from "./scripts/color-tokens.ts";
+import { traceCommands, tracingRequested } from "./scripts/trace.ts";
 
 // The commit the build shows, to tell which version is deployed. CI passes
 // it in KUSHI_COMMIT_SHA: on a pull request that is the PR head, because
@@ -26,6 +27,14 @@ const browserFromEnv = process.env["KUSHI_TEST_BROWSER"] ?? "";
 const testBrowserName = browserFromEnv === "" ? "chromium" : browserFromEnv;
 if (testBrowserName !== "chromium" && testBrowserName !== "firefox") {
   throw new Error(`KUSHI_TEST_BROWSER is "${testBrowserName}"; use chromium or firefox.`);
+}
+
+// KUSHI_TRACE=1 makes the performance tests record a Chromium trace of each
+// scenario into .vitest/traces/ (see docs/agents/testing.md). Tracing is
+// browser-wide, so test files then run one at a time.
+const tracing = tracingRequested(process.env["KUSHI_TRACE"]);
+if (tracing && testBrowserName !== "chromium") {
+  throw new Error("KUSHI_TRACE records Chromium traces; unset KUSHI_TEST_BROWSER or KUSHI_TRACE.");
 }
 
 // Playwright ships only an x64 Chromium for Windows. On Windows on ARM it runs
@@ -152,13 +161,14 @@ export default defineConfig({
           // With several test files at once, Firefox now and then drops a
           // mouse drag (seen in editor.selection and editor.headings); one
           // file at a time it does not. Chromium keeps running them at once.
-          fileParallelism: testBrowserName !== "firefox",
+          fileParallelism: testBrowserName !== "firefox" && !tracing,
+          provide: { tracing },
           browser: {
             enabled: true,
             headless: true,
             provider: browserProvider,
             instances: [{ browser: testBrowserName }],
-            commands: browserCommands,
+            commands: { ...browserCommands, ...traceCommands },
           },
         },
       },
