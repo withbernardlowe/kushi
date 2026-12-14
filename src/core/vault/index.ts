@@ -20,6 +20,7 @@ export {
   type ListTreeError,
   type NoteFile,
   NotUtf8,
+  type ReadBytesError,
   type ReadNoteError,
   isDotEntry,
   sameVersion,

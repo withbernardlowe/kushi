@@ -100,6 +100,17 @@ const fileAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
     return yield* await fromPromise(() => handle.getFile(), missingOrFailed(path));
   });
 
+/** The file at `path` and its bytes, read together so the version is the one the bytes have. */
+const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
+  gen(async function* () {
+    const file = yield* await fileAt(root, path);
+    const buffer = yield* await fromPromise(
+      () => file.arrayBuffer(),
+      (cause) => new VaultAccessFailed(cause),
+    );
+    return { file, bytes: new Uint8Array(buffer) };
+  });
+
 const versionOf = (file: File): FileVersion => ({
   modifiedAt: file.lastModified,
   size: file.size,
@@ -145,11 +156,7 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
     ),
   readNote: (path) =>
     gen(async function* () {
-      const file = yield* await fileAt(root, path);
-      const bytes = yield* await fromPromise(
-        () => file.arrayBuffer(),
-        (cause) => new VaultAccessFailed(cause),
-      );
+      const { file, bytes } = yield* await contentAt(root, path);
       // Strict UTF-8, and a BOM kept as U+FEFF so the text maps back to the same bytes.
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
       const text = yield* tryCatch(
@@ -157,6 +164,10 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
         () => new NotUtf8(path),
       );
       return { text, version: versionOf(file) };
+    }),
+  readBytes: (path) =>
+    gen(async function* () {
+      return (yield* await contentAt(root, path)).bytes;
     }),
   writeNote: (path, text, expected) =>
     gen(async function* () {
