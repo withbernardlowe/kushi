@@ -3,6 +3,7 @@ import {
   ChangedOutside,
   childPath,
   FileNotFound,
+  FolderNotEmpty,
   isDotEntry,
   type FileVersion,
   type NotePath,
@@ -51,8 +52,11 @@ const collect = async (root: FileSystemDirectoryHandle): Promise<VaultEntry[]> =
   return entries;
 };
 
+/** Any other failure of File System Access: the folder could not be reached as asked. */
+const accessFailed = (cause: unknown) => new VaultAccessFailed(cause);
+
 const missingOrFailed = (path: NotePath) => (cause: unknown) =>
-  isMissing(cause) ? new FileNotFound(path) : new VaultAccessFailed(cause);
+  isMissing(cause) ? new FileNotFound(path) : accessFailed(cause);
 
 /**
  * Follows `path` from `root` to the folder it is in, and gives its name
@@ -104,10 +108,7 @@ const fileAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
 const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
   gen(async function* () {
     const file = yield* await fileAt(root, path);
-    const buffer = yield* await fromPromise(
-      () => file.arrayBuffer(),
-      (cause) => new VaultAccessFailed(cause),
-    );
+    const buffer = yield* await fromPromise(() => file.arrayBuffer(), accessFailed);
     return { file, bytes: new Uint8Array(buffer) };
   });
 
@@ -124,9 +125,19 @@ const unchangedSince = (
 ): Result<void, ChangedOutside> =>
   sameVersion(current, expected) ? ok(undefined) : err(new ChangedOutside(path));
 
-/** Ok when nothing is at `path` yet, so a new note can go there. */
+/** Ok when nothing is at `path` yet, so a new note or a moved file can go there. */
 const nothingAt = (path: NotePath, taken: boolean): Result<void, AlreadyExists> =>
   taken ? err(new AlreadyExists(path)) : ok(undefined);
+
+/** Whether nothing is in `folder`, dot entries counted: removing it would lose nothing. */
+const isEmpty = async (folder: FileSystemDirectoryHandle): Promise<boolean> => {
+  for await (const _ of folder.keys()) return false;
+  return true;
+};
+
+/** Ok when nothing is in the folder at `path`, so removing it loses nothing. */
+const emptyAt = (path: NotePath, empty: boolean): Result<void, FolderNotEmpty> =>
+  empty ? ok(undefined) : err(new FolderNotEmpty(path));
 
 /** Replaces the file's bytes; the browser swaps them in only once all are written. */
 const replaceBytes = async (
@@ -143,17 +154,24 @@ const replaceBytes = async (
   );
 };
 
+declare global {
+  interface FileSystemFileHandle {
+    /**
+     * Moves the file into `folder` as `name`. In Chromium and in OPFS in
+     * Firefox; not in lib.dom yet. It may write over a file already there,
+     * so callers check first.
+     */
+    move(folder: FileSystemDirectoryHandle, name: string): Promise<void>;
+  }
+}
+
 /**
  * The vault in a folder on this computer, through File System Access (local
  * mode only: the API is Chromium's, see docs/agents/coding-standards.md).
  */
 export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   name: root.name,
-  listTree: () =>
-    fromPromise(
-      () => collect(root),
-      (cause) => new VaultAccessFailed(cause),
-    ),
+  listTree: () => fromPromise(() => collect(root), accessFailed),
   readNote: (path) =>
     gen(async function* () {
       const { file, bytes } = yield* await contentAt(root, path);
@@ -185,14 +203,57 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   createNote: (path, text) =>
     gen(async function* () {
       const { folder, name } = yield* await parentOf(root, path, { create: true });
-      const failed = (cause: unknown) => new VaultAccessFailed(cause);
-      const taken = yield* await fromPromise(() => holds(folder, name), failed);
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
       yield* nothingAt(path, taken);
       const handle = yield* await fromPromise(
         () => folder.getFileHandle(name, { create: true }),
-        failed,
+        accessFailed,
       );
-      yield* await fromPromise(() => replaceBytes(handle, new TextEncoder().encode(text)), failed);
-      return versionOf(yield* await fromPromise(() => handle.getFile(), failed));
+      yield* await fromPromise(
+        () => replaceBytes(handle, new TextEncoder().encode(text)),
+        accessFailed,
+      );
+      return versionOf(yield* await fromPromise(() => handle.getFile(), accessFailed));
+    }),
+  readVersion: (path) =>
+    gen(async function* () {
+      return versionOf(yield* await fileAt(root, path));
+    }),
+  moveFile: (from, to, expected) =>
+    gen(async function* () {
+      const handle = yield* await handleAt(root, from);
+      const current = versionOf(
+        yield* await fromPromise(() => handle.getFile(), missingOrFailed(from)),
+      );
+      yield* unchangedSince(from, current, expected);
+      const { folder, name } = yield* await parentOf(root, to, { create: true });
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      yield* nothingAt(to, taken);
+      yield* await fromPromise(() => handle.move(folder, name), missingOrFailed(from));
+      return undefined;
+    }),
+  createFolder: (path) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path, { create: true });
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      yield* nothingAt(path, taken);
+      yield* await fromPromise(
+        () => folder.getDirectoryHandle(name, { create: true }),
+        accessFailed,
+      );
+      return undefined;
+    }),
+  removeEmptyFolder: (path) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path);
+      const handle = yield* await fromPromise(
+        () => folder.getDirectoryHandle(name),
+        missingOrFailed(path),
+      );
+      // Without `recursive`, removing a folder with anything in it throws; checked first to say so.
+      const empty = yield* await fromPromise(() => isEmpty(handle), accessFailed);
+      yield* emptyAt(path, empty);
+      yield* await fromPromise(() => folder.removeEntry(name), missingOrFailed(path));
+      return undefined;
     }),
 });

@@ -65,9 +65,15 @@ export class ChangedOutside {
   constructor(readonly path: NotePath) {}
 }
 
-/** Something is already at the path a new note was to be created at. */
+/** Something is already at the path a new note or a moved file was to go to. */
 export class AlreadyExists {
   readonly _tag = "AlreadyExists";
+  constructor(readonly path: NotePath) {}
+}
+
+/** A folder was to be removed only if empty, and something is in it. */
+export class FolderNotEmpty {
+  readonly _tag = "FolderNotEmpty";
   constructor(readonly path: NotePath) {}
 }
 
@@ -77,6 +83,17 @@ export type ReadBytesError = FileNotFound | VaultAccessFailed;
 export type WriteNoteError = ChangedOutside | FileNotFound | VaultAccessFailed;
 /** FileNotFound: a file stands where one of the folders above the note should be. */
 export type CreateNoteError = AlreadyExists | FileNotFound | VaultAccessFailed;
+export type ReadVersionError = FileNotFound | VaultAccessFailed;
+/**
+ * AlreadyExists: something is at the destination. FileNotFound: nothing is
+ * at the source, or a file stands where a folder above the destination
+ * should be. ChangedOutside: the source is not the version expected.
+ */
+export type MoveFileError = AlreadyExists | ChangedOutside | FileNotFound | VaultAccessFailed;
+/** FileNotFound: a file stands where one of the folders above should be. */
+export type CreateFolderError = AlreadyExists | FileNotFound | VaultAccessFailed;
+/** FileNotFound: no folder is at the path, nothing or a file. */
+export type RemoveEmptyFolderError = FolderNotEmpty | FileNotFound | VaultAccessFailed;
 
 /**
  * Whether a folder or file named `name` is a dot entry (`.git`, `.obsidian`,
@@ -116,4 +133,31 @@ export interface Vault {
    * anything already there. Gives the new file's version.
    */
   readonly createNote: (path: NotePath, text: string) => AsyncResult<FileVersion, CreateNoteError>;
+  /** The version of the file at `path`, any kind of file, without reading its content. */
+  readonly readVersion: (path: NotePath) => AsyncResult<FileVersion, ReadVersionError>;
+  /**
+   * Moves the file at `from` (any kind of file) to `to`, its bytes as they
+   * are, along with the folders above `to` that are missing, only if it is
+   * still at `expected`. Never writes over anything already at `to`. A move
+   * changes no content, so on ChangedOutside the caller reads the version
+   * again and moves with that.
+   */
+  readonly moveFile: (
+    from: NotePath,
+    to: NotePath,
+    expected: FileVersion,
+  ) => AsyncResult<void, MoveFileError>;
+  /**
+   * Creates a folder at `path`, empty, along with the folders above it that
+   * are missing. Never stands in for anything already there, a folder
+   * either. A folder move uses it so empty folders move too.
+   */
+  readonly createFolder: (path: NotePath) => AsyncResult<void, CreateFolderError>;
+  /**
+   * Removes the folder at `path` only if nothing is in it. The vault offers
+   * no folder move (Chromium's `move()` moves files only, and a remote
+   * drive may have no folders): a folder moves file by file, and the
+   * folders left behind are removed with this, deepest first.
+   */
+  readonly removeEmptyFolder: (path: NotePath) => AsyncResult<void, RemoveEmptyFolderError>;
 }

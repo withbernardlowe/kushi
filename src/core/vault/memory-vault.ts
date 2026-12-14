@@ -1,11 +1,19 @@
 import { err, match, ok, panic, type Result } from "../../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8, type InvalidUtf8 } from "../../lib/utf8/index.ts";
-import { childPath, foldersAbove, type NotePath, nameOf, parseNotePath } from "./note-path.ts";
+import {
+  childPath,
+  folderOf,
+  foldersAbove,
+  type NotePath,
+  nameOf,
+  parseNotePath,
+} from "./note-path.ts";
 import {
   AlreadyExists,
   ChangedOutside,
   type FileVersion,
   FileNotFound,
+  FolderNotEmpty,
   isDotEntry,
   NotUtf8,
   sameVersion,
@@ -59,6 +67,12 @@ export type MemoryVault = Vault & {
   readonly deleteOutside: (path: string) => void;
   /** From now on every write fails with VaultAccessFailed, until called with false. */
   readonly failWrites: (fail: boolean) => void;
+  /**
+   * Changes the file at `path` to `content` as if from outside, just before
+   * Kushi next writes or moves it: after Kushi read its version, so that
+   * write or move finds it changed.
+   */
+  readonly changeBeforeNextWrite: (path: string, content: FileContent) => void;
 };
 
 export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
@@ -77,10 +91,28 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
   };
   for (const [path, content] of Object.entries(seed.files)) store(path, content);
   let writesFail = false;
-  const explicitFolders = (seed.folders ?? []).map(parsePath);
+  /** What every write gives while writes fail (`failWrites`). */
+  const writesFailNow = () => err(new VaultAccessFailed("writes fail in this memory vault"));
+  /** Changes to make outside just before Kushi next writes or moves the file, by path. */
+  const changes = new Map<string, FileContent>();
+  const changeIfAsked = (path: string) => {
+    const content = changes.get(path);
+    if (content === undefined) return;
+    changes.delete(path);
+    store(path, content);
+  };
+  /**
+   * Folders that stay with nothing in them, with every folder above them:
+   * those seeded, created, or left by a file moved out. Folders above files
+   * are there anyway.
+   */
+  const kept = new Set<string>();
+  const keep = (path: NotePath) => {
+    for (const folder of [...foldersAbove(path), path]) kept.add(folder);
+  };
+  for (const raw of seed.folders ?? []) keep(parsePath(raw));
 
-  const folders = (): Set<string> =>
-    new Set([...explicitFolders, ...[...explicitFolders, ...files.keys()].flatMap(parentsOf)]);
+  const folders = (): Set<string> => new Set([...kept, ...[...files.keys()].flatMap(parentsOf)]);
 
   const entriesIn = (parent: NotePath | undefined, allFolders: Set<string>): VaultEntry[] => {
     // A dot entry is left out, and what is inside it is never reached.
@@ -116,18 +148,55 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       return file === undefined ? err(new FileNotFound(path)) : ok(bytesOf(file.content));
     },
     writeNote: async (path, text, expected) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
+      changeIfAsked(path);
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
       if (!sameVersion(file.version, expected)) return err(new ChangedOutside(path));
       return ok(store(path, text));
     },
     createNote: async (path, text) => {
-      if (writesFail) return err(new VaultAccessFailed("writes fail in this memory vault"));
+      if (writesFail) return writesFailNow();
       if (files.has(path) || folders().has(path)) return err(new AlreadyExists(path));
       // Missing folders come with the file; a file where a folder should be is in the way.
       if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
       return ok(store(path, text));
+    },
+    readVersion: async (path) => {
+      const file = files.get(path);
+      return file === undefined ? err(new FileNotFound(path)) : ok(file.version);
+    },
+    moveFile: async (from, to, expected) => {
+      if (writesFail) return writesFailNow();
+      changeIfAsked(from);
+      const file = files.get(from);
+      if (file === undefined) return err(new FileNotFound(from));
+      if (!sameVersion(file.version, expected)) return err(new ChangedOutside(from));
+      if (files.has(to) || folders().has(to)) return err(new AlreadyExists(to));
+      if (parentsOf(to).some((folder) => files.has(folder))) return err(new FileNotFound(to));
+      files.delete(from);
+      // A move keeps the file's version, as a real file keeps its modification time.
+      files.set(to, file);
+      // The folders it was in stay, empty or not, as real ones do.
+      const left = folderOf(from);
+      if (left !== undefined) keep(left);
+      return ok(undefined);
+    },
+    createFolder: async (path) => {
+      if (writesFail) return writesFailNow();
+      if (files.has(path) || folders().has(path)) return err(new AlreadyExists(path));
+      if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
+      keep(path);
+      return ok(undefined);
+    },
+    removeEmptyFolder: async (path) => {
+      if (writesFail) return writesFailNow();
+      const all = folders();
+      if (!all.has(path)) return err(new FileNotFound(path));
+      const inside = (entry: string) => entry.startsWith(`${path}/`);
+      if ([...files.keys(), ...all].some(inside)) return err(new FolderNotEmpty(path));
+      kept.delete(path);
+      return ok(undefined);
     },
     textOf: (path) => {
       const file = files.get(path);
@@ -143,6 +212,9 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     },
     failWrites: (fail) => {
       writesFail = fail;
+    },
+    changeBeforeNextWrite: (path, content) => {
+      changes.set(path, content);
     },
   };
 };

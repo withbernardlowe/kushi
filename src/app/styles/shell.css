@@ -102,6 +102,18 @@
   color: var(--ink-muted);
 }
 
+/* A file tree row's menu opens at the pointer, not under a button. */
+.entry-menu {
+  margin: 0;
+}
+
+/* A key that does the same, after the item, quieter. */
+.menu-shortcut {
+  margin-inline-start: var(--space-5);
+  float: inline-end;
+  color: var(--ink-muted);
+}
+
 .menu-item {
   display: block;
   inline-size: 100%;

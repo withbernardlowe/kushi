@@ -132,6 +132,44 @@
   }
 }
 
+/* A row being renamed: a text box in place of its name (TextField in
+   docs/design-system.md), the name where the row's was, no label. */
+.file-tree-rename {
+  padding-block: calc(var(--space-1) - 1px);
+  padding-inline-end: var(--space-2);
+}
+
+.file-tree-rename-box {
+  display: block;
+  box-sizing: border-box;
+  margin-inline-start: calc(-1 * var(--space-1) - 1px);
+  inline-size: calc(100% + var(--space-1) + 1px);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-item);
+  background: var(--paper-raised);
+  font: inherit;
+  color: var(--ink);
+
+  /* Outside the border, so a name it cannot take still shows its danger border. */
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0;
+  }
+
+  &[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+}
+
+/* Why the name cannot be taken, under the box. */
+.file-tree-rename-problem {
+  margin: var(--space-1) 0 0;
+  font: var(--ui-section);
+  color: var(--danger);
+  white-space: normal;
+}
+
 /* 開啟其他目錄 under 繼續使用: a small link, not a second button. */
 .empty-vault-other {
   padding: 0;
@@ -152,4 +190,66 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
+}
+
+/* 搬移到…: the folders listed as LinkSuggest lists files, the chosen one on
+   the label tint; one that already has the name is faint. */
+.move-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  /* Held near the top, so it stays put while filtering shortens the list. */
+  margin-block: var(--space-7) auto;
+}
+
+.move-dialog-list {
+  overflow-y: auto;
+  /* Eight rows: a line of the dialog's ui-body and the option's padding. */
+  max-block-size: calc(8 * (1lh + 2 * var(--space-1)));
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.move-dialog-option {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-item);
+  color: var(--ink);
+  cursor: default;
+
+  &[aria-selected="true"] {
+    background: var(--label);
+  }
+
+  &[aria-disabled="true"] {
+    color: var(--ink-faint);
+  }
+}
+
+.move-dialog-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-dialog-note {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+}
+
+.move-dialog-status {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--ink-muted);
+}
+
+/* Why the chosen folder cannot take it, under the list. */
+.move-dialog-problem {
+  margin: var(--space-2) 0 0;
+  font: var(--ui-section);
+  color: var(--danger);
 }

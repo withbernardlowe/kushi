@@ -45,6 +45,20 @@ export const childPath = (parent: NotePath | undefined, name: string): NotePath 
   return isNotePath(path) ? path : panic(`"${name}" is not a file or folder name`);
 };
 
+/** Whether `path` is the folder `folder` itself or anything inside it, at any depth. */
+export const isWithin = (path: string, folder: NotePath): boolean =>
+  path === folder || path.startsWith(`${folder}/`);
+
+/**
+ * `path` as it is once the file or folder `from` is at `to`: moved along
+ * when it is `from` or inside it, as it was otherwise.
+ */
+export const movedAlong = (path: NotePath, from: NotePath, to: NotePath): NotePath => {
+  if (!isWithin(path, from)) return path;
+  const moved = `${to}${path.slice(from.length)}`;
+  return isNotePath(moved) ? moved : panic(`"${to}" is not a note path`);
+};
+
 /** Every folder above `path`, outermost first: `a/b/c.md` → `a`, `a/b`. */
 export const foldersAbove = (path: NotePath): NotePath[] => {
   const folders: NotePath[] = [];

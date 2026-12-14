@@ -35,6 +35,17 @@ export const NoticeArea = (props: { readonly notices: Notices; readonly immersed
         <div key={notice.key} className="notice" data-tone={notice.tone}>
           <NoticeIcon tone={notice.tone} />
           <p className="notice-text">{notice.text}</p>
+          {notice.notes !== undefined && notice.notes.length > 0 && (
+            <ul className="notice-notes">
+              {notice.notes.map((note) => (
+                <li key={note.label}>
+                  <button type="button" className="notice-note" onClick={note.run}>
+                    {note.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {notice.actions !== undefined && notice.actions.length > 0 && (
             <div className="notice-actions">
               {notice.actions.map((action) => (

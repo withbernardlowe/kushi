@@ -62,6 +62,41 @@
   overflow-wrap: anywhere;
 }
 
+/* The notes a notice is about, under its text: links as in the text (ink,
+   a faint underline), one to a line. */
+.notice-notes {
+  grid-column: 2;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.notice-note {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
 /* The buttons (再試一次; 存回原處 and 關閉) sit under the text, at its start. */
 .notice-actions {
   grid-column: 2;

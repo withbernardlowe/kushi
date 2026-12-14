@@ -34,6 +34,7 @@ import {
 } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
+import type { OpenNote } from "../vault/open-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
@@ -54,6 +55,8 @@ type VaultServices = {
   readonly checkOnComingBack: (check: ComingBackCheck) => () => void;
   /** Leaves the open note for the main area's 「從左邊選一篇筆記。」. */
   readonly leave: () => void;
+  /** Adds the note's editor at `path` for edits from outside it; returns a function that removes it. */
+  readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
 };
 
 const saveFailedKey = (path: NotePath) => `save-failed:${path}`;
@@ -156,9 +159,20 @@ const catchUpCopy = async (
  */
 const editAndSave = (
   host: HTMLElement,
-  { vault, path, file }: { vault: Vault; path: NotePath; file: NoteFile },
-  { autosaves, clock, notices, relistVault, linkFiles, checkOnComingBack, leave }: VaultServices,
+  { vault, path: openedAt, file }: { vault: Vault; path: NotePath; file: NoteFile },
+  {
+    autosaves,
+    clock,
+    notices,
+    relistVault,
+    linkFiles,
+    checkOnComingBack,
+    leave,
+    addOpenNote,
+  }: VaultServices,
 ): (() => void) => {
+  /** Where the note's file is: where it was opened, until Kushi moves it (`OpenNote.movedTo`). */
+  let path = openedAt;
   const opened = openForEditing(path, file);
   // The editor reads the images the note embeds from the vault, by path.
   const editorOptions = {
@@ -168,6 +182,8 @@ const editAndSave = (
   let view = mountEditor(host, opened.text, editorOptions);
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";
+  /** Writes wait while the file moves (`OpenNote.hold`). */
+  let holding = false;
   /** The editor's text when it went; until then the editor has it. */
   let closedWith: string | undefined;
   const textNow = () => closedWith ?? view.text();
@@ -299,6 +315,8 @@ const editAndSave = (
   const autosave = createAutosave({
     clock,
     write: async (): Promise<boolean> => {
+      // Still pending: written once the move is over, at the path it moved to.
+      if (holding) return false;
       switch (whereabouts) {
         case "there":
           return write(false);
@@ -319,8 +337,30 @@ const editAndSave = (
   const tracked = autosaves.track(autosave);
   let unsubscribe = view.onTextChange(autosave.changed);
   const stopChecking = checkOnComingBack(checkFile);
+  // Through the editor, an edit from outside is saved like typing, with what is not yet written.
+  const thisNote: OpenNote = {
+    text: () => view.text(),
+    replace: (replacementsFor) => view.replace(replacementsFor),
+    hold: async () => {
+      holding = true;
+      await tracked.flush();
+      return () => {
+        holding = false;
+        void tracked.flush();
+      };
+    },
+    movedTo: (to) => {
+      removeOpenNote();
+      path = to;
+      // A move keeps the file's content and version: the next save writes there as usual.
+      saved = { ...saved, path: to };
+      removeOpenNote = addOpenNote(to, thisNote);
+    },
+  };
+  let removeOpenNote = addOpenNote(path, thisNote);
 
   return () => {
+    removeOpenNote();
     stopChecking();
     unsubscribe();
     closedWith = view.text();
@@ -333,7 +373,7 @@ const editAndSave = (
 const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile }) => {
   const host = useRef<HTMLDivElement>(null);
   const vault = useVault();
-  const { autosaves, clock } = useSaving();
+  const { autosaves, clock, openNotes } = useSaving();
   const notices = useNotices();
   const listing = useVaultListing();
   const comingBack = useComingBack();
@@ -352,9 +392,10 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),
+        addOpenNote: openNotes.add,
       },
     );
-  }, [vault, path, file, autosaves, clock, notices, listing, comingBack, router]);
+  }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);
   return <div ref={host} />;
 };
 

@@ -1,6 +1,7 @@
 import {
   compareNames,
   isDotEntry,
+  nameOf,
   type NotePath,
   type VaultEntry,
   withoutNoteExtension,
@@ -59,30 +60,49 @@ const linkNameOfFile = (fileName: string): LinkName => {
   return { text, source: "fileName", key: matchKey(text) };
 };
 
+const targetAt = (path: NotePath): LinkTarget => ({
+  path,
+  names: [linkNameOfFile(nameOf(path))],
+  pathKey: matchKey(withoutNoteExtension(path)),
+});
+
 const filesIn = (entries: readonly VaultEntry[]): LinkTarget[] =>
   entries.flatMap((entry): LinkTarget[] => {
     if (isDotEntry(entry.name)) return [];
     if (entry.kind === "folder") return filesIn(entry.children);
-    return [
-      {
-        path: entry.path,
-        names: [linkNameOfFile(entry.name)],
-        pathKey: matchKey(withoutNoteExtension(entry.path)),
-      },
-    ];
+    return [targetAt(entry.path)];
   });
 
 const firstName = (target: LinkTarget): string => target.names[0]?.text ?? "";
 
-/** The files of a vault from its listed tree (`Vault.listTree`). */
-export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles => {
-  const targets = filesIn(tree).toSorted(
+const filesOfTargets = (targets: readonly LinkTarget[]): VaultFiles => {
+  const sorted = targets.toSorted(
     (a, b) => compareNames(firstName(a), firstName(b)) || compareNames(a.path, b.path),
   );
   return {
-    targets,
-    matchIndex: buildMatchIndex(targets),
-    nameCounts: countNames(targets),
-    linkIndex: buildLinkIndex(targets),
+    targets: sorted,
+    matchIndex: buildMatchIndex(sorted),
+    nameCounts: countNames(sorted),
+    linkIndex: buildLinkIndex(sorted),
   };
 };
+
+/** The files of a vault from its listed tree (`Vault.listTree`). */
+export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles =>
+  filesOfTargets(filesIn(tree));
+
+/**
+ * The files of a vault once each file `moves` names (old path → new path)
+ * has moved, every other file where it was: what a link will resolve
+ * against after a move, worked out before the move is made.
+ */
+export const filesAfterMoves = (
+  files: VaultFiles,
+  moves: ReadonlyMap<NotePath, NotePath>,
+): VaultFiles =>
+  filesOfTargets(
+    files.targets.map((target) => {
+      const moved = moves.get(target.path);
+      return moved === undefined ? target : targetAt(moved);
+    }),
+  );

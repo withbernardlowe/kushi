@@ -51,6 +51,17 @@ describe("embeds in a line's description", () => {
     }
   });
 
+  test("![[ ]] of any file but an image is still found, as a file embed a move rewrites", () => {
+    const fileTargets = (text: string) =>
+      (describeLine(text).fileEmbeds ?? []).map((embed) => embed.target);
+    expect(fileTargets("看 ![[某筆記#標題|別名]] 和 ![[x.pdf]]")).toEqual(["某筆記", "x.pdf"]);
+    expect(fileTargets("- ![[某筆記]]")).toEqual(["某筆記"]);
+    expect(fileTargets("![[a.png]]")).toEqual([]);
+    expect(fileTargets("`![[某筆記]]`")).toEqual([]);
+    expect(describeLine("![[某筆記]]").embedOnly).toBeUndefined();
+    expect(describeLine("純文字")).not.toHaveProperty("fileEmbeds");
+  });
+
   test("an embed without its ]] on the line is plain text (ADR 0005)", () => {
     for (const text of ["![[a.png", "![[a.png]", "![[a.pn", "![[a[b].png]]"]) {
       expect(shape(text)).toBe(text);

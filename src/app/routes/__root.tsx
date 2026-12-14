@@ -20,6 +20,7 @@ import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { EmptyVault } from "../vault/empty-vault.tsx";
+import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import { SavingContext } from "../vault/saving-context.ts";
 import {
   createVaultListing,
@@ -46,6 +47,7 @@ type OpenVault = {
   readonly notices: Notices;
   readonly listing: VaultListing;
   readonly comingBack: ComingBack;
+  readonly openNotes: OpenNotes;
 };
 
 /** Until the source has answered, nothing is shown. */
@@ -61,6 +63,7 @@ const openVault = (vault: Vault, clock: Clock): OpenVault => ({
   notices: createNotices(clock),
   listing: createVaultListing(vault),
   comingBack: createComingBack(),
+  openNotes: createOpenNotes(),
 });
 
 /**
@@ -203,7 +206,7 @@ const Workspace = () => {
       );
     case "Ready":
       return (
-        <SavingContext value={{ autosaves: state.autosaves, clock }}>
+        <SavingContext value={{ autosaves: state.autosaves, clock, openNotes: state.openNotes }}>
           <NoticesContext value={state.notices}>
             <VaultListingContext value={state.listing}>
               <ComingBackContext value={state.comingBack}>

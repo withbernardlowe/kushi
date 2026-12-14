@@ -1,13 +1,8 @@
 import { useEffect } from "react";
+import { isCompositionEvent } from "../../editor/view/index.ts";
 
 /** Whether the app runs on an Apple platform, where Cmd takes the role of Ctrl. */
 const isApple = (): boolean => /Mac|iPhone|iPad/.test(navigator.userAgent);
-
-/**
- * Whether the key belongs to an IME composition: shortcuts wait until it
- * ends (docs/agents/editor-input.md).
- */
-const isComposing = (event: KeyboardEvent): boolean => event.isComposing || event.keyCode === 229;
 
 /** ⌘\ on macOS, Ctrl+\ elsewhere, with no other modifier. */
 const isSidebarShortcut = (event: KeyboardEvent): boolean => {
@@ -24,7 +19,8 @@ const isSidebarShortcut = (event: KeyboardEvent): boolean => {
 export const useSidebarShortcut = (toggle: () => void): void => {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isComposing(event) || !isSidebarShortcut(event)) return;
+      // A key of an IME composition is the IME's: shortcuts wait until it ends.
+      if (isCompositionEvent(event) || !isSidebarShortcut(event)) return;
       event.preventDefault();
       toggle();
     };

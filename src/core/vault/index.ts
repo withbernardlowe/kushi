@@ -1,4 +1,13 @@
+export {
+  BlankName,
+  checkEntryName,
+  DotName,
+  NameTaken,
+  type NameProblem,
+  NameWithSlash,
+} from "./entry-name.ts";
 export { compareNames, visibleTree } from "./file-tree.ts";
+export { type MoveDestination, moveDestinations } from "./move-destinations.ts";
 export { imageMimeTypeOf, isImagePath } from "./image-file.ts";
 export {
   childPath,
@@ -6,6 +15,8 @@ export {
   foldersAbove,
   InvalidNotePath,
   isNote,
+  isWithin,
+  movedAlong,
   nameOf,
   type NotePath,
   parseNotePath,
@@ -15,14 +26,19 @@ export {
 export {
   AlreadyExists,
   ChangedOutside,
+  type CreateFolderError,
   type CreateNoteError,
   type FileVersion,
   FileNotFound,
+  FolderNotEmpty,
   type ListTreeError,
+  type MoveFileError,
   type NoteFile,
   NotUtf8,
   type ReadBytesError,
   type ReadNoteError,
+  type ReadVersionError,
+  type RemoveEmptyFolderError,
   isDotEntry,
   sameVersion,
   type Vault,
@@ -32,3 +48,13 @@ export {
   type VaultFolder,
   type WriteNoteError,
 } from "./vault.ts";
+export {
+  type FolderMove,
+  moveFolder,
+  type MoveError,
+  type MoveFolderError,
+  moveOneFile,
+  PartlyMoved,
+  planFolderMove,
+} from "./moving.ts";
+export { retryingChangedOutside } from "./retrying.ts";

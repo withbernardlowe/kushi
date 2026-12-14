@@ -54,3 +54,18 @@ test("while writes fail, writing gives VaultAccessFailed and leaves the file as 
   expect(written._tag).toBe("Ok");
   expect(vault.textOf("a.md")).toBe("二");
 });
+
+test("a change asked for before the next write lands after Kushi read the file, so that write finds it", async () => {
+  const vault = createMemoryVault({ name: "v", files: { "a.md": "一" } });
+  const read = await vault.readVersion(notePath("a.md"));
+  const version = read._tag === "Ok" ? read.value : { modifiedAt: 0, size: 0 };
+  vault.changeBeforeNextWrite("a.md", "外面改的");
+  expect(vault.textOf("a.md")).toBe("一");
+  const moved = await vault.moveFile(notePath("a.md"), notePath("b.md"), version);
+  expect(moved._tag === "Err" && moved.error._tag).toBe("ChangedOutside");
+  expect(vault.textOf("a.md")).toBe("外面改的");
+  const again = await vault.readVersion(notePath("a.md"));
+  const now = again._tag === "Ok" ? again.value : version;
+  expect((await vault.moveFile(notePath("a.md"), notePath("b.md"), now))._tag).toBe("Ok");
+  expect(vault.textOf("b.md")).toBe("外面改的");
+});
