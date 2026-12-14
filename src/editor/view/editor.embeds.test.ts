@@ -427,6 +427,15 @@ describe("an embed's size", () => {
     expect(drawnSize(imagesBelow(view, 2)[0] ?? panic("no image"))).toEqual([60, 40]);
   });
 
+  test("![說明|300](…) and ![說明|300x200](http://…) set it the same way", async () => {
+    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const view = mount(`![說明|300](a.png)\n![|200x100](${WEB_IMAGE})\n![說明|abc](a.png)`, vault);
+    await expect.poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length)).toEqual([1, 1, 1]);
+    expect(drawnSize(imagesBelow(view, 0)[0] ?? panic("no image"))).toEqual([300, 200]);
+    expect(drawnSize(imagesBelow(view, 1)[0] ?? panic("no image"))).toEqual([200, 100]);
+    expect(drawnSize(imagesBelow(view, 2)[0] ?? panic("no image"))).toEqual([60, 40]);
+  });
+
   test("a size wider than the text column shrinks to it, keeping its proportions", async () => {
     const vault = fakeVault({ "a.png": await png(60, 40) });
     const view = mount("![[a.png|5000]]\n![[a.png|5000x1000]]", vault);

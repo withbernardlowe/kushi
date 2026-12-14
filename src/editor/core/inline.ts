@@ -83,7 +83,10 @@ export type Embed = TextRange & {
    * escapes (`%XX` is left for the resolver).
    */
   readonly target: string;
-  /** The size written after a `|`, if what follows it is one (see `parseImageSize`). */
+  /**
+   * The size written after the last `|` of `![[…]]` or of the alt text of
+   * `![alt](…)`, if what follows it is one (see `parseImageSize`).
+   */
   readonly size?: ImageSize;
 };
 
@@ -537,11 +540,22 @@ const parseImageSize = (text: string): ImageSize | undefined => {
 };
 
 /**
+ * The size written after the last `|` of `text`, the inside of `![[…]]` or
+ * the alt text of `![alt](…)`, as an object to spread into an embed: empty
+ * without one.
+ */
+const sizeAfterBar = (text: string): { readonly size?: ImageSize } => {
+  const bar = text.lastIndexOf("|");
+  const size = bar === -1 ? undefined : parseImageSize(text.slice(bar + 1));
+  return size === undefined ? {} : { size };
+};
+
+/**
  * The embed `![[destination]]` starting at the `!` at `from`, or undefined
  * when none does: its `]]` must follow on the line with no `[` or `]` before
  * it, and its destination must name an image. Any other `![[ ]]` stays
  * plain text for now. What follows a `|` or `#` is not part of the
- * destination; what follows the first `|` is the size, if it is one.
+ * destination; what follows the last `|` is the size, if it is one.
  */
 const wikiEmbed = (text: string, from: number, to: number): Embed | undefined => {
   const open = from + 3;
@@ -552,8 +566,6 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
   const end = inside.search(/[|#]/);
   const target = end === -1 ? inside : inside.slice(0, end);
   if (!isImagePath(target)) return undefined;
-  const bar = inside.indexOf("|");
-  const size = bar === -1 ? undefined : parseImageSize(inside.slice(bar + 1));
   return {
     kind: "embed",
     syntax: "wiki",
@@ -561,7 +573,7 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
     to: close + 2,
     destination: { from: open, to: open + target.length },
     target,
-    ...(size === undefined ? {} : { size }),
+    ...sizeAfterBar(inside),
   };
 };
 
@@ -590,6 +602,7 @@ const markdownEmbed = (text: string, from: number, to: number): Embed | undefine
     to: tail.end,
     destination: tail.destination,
     target: tail.url,
+    ...sizeAfterBar(text.slice(from + 2, close)),
   };
 };
 

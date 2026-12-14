@@ -126,6 +126,13 @@ describe("an embed's size", () => {
   test("a size after a heading counts too", () => {
     expect(sizes("![[a.png#標題|120]]")).toEqual([{ width: 120 }]);
   });
+
+  test("![alt|300](…) and ![alt|300x200](…) set it the same way, the alt text before the |", () => {
+    expect(
+      sizes("![說明|300](a.png) ![|300x200](https://x.tw/b) ![說明](c.png) ![說明|abc](d.png)"),
+    ).toEqual([{ width: 300 }, { width: 300, height: 200 }, undefined, undefined]);
+    expect(sizes("![a|b|300](a.png)")).toEqual([{ width: 300 }]);
+  });
 });
 
 /** What each embed of the line is written in, and where it points. */
