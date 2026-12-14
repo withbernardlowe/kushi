@@ -1,6 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
+  type MouseEvent,
   useEffect,
   useId,
   useRef,
@@ -8,6 +9,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  childPath,
+  folderOf,
   foldersAbove,
   isNote,
   type NotePath,
@@ -17,7 +20,10 @@ import {
   type VaultEntry,
 } from "../../core/vault/index.ts";
 import { match } from "../../lib/result/index.ts";
+import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
+import { useMoveFile } from "./moving.ts";
+import { RenameBox } from "./rename-box.tsx";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -101,6 +107,12 @@ type LevelProps = {
   readonly toggle: (path: NotePath) => void;
   /** Gives each folder's group of rows an id, for `aria-owns`. */
   readonly groupId: (path: NotePath) => string;
+  /** The file being renamed, its row a box with its name. */
+  readonly renaming: NotePath | undefined;
+  /** Renaming `path` ends: see `RenameBox`. */
+  readonly endRenaming: (path: NotePath, name: string | undefined, refocus: boolean) => void;
+  /** Opens the row's menu (右鍵選單) for `entry`. */
+  readonly openMenu: (entry: VaultEntry, event: MouseEvent<HTMLElement>) => void;
 };
 
 const Entries = (props: LevelProps) =>
@@ -112,6 +124,19 @@ const Entries = (props: LevelProps) =>
       style: indent(props.depth),
     };
     const tabIndex = entry.path === props.tabStop ? 0 : -1;
+    if (entry.path === props.renaming) {
+      const others = props.entries.filter((other) => other !== entry).map((other) => other.name);
+      return (
+        <li key={entry.path} role="none">
+          <RenameBox
+            name={entry.name}
+            others={others}
+            style={indent(props.depth)}
+            onEnd={(name, refocus) => props.endRenaming(entry.path, name, refocus)}
+          />
+        </li>
+      );
+    }
     if (entry.kind === "folder") {
       const open = props.expanded.has(entry.path);
       return (
@@ -146,6 +171,7 @@ const Entries = (props: LevelProps) =>
             className="file-tree-row"
             tabIndex={tabIndex}
             aria-current={entry.path === props.current ? "page" : undefined}
+            onContextMenu={(event) => props.openMenu(entry, event)}
           >
             <FileName name={entry.name} />
           </Link>
@@ -158,6 +184,7 @@ const Entries = (props: LevelProps) =>
             aria-disabled
             tabIndex={-1}
             className="file-tree-row file-tree-other"
+            onContextMenu={(event) => props.openMenu(entry, event)}
           >
             <FileName name={entry.name} />
           </span>
@@ -181,8 +208,9 @@ type Opened = {
 /**
  * The file tree (目錄樹) in the sidebar, an ARIA tree: folders open and close
  * on click or with the arrow keys and are remembered for each vault; notes
- * open on click or Enter; other files are only listed. It shows the vault as
- * last listed (`VaultListing`); an open folder no longer in the vault is
+ * open on click or Enter; other files are only listed. Any file is renamed
+ * in place, from F2 or its menu (右鍵選單). It shows the vault as last
+ * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
 export const FileTree = () => {
@@ -231,6 +259,11 @@ export const FileTree = () => {
   const expanded = opened.folders;
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
+  const moveFile = useMoveFile();
+  const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
+  const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
+  /** The row to focus once it is on screen: after renaming from the keyboard. */
+  const focusNext = useRef<NotePath | undefined>(undefined);
 
   useEffect(() => {
     storeExpandedFolders(opened.vault.name, opened.folders);
@@ -249,12 +282,45 @@ export const FileTree = () => {
   const tabStop = (onScreen(active) ?? onScreen(current) ?? rows.find((row) => canTabTo(row.entry)))
     ?.entry.path;
 
+  const rowElement = (path: string | undefined) =>
+    Array.from(treeRef.current?.querySelectorAll<HTMLElement>("[data-entry-path]") ?? []).find(
+      (element) => element.dataset["entryPath"] === path,
+    );
+
   const focusRow = (path: string | undefined) => {
-    const target = Array.from(
-      treeRef.current?.querySelectorAll<HTMLElement>("[data-entry-path]") ?? [],
-    ).find((element) => element.dataset["entryPath"] === path);
+    const target = rowElement(path);
     target?.focus();
     target?.scrollIntoView({ block: "nearest" });
+  };
+
+  // A row to focus may only show after a listing: focus it once it does.
+  useEffect(() => {
+    const path = focusNext.current;
+    if (path === undefined || rowElement(path) === undefined) return;
+    focusNext.current = undefined;
+    focusRow(path);
+  });
+
+  const startRenaming = (path: NotePath) => {
+    setMenu(undefined);
+    setRenaming(path);
+  };
+
+  /**
+   * Ends renaming `from`: to `name` (undefined to leave it as it is). Ended
+   * from the keyboard, focus goes back to the row, under its new name.
+   */
+  const endRenaming = (from: NotePath, name: string | undefined, refocus: boolean) => {
+    setRenaming(undefined);
+    const to = name === undefined ? from : childPath(folderOf(from), name);
+    // Under its new name, the row is on screen once the vault is listed again.
+    if (refocus) focusNext.current = to;
+    if (to === from) return;
+    void moveFile(from, to).then((moved) => {
+      if (moved || !refocus) return;
+      focusNext.current = undefined;
+      focusRow(from);
+    });
   };
 
   // The keys of the ARIA tree pattern; Enter on a note is the link's own.
@@ -283,6 +349,7 @@ export const FileTree = () => {
             : () => toggle(entry.path),
       ArrowLeft: isOpenFolder ? () => toggle(entry.path) : () => focusRow(here.parent),
       Enter: entry.kind === "folder" ? () => toggle(entry.path) : undefined,
+      F2: entry.kind === "file" ? () => startRenaming(entry.path) : undefined,
     };
     const action = keys[event.key];
     if (action === undefined) return;
@@ -313,8 +380,31 @@ export const FileTree = () => {
           tabStop={tabStop}
           toggle={toggle}
           groupId={(path) => `${idPrefix}-${rows.findIndex((row) => row.entry.path === path)}`}
+          renaming={renaming}
+          endRenaming={endRenaming}
+          openMenu={(entry, event) => {
+            // Folders get their menu with moving folders; for now theirs is the browser's.
+            if (entry.kind === "folder") return;
+            event.preventDefault();
+            const from = event.currentTarget.getBoundingClientRect();
+            // From the keyboard (the menu key, Shift+F10) there is no pointer: open below the row.
+            const byPointer = event.button === 2;
+            setMenu({
+              path: entry.path,
+              x: byPointer ? event.clientX : from.left + from.width / 2,
+              y: byPointer ? event.clientY : from.bottom,
+            });
+          }}
         />
       </ul>
+      <EntryMenu
+        at={menu}
+        onRename={startRenaming}
+        onClose={(path) => {
+          setMenu(undefined);
+          focusRow(path);
+        }}
+      />
     </nav>
   );
 };

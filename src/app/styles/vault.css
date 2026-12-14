@@ -132,6 +132,44 @@
   }
 }
 
+/* A row being renamed: a text box in place of its name (TextField in
+   docs/design-system.md), the name where the row's was, no label. */
+.file-tree-rename {
+  padding-block: calc(var(--space-1) - 1px);
+  padding-inline-end: var(--space-2);
+}
+
+.file-tree-rename-box {
+  display: block;
+  box-sizing: border-box;
+  margin-inline-start: calc(-1 * var(--space-1) - 1px);
+  inline-size: calc(100% + var(--space-1) + 1px);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-item);
+  background: var(--paper-raised);
+  font: inherit;
+  color: var(--ink);
+
+  /* Outside the border, so a name it cannot take still shows its danger border. */
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0;
+  }
+
+  &[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+}
+
+/* Why the name cannot be taken, under the box. */
+.file-tree-rename-problem {
+  margin: var(--space-1) 0 0;
+  font: var(--ui-section);
+  color: var(--danger);
+  white-space: normal;
+}
+
 /* 開啟其他目錄 under 繼續使用: a small link, not a second button. */
 .empty-vault-other {
   padding: 0;

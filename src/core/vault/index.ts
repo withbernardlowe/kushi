@@ -1,3 +1,11 @@
+export {
+  BlankName,
+  checkEntryName,
+  DotName,
+  NameTaken,
+  type NameProblem,
+  NameWithSlash,
+} from "./entry-name.ts";
 export { compareNames, visibleTree } from "./file-tree.ts";
 export { imageMimeTypeOf, isImagePath } from "./image-file.ts";
 export {

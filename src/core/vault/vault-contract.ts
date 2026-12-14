@@ -268,25 +268,18 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
     });
 
-    test.each([
-      ["a note", "a.md", "\uFEFF# 筆記\r\n", 13],
-      [
-        "an image",
-        "附件/咖啡豆.png",
-        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        8,
-      ],
-    ])(
-      "gives the version of %s, the one reading it as a note gives",
-      async (_, raw, content, size) => {
-        const vault = await open({ name: "v", files: { [raw]: content } });
-        const version = unwrap(await vault.readVersion(notePath(raw)));
-        expect(version.size).toBe(size);
-        if (typeof content === "string") {
-          expect(version).toEqual(unwrap(await vault.readNote(notePath(raw))).version);
-        }
-      },
-    );
+    test("gives the version of a note, the one reading it gives", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "\uFEFF# 筆記\r\n" } });
+      const version = unwrap(await vault.readVersion(notePath("a.md")));
+      expect(version.size).toBe(13);
+      expect(version).toEqual(unwrap(await vault.readNote(notePath("a.md"))).version);
+    });
+
+    test("gives the version of an image, its size in bytes", async () => {
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const vault = await open({ name: "v", files: { "附件/咖啡豆.png": bytes } });
+      expect(unwrap(await vault.readVersion(notePath("附件/咖啡豆.png"))).size).toBe(8);
+    });
 
     test.each([
       ["a file that is not there", "missing.png"],

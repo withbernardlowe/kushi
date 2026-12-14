@@ -9,11 +9,11 @@ import { type KeyboardEvent, type ToggleEvent, useId, useRef, useState } from "r
 const nativeFocusgroup = "focusGroup" in HTMLElement.prototype;
 
 /** The menu's items, in order. */
-const itemsIn = (menu: HTMLElement | null): HTMLElement[] =>
+export const itemsIn = (menu: HTMLElement | null): HTMLElement[] =>
   menu === null ? [] : Array.from(menu.querySelectorAll<HTMLElement>("button"));
 
 /** ↑ ↓ Home End between items, where the browser has no focusgroup. */
-const moveFocus = (event: KeyboardEvent<HTMLDivElement>): void => {
+export const moveFocus = (event: KeyboardEvent<HTMLDivElement>): void => {
   if (nativeFocusgroup) return;
   const items = itemsIn(event.currentTarget);
   const current = items.findIndex((item) => item === document.activeElement);

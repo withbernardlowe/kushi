@@ -1,0 +1,65 @@
+import { useEffect, useRef } from "react";
+import type { NotePath } from "../../core/vault/index.ts";
+import { itemsIn, moveFocus } from "../shell/more-menu.tsx";
+
+/** Where a row's menu opens: for which entry, and at which point of the viewport. */
+export type MenuAt = { readonly path: NotePath; readonly x: number; readonly y: number };
+
+/**
+ * The menu of a file tree row (右鍵選單; Menu in docs/design-system.md),
+ * opened at the pointer, or under the row from the keyboard. For now only
+ * 改名. Focus goes to its first item; Esc or a click outside closes it,
+ * focus going back to the row.
+ */
+export const EntryMenu = (props: {
+  readonly at: MenuAt | undefined;
+  readonly onRename: (path: NotePath) => void;
+  readonly onClose: (path: NotePath) => void;
+}) => {
+  const { at, onClose } = props;
+  const menu = useRef<HTMLDivElement>(null);
+  // Choosing an item sends focus to what it opens, not back to the row.
+  const chosen = useRef(false);
+
+  useEffect(() => {
+    const element = menu.current;
+    if (at === undefined || element === null) return;
+    chosen.current = false;
+    element.showPopover();
+    // Kept inside the viewport, as the pointer may be near its edge.
+    const { width, height } = element.getBoundingClientRect();
+    element.style.left = `${Math.max(0, Math.min(at.x, innerWidth - width))}px`;
+    element.style.top = `${Math.max(0, Math.min(at.y, innerHeight - height))}px`;
+    itemsIn(element)[0]?.focus();
+  }, [at]);
+
+  return (
+    <div
+      ref={menu}
+      className="menu entry-menu"
+      popover="auto"
+      onToggle={(event) => {
+        if (event.newState !== "closed" || at === undefined) return;
+        if (chosen.current) return;
+        onClose(at.path);
+      }}
+    >
+      <div focusgroup="menu nomemory" role="menu" aria-label="檔案" onKeyDown={moveFocus}>
+        <button
+          type="button"
+          className="menu-item"
+          role="menuitem"
+          onClick={() => {
+            if (at === undefined) return;
+            chosen.current = true;
+            menu.current?.hidePopover();
+            props.onRename(at.path);
+          }}
+        >
+          改名
+          <span className="menu-shortcut">F2</span>
+        </button>
+      </div>
+    </div>
+  );
+};
