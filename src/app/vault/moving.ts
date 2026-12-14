@@ -25,6 +25,7 @@ import {
 import { match, unreachable } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type LinkProgress, moveRewritingLinks, type Rewritten } from "./link-rewriting.ts";
+import { useRecentNotes } from "./recent-notes.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -176,6 +177,7 @@ export const useMoveEntry = (): ((
   const vault = useVault();
   const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
+  const recentNotes = useRecentNotes();
   const notices = useNotices();
   const router = useRouter();
   const { _splat: raw } = useParams({ strict: false });
@@ -202,6 +204,7 @@ export const useMoveEntry = (): ((
     switch (result._tag) {
       case "Ok": {
         const { moved, stopped } = result.value;
+        recentNotes.moved(moved);
         showRewritten(notices, result.value, (path) => {
           void router.navigate({ to: "/n/$", params: { _splat: path } });
         });
