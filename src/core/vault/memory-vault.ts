@@ -1,5 +1,5 @@
-import { err, match, ok, panic } from "../../lib/result/index.ts";
-import { decodeUtf8, encodeUtf8 } from "../../lib/utf8/index.ts";
+import { err, match, ok, panic, type Result } from "../../lib/result/index.ts";
+import { decodeUtf8, encodeUtf8, type InvalidUtf8 } from "../../lib/utf8/index.ts";
 import { childPath, foldersAbove, type NotePath, nameOf, parseNotePath } from "./note-path.ts";
 import {
   AlreadyExists,
@@ -21,9 +21,9 @@ export type FileContent = string | Uint8Array<ArrayBuffer>;
 const bytesOf = (content: FileContent): Uint8Array<ArrayBuffer> =>
   typeof content === "string" ? encodeUtf8(content) : content.slice();
 
-/** The text of `content`, or undefined when its bytes are not UTF-8; a BOM stays as U+FEFF. */
-const textIn = (content: FileContent): string | undefined =>
-  typeof content === "string" ? content : decodeUtf8(content);
+/** The text of `content`, or InvalidUtf8 when its bytes are not UTF-8; a BOM stays as U+FEFF. */
+const textIn = (content: FileContent): Result<string, InvalidUtf8> =>
+  typeof content === "string" ? ok(content) : decodeUtf8(content);
 
 const parsePath = (raw: string): NotePath =>
   match(parseNotePath(raw), {
@@ -105,8 +105,10 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     readNote: async (path) => {
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
-      const text = textIn(file.content);
-      return text === undefined ? err(new NotUtf8(path)) : ok({ text, version: file.version });
+      return match(textIn(file.content), {
+        Ok: ({ value: text }) => ok({ text, version: file.version }),
+        Err: () => err(new NotUtf8(path)),
+      });
     },
     readBytes: async (path) => {
       const file = files.get(path);
@@ -128,7 +130,8 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     },
     textOf: (path) => {
       const file = files.get(path);
-      return file === undefined ? undefined : textIn(file.content);
+      if (file === undefined) return undefined;
+      return match(textIn(file.content), { Ok: ({ value }) => value, Err: () => undefined });
     },
     versionOf: (path) => files.get(path)?.version,
     writeOutside: (path, content) => {

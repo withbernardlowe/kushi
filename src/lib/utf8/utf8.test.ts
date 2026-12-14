@@ -1,5 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
+import { ok } from "../result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "./index.ts";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
@@ -24,7 +25,7 @@ describe("decodeUtf8", () => {
     ["a byte order mark, kept as U+FEFF", bytes(0xef, 0xbb, 0xbf, 0x23), "﻿#"],
     ["characters outside the BMP", bytes(0xf0, 0x9f, 0x91, 0xa9), "👩"],
   ])("decodes %s", (_, input, expected) => {
-    expect(decodeUtf8(input)).toBe(expected);
+    expect(decodeUtf8(input)).toEqual(ok(expected));
   });
 
   test.each([
@@ -36,14 +37,15 @@ describe("decodeUtf8", () => {
     ["an encoded surrogate", bytes(0xed, 0xa0, 0x80)],
     ["a code point past U+10FFFF", bytes(0xf4, 0x90, 0x80, 0x80)],
     ["a byte UTF-8 never uses", bytes(0xff)],
-  ])("gives undefined for %s", (_, input) => {
-    expect(decodeUtf8(input)).toBeUndefined();
+  ])("fails with InvalidUtf8 for %s", (_, input) => {
+    const decoded = decodeUtf8(input);
+    expect(decoded._tag === "Err" ? decoded.error._tag : decoded).toBe("InvalidUtf8");
   });
 
   test("decodes whatever was encoded back to the same text", () => {
     fc.assert(
       fc.property(fc.string({ unit: "grapheme" }), (text) => {
-        expect(decodeUtf8(encodeUtf8(text))).toBe(text);
+        expect(decodeUtf8(encodeUtf8(text))).toEqual(ok(text));
       }),
     );
   });

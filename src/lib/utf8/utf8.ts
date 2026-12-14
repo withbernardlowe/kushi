@@ -1,3 +1,5 @@
+import { err, ok, type Result } from "../result/index.ts";
+
 // UTF-8 by hand, for layers without TextEncoder and TextDecoder in their types
 // (lib/, core/, editor/core/ are compiled without the DOM).
 
@@ -37,28 +39,35 @@ const sequenceOf = (lead: number): { readonly length: number; readonly min: numb
           ? { length: 3, min: 0x10000 }
           : undefined;
 
+/** Bytes that are not well-formed UTF-8; `at` is where the first bad sequence starts. */
+export class InvalidUtf8 {
+  readonly _tag = "InvalidUtf8";
+  constructor(readonly at: number) {}
+}
+
 /**
- * The text `bytes` hold, or undefined when they are not well-formed UTF-8
+ * The text `bytes` hold, or InvalidUtf8 when they are not well-formed UTF-8
  * (TextDecoder's `fatal`). A BOM stays as U+FEFF, so the text maps back to
  * the same bytes.
  */
-export const decodeUtf8 = (bytes: Uint8Array): string | undefined => {
+export const decodeUtf8 = (bytes: Uint8Array): Result<string, InvalidUtf8> => {
   const points: number[] = [];
   let at = 0;
   while (at < bytes.length) {
     const lead = bytes[at] ?? 0;
     const sequence = sequenceOf(lead);
     // A byte that cannot lead, or a sequence cut short by the end.
-    if (sequence === undefined || at + sequence.length >= bytes.length) return undefined;
+    if (sequence === undefined || at + sequence.length >= bytes.length)
+      return err(new InvalidUtf8(at));
     let point = sequence.length === 0 ? lead : lead & (0x3f >> sequence.length);
     for (let i = 1; i <= sequence.length; i += 1) {
       const next = bytes[at + i] ?? 0;
-      if ((next & 0xc0) !== 0x80) return undefined;
+      if ((next & 0xc0) !== 0x80) return err(new InvalidUtf8(at));
       point = (point << 6) | (next & 0x3f);
     }
     // Overlong, a surrogate, or past the last code point.
     if (point < sequence.min || (point >= 0xd800 && point <= 0xdfff) || point > 0x10ffff)
-      return undefined;
+      return err(new InvalidUtf8(at));
     points.push(point);
     at += sequence.length + 1;
   }
@@ -66,5 +75,5 @@ export const decodeUtf8 = (bytes: Uint8Array): string | undefined => {
   // In chunks, so a large file does not pass too many arguments at once.
   for (let i = 0; i < points.length; i += 0x2000)
     text += String.fromCodePoint(...points.slice(i, i + 0x2000));
-  return text;
+  return ok(text);
 };
