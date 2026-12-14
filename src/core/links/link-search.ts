@@ -1,7 +1,8 @@
 import { folderOf, isNote } from "../vault/index.ts";
 import { type MatchIndex, PATH_FIELD } from "./match-index.ts";
 import { type MatchRange, matchRangesOf, NO_RANGES } from "./match-ranges.ts";
-import { type LinkName, type LinkTarget, matchKey, type VaultFiles } from "./vault-files.ts";
+import { matchKey } from "../vault/index.ts";
+import { type LinkName, type LinkTarget, type VaultFiles } from "./vault-files.ts";
 
 /**
  * One file the link suggestions list, the name it is shown and matched by,

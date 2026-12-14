@@ -2,6 +2,7 @@ import {
   compareNames,
   isNote,
   isDotEntry,
+  matchKey,
   nameOf,
   type NotePath,
   type VaultEntry,
@@ -48,13 +49,6 @@ export type VaultFiles = {
   /** Every file by its path and its name, which a link is resolved against. */
   readonly linkIndex: LinkIndex;
 };
-
-/**
- * How a name is compared with what is typed: NFKC, so full-width and
- * half-width letters and digits are the same, and without case. No
- * conversion between traditional and simplified Chinese, no word breaking.
- */
-export const matchKey = (text: string): string => text.normalize("NFKC").toLowerCase();
 
 const linkNameOfFile = (fileName: string): LinkName => {
   const text = withoutNoteExtension(fileName);

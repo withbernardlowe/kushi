@@ -1,9 +1,10 @@
 import { err, ok, type Result } from "../../lib/result/index.ts";
 import { checkEntryName, NameTaken, type NameProblem } from "./entry-name.ts";
+import { matchKey } from "./match-key.ts";
 import { childPath, folderOf, isNote, type NotePath } from "./note-path.ts";
 import type { VaultEntry } from "./vault.ts";
 
-const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+const sameName = (a: string, b: string): boolean => matchKey(a) === matchKey(b);
 
 /**
  * Where a note created from the quick switcher goes, given what was
@@ -12,8 +13,8 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
  * the top; a path with `/` counts from the top, its missing folders to be
  * created along with the note. `.md` is added unless typed. Each name in
  * it is checked as the rename box checks one: a note already there, or a
- * file standing where a folder goes, in any case, is NameTaken. A folder
- * typed in another case is the one already there.
+ * file standing where a folder goes, in any case or width (`matchKey`), is
+ * NameTaken. A folder typed in another case or width is the one already there.
  */
 export const newNotePath = (
   typed: string,

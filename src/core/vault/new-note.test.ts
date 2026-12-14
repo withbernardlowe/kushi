@@ -62,6 +62,11 @@ describe("where a note created from the quick switcher goes", () => {
     });
   });
 
+  test("a folder typed in full-width letters is the folder already there", () => {
+    const tree = [folder("abc", [])];
+    expect(newNotePath("ＡＢＣ/x", undefined, tree)).toEqual({ _tag: "Ok", value: "abc/x.md" });
+  });
+
   test("names the rename box refuses are refused, the folders' names too", () => {
     expect(created("", undefined)).toMatchObject({ _tag: "Err", error: { _tag: "BlankName" } });
     expect(created("   ", undefined)).toMatchObject({ _tag: "Err", error: { _tag: "BlankName" } });
@@ -94,6 +99,13 @@ describe("where a note created from the quick switcher goes", () => {
       error: { _tag: "NameTaken", taken: "2026-12-10.md" },
     });
     expect(newNotePath("today", undefined, [file("Today.md")])).toMatchObject({
+      _tag: "Err",
+      error: { _tag: "NameTaken", taken: "Today.md" },
+    });
+  });
+
+  test("a note differing only in the width of its letters is taken", () => {
+    expect(newNotePath("ｔｏｄａｙ", undefined, [file("Today.md")])).toMatchObject({
       _tag: "Err",
       error: { _tag: "NameTaken", taken: "Today.md" },
     });

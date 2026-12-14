@@ -1,4 +1,4 @@
-import { matchKey } from "./vault-files.ts";
+import { matchKey } from "../vault/index.ts";
 
 /** Where some characters of a text are, from `from` up to but not including `to`, in UTF-16 code units. */
 export type MatchRange = { readonly from: number; readonly to: number };
