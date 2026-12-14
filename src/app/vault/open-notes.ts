@@ -31,7 +31,8 @@ export type OpenNotes = {
   readonly get: (path: NotePath) => OpenNote | undefined;
   /**
    * Focuses the editor on the note at `path`, the caret at its start, once
-   * it is added: a note just created, about to open. Only the last asked for.
+   * it is added: a note just created, about to open. Only the last asked
+   * for, and only until an editor on another note is added after it.
    */
   readonly focusOnceOpen: (path: NotePath) => void;
 };
@@ -39,12 +40,17 @@ export type OpenNotes = {
 export const createOpenNotes = (): OpenNotes => {
   const notes = new Map<NotePath, OpenNote>();
   let toFocus: NotePath | undefined;
+  /** Whether the editor on `toFocus` was focused yet. */
+  let focused = false;
   return {
     add: (path, note) => {
       notes.set(path, note);
+      // Kept until another note opens after it: React's strict mode adds the same editor twice.
       if (path === toFocus) {
-        toFocus = undefined;
+        focused = true;
         note.focusAtStart();
+      } else if (focused) {
+        toFocus = undefined;
       }
       return () => {
         if (notes.get(path) === note) notes.delete(path);
@@ -53,6 +59,7 @@ export const createOpenNotes = (): OpenNotes => {
     get: (path) => notes.get(path),
     focusOnceOpen: (path) => {
       toFocus = path;
+      focused = false;
     },
   };
 };
