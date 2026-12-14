@@ -35,6 +35,7 @@ import {
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote } from "../vault/open-notes.ts";
+import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
@@ -437,6 +438,7 @@ type Loaded =
 const NotePage = () => {
   const vault = useVault();
   const { autosaves } = useSaving();
+  const recentNotes = useRecentNotes();
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
     raw,
@@ -448,7 +450,11 @@ const NotePage = () => {
     void openNote(vault, autosaves, raw).then((read) => {
       if (!live) return;
       const state = match(read, {
-        Ok: ({ value }): Loaded => ({ _tag: "Opened", ...value }),
+        Ok: ({ value }): Loaded => {
+          // However it was opened (the tree, a link, the quick switcher, the app loaded again).
+          recentNotes.opened(value.path);
+          return { _tag: "Opened", ...value };
+        },
         Err: ({ error }): Loaded =>
           match(error, {
             InvalidNotePath: () => ({ _tag: "NotFound" }),
@@ -463,7 +469,7 @@ const NotePage = () => {
     return () => {
       live = false;
     };
-  }, [vault, autosaves, raw]);
+  }, [vault, autosaves, recentNotes, raw]);
 
   // Until this path is read, show nothing rather than the previous note.
   const state = loaded.raw === raw ? loaded.state : { _tag: "Loading" as const };

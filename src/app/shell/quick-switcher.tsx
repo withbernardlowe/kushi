@@ -4,8 +4,12 @@ import {
   createLinkSearch,
   hasNoteNamed,
   type LinkSuggestion,
+  type LinkTarget,
+  markedPieces,
+  type MatchRange,
   type VaultFiles,
 } from "../../core/links/index.ts";
+import { recentToShow } from "../../core/recent-notes/index.ts";
 import {
   type CreateNoteError,
   folderOf,
@@ -21,6 +25,7 @@ import {
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { match, type Result } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
+import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
@@ -82,6 +87,12 @@ const showNotCreated = (notices: Notices, path: NotePath, error: CreateNoteError
   });
 };
 
+/** `text`, what matched in it bold. */
+const Marked = (props: { readonly text: string; readonly ranges: readonly MatchRange[] }) =>
+  markedPieces(props.text, props.ranges).map((piece, index) =>
+    piece.matched ? <mark key={index}>{piece.text}</mark> : piece.text,
+  );
+
 /** What the quick switcher lists: nothing yet while the vault is first listed, then the notes found. */
 type Shown =
   | { readonly _tag: "Listing" }
@@ -94,6 +105,26 @@ const useNoteSearch = (files: VaultFiles | undefined) =>
     [files],
   );
 
+/** Every file of a listing by its path, made once per listing. */
+const useTargetsByPath = (files: VaultFiles | undefined) =>
+  useMemo(
+    () => new Map<string, LinkTarget>(files?.targets.map((target) => [target.path, target])),
+    [files],
+  );
+
+/** The recent notes as the search lists notes, those not in the listing left out, nothing marked. */
+const recentSuggestions = (
+  recent: readonly string[],
+  targets: ReadonlyMap<string, LinkTarget>,
+): LinkSuggestion[] =>
+  recent.flatMap((path) => {
+    const target = targets.get(path);
+    const name = target?.names[0];
+    return target === undefined || name === undefined
+      ? []
+      : [{ target, name, nameMatches: [], folderMatches: [] }];
+  });
+
 type QuickSwitcherProps = {
   /** Whether it is open. */
   readonly open: boolean;
@@ -105,10 +136,13 @@ type QuickSwitcherProps = {
  * 快速切換 (Quick Switcher, QuickSwitcher in docs/design-system.md): a modal
  * dialog with a box to type a note's name into and the notes matching it
  * under it, found as the link suggestions find files (ADR 0006), notes only.
+ * With nothing typed it lists the recent notes, not the one open now, so
+ * Enter goes back to the note before; until there are any, notes by name.
  * ↑↓ choose a note, Enter or a click opens it; the note open now only
  * closes it. When no note has the name typed, a last row creates an empty
  * note of that name and opens it, the caret at its start; a name the vault
- * cannot take is said under the list, and the row cannot be chosen. Esc or a click outside close it, the focus back where it was.
+ * cannot take is said under the list, and the row cannot be chosen. Esc or
+ * a click outside close it, the focus back where it was.
  * While an IME composes, its keys are its own and the list waits for the
  * composition to end.
  */
@@ -124,6 +158,8 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const { openNotes } = useSaving();
   const notices = useNotices();
   const search = useNoteSearch(files);
+  const targets = useTargetsByPath(files);
+  const recentNotes = useRecentNotes();
   const navigate = useNavigate();
   const { _splat: current } = useParams({ strict: false });
   /** What the box shows, a composition in progress included. */
@@ -147,8 +183,15 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     box.current?.focus();
   }, [open]);
 
+  const found = (): readonly LinkSuggestion[] => {
+    const recent =
+      query.trim() === ""
+        ? recentSuggestions(recentToShow(recentNotes.list(), current), targets)
+        : [];
+    return recent.length > 0 ? recent : (search?.search(query) ?? []);
+  };
   const shown: Shown =
-    search === undefined ? { _tag: "Listing" } : { _tag: "Found", notes: search.search(query) };
+    search === undefined ? { _tag: "Listing" } : { _tag: "Found", notes: found() };
   const notes = shown._tag === "Found" ? shown.notes : [];
   const creating = creatingFor(query, openNoteOf(current), files, tree);
   /** Where the created note goes, when the create row can be chosen. */
@@ -258,8 +301,12 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => close(note.target.path)}
           >
-            <span className="quick-switcher-name">{note.name.text}</span>
-            <span className="quick-switcher-folder">{shownFolder(note.target.path)}</span>
+            <span className="quick-switcher-name">
+              <Marked text={note.name.text} ranges={note.nameMatches} />
+            </span>
+            <span className="quick-switcher-folder">
+              <Marked text={shownFolder(note.target.path)} ranges={note.folderMatches} />
+            </span>
           </li>
         ))}
         {creating !== undefined && (

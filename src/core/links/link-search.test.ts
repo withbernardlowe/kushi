@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { childPath, type VaultEntry } from "../vault/index.ts";
-import { createLinkSearch, linkTextOf, vaultFilesOf } from "./index.ts";
+import { createLinkSearch, linkTextOf, markedPieces, vaultFilesOf } from "./index.ts";
 
 /** A tree holding a file at each of `paths`, with the folders above them. */
 const treeOf = (paths: readonly string[], parent?: string): VaultEntry[] => {
@@ -190,6 +190,60 @@ describe("a search of notes only (the quick switcher)", () => {
   });
 });
 
+/** `text` with each of `ranges` in brackets, to read which characters matched. */
+const marked = (text: string, ranges: readonly { from: number; to: number }[]): string =>
+  ranges.reduceRight(
+    (shown, { from, to }) => `${shown.slice(0, from)}[${shown.slice(from, to)}]${shown.slice(to)}`,
+    text,
+  );
+
+/** Each suggestion's name and folder, the characters that matched in brackets. */
+const matched = (paths: readonly string[], query: string): string[] =>
+  createLinkSearch(vaultFilesOf(treeOf(paths)))
+    .search(query)
+    .map(({ target, name, nameMatches, folderMatches }) => {
+      const folder = target.path.includes("/")
+        ? target.path.slice(0, target.path.lastIndexOf("/"))
+        : "";
+      return `${marked(name.text, nameMatches)} | ${marked(folder, folderMatches)}`;
+    });
+
+describe("what matched in each suggestion", () => {
+  test("the characters of the name that match a term", () => {
+    expect(matched(["中文輸入法的精妙奧義.md"], "精妙")).toEqual(["中文輸入法的[精妙]奧義 | "]);
+  });
+
+  test("each term, where it is first in the name", () => {
+    expect(matched(["會議 會議 2026.md"], "2026 會議")).toEqual(["[會議] 會議 [2026] | "]);
+  });
+
+  test("terms in the folder are marked in the folder, each in each field it is in", () => {
+    expect(matched(["工作/會議/產品會議.md"], "會議 產品")).toEqual(["[產品][會議] | 工作/[會議]"]);
+  });
+
+  test("terms that overlap are one range", () => {
+    expect(matched(["abcd.md"], "abc bcd")).toEqual(["[abcd] | "]);
+  });
+
+  test("full-width, half-width and case: the original characters are marked", () => {
+    expect(matched(["ＡＢＣ筆記.md"], "abc")).toEqual(["[ＡＢＣ]筆記 | "]);
+    expect(matched(["Kushi 設計.md"], "KUSHI")).toEqual(["[Kushi] 設計 | "]);
+    expect(matched(["㍿.md"], "株式")).toEqual(["[㍿] | "]);
+  });
+
+  test("a letter written with a combining mark is marked whole", () => {
+    expect(matched(["cafe\u0301 noir.md"], "café")).toEqual(["[cafe\u0301] noir | "]);
+  });
+
+  test("a file other than a note is marked in its whole name", () => {
+    expect(matched(["photo.jpeg"], "o.jp")).toEqual(["phot[o.jp]eg | "]);
+  });
+
+  test("nothing typed: nothing marked", () => {
+    expect(matched(["日記/散步.md"], "")).toEqual(["散步 | 日記"]);
+  });
+});
+
 describe("link text", () => {
   test("a note is written without .md", () => {
     const files = vaultFilesOf(treeOf(["日記/想法.md"]));
@@ -199,5 +253,37 @@ describe("link text", () => {
   test("other files keep their extension", () => {
     const files = vaultFilesOf(treeOf(["附件/aaa.jpeg"]));
     expect(linkTextOf(files, childPath(undefined, "附件/aaa.jpeg"))).toBe("aaa.jpeg");
+  });
+});
+
+describe("the pieces a list shows bold", () => {
+  test("a text cut where what matched starts and ends", () => {
+    expect(
+      markedPieces("中文輸入法", [
+        { from: 0, to: 2 },
+        { from: 3, to: 4 },
+      ]),
+    ).toEqual([
+      { text: "中文", matched: true },
+      { text: "輸", matched: false },
+      { text: "入", matched: true },
+      { text: "法", matched: false },
+    ]);
+  });
+
+  test("a part of the text: ranges cut at its edges", () => {
+    expect(markedPieces("photo.jpeg", [{ from: 4, to: 8 }], 5)).toEqual([
+      { text: ".jp", matched: true },
+      { text: "eg", matched: false },
+    ]);
+    expect(markedPieces("photo.jpeg", [{ from: 4, to: 8 }], 0, 5)).toEqual([
+      { text: "phot", matched: false },
+      { text: "o", matched: true },
+    ]);
+  });
+
+  test("nothing matched: the text whole, or nothing when it is empty", () => {
+    expect(markedPieces("散步", [])).toEqual([{ text: "散步", matched: false }]);
+    expect(markedPieces("", [])).toEqual([]);
   });
 });

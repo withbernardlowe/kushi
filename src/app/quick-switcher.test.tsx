@@ -26,21 +26,32 @@ const notes = () =>
     },
   });
 
+/** The notes listed; the row creating a note has its own tests (quick-switcher-create.test.tsx). */
+const NOTE_OPTIONS = "dialog[open] [role=option]:not(.quick-switcher-create)";
 /** The quick switcher, while it is open. */
 const switcher = () => page.getByRole("dialog", { name: "快速切換" });
 /** The box a note's name is typed into. */
 const searchBox = () => switcher().getByRole("combobox");
 /** What the quick switcher lists, each as its name and its folder. */
 const listed = () =>
-  Array.from(
-    // The row creating a note has its own tests (quick-switcher-create.test.tsx).
-    document.querySelectorAll("dialog[open] [role=option]:not(.quick-switcher-create)"),
-    (option) => [
-      option.querySelector(".quick-switcher-name")?.textContent,
-      option.querySelector(".quick-switcher-folder")?.textContent,
-    ],
-  );
+  Array.from(document.querySelectorAll(NOTE_OPTIONS), (option) => [
+    option.querySelector(".quick-switcher-name")?.textContent,
+    option.querySelector(".quick-switcher-folder")?.textContent,
+  ]);
 const listedNames = () => listed().map(([name]) => name);
+/** `element`'s text, each bold run of it in brackets. */
+const boldIn = (element: Element | null | undefined): string =>
+  Array.from(element?.childNodes ?? [], (node) =>
+    node instanceof HTMLElement && getComputedStyle(node).fontWeight === "600"
+      ? `[${node.textContent}]`
+      : node.textContent,
+  ).join("");
+/** What the quick switcher lists, each as its name and its folder, what matched in brackets. */
+const listedBold = () =>
+  Array.from(document.querySelectorAll(NOTE_OPTIONS), (option) => [
+    boldIn(option.querySelector(".quick-switcher-name")),
+    boldIn(option.querySelector(".quick-switcher-folder")),
+  ]);
 /** The option chosen now, by its name. */
 const chosen = () => {
   const id = searchBox().element().getAttribute("aria-activedescendant");
@@ -158,6 +169,27 @@ describe("what it lists", () => {
     await expect
       .element(switcher().getByRole("option", { name: /^建立〈沒有這篇〉/ }))
       .toBeVisible();
+  });
+
+  test("what matched is bold in the name and the folder, in ink", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("會議 產品");
+    await expect.poll(listedBold).toEqual([["[產品][會議]", "工作/[會議]"]]);
+    const bold = document.querySelector("dialog[open] .quick-switcher-folder mark");
+    const option = document.querySelector("dialog[open] [role=option]");
+    expect(bold && getComputedStyle(bold).color).toBe(option && getComputedStyle(option).color);
+    expect(bold && getComputedStyle(bold).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  });
+
+  test("a letter matched in another width or case is bold as written", async () => {
+    await renderApp(
+      "/",
+      ready(createMemoryVault({ name: "筆記庫", files: { "ＡＢＣ筆記.md": "" } })),
+    );
+    await openSwitcher();
+    await userEvent.keyboard("abc");
+    await expect.poll(listedBold).toEqual([["[ＡＢＣ]筆記", "/"]]);
   });
 
   test("the box is a combobox over a listbox, the chosen option its active descendant", async () => {
@@ -303,4 +335,89 @@ describe("opening a note from it", () => {
       expect(addressOf(router)).toBe("/");
     },
   );
+});
+
+describe("the notes opened last, with nothing typed", () => {
+  /** Opens the note named `name` from the file tree, and waits for its text in the editor. */
+  const openFromTree = async (name: string, text: string) => {
+    await userEvent.click(row(name));
+    await expect.poll(editorText).toBe(text);
+  };
+
+  test("lists them, the latest first, not the note open now; Enter goes back to the one before", async () => {
+    const { router } = await renderApp("/n/工作/產品規劃.md", ready(notes()));
+    await expect.poll(editorText).toBe("# 規劃\n");
+    await openFromTree("想法.md", "# 想法\n");
+    await openSwitcher();
+    await userEvent.keyboard("寫作{Enter}");
+    await expect.poll(editorText).toBe("# 寫作\n");
+    await openSwitcher();
+    await expect.poll(listed).toEqual([
+      ["想法", "/"],
+      ["產品規劃", "工作"],
+    ]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => addressOf(router)).toBe("/n/想法.md");
+    await expect.poll(editorText).toBe("# 想法\n");
+  });
+
+  test("lists 8 at most", async () => {
+    const files: Record<string, string> = {};
+    for (let index = 1; index <= 10; index++) files[`筆記${index}.md`] = `# ${index}\n`;
+    await renderApp("/", ready(createMemoryVault({ name: "筆記庫", files })));
+    for (let index = 1; index <= 10; index++) await openFromTree(`筆記${index}.md`, `# ${index}\n`);
+    await openSwitcher();
+    await expect
+      .poll(listedNames)
+      .toEqual(Array.from({ length: 8 }, (_, index) => `筆記${9 - index}`));
+  });
+
+  test("are still there once the app is loaded again, and each vault has its own", async () => {
+    await renderApp("/", ready(notes()));
+    await openFromTree("寫作.md", "# 寫作\n");
+    await openFromTree("想法.md", "# 想法\n");
+    unmountApps();
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await expect.poll(listedNames).toEqual(["想法", "寫作"]);
+    unmountApps();
+    // Another vault with the same notes and one more: nothing opened there yet, so every note by name.
+    const files = { "寫作.md": "", "想法.md": "", "a.md": "" };
+    await renderApp("/", ready(createMemoryVault({ name: "另一個筆記庫", files })));
+    await openSwitcher();
+    await expect.poll(listedNames).toHaveLength(3);
+    expect(listedNames()).toContain("a");
+  });
+
+  test("a note renamed in the file tree is listed under its new name", async () => {
+    await renderApp("/", ready(notes()));
+    await openFromTree("想法.md", "# 想法\n");
+    await openFromTree("寫作.md", "# 寫作\n");
+    await userEvent.click(row("想法.md"));
+    await expect.poll(editorText).toBe("# 想法\n");
+    await userEvent.keyboard("{F2}");
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.element(row("靈感.md")).toBeVisible();
+    await openFromTree("寫作.md", "# 寫作\n");
+    await openSwitcher();
+    await expect.poll(listedNames).toEqual(["靈感"]);
+  });
+
+  test("a note deleted outside Kushi is no longer listed once the vault is listed again, even if put back later", async () => {
+    const vault = notes();
+    await renderApp("/", ready(vault));
+    await openFromTree("想法.md", "# 想法\n");
+    await openSwitcher();
+    await userEvent.keyboard("2026{Enter}");
+    await expect.poll(editorText).toBe("# 散步\n");
+    await openFromTree("寫作.md", "# 寫作\n");
+    vault.deleteOutside("想法.md");
+    window.dispatchEvent(new FocusEvent("focus"));
+    await expect.poll(() => row("想法.md").query()).toBeNull();
+    vault.writeOutside("想法.md", "# 想法\n");
+    window.dispatchEvent(new FocusEvent("focus"));
+    await expect.element(row("想法.md")).toBeVisible();
+    await openSwitcher();
+    await expect.poll(listed).toEqual([["2026-12-10", "日記"]]);
+  });
 });

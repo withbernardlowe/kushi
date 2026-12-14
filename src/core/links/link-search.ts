@@ -1,11 +1,22 @@
-import { isNote } from "../vault/index.ts";
+import { folderOf, isNote } from "../vault/index.ts";
 import { type MatchIndex, PATH_FIELD } from "./match-index.ts";
+import { type MatchRange, matchRangesOf, NO_RANGES } from "./match-ranges.ts";
 import { type LinkName, type LinkTarget, matchKey, type VaultFiles } from "./vault-files.ts";
 
-/** One file the link suggestions list, and the name it is shown and matched by. */
+/**
+ * One file the link suggestions list, the name it is shown and matched by,
+ * and which of their characters hold what was typed.
+ */
 export type LinkSuggestion = {
   readonly target: LinkTarget;
   readonly name: LinkName;
+  /** The characters of `name.text` that hold a term typed, each term where it is first. */
+  readonly nameMatches: readonly MatchRange[];
+  /**
+   * The characters of the file's folder (its path up to the last `/`,
+   * nothing at the vault's root) that hold a term typed, each term where it is first.
+   */
+  readonly folderMatches: readonly MatchRange[];
 };
 
 /** The most suggestions listed at once. */
@@ -219,15 +230,24 @@ export const createLinkSearch = (
   /** The searches for the queries typed so far, each extending the one before. */
   const typed: Searched[] = [];
 
+  // Only the few files listed are marked, so typing costs no more however big the vault.
   const suggestionsOf = (
     best: readonly { readonly target: number; readonly name: number }[],
+    terms: readonly string[],
   ): LinkSuggestion[] =>
     best.flatMap(({ target, name }) => {
       const found = targets[target];
       const linkName = found?.names[name];
-      return found === undefined || linkName === undefined
-        ? []
-        : [{ target: found, name: linkName }];
+      if (found === undefined || linkName === undefined) return [];
+      const folder = folderOf(found.path);
+      return [
+        {
+          target: found,
+          name: linkName,
+          nameMatches: matchRangesOf(linkName.text, terms),
+          folderMatches: folder === undefined ? NO_RANGES : matchRangesOf(folder, terms),
+        },
+      ];
     });
 
   const find = (key: string): Searched => {
@@ -237,7 +257,7 @@ export const createLinkSearch = (
       for (let target = 0; target < targets.length && first.length < SUGGESTION_LIMIT; target++) {
         if (listed(target)) first.push({ target, name: 0 });
       }
-      return { key, matches: undefined, suggestions: suggestionsOf(first) };
+      return { key, matches: undefined, suggestions: suggestionsOf(first, terms) };
     }
     const earlier = typed.at(-1)?.matches;
     const best = bestOf();
@@ -247,7 +267,7 @@ export const createLinkSearch = (
         : terms.length <= SCAN_TERMS
           ? scan(files.matchIndex, terms, best, listed)
           : narrow(targets, targets.keys(), terms, best, listed);
-    return { key, matches, suggestions: suggestionsOf(best.list()) };
+    return { key, matches, suggestions: suggestionsOf(best.list(), terms) };
   };
 
   return {

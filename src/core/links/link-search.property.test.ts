@@ -126,4 +126,37 @@ describe("link suggestions, for any vault and any typing", () => {
       }),
     );
   });
+
+  test("what is marked holds the terms, in the name and the folder as shown, and only them", () => {
+    fc.assert(
+      fc.property(tree, text(6), (entries, query) => {
+        const terms = fold(query)
+          .split(/\s+/u)
+          .filter((term) => term !== "");
+        for (const suggestion of createLinkSearch(vaultFilesOf(entries)).search(query)) {
+          const { path } = suggestion.target;
+          const fields = [
+            [suggestion.name.text, suggestion.nameMatches] as const,
+            [path.slice(0, Math.max(0, path.lastIndexOf("/"))), suggestion.folderMatches] as const,
+          ];
+          for (const [shown, ranges] of fields) {
+            let end = 0;
+            for (const { from, to } of ranges) {
+              expect(from).toBeGreaterThanOrEqual(end);
+              expect(to).toBeGreaterThan(from);
+              expect(to).toBeLessThanOrEqual(shown.length);
+              end = to;
+              const marked = fold(shown.slice(from, to));
+              expect(terms.some((term) => marked.includes(term))).toBe(true);
+            }
+            for (const term of terms.filter((each) => fold(shown).includes(each))) {
+              expect(
+                ranges.some(({ from, to }) => fold(shown.slice(from, to)).includes(term)),
+              ).toBe(true);
+            }
+          }
+        }
+      }),
+    );
+  });
 });
