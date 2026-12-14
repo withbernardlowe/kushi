@@ -5,10 +5,10 @@ import {
   resolveMarkdownDestination,
 } from "../../core/links/index.ts";
 import {
+  imageMimeTypeOf,
   nameOf,
   type NotePath,
   type ReadBytesError,
-  splitExtension,
 } from "../../core/vault/index.ts";
 import { type AsyncResult, fromPromise, match } from "../../lib/result/index.ts";
 import type { Embed, ImageSize } from "../core/index.ts";
@@ -81,21 +81,6 @@ const sizeImage = (image: HTMLImageElement, embed: Embed) => {
   image.height = Math.round(size.height);
   image.style.aspectRatio = `${size.width} / ${size.height}`;
 };
-
-/** MIME types by extension; an SVG is drawn only with its own. */
-const MIME_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  avif: "image/avif",
-  bmp: "image/bmp",
-};
-
-const mimeTypeOf = (path: NotePath): string =>
-  MIME_TYPES[splitExtension(nameOf(path))[1].slice(1).toLowerCase()] ?? "";
 
 /** Why a figure shows a box rather than its image. */
 type Failure = "missing" | "unloadable";
@@ -190,7 +175,7 @@ export const attachEmbedImages = (root: HTMLElement, source: ImageSource): Embed
       source.read(path).then((read): Loaded =>
         match(read, {
           Ok: ({ value }) => ({
-            url: URL.createObjectURL(new Blob([value], { type: mimeTypeOf(path) })),
+            url: URL.createObjectURL(new Blob([value], { type: imageMimeTypeOf(path) ?? "" })),
           }),
           Err: ({ error }) =>
             match(error, {

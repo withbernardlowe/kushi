@@ -1,3 +1,5 @@
+import { isImagePath } from "../../core/vault/index.ts";
+
 /**
  * Inline Markdown on one line: code spans (`` ` ``), links (`[text](url)`,
  * bare `http(s)://` URLs and internal `[[note]]` links), emphasis (`*`,
@@ -63,7 +65,7 @@ export type InternalLink = LinkParts & {
  *
  * - `wiki`: `![[destination]]`, `![[destination|…]]` or
  *   `![[destination#…]]`, whose destination names an image (see
- *   `IMAGE_EXTENSIONS`). Its source is `![[` up to `]]`.
+ *   `isImagePath`). Its source is `![[` up to `]]`.
  * - `markdown`: `![alt](destination "title")` whose destination is a path
  *   naming an image. Its source is all of it.
  * - `web`: `![alt](destination)` whose destination has a scheme, such as
@@ -514,16 +516,6 @@ const internalLink = (text: string, from: number, to: number): InternalLink | un
     }
   }
   return { kind: "internal", from, to: close + 2, text: shown, destination, separators };
-};
-
-/** The file extensions an embed draws as an image, in lower case. */
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]);
-
-/** Whether `path` names an image: a name before the dot, and one of `IMAGE_EXTENSIONS` after it. */
-const isImagePath = (path: string): boolean => {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
-  return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 };
 
 /**
