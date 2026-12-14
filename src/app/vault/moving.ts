@@ -5,6 +5,7 @@
  * renames here; they show as a file gone and one added.
  */
 import { useParams, useRouter } from "@tanstack/react-router";
+import { vaultFilesOf } from "../../core/links/index.ts";
 import {
   type MoveFileError,
   nameOf,
@@ -16,6 +17,7 @@ import {
 } from "../../core/vault/index.ts";
 import { type AsyncResult, match, unreachable } from "../../lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
+import { moveRewritingLinks } from "./link-rewriting.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -65,6 +67,35 @@ const showNotMoved = (notices: Notices, from: NotePath, to: NotePath, error: Mov
   });
 };
 
+/** One notice for rewriting links: its progress, then how it went. */
+const LINKS_NOTICE = "moving-links";
+
+const count = new Intl.NumberFormat("zh-TW");
+
+/** How far rewriting links is: how many notes are read, of how many. */
+const showProgress = (notices: Notices, read: number, total: number) =>
+  notices.show({
+    key: LINKS_NOTICE,
+    tone: "info",
+    text: `正在更新連結 ${count.format(read)}/${count.format(total)}`,
+  });
+
+/** How many notes had their links rewritten; nothing to say when none did. */
+const showRewritten = (notices: Notices, rewritten: number) => {
+  if (rewritten === 0) {
+    notices.dismiss(LINKS_NOTICE);
+    return;
+  }
+  notices.show({
+    key: LINKS_NOTICE,
+    tone: "info",
+    text: `更新了 ${count.format(rewritten)} 篇筆記的連結。`,
+  });
+};
+
+/** How often, in notes read, the progress is shown again. */
+const PROGRESS_EVERY = 16;
+
 /** The note the address has open, if any. */
 const openNote = (raw: string | undefined): NotePath | undefined =>
   match(parseNotePath(raw ?? ""), {
@@ -75,10 +106,12 @@ const openNote = (raw: string | undefined): NotePath | undefined =>
 /**
  * Moves a file of the open vault, for the file tree. First every change
  * typed is written, so nothing is left to write to the old path; then the
- * file moves; an open note moved goes on at its new path (address,
- * breadcrumb and saving); and the vault is listed again, so the tree, link
- * suggestions and embeds have the new name. A move that fails says why in
- * a notice and changes nothing. Resolves to whether the file moved.
+ * file moves, and the links to it in every note are rewritten (ADR 0009),
+ * the progress and how many notes changed shown in a notice; an open note
+ * moved goes on at its new path (address, breadcrumb and saving); and the
+ * vault is listed again, so the tree, link suggestions and embeds have the
+ * new name. A move that fails says why in a notice and changes nothing.
+ * Resolves to whether the file moved.
  */
 export const useMoveFile = (): ((from: NotePath, to: NotePath) => Promise<boolean>) => {
   const vault = useVault();
@@ -90,15 +123,26 @@ export const useMoveFile = (): ((from: NotePath, to: NotePath) => Promise<boolea
   const current = openNote(raw);
   return async (from, to) => {
     await autosaves.flush();
-    const moved = await moveOneFile(vault, from, to);
+    const moved = await moveRewritingLinks({
+      vault,
+      // Listed before a file can be picked to move; with no listing, no link is rewritten.
+      files: listing.files() ?? vaultFilesOf([]),
+      moves: new Map([[from, to]]),
+      move: () => moveOneFile(vault, from, to),
+      onProgress: (read, total) => {
+        if (read % PROGRESS_EVERY === 0 || read === total) showProgress(notices, read, total);
+      },
+    });
     switch (moved._tag) {
       case "Ok":
+        showRewritten(notices, moved.value);
         if (current === from) {
           void router.navigate({ to: "/n/$", params: { _splat: to }, replace: true });
         }
         await listing.list();
         return true;
       case "Err":
+        notices.dismiss(LINKS_NOTICE);
         showNotMoved(notices, from, to, moved.error);
         return false;
       default:

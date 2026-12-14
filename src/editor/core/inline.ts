@@ -104,6 +104,13 @@ export type Inline = {
   readonly marks: readonly TextRange[];
   readonly links: readonly Link[];
   readonly embeds: readonly Embed[];
+  /**
+   * The `![[ ]]` of files other than images (a note, a PDF): not drawn as
+   * embeds yet, so their text is parsed as if they were not there, but
+   * found all the same, as what a move rewrites points to files. None
+   * overlaps a code span or a link.
+   */
+  readonly fileEmbeds: readonly Embed[];
 };
 
 /** The characters whose runs open and close emphasis-like pairs. */
@@ -545,8 +552,8 @@ const sizeAfterBar = (text: string): { readonly size?: ImageSize } => {
 /**
  * The embed `![[destination]]` starting at the `!` at `from`, or undefined
  * when none does: its `]]` must follow on the line with no `[` or `]` before
- * it, and its destination must name an image. Any other `![[ ]]` stays
- * plain text for now. What follows a `|` or `#` is not part of the
+ * it. Its destination may name any file; only one naming an image is drawn
+ * (see `parseInline`). What follows a `|` or `#` is not part of the
  * destination; what follows the last `|` is the size, if it is one.
  */
 const wikiEmbed = (text: string, from: number, to: number): Embed | undefined => {
@@ -557,7 +564,6 @@ const wikiEmbed = (text: string, from: number, to: number): Embed | undefined =>
   if (/[[\]]/.test(inside)) return undefined;
   const end = inside.search(/[|#]/);
   const target = end === -1 ? inside : inside.slice(0, end);
-  if (!isImagePath(target)) return undefined;
   return {
     kind: "embed",
     syntax: "wiki",
@@ -604,6 +610,7 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
   const marks: TextRange[] = [];
   const links: Link[] = [];
   const embeds: Embed[] = [];
+  const fileEmbeds: Embed[] = [];
   const delimiters: Delimiter[] = [];
   const brackets: Bracket[] = [];
   const line = text.slice(0, to);
@@ -633,7 +640,9 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
       index = end;
     } else if (char === "!" && line.startsWith("[[", index + 1)) {
       const embed = wikiEmbed(line, index, to);
-      if (embed === undefined) {
+      if (embed === undefined || !isImagePath(embed.target)) {
+        // Any other file's embed stays plain text for now, its inside parsed as such.
+        if (embed !== undefined) fileEmbeds.push(embed);
         index += 1;
         continue;
       }
@@ -709,5 +718,13 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
     }
   }
   matchEmphasis(delimiters, ranges, marks);
-  return { ranges, marks, links, embeds };
+  const overlaps = (a: TextRange) => (b: TextRange) => a.from < b.to && b.from < a.to;
+  const taken = [...ranges.filter((range) => range.style === "code"), ...links];
+  return {
+    ranges,
+    marks,
+    links,
+    embeds,
+    fileEmbeds: fileEmbeds.filter((embed) => !taken.some(overlaps(embed))),
+  };
 };

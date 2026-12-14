@@ -1,0 +1,123 @@
+import { afterEach, describe, expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
+import { panic } from "../lib/result/index.ts";
+import { renderApp, unmountApps } from "./testing.tsx";
+
+afterEach(() => {
+  unmountApps();
+  localStorage.clear();
+});
+
+const ready = (vault: MemoryVault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
+
+/** A row of the file tree, by its name. */
+const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+
+const noticeText = () =>
+  Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
+
+/** `vault`, with each read of a note, from `hold` on, held until the test lets them all go. */
+const withHeldReads = (vault: MemoryVault) => {
+  const held: (() => void)[] = [];
+  let holding = false;
+  const heldVault: MemoryVault = {
+    ...vault,
+    readNote: async (path) => {
+      if (holding) await new Promise<void>((resolve) => held.push(resolve));
+      return vault.readNote(path);
+    },
+  };
+  return {
+    vault: heldVault,
+    hold: () => {
+      holding = true;
+    },
+    heldReads: () => held.length,
+    releaseReads: () => {
+      holding = false;
+      for (const release of held.splice(0)) release();
+    },
+  };
+};
+
+const links = () =>
+  createMemoryVault({
+    name: "筆記庫",
+    files: {
+      "想法.md": "# 想法\n",
+      "日記/週一.md": "今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n",
+      "日記/週二.md": "﻿沒有連結。\n",
+      "寫作.md": "```\n[[想法]]\n```\n![[想法]] 和 [[寫作]]\n",
+      "附件/咖啡豆.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    },
+  });
+
+describe("renaming a file rewrites the links to it", () => {
+  test("in every other note, keeping what they show and every other byte, and says how many notes changed", async () => {
+    const vault = links();
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect
+      .poll(() => vault.textOf("日記/週一.md"))
+      .toBe("今天的[[靈感|點子]]，見 [[靈感#第一節]]。\r\n");
+    expect(vault.textOf("寫作.md")).toBe("```\n[[想法]]\n```\n![[靈感]] 和 [[寫作]]\n");
+    expect(vault.textOf("日記/週二.md")).toBe("﻿沒有連結。\n");
+    await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
+  });
+
+  test("an image embed is rewritten with its size", async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: {
+        "寫作.md": "![[咖啡豆.png|300]]\n",
+        "附件/咖啡豆.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      },
+    });
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("附件"));
+    await userEvent.click(row("咖啡豆.png"), { button: "right", force: true });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+    await userEvent.keyboard("咖啡杯{Enter}");
+    await expect.poll(() => vault.textOf("寫作.md")).toBe("![[咖啡杯.png|300]]\n");
+  });
+
+  test("shows how far it is while it reads the notes", async () => {
+    const { vault, hold, heldReads, releaseReads } = withHeldReads(links());
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("想法.md"));
+    hold();
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(heldReads).toBe(4);
+    expect(noticeText()).toBe("正在更新連結 0/4");
+    releaseReads();
+    await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
+    expect(vault.textOf("日記/週一.md")).toContain("[[靈感|點子]]");
+  });
+
+  test("a rename no link points to changes no note and says nothing", async () => {
+    const vault = links();
+    const before = vault.versionOf("日記/週一.md") ?? panic("no note");
+    await renderApp("/", ready(vault));
+    await userEvent.click(row("日記"));
+    await userEvent.click(row("週二.md"));
+    await userEvent.keyboard("{F2}週三{Enter}");
+    await expect.element(row("週三.md")).toBeVisible();
+    expect(vault.versionOf("日記/週一.md")).toEqual(before);
+    expect(noticeText()).toBe("");
+  });
+
+  test("a move that fails rewrites no link", async () => {
+    const vault = links();
+    await renderApp("/", ready(vault));
+    vault.failWrites(true);
+    await userEvent.click(row("想法.md"));
+    await userEvent.keyboard("{F2}靈感{Enter}");
+    await expect.poll(noticeText).toContain("「想法」沒有改名。");
+    expect(noticeText()).not.toContain("更新");
+    vault.failWrites(false);
+    expect(vault.textOf("日記/週一.md")).toBe("今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n");
+  });
+});

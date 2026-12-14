@@ -119,7 +119,15 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
  * embeds. A line that holds embeds and whitespace only is `embedOnly`: its
  * source can hide while the caret is elsewhere, its images staying below it.
  */
-export type LineDescription = LineShape & { readonly embedOnly?: true };
+export type LineDescription = LineShape & {
+  readonly embedOnly?: true;
+  /**
+   * The `![[ ]]` of files other than images on the line, drawn as plain
+   * text for now but links to files all the same (see `Inline`). Absent
+   * when there are none.
+   */
+  readonly fileEmbeds?: readonly Embed[];
+};
 
 type LineShape =
   | { readonly kind: "blank" | "divider" | "body"; readonly spans: readonly Span[] }
@@ -316,12 +324,16 @@ const tableBars = (text: string, ranges: readonly StyledRange[]): TextRange[] =>
   return bars;
 };
 
+/** Where describing a line collects the file embeds `inlineSpans` finds (`LineDescription.fileEmbeds`). */
+type FileEmbeds = Embed[];
+
 /**
  * The spans of `text[from, to)` with its inline styles, cut wherever a mark
  * or a styled range starts or ends. None when the range is empty.
  */
-const inlineSpans = (text: string, from: number, to: number): Span[] => {
+const inlineSpans = (text: string, from: number, to: number, found: FileEmbeds): Span[] => {
   const parsed = parseInline(text, from, to);
+  found.push(...parsed.fileEmbeds);
   const { ranges, links, embeds } = parsed;
   // A | in a link's source (its destination or title) is part of the link, not a table mark.
   const inLinkSource = (bar: TextRange) =>
@@ -403,7 +415,9 @@ export const describeLine = (
   indentUnit: number = DEFAULT_INDENT_UNIT,
   block?: BlockLine,
 ): LineDescription => {
-  const description = describeShape(text, indentUnit, block);
+  const found: FileEmbeds = [];
+  const shape = describeShape(text, indentUnit, block, found);
+  const description = found.length === 0 ? shape : { ...shape, fileEmbeds: found };
   return spansAreEmbedsOnly(text, description) ? { ...description, embedOnly: true } : description;
 };
 
@@ -423,6 +437,7 @@ const describeShape = (
   text: string,
   indentUnit: number,
   block: BlockLine | undefined,
+  found: FileEmbeds,
 ): LineDescription => {
   if (block !== undefined) {
     const spans =
@@ -459,17 +474,17 @@ const describeShape = (
       level,
       spans: [
         { from: 0, to: markEnd, role: "heading-mark", styles: [] },
-        ...inlineSpans(text, markEnd, closingFrom),
+        ...inlineSpans(text, markEnd, closingFrom, found),
         ...closingSpans,
       ],
     };
   }
   const quote = quoteMarksOf(text);
-  if (quote !== undefined) return describeQuote(text, quote, indentUnit);
+  if (quote !== undefined) return describeQuote(text, quote, indentUnit, found);
   return (
-    describeListLine(text, 0, indentUnit) ?? {
+    describeListLine(text, 0, indentUnit, found) ?? {
       kind: "body",
-      spans: inlineSpans(text, 0, text.length),
+      spans: inlineSpans(text, 0, text.length, found),
     }
   );
 };
@@ -511,16 +526,21 @@ const quoteMarksOf = (text: string): QuoteMarks | undefined => {
  * How to draw a quote line: its marks, then a list line or the quote's
  * text. A heading or divider inside a quote is drawn as quote text.
  */
-const describeQuote = (text: string, quote: QuoteMarks, indentUnit: number): LineDescription => {
+const describeQuote = (
+  text: string,
+  quote: QuoteMarks,
+  indentUnit: number,
+  found: FileEmbeds,
+): LineDescription => {
   const contentFrom = quote.spans.at(-1)?.to ?? panic("a quote has no marks");
-  const list = describeListLine(text, contentFrom, indentUnit);
+  const list = describeListLine(text, contentFrom, indentUnit, found);
   if (list !== undefined) {
     return { ...list, quoteDepth: quote.depth, spans: [...quote.spans, ...list.spans] };
   }
   return {
     kind: "quote",
     depth: quote.depth,
-    spans: [...quote.spans, ...inlineSpans(text, contentFrom, text.length)],
+    spans: [...quote.spans, ...inlineSpans(text, contentFrom, text.length, found)],
   };
 };
 
@@ -544,7 +564,12 @@ export const isListLine = (description: LineDescription): description is ListLin
  * that part is a list item or continues one, or undefined when it is
  * neither. Its spans start at `from`.
  */
-const describeListLine = (text: string, from: number, indentUnit: number): ListLine | undefined => {
+const describeListLine = (
+  text: string,
+  from: number,
+  indentUnit: number,
+  found: FileEmbeds,
+): ListLine | undefined => {
   const rest = text.slice(from);
   const marks = listMarksOf(text, from);
   if (marks !== undefined) {
@@ -563,7 +588,7 @@ const describeListLine = (text: string, from: number, indentUnit: number): ListL
         level,
         marker,
         box,
-        spans: [...spans, ...inlineSpans(text, textFrom, text.length)],
+        spans: [...spans, ...inlineSpans(text, textFrom, text.length, found)],
       };
     }
     return {
@@ -574,7 +599,7 @@ const describeListLine = (text: string, from: number, indentUnit: number): ListL
       spans: [
         { from, to: marker.to, role: "line-mark", styles: [] },
         { from: marker.to, to: contentFrom, role: "hanging-space", styles: [] },
-        ...inlineSpans(text, contentFrom, text.length),
+        ...inlineSpans(text, contentFrom, text.length, found),
       ],
     };
   }
@@ -589,7 +614,7 @@ const describeListLine = (text: string, from: number, indentUnit: number): ListL
     level: Math.floor((columns - 2) / indentUnit) + 1,
     spans: [
       { from, to: from + indent.length, role: "hanging-space", styles: [] },
-      ...inlineSpans(text, from + indent.length, text.length),
+      ...inlineSpans(text, from + indent.length, text.length, found),
     ],
   };
 };

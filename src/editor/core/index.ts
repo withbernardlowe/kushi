@@ -70,3 +70,12 @@ export {
   UNDO_STEP_LIMIT,
   undo,
 } from "./history.ts";
+export {
+  linkReplacements,
+  type Moves,
+  type MovePlan,
+  type NoteRewrite,
+  type NoteToCheck,
+  type Replacement,
+  rewriteLinks,
+} from "./link-rewrite.ts";
