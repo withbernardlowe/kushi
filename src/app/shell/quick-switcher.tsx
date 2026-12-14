@@ -3,12 +3,15 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import {
   createLinkSearch,
   type LinkSuggestion,
+  type LinkTarget,
   markedPieces,
   type MatchRange,
   type VaultFiles,
 } from "../../core/links/index.ts";
+import { recentToShow } from "../../core/recent-notes/index.ts";
 import { folderOf, type NotePath } from "../../core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
+import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
@@ -32,6 +35,26 @@ const useNoteSearch = (files: VaultFiles | undefined) =>
     [files],
   );
 
+/** Every file of a listing by its path, made once per listing. */
+const useTargetsByPath = (files: VaultFiles | undefined) =>
+  useMemo(
+    () => new Map<string, LinkTarget>(files?.targets.map((target) => [target.path, target])),
+    [files],
+  );
+
+/** The recent notes as the search lists notes, those not in the listing left out, nothing marked. */
+const recentSuggestions = (
+  recent: readonly string[],
+  targets: ReadonlyMap<string, LinkTarget>,
+): LinkSuggestion[] =>
+  recent.flatMap((path) => {
+    const target = targets.get(path);
+    const name = target?.names[0];
+    return target === undefined || name === undefined
+      ? []
+      : [{ target, name, nameMatches: [], folderMatches: [] }];
+  });
+
 type QuickSwitcherProps = {
   /** Whether it is open. */
   readonly open: boolean;
@@ -43,6 +66,8 @@ type QuickSwitcherProps = {
  * 快速切換 (Quick Switcher, QuickSwitcher in docs/design-system.md): a modal
  * dialog with a box to type a note's name into and the notes matching it
  * under it, found as the link suggestions find files (ADR 0006), notes only.
+ * With nothing typed it lists the recent notes, not the one open now, so
+ * Enter goes back to the note before; until there are any, notes by name.
  * ↑↓ choose a note, Enter or a click opens it; the note open now only
  * closes it. Esc or a click outside close it, the focus back where it was.
  * While an IME composes, its keys are its own and the list waits for the
@@ -56,6 +81,8 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const listing = useVaultListing();
   const files = useSyncExternalStore(listing.subscribe, listing.files);
   const search = useNoteSearch(files);
+  const targets = useTargetsByPath(files);
+  const recentNotes = useRecentNotes();
   const navigate = useNavigate();
   const { _splat: current } = useParams({ strict: false });
   /** What the box shows, a composition in progress included. */
@@ -79,8 +106,15 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     box.current?.focus();
   }, [open]);
 
+  const found = (): readonly LinkSuggestion[] => {
+    const recent =
+      query.trim() === ""
+        ? recentSuggestions(recentToShow(recentNotes.list(), current), targets)
+        : [];
+    return recent.length > 0 ? recent : (search?.search(query) ?? []);
+  };
   const shown: Shown =
-    search === undefined ? { _tag: "Listing" } : { _tag: "Found", notes: search.search(query) };
+    search === undefined ? { _tag: "Listing" } : { _tag: "Found", notes: found() };
   const notes = shown._tag === "Found" ? shown.notes : [];
   const activeIndex = Math.max(0, Math.min(active, notes.length - 1));
   const chosen = notes[activeIndex];
