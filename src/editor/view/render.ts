@@ -2,6 +2,8 @@ import { panic, unreachable } from "../../lib/result/index.ts";
 import {
   type BlockLine,
   describeLine,
+  type Embed,
+  embedsOf,
   isListLine,
   linesShowingSource,
   type NoteText,
@@ -96,6 +98,46 @@ const LINK_MARK_CLASS = "kushi-link-mark";
  * link-mark element inside it, so it hides with the link's other source.
  */
 const LINK_SEPARATOR_CLASS = "kushi-link-separator";
+
+/**
+ * The image area: drawn right after a line element that holds embeds, not
+ * editable and not part of any line's text, so positions, the selection and
+ * the caret's moves pass over it. Holds one figure per embed, in order.
+ */
+export const FIGURES_CLASS = "kushi-figures";
+
+/** Where one embed's image (or the box saying why there is none) is drawn. */
+export const FIGURE_CLASS = "kushi-figure";
+
+/**
+ * Set on the line element of a line that holds embeds and whitespace only:
+ * its source is hidden, keeping its place, unless the line shows its source.
+ */
+const EMBED_ONLY_ATTRIBUTE = "data-embed-only";
+
+/** The image area drawn after each line element that has one. */
+const figuresOf = new WeakMap<Element, HTMLElement>();
+
+/** The embed each figure is drawn for. */
+const embedsOfFigures = new WeakMap<Element, Embed>();
+
+/** The embed `figure` (a `FIGURE_CLASS` element) is drawn for. */
+export const embedOfFigure = (figure: Element): Embed =>
+  embedsOfFigures.get(figure) ?? panic("a figure was drawn for no embed");
+
+/** The image area for `embeds`: an empty figure for each, filled in by `attachEmbedImages`. */
+const renderFigures = (embeds: readonly Embed[]): HTMLElement => {
+  const area = document.createElement("div");
+  area.className = FIGURES_CLASS;
+  area.contentEditable = "false";
+  for (const embed of embeds) {
+    const figure = document.createElement("span");
+    figure.className = FIGURE_CLASS;
+    embedsOfFigures.set(figure, embed);
+    area.append(figure);
+  }
+  return area;
+};
 
 /** Set on a link element while the selection touches it: its source shows. */
 const EXPANDED_ATTRIBUTE = "data-expanded";
@@ -252,7 +294,8 @@ const renderBoxes = (
 
 /**
  * Draws one line of raw text as an element. Its text content is exactly the
- * line's raw text. An empty line, or one ending in hanging text, ends in a
+ * line's raw text; the images of its embeds go in an image area that
+ * `placeLines` puts right after it. An empty line, or one ending in hanging text, ends in a
  * `<br>` so it has a row's height and the caret can sit on it.
  * `indentUnit` is the note's list indent, and `block` the block the line is
  * in, if any (see `NoteContext`).
@@ -274,6 +317,9 @@ const renderLine = (
   if (description.kind === "task" && description.checked) {
     element.setAttribute(CHECKED_ATTRIBUTE, "");
   }
+  if (description.embedOnly === true) element.setAttribute(EMBED_ONLY_ATTRIBUTE, "");
+  const embeds = embedsOf(description);
+  if (embeds.length > 0) figuresOf.set(element, renderFigures(embeds));
   const quoteDepth =
     description.kind === "quote"
       ? description.depth
@@ -372,6 +418,8 @@ const placeLines = (
     const block = blocks[index];
     if (block?.block !== "code-block" || block.part !== "open") {
       items.push(line);
+      const figures = figuresOf.get(line);
+      if (figures !== undefined) items.push(figures);
       continue;
     }
     let close = index + 1;

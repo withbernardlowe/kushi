@@ -29,6 +29,8 @@ export {
 } from "./blocks.ts";
 export {
   describeLine,
+  type Embed,
+  embedsOf,
   isListLine,
   type HeadingLevel,
   type InlineStyle,

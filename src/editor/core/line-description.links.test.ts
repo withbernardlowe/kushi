@@ -169,9 +169,9 @@ describe("internal links", () => {
 });
 
 describe("internal links, plain text and parsing order", () => {
-  test("an embed ![[ ]], an unclosed [[, and [[ ]] that shows nothing are plain text", () => {
+  test("an embed ![[ ]] of a note, an unclosed [[, and [[ ]] that shows nothing are plain text", () => {
     for (const text of [
-      "![[圖.png]]",
+      "![[筆記]]",
       "[[筆記]",
       "[[筆記",
       "[[]]",
