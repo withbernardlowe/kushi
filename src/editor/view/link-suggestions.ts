@@ -33,6 +33,21 @@ export const fixedLinkFiles = (files: VaultFiles): LinkFiles => ({
 /** The floating list of link suggestions (LinkSuggest in docs/design-system.md, see editor.css). */
 export const LINK_SUGGESTIONS_CLASS = "kushi-link-suggestions";
 
+/** The row shown instead of candidates: listing the files, nothing matches. */
+export const SUGGESTION_STATUS_CLASS = `${LINK_SUGGESTIONS_CLASS}-status`;
+
+/** One candidate's row. */
+const SUGGESTION_OPTION_CLASS = `${LINK_SUGGESTIONS_CLASS}-option`;
+
+/** A candidate's name, as listed. */
+export const SUGGESTION_NAME_CLASS = `${LINK_SUGGESTIONS_CLASS}-name`;
+
+/** The extension of a candidate other than a note, drawn faint inside its name. */
+const SUGGESTION_EXTENSION_CLASS = `${LINK_SUGGESTIONS_CLASS}-ext`;
+
+/** A candidate's folder, shown when files of the same name are in other folders. */
+export const SUGGESTION_FOLDER_CLASS = `${LINK_SUGGESTIONS_CLASS}-folder`;
+
 /** What the editor gives the link suggestions. */
 export type LinkSuggestionsHost = {
   readonly files: LinkFiles;
@@ -151,19 +166,19 @@ export const attachLinkSuggestions = (
 
   const statusRow = (text: string) => {
     const row = document.createElement("div");
-    row.className = `${LINK_SUGGESTIONS_CLASS}-status`;
+    row.className = SUGGESTION_STATUS_CLASS;
     row.textContent = text;
     return row;
   };
 
   const optionRow = (suggestion: LinkSuggestion, index: number, chosen: boolean) => {
     const row = document.createElement("div");
-    row.className = `${LINK_SUGGESTIONS_CLASS}-option`;
+    row.className = SUGGESTION_OPTION_CLASS;
     row.id = optionId(index);
     row.role = "option";
     row.ariaSelected = String(chosen);
     const name = document.createElement("span");
-    name.className = `${LINK_SUGGESTIONS_CLASS}-name`;
+    name.className = SUGGESTION_NAME_CLASS;
     // A file other than a note shows its extension faint, as the file tree does.
     const { path } = suggestion.target;
     const [base, extension] = isNote(path)
@@ -173,7 +188,7 @@ export const attachLinkSuggestions = (
     appendMarked(name, text, suggestion.nameMatches, 0, base.length);
     if (extension !== "") {
       const ext = document.createElement("span");
-      ext.className = `${LINK_SUGGESTIONS_CLASS}-ext`;
+      ext.className = SUGGESTION_EXTENSION_CLASS;
       appendMarked(ext, text, suggestion.nameMatches, base.length);
       name.append(ext);
     }
@@ -182,7 +197,7 @@ export const attachLinkSuggestions = (
     const files = host.files.current();
     if (files !== undefined && sharesName(files, path)) {
       const folder = document.createElement("span");
-      folder.className = `${LINK_SUGGESTIONS_CLASS}-folder`;
+      folder.className = SUGGESTION_FOLDER_CLASS;
       appendMarked(folder, folderOf(path) ?? "/", suggestion.folderMatches);
       row.append(folder);
     }

@@ -249,6 +249,27 @@ describe("checkConsistency", () => {
     await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 
+  test.each([
+    { attribute: "kind", value: "mystery", drawn: { kind: "mystery", level: "1" } },
+    { attribute: "level", value: "一", drawn: { kind: "heading", level: "一" } },
+    { attribute: "part", value: "middle", drawn: { kind: "heading", level: "1", part: "middle" } },
+  ])(
+    "reports a line drawn with a $attribute it does not know, as it was drawn",
+    async ({ attribute, value, drawn }) => {
+      const view = mountForTest(NOTE);
+      lineAt(view, 0).dataset[attribute] = value;
+      expect(checkConsistency(view)).toEqual([
+        {
+          line: 0,
+          item: "kind",
+          expected: { kind: "heading", level: 1 },
+          actual: { kind: "unrecognized", drawn },
+        },
+      ]);
+      await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+    },
+  );
+
   test("reports a DOM selection that is not the model's", async () => {
     const view = mountForTest(NOTE);
     await placeCaret(view, 2, 1);

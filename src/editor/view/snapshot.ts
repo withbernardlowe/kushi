@@ -26,7 +26,12 @@ import {
 } from "../core/index.ts";
 import { lineElementsOf, lineTextOf, readDomSelection } from "./dom-position.ts";
 import type { EditorView } from "./editor.ts";
-import { LINK_SUGGESTIONS_CLASS } from "./link-suggestions.ts";
+import {
+  LINK_SUGGESTIONS_CLASS,
+  SUGGESTION_FOLDER_CLASS,
+  SUGGESTION_NAME_CLASS,
+  SUGGESTION_STATUS_CLASS,
+} from "./link-suggestions.ts";
 import {
   BOX_CLASSES,
   CHECKED_ATTRIBUTE,
@@ -53,14 +58,23 @@ import {
  * element records: `level` is a heading's level or a list line's level,
  * `quoteDepth` how many `>`s a quote or a quoted list line has.
  */
-export type LineKind = {
-  readonly kind: LineDescription["kind"] | (string & {});
+export type KnownLineKind = {
+  readonly kind: LineDescription["kind"];
   readonly level?: number;
   readonly quoteDepth?: number;
   readonly part?: BlockPart;
   readonly checked?: true;
   readonly embedOnly?: true;
 };
+
+/**
+ * A line kind as drawn, or, when the line element records a kind, number or
+ * part no `LineDescription` has, what it records (`drawn`), which the model
+ * never expects, so the check reports it.
+ */
+export type LineKind =
+  | KnownLineKind
+  | { readonly kind: "unrecognized"; readonly drawn: Readonly<Record<string, string>> };
 
 /**
  * A range of a line's text as drawn: its role and the inline styles it is
@@ -144,12 +158,12 @@ const linkSuggestionsOf = (view: EditorView): LinkSuggestionsSnapshot => {
   if (list == null || !list.matches(":popover-open")) return { open: false };
   const options = Array.from(list.querySelectorAll("[role=option]"));
   const candidates = options.map((option): CandidateSnapshot => {
-    const name = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-name`)?.textContent ?? "";
-    const folder = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-folder`)?.textContent;
+    const name = option.querySelector(`.${SUGGESTION_NAME_CLASS}`)?.textContent ?? "";
+    const folder = option.querySelector(`.${SUGGESTION_FOLDER_CLASS}`)?.textContent;
     return folder == null ? { name } : { name, folder };
   });
   const chosen = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
-  const status = list.querySelector(`.${LINK_SUGGESTIONS_CLASS}-status`)?.textContent;
+  const status = list.querySelector(`.${SUGGESTION_STATUS_CLASS}`)?.textContent;
   return {
     open: true,
     candidates,
@@ -171,18 +185,34 @@ const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
   embeds: embedsBelow(element),
 });
 
-const numberIn = (value: string | undefined): number | undefined =>
-  value === undefined || value === "" ? undefined : Number(value);
+/** Every kind of line a `LineDescription` has, so one drawn can be told known. */
+const LINE_KINDS: Readonly<Record<LineDescription["kind"], true>> = {
+  blank: true,
+  divider: true,
+  body: true,
+  heading: true,
+  quote: true,
+  "list-item": true,
+  task: true,
+  "list-continuation": true,
+  "code-block": true,
+  frontmatter: true,
+};
+
+const isLineKind = (value: string): value is LineDescription["kind"] =>
+  Object.hasOwn(LINE_KINDS, value);
+
+const PARTS: readonly BlockPart[] = ["open", "content", "close"];
 
 /** A kind without the fields that are undefined, so two kinds compare equal by value. */
 const lineKind = (fields: {
-  kind: string;
+  kind: LineDescription["kind"];
   level: number | undefined;
   quoteDepth: number | undefined;
   part: BlockPart | undefined;
   checked: boolean;
   embedOnly: boolean;
-}): LineKind => ({
+}): KnownLineKind => ({
   kind: fields.kind,
   ...(fields.level === undefined ? {} : { level: fields.level }),
   ...(fields.quoteDepth === undefined ? {} : { quoteDepth: fields.quoteDepth }),
@@ -191,13 +221,30 @@ const lineKind = (fields: {
   ...(fields.embedOnly ? { embedOnly: true } : {}),
 });
 
-const PARTS: readonly BlockPart[] = ["open", "content", "close"];
+/** What a line element records of its kind, by name, leaving out what it does not record. */
+const drawnKindOf = (element: HTMLElement): Record<string, string> => {
+  const { kind, level, part, quoteDepth } = element.dataset;
+  const listLevel = element.style.getPropertyValue("--list-level");
+  const drawn: Record<string, string> = {};
+  for (const [name, value] of Object.entries({ kind, level, part, quoteDepth, listLevel })) {
+    if (value !== undefined && value !== "") drawn[name] = value;
+  }
+  return drawn;
+};
 
 const kindOf = (element: HTMLElement): LineKind => {
-  const { kind = "", level, part, quoteDepth } = element.dataset;
+  const drawn = drawnKindOf(element);
+  const { kind = "", level, part, quoteDepth, listLevel } = drawn;
+  const numbers = [level, quoteDepth, listLevel];
+  const recognized =
+    isLineKind(kind) &&
+    numbers.every((value) => value === undefined || /^\d+$/.test(value)) &&
+    (part === undefined || PARTS.some((known) => known === part));
+  if (!recognized) return { kind: "unrecognized", drawn };
+  const numberIn = (value: string | undefined) => (value === undefined ? undefined : Number(value));
   return lineKind({
     kind,
-    level: numberIn(level) ?? numberIn(element.style.getPropertyValue("--list-level")),
+    level: numberIn(level ?? listLevel),
     quoteDepth: numberIn(quoteDepth),
     part: PARTS.find((known) => known === part),
     checked: element.hasAttribute(CHECKED_ATTRIBUTE),
@@ -313,7 +360,7 @@ const expectedSpans = (spans: readonly Span[]): SpanSnapshot[] =>
     })),
   );
 
-const expectedKind = (description: LineDescription): LineKind =>
+const expectedKind = (description: LineDescription): KnownLineKind =>
   lineKind({
     kind: description.kind,
     level:
