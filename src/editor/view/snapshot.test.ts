@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "vitest";
+import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { checkConsistency, formatMismatches, type Mismatch, snapshotOf } from "./snapshot.ts";
-import { lineAt, mountForTest, unmountAll } from "./testing.ts";
+import { caret } from "../core/index.ts";
+import { commit, compose } from "./performance-testing.ts";
+import { fakeVault, inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -12,10 +15,13 @@ describe("snapshotOf", () => {
       {
         text: "## 標題",
         kind: { kind: "heading", level: 2 },
+        // The caret is at the start of the heading.
+        showsSource: true,
         spans: [
           { from: 0, to: 3, role: "heading-mark", styles: [] },
           { from: 3, to: 5, role: "text", styles: [] },
         ],
+        links: [],
         embeds: [],
       },
     ]);
@@ -89,6 +95,73 @@ describe("snapshotOf", () => {
   });
 });
 
+describe("snapshotOf, as the caret moves", () => {
+  test("reads the selection in lines and columns, and none when it is outside the editor", async () => {
+    const view = mountForTest("一二三\n四五");
+    await placeCaret(view, 0, 1);
+    await userEvent.keyboard("{ArrowDown}");
+    await view.settled();
+    expect(snapshotOf(view).selection).toEqual(caret(1, 1));
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    outside.focus();
+    await view.settled();
+    expect(snapshotOf(view).selection).toBeUndefined();
+  });
+
+  test("reads which lines show their source and which links are expanded", async () => {
+    const view = mountForTest("# 標題\n看[連結](https://a.b)");
+    await placeCaret(view, 0, 1);
+    await view.settled();
+    const before = snapshotOf(view).lines;
+    expect(before.map(({ showsSource, links }) => ({ showsSource, links }))).toEqual([
+      { showsSource: true, links: [] },
+      { showsSource: false, links: [{ from: 1, to: 18, expanded: false }] },
+    ]);
+    await placeCaret(view, 1, 3);
+    await view.settled();
+    const after = snapshotOf(view).lines;
+    expect(after.map(({ showsSource, links }) => ({ showsSource, links }))).toEqual([
+      { showsSource: false, links: [] },
+      { showsSource: false, links: [{ from: 1, to: 18, expanded: true }] },
+    ]);
+  });
+});
+
+test.runIf(inChromium)("snapshotOf reads whether a composition is in progress", async () => {
+  const view = mountForTest("一");
+  await placeCaret(view, 0, 1);
+  expect(snapshotOf(view).composing).toBe(false);
+  await compose("ㄋㄧˇ");
+  await expect.poll(() => snapshotOf(view).composing).toBe(true);
+  await commit("你");
+  await view.settled();
+  expect(snapshotOf(view).composing).toBe(false);
+  expect(view.text()).toBe("一你");
+});
+
+test("snapshotOf reads the link suggestions: open or not, the candidates, the chosen one", async () => {
+  const vault = fakeVault({ "散步.md": "gone", "散文/散步.md": "gone", "想法.md": "gone" });
+  const view = mountForTest("", { linkFiles: vault.linkFiles });
+  expect(snapshotOf(view).linkSuggestions).toEqual({ open: false });
+  // userEvent writes a literal `[` as `[[`.
+  await userEvent.keyboard("[[[[散");
+  await expect.poll(() => snapshotOf(view).linkSuggestions).toEqual({
+    open: true,
+    candidates: [
+      { name: "散步", folder: "散文" },
+      { name: "散步", folder: "/" },
+    ],
+    chosen: 0,
+  });
+  await userEvent.keyboard("{ArrowDown}");
+  await view.settled();
+  expect(snapshotOf(view).linkSuggestions).toMatchObject({ open: true, chosen: 1 });
+  await userEvent.keyboard("{Escape}");
+  await view.settled();
+  expect(snapshotOf(view).linkSuggestions).toEqual({ open: false });
+});
+
 const NOTE = "# 標題\n\n看 **粗** 字\n- 項目";
 
 /** The first text node in `element`. */
@@ -102,37 +175,37 @@ describe("checkConsistency", () => {
     expect(checkConsistency(mountForTest(NOTE))).toEqual([]);
   });
 
-  test("reports a line whose text differs", () => {
+  test("reports a line whose text differs", async () => {
     const view = mountForTest(NOTE);
     firstText(lineAt(view, 3)).data = "*";
     expect(checkConsistency(view)).toEqual([
       { line: 3, item: "text", expected: "- 項目", actual: "* 項目" },
     ]);
     // The screen was broken on purpose; the end-of-test check sees it too.
-    expect(unmountAll).toThrow("disagrees with its model");
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 
-  test("reports an extra line where it is", () => {
+  test("reports an extra line where it is", async () => {
     const view = mountForTest(NOTE);
     lineAt(view, 1).after(lineAt(view, 3).cloneNode(true));
     expect(checkConsistency(view)).toEqual([
       { line: 2, item: "line-count", expected: 4, actual: 5 },
     ]);
     // The screen was broken on purpose; the end-of-test check sees it too.
-    expect(unmountAll).toThrow("disagrees with its model");
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 
-  test("reports a missing line where it is", () => {
+  test("reports a missing line where it is", async () => {
     const view = mountForTest(NOTE);
     lineAt(view, 2).remove();
     expect(checkConsistency(view)).toEqual([
       { line: 2, item: "line-count", expected: 4, actual: 3 },
     ]);
     // The screen was broken on purpose; the end-of-test check sees it too.
-    expect(unmountAll).toThrow("disagrees with its model");
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 
-  test("reports a span drawn as the wrong role", () => {
+  test("reports a span drawn as the wrong role", async () => {
     const view = mountForTest(NOTE);
     const mark = lineAt(view, 2).querySelector(".kushi-mark") ?? panic("no mark");
     mark.classList.remove("kushi-mark");
@@ -141,10 +214,10 @@ describe("checkConsistency", () => {
     expect(mismatch?.expected).toContainEqual({ from: 2, to: 4, role: "mark", styles: ["strong"] });
     expect(mismatch?.actual).toContainEqual({ from: 2, to: 5, role: "text", styles: ["strong"] });
     // The screen was broken on purpose; the end-of-test check sees it too.
-    expect(unmountAll).toThrow("disagrees with its model");
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 
-  test("reports a line drawn as the wrong kind", () => {
+  test("reports a line drawn as the wrong kind", async () => {
     const view = mountForTest(NOTE);
     lineAt(view, 0).dataset["level"] = "3";
     expect(checkConsistency(view)).toEqual([
@@ -156,17 +229,84 @@ describe("checkConsistency", () => {
       },
     ]);
     // The screen was broken on purpose; the end-of-test check sees it too.
-    expect(unmountAll).toThrow("disagrees with its model");
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 
-  test("checks only the given lines when asked to", () => {
+  test("reports a DOM selection that is not the model's", async () => {
     const view = mountForTest(NOTE);
+    await placeCaret(view, 2, 1);
+    const text = firstText(lineAt(view, 3));
+    document.getSelection()?.collapse(text, 1);
+    // Before the browser tells the editor of the move.
+    expect(checkConsistency(view)).toEqual([
+      { item: "selection", expected: caret(2, 1), actual: caret(3, 1) },
+    ]);
+  });
+
+  test("reports a line that should show its source and does not", async () => {
+    const view = mountForTest(NOTE);
+    await placeCaret(view, 0, 1);
+    lineAt(view, 0).removeAttribute("data-show-source");
+    expect(checkConsistency(view)).toEqual([
+      { line: 0, item: "showsSource", expected: true, actual: false },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+  });
+
+  test("reports a link expanded that the selection does not touch", async () => {
+    const view = mountForTest("看[連結](https://a.b)\n二");
+    await placeCaret(view, 1, 1);
+    lineAt(view, 0).querySelector(".kushi-link")?.setAttribute("data-expanded", "");
+    expect(checkConsistency(view)).toEqual([
+      {
+        line: 0,
+        item: "links",
+        expected: [{ from: 1, to: 18, expanded: false }],
+        actual: [{ from: 1, to: 18, expanded: true }],
+      },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+  });
+
+  test("checks a line showing its source on screen whatever lines are given", async () => {
+    const view = mountForTest(NOTE);
+    await placeCaret(view, 2, 1);
+    lineAt(view, 0).setAttribute("data-show-source", "");
+    expect(checkConsistency(view, { lines: [1] })).toEqual([
+      { line: 0, item: "showsSource", expected: false, actual: true },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+  });
+
+  test.runIf(inChromium)("does not compare the selection during a composition", async () => {
+    const view = mountForTest("一\n二");
+    await placeCaret(view, 0, 1);
+    await compose("ㄋㄧˇ");
+    await expect.poll(() => view.composing()).toBe(true);
+    expect(checkConsistency(view).map(({ item }) => item)).not.toContain("selection");
+    await commit("你");
+    await view.settled();
+    expect(checkConsistency(view)).toEqual([]);
+  });
+
+  test("checks only the given lines, and the lines the selection shapes, when asked to", async () => {
+    const view = mountForTest(NOTE);
+    await placeCaret(view, 2, 1);
     firstText(lineAt(view, 3)).data = "*";
     lineAt(view, 0).dataset["level"] = "3";
-    expect(checkConsistency(view, { lines: [1, 2] })).toEqual([]);
-    expect(checkConsistency(view, { lines: [3] })).toMatchObject([{ line: 3, item: "text" }]);
+    expect(checkConsistency(view, { lines: [1] })).toEqual([]);
+    // The line the caret is on is checked whatever lines are given.
+    lineAt(view, 2).dataset["kind"] = "quote";
+    expect(checkConsistency(view, { lines: [1] })).toMatchObject([{ line: 2, item: "kind" }]);
+    expect(checkConsistency(view, { lines: [3] })).toMatchObject([
+      { line: 2, item: "kind" },
+      { line: 3, item: "text" },
+    ]);
     // The screen was broken on purpose; the end-of-test check sees it too.
-    expect(unmountAll).toThrow("disagrees with its model");
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
 });
 
@@ -190,10 +330,10 @@ describe("formatMismatches", () => {
 });
 
 describe("unmountAll", () => {
-  test("fails when an editor's screen disagrees with its model", () => {
+  test("fails when an editor's screen disagrees with its model", async () => {
     const view = mountForTest(NOTE);
     firstText(lineAt(view, 3)).data = "*";
-    expect(() => unmountAll()).toThrow(/line 3: text: expected "- 項目", actual "\* 項目"/);
+    await expect(unmountAll()).rejects.toThrow(/line 3: text: expected "- 項目", actual "\* 項目"/);
     expect(document.body.children).toHaveLength(0);
   });
 });

@@ -17,15 +17,21 @@ import {
   type InlineStyle,
   isListLine,
   type LineDescription,
+  linesShowingSource,
+  orderedRange,
+  type Selection,
+  selectionTouches,
   type Span,
   type SpanRole,
 } from "../core/index.ts";
-import { lineElementsOf, lineTextOf } from "./dom-position.ts";
+import { lineElementsOf, lineTextOf, readDomSelection } from "./dom-position.ts";
 import type { EditorView } from "./editor.ts";
+import { LINK_SUGGESTIONS_CLASS } from "./link-suggestions.ts";
 import {
   BOX_CLASSES,
   CHECKED_ATTRIBUTE,
   EMBED_ONLY_ATTRIBUTE,
+  EXPANDED_ATTRIBUTE,
   FIGURE_CLASS,
   FIGURE_TARGET_ATTRIBUTE,
   FIGURES_CLASS,
@@ -36,6 +42,7 @@ import {
   LINK_MARK_CLASS,
   LINK_SEPARATOR_CLASS,
   MARK_CLASS,
+  SOURCE_ATTRIBUTE,
   STYLE_CLASSES,
   TASK_MARK_CLASS,
 } from "./render.ts";
@@ -66,30 +73,101 @@ export type SpanSnapshot = {
   readonly styles: readonly InlineStyle[];
 };
 
+/** A link on a line: the range of the line's text it covers, and whether its source shows. */
+export type LinkSnapshot = {
+  readonly from: number;
+  readonly to: number;
+  readonly expanded: boolean;
+};
+
 /** One line as drawn. */
 export type LineSnapshot = {
   /** The raw text the line element holds. */
   readonly text: string;
   readonly kind: LineKind;
+  /**
+   * Whether the line shows its hidden source: a heading's `#`s, a task's
+   * `- [ ]`, the source of a line of embeds only.
+   */
+  readonly showsSource: boolean;
   readonly spans: readonly SpanSnapshot[];
+  /** The line's links, in order. */
+  readonly links: readonly LinkSnapshot[];
   /** The target of each embed whose image is drawn below the line, in order. */
   readonly embeds: readonly string[];
 };
 
+/** A file the link suggestions offer: its name as listed, and its folder when shown. */
+export type CandidateSnapshot = {
+  readonly name: string;
+  /** Shown only when files of the same name are in other folders; `/` is the vault's root. */
+  readonly folder?: string;
+};
+
+/**
+ * The link suggestions: closed, or open with the candidates in order, the
+ * chosen one's index, and the status shown instead of candidates
+ * (listing the files, nothing matches).
+ */
+export type LinkSuggestionsSnapshot =
+  | { readonly open: false }
+  | {
+      readonly open: true;
+      readonly candidates: readonly CandidateSnapshot[];
+      readonly chosen?: number;
+      readonly status?: string;
+    };
+
 /** What the editor shows. */
 export type EditorSnapshot = {
   readonly lines: readonly LineSnapshot[];
+  /**
+   * The DOM selection in the model's lines and columns; undefined when it
+   * is not in the editor (the focus is elsewhere).
+   */
+  readonly selection: Selection | undefined;
+  /** Whether an IME composition is in progress. */
+  readonly composing: boolean;
+  readonly linkSuggestions: LinkSuggestionsSnapshot;
 };
 
 /** Reads what `view` shows from its DOM. */
 export const snapshotOf = (view: EditorView): EditorSnapshot => ({
   lines: lineElementsOf(view.element).map(lineSnapshotOf),
+  selection: readDomSelection(view.element),
+  composing: view.composing(),
+  linkSuggestions: linkSuggestionsOf(view),
 });
+
+const linkSuggestionsOf = (view: EditorView): LinkSuggestionsSnapshot => {
+  const list = view.element.parentElement?.querySelector(`.${LINK_SUGGESTIONS_CLASS}`);
+  if (list == null || !list.matches(":popover-open")) return { open: false };
+  const options = Array.from(list.querySelectorAll("[role=option]"));
+  const candidates = options.map((option): CandidateSnapshot => {
+    const name = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-name`)?.textContent ?? "";
+    const folder = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-folder`)?.textContent;
+    return folder == null ? { name } : { name, folder };
+  });
+  const chosen = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
+  const status = list.querySelector(`.${LINK_SUGGESTIONS_CLASS}-status`)?.textContent;
+  return {
+    open: true,
+    candidates,
+    ...(chosen === -1 ? {} : { chosen }),
+    ...(status == null ? {} : { status }),
+  };
+};
 
 const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
   text: lineTextOf(element),
   kind: kindOf(element),
+  showsSource: element.hasAttribute(SOURCE_ATTRIBUTE),
   spans: spansOf(element),
+  links: Array.from(element.querySelectorAll<HTMLElement>(`.${LINK_CLASS}`), (link) => ({
+    from: Number(link.dataset["from"]),
+    to: Number(link.dataset["to"]),
+    expanded: link.hasAttribute(EXPANDED_ATTRIBUTE),
+  })),
   embeds: embedsBelow(element),
 });
 
@@ -251,50 +329,113 @@ const expectedKind = (description: LineDescription): LineKind =>
     embedOnly: description.embedOnly === true,
   });
 
-/** What line `index` of the view's note should look like on screen, worked out from the model. */
-const expectedLine = (view: EditorView, index: number): LineSnapshot => {
-  const { note } = view.state();
+/** The links among `spans`, each once, expanded as `showLinkSource` expands them. */
+const expectedLinks = (
+  spans: readonly Span[],
+  selection: Selection,
+  index: number,
+): LinkSnapshot[] => {
+  const links = new Map<number, LinkSnapshot>();
+  for (const { link } of spans) {
+    if (link === undefined || links.has(link.from)) continue;
+    const expanded = selectionTouches(selection, index, link);
+    links.set(link.from, { from: link.from, to: link.to, expanded });
+  }
+  return [...links.values()];
+};
+
+/**
+ * What line `index` of the view's note should look like on screen, worked
+ * out from the model; `showingSource` are the lines that show their source.
+ */
+const expectedLine = (
+  view: EditorView,
+  index: number,
+  showingSource: ReadonlySet<number>,
+): LineSnapshot => {
+  const { note, selection } = view.state();
   const description = describeNoteLine(note, index);
   return {
     text: note.lines[index]?.text ?? "",
     kind: expectedKind(description),
+    showsSource: showingSource.has(index),
     spans: expectedSpans(description.spans),
+    links: expectedLinks(description.spans, selection, index),
     embeds: embedsOf(description).map((embed) => embed.target),
   };
 };
 
-/**
- * What a mismatch is about. `line-count` and the per-line items so far;
- * more (the selection, the lines showing their source) can join the union.
- */
-export type MismatchItem = "line-count" | "text" | "kind" | "spans" | "embeds";
+/** What a mismatch is about: the line count, the selection, or one item of a line. */
+export type MismatchItem =
+  | "line-count"
+  | "selection"
+  | "text"
+  | "kind"
+  | "showsSource"
+  | "spans"
+  | "links"
+  | "embeds";
+
+/** The items of a line a check compares, in the order it reports them. */
+const LINE_ITEMS = ["text", "kind", "showsSource", "spans", "links", "embeds"] as const;
 
 /** One way the screen disagrees with the model. */
 export type Mismatch = {
-  /** The model's line it is on; for `line-count`, where the lines start to differ. */
+  /**
+   * The model's line it is on; for `line-count`, where the lines start to
+   * differ; none for `selection`.
+   */
   readonly line?: number;
   readonly item: MismatchItem;
   readonly expected: unknown;
   readonly actual: unknown;
 };
 
-/** Which part of the note to check: all of it, or only some lines (by the model's numbering). */
+/**
+ * Which part of the note to check: all of it, or only some lines (by the
+ * model's numbering). Only some lines always takes in, too, the lines the
+ * selection is on and the lines that show their source or have a link
+ * expanded, on screen or by the model, since moving the selection changes those.
+ */
 export type CheckScope = "whole" | { readonly lines: readonly number[] };
 
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
+ * The lines whose look depends on where the selection is: the ones it is
+ * on, and the ones that show their source or have a link expanded, by the
+ * model (`showingSource`) or on screen.
+ */
+const linesTheSelectionShapes = (
+  view: EditorView,
+  showingSource: ReadonlySet<number>,
+): number[] => {
+  const { start, end } = orderedRange(view.state().selection);
+  const lines = [...showingSource];
+  for (let line = start.line; line <= end.line; line++) lines.push(line);
+  lineElementsOf(view.element).forEach((element, index) => {
+    if (element.matches(`[${SOURCE_ATTRIBUTE}], :has([${EXPANDED_ATTRIBUTE}])`)) lines.push(index);
+  });
+  return lines;
+};
+
+/**
  * How the screen of `view` disagrees with its model: none when they agree.
- * Compares the number of lines and, for each line in `scope`, its text, its
- * kind, its spans and its embeds with what `describeLine` says. A mismatch
- * is an expected outcome, not a defect, so it is returned, not raised.
+ * Compares the number of lines; the DOM selection with the model's, unless
+ * a composition is in progress (the browser then moves it itself) or it is
+ * not in the editor (the model keeps it for when the focus comes back); and,
+ * for each line in `scope`, its text, its kind, its spans and its embeds
+ * with what `describeLine` says, and whether it shows its source and which
+ * of its links are expanded with what the model's selection makes them
+ * (`linesShowingSource`, `selectionTouches`). A mismatch is an expected
+ * outcome, not a defect, so it is returned, not raised.
  *
  * When a line is missing or extra on screen, the lines before and after it
  * are still matched up with the model's, so only the line count is reported
  * for it, at the line where the two start to differ.
  */
 export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"): Mismatch[] => {
-  const { note } = view.state();
+  const { note, selection } = view.state();
   const elements = lineElementsOf(view.element);
   const expectedTexts = note.lines.map((line) => line.text);
   const actualTexts = elements.map(lineTextOf);
@@ -311,9 +452,14 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   ) {
     tail += 1;
   }
+  const showingSource = new Set(linesShowingSource(note, selection));
   const mismatches: Mismatch[] = [];
   if (expectedCount !== actualCount) {
     mismatches.push({ line: head, item: "line-count", expected: expectedCount, actual: actualCount });
+  }
+  const domSelection = readDomSelection(view.element);
+  if (!view.composing() && domSelection !== undefined && !equal(domSelection, selection)) {
+    mismatches.push({ item: "selection", expected: selection, actual: domSelection });
   }
   /** The element drawing model line `index`, if it is matched up with one. */
   const elementFor = (index: number): HTMLElement | undefined => {
@@ -322,13 +468,15 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
     return undefined;
   };
   const lines =
-    scope === "whole" ? expectedTexts.map((_, index) => index) : [...new Set(scope.lines)];
+    scope === "whole"
+      ? expectedTexts.map((_, index) => index)
+      : [...new Set([...scope.lines, ...linesTheSelectionShapes(view, showingSource)])];
   for (const index of lines.toSorted((a, b) => a - b)) {
     const element = elementFor(index);
     if (element === undefined) continue;
-    const expected = expectedLine(view, index);
+    const expected = expectedLine(view, index, showingSource);
     const actual = lineSnapshotOf(element);
-    for (const item of ["text", "kind", "spans", "embeds"] as const) {
+    for (const item of LINE_ITEMS) {
       if (!equal(expected[item], actual[item])) {
         mismatches.push({ line: index, item, expected: expected[item], actual: actual[item] });
       }

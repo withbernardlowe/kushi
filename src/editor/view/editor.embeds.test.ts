@@ -16,9 +16,9 @@ import {
   unmountAll,
 } from "./testing.ts";
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
-  unmountAll();
+  await unmountAll();
 });
 
 const INK_FAINT = "rgb(179, 176, 170)";
@@ -262,7 +262,7 @@ describe("how images are laid out", () => {
     const vault = fakeVault({ "seen.png": await png(64, 48) });
     const first = mount("![[seen.png]]", vault);
     await expect.poll(() => sizesBelow(first, 0)).toEqual(["64x48"]);
-    unmountAll();
+    await unmountAll();
     const view = mountForTest("![[seen.png]]", {
       linkFiles: vault.linkFiles,
       images: {
@@ -550,7 +550,7 @@ describe("an embed's size", () => {
     const vault = fakeVault({ "seen.png": await png(60, 40) });
     const first = mount("![[seen.png]]", vault);
     await expect.poll(() => sizesBelow(first, 0)).toEqual(["60x40"]);
-    unmountAll();
+    await unmountAll();
     const view = mountForTest("![[seen.png|300]]", {
       linkFiles: vault.linkFiles,
       images: {

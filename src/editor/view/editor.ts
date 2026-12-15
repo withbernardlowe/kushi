@@ -83,6 +83,11 @@ export type EditorView = {
   readonly replace: (replacementsFor: (text: string) => readonly Replacement[]) => void;
   readonly focus: () => void;
   /**
+   * Whether an IME composition is in progress: the browser is editing the
+   * lines it is on, and the model catches up when it ends.
+   */
+  readonly composing: () => boolean;
+  /**
    * Resolves once the editor has handled the input given so far: no
    * composition is in progress (one that ended has reached the model), the
    * lines it changed are drawn, and the last selectionchange is handled.
@@ -442,6 +447,7 @@ export const mountEditor = (
       element.focus();
       select(state.selection);
     },
+    composing: () => composition !== undefined,
     settled,
     destroy: () => {
       destroyed = true;

@@ -4,9 +4,9 @@ import { panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
 import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
-  unmountAll();
+  await unmountAll();
 });
 
 const INK = "rgb(42, 42, 42)";

@@ -49,7 +49,7 @@ export const TASK_MARK_CLASS = "kushi-task-mark";
  * start or the selection covers its opening mark: the raw `#`s or `- [ ]`
  * show instead of the level marker or the box.
  */
-const SOURCE_ATTRIBUTE = "data-show-source";
+export const SOURCE_ATTRIBUTE = "data-show-source";
 
 /** Set on a checked task's line element, whose text steps back to ink-meta. */
 export const CHECKED_ATTRIBUTE = "data-checked";
@@ -144,7 +144,7 @@ const renderFigures = (embeds: readonly Embed[]): HTMLElement => {
 };
 
 /** Set on a link element while the selection touches it: its source shows. */
-const EXPANDED_ATTRIBUTE = "data-expanded";
+export const EXPANDED_ATTRIBUTE = "data-expanded";
 
 export const STYLE_CLASSES: Readonly<Record<Exclude<InlineStyle, BoxStyle | "link">, string>> = {
   strong: "kushi-strong",
