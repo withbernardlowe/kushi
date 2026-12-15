@@ -148,6 +148,8 @@ const mismatches = await page.evaluate(() => globalThis.kushiDevEditor.check());
 
 （這裡只列出幾個欄位，snapshot 的每一行還有展開的連結、嵌入等。）`mismatches` 是 `[]`。不是空的時，每一筆有行號（選取範圍那一筆沒有）、項目、預期值與實際值，就是畫面與模型不一致的地方，先修好再交給人。組字時，`imeSetComposition` 之後 `snapshot().composing` 是 `true`，`insertText` 結束組字後再 `settled()`，snapshot 就是對齊回模型的結果。
 
+`pnpm dev` 下另外還有增量檢查（incremental check）：app 給編輯器 `checkAfterInput` 選項（`snapshot.ts` 的 `logMismatches`），每次輸入處理完，就對改到的行、選取範圍與顯示原文的行跑一致性檢查，不一致時用 `console.error` 印出 `formatMismatches` 的訊息，編輯器照常運作。所以用 Playwright 操作時，順手收集 console 的 error（`page.on("console", …)`），有這則訊息就是畫面與模型不一致。它只看改到的行，沒改到的行壞了要靠 `check()` 才看得到。正式版不傳這個選項，也不 import 檢查模組。瀏覽器測試要打開它時，傳給 `mountForTest(text, { checkAfterInput: logMismatches })`。
+
 ## 版本比較（`pnpm perf:compare`）
 
 改到編輯器輸入、算繪、選取的熱路徑（hot path）時，push 前在自己的機器上跑一次 `pnpm perf:compare`，確認沒有比錨點版本（anchor）慢。CI 跑的是同一個指令。
