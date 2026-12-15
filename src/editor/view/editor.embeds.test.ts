@@ -13,6 +13,7 @@ import {
   mountForTest,
   mouse,
   placeCaret,
+  solidPng,
   unmountAll,
   withClipboard,
 } from "./testing.ts";
@@ -27,14 +28,8 @@ const INK_FAINT = "rgb(179, 176, 170)";
 const INK_META = "rgb(154, 151, 146)";
 
 /** A PNG `width` by `height`, filled with one colour. */
-const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffer>> => {
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d") ?? panic("no 2d context");
-  context.fillStyle = "#8a6a4a";
-  context.fillRect(0, 0, width, height);
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  return new Uint8Array(await blob.arrayBuffer());
-};
+const png = (width: number, height: number): Uint8Array<ArrayBuffer> =>
+  solidPng(width, height, [0x8a, 0x6a, 0x4a]);
 
 const NOTE_PATH = childPath(undefined, "筆記/旅行.md");
 
@@ -62,7 +57,7 @@ const sizesBelow = (view: EditorView, line: number): string[] =>
 
 describe("image embeds", () => {
   test("![[a.png]] shows the vault's image below its line", async () => {
-    const vault = fakeVault({ "附件/a.png": await png(40, 30), "b.png": await png(20, 10) });
+    const vault = fakeVault({ "附件/a.png": png(40, 30), "b.png": png(20, 10) });
     const view = mount("![[a.png]]\n文字", vault);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
     expect(snapshotOf(view).lines[0]?.text).toBe("![[a.png]]");
@@ -73,7 +68,7 @@ describe("image embeds", () => {
     const vault = fakeVault({
       "某筆記.md": "unreadable",
       "x.pdf": "unreadable",
-      "a.png": await png(40, 30),
+      "a.png": png(40, 30),
     });
     const view = mount("![[某筆記]]\n![[x.pdf]]\n![[a.png]]", vault);
     // An embed's file is read as its figure is drawn, on mounting; the image
@@ -96,9 +91,9 @@ const boxesBelow = (view: EditorView, line: number): (string | null)[] =>
 describe("![alt](destination) embeds", () => {
   test("a path from the vault's root, or from the note's folder with ./ or ../, shows the vault's image", async () => {
     const vault = fakeVault({
-      "附件/a.png": await png(40, 30),
-      "筆記/b.png": await png(30, 20),
-      "c.png": await png(20, 10),
+      "附件/a.png": png(40, 30),
+      "筆記/b.png": png(30, 20),
+      "c.png": png(20, 10),
     });
     const view = mount("![說明](附件/a.png)\n![說明](./b.png)\n![說明](../c.png)", vault);
     await expect
@@ -108,7 +103,7 @@ describe("![alt](destination) embeds", () => {
   });
 
   test("%20 and < > both find a name with a space", async () => {
-    const vault = fakeVault({ "我的 照片.png": await png(40, 30) });
+    const vault = fakeVault({ "我的 照片.png": png(40, 30) });
     const view = mount("![說明](我的%20照片.png) ![說明](<我的 照片.png>)", vault);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30", "40x30"]);
     expect(vault.reads).toEqual(["我的 照片.png"]);
@@ -130,7 +125,7 @@ describe("![alt](destination) embeds", () => {
   });
 
   test("a line of them only hides its source while the caret is elsewhere", async () => {
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("第一行\n![說明](a.png)", vault);
     await placeCaret(view, 0, 0);
     await expect.poll(() => sizesBelow(view, 1)).toEqual(["40x30"]);
@@ -185,7 +180,7 @@ describe("web images", () => {
 
 describe("the source of a line of embeds only", () => {
   test("hides while the caret is elsewhere and shows with the caret anywhere on the line, moving nothing", async () => {
-    const vault = fakeVault({ "a.png": await png(40, 30), "b.png": await png(30, 20) });
+    const vault = fakeVault({ "a.png": png(40, 30), "b.png": png(30, 20) });
     const view = mount("第一行\n![[a.png]] ![[b.png]]\n第三行", vault);
     await placeCaret(view, 0, 0);
     await expect.poll(() => sizesBelow(view, 1)).toEqual(["40x30", "30x20"]);
@@ -207,7 +202,7 @@ describe("the source of a line of embeds only", () => {
   });
 
   test("an embed among text is always shown, faint, its image below the whole line", async () => {
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("看這張 ![[a.png]] 很美\n下一行", vault);
     await placeCaret(view, 1, 0);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
@@ -234,9 +229,9 @@ const rectOf = (element: Element) => element.getBoundingClientRect();
 describe("how images are laid out", () => {
   test("several on one line sit side by side in order, and wrap when the column is full", async () => {
     const vault = fakeVault({
-      "a.png": await png(100, 40),
-      "b.png": await png(120, 40),
-      "c.png": await png(700, 40),
+      "a.png": png(100, 40),
+      "b.png": png(120, 40),
+      "c.png": png(700, 40),
     });
     const view = mount("![[b.png]] ![[a.png]] ![[c.png]]", vault);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["120x40", "100x40", "700x40"]);
@@ -247,7 +242,7 @@ describe("how images are laid out", () => {
   });
 
   test("an image is never wider than the text column, and a small one is not enlarged", async () => {
-    const vault = fakeVault({ "wide.png": await png(2000, 1000), "small.png": await png(16, 12) });
+    const vault = fakeVault({ "wide.png": png(2000, 1000), "small.png": png(16, 12) });
     const view = mount("![[wide.png]]\n![[small.png]]", vault);
     await expect.poll(() => sizesBelow(view, 1)).toEqual(["16x12"]);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["2000x1000"]);
@@ -260,7 +255,7 @@ describe("how images are laid out", () => {
   });
 
   test("an image seen before keeps its place before it loads again", async () => {
-    const vault = fakeVault({ "seen.png": await png(64, 48) });
+    const vault = fakeVault({ "seen.png": png(64, 48) });
     const first = mount("![[seen.png]]", vault);
     await expect.poll(() => sizesBelow(first, 0)).toEqual(["64x48"]);
     await unmountAll();
@@ -280,7 +275,7 @@ describe("how images are laid out", () => {
 describe("loading", () => {
   test("an image embedded twice is read once, and its URL revoked once nothing shows it", async () => {
     const revoked = vi.spyOn(URL, "revokeObjectURL");
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("![[a.png]]\n看 ![[A.PNG]] 兩次 ![[a.png]]", vault);
     await expect.poll(() => sizesBelow(view, 1)).toEqual(["40x30", "40x30"]);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
@@ -294,7 +289,7 @@ describe("loading", () => {
 
   test("deleting an embed's source takes its image away, and revokes its URL", async () => {
     const revoked = vi.spyOn(URL, "revokeObjectURL");
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("看 ![[a.png]]", vault);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
     await placeCaret(view, 0, 12);
@@ -309,7 +304,7 @@ describe("loading", () => {
     const vault = fakeVault({});
     const view = mount("![[新.png]]", vault);
     await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 新.png");
-    vault.add("附件/新.png", await png(30, 30));
+    vault.add("附件/新.png", png(30, 30));
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["30x30"]);
   });
 
@@ -317,14 +312,14 @@ describe("loading", () => {
     const vault = fakeVault({ "a.png": "gone" });
     const view = mount("![[a.png]]", vault);
     await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 a.png");
-    vault.add("a.png", await png(30, 30));
+    vault.add("a.png", png(30, 30));
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["30x30"]);
   });
 });
 
 describe("scrolling", () => {
   test("an image above the line being read, finishing loading, does not push that line away", async () => {
-    const bytes = await png(60, 400);
+    const bytes = png(60, 400);
     let finish = () => {};
     const below = Array.from({ length: 80 }, (_, index) => `第 ${index + 1} 行`);
     const view = mountForTest(["![[a.png]]", ...below].join("\n"), {
@@ -371,7 +366,7 @@ describe("a figure that cannot show its image", () => {
   });
 
   test("fixing the file name shows the image at once", async () => {
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("看 ![[b.png]]", vault);
     await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 b.png");
     view.select({ anchor: { line: 0, column: 5 }, focus: { line: 0, column: 6 } });
@@ -384,7 +379,7 @@ describe("a figure that cannot show its image", () => {
 
 describe("editing around images", () => {
   test("clicking an image puts the caret at the end of its line, showing the source", async () => {
-    const vault = fakeVault({ "a.png": await png(80, 60), "b.png": await png(80, 60) });
+    const vault = fakeVault({ "a.png": png(80, 60), "b.png": png(80, 60) });
     const view = mount("第一行\n![[a.png]] ![[b.png]]\n第三行", vault);
     await placeCaret(view, 0, 0);
     await expect.poll(() => sizesBelow(view, 1)).toHaveLength(2);
@@ -397,7 +392,7 @@ describe("editing around images", () => {
   });
 
   test("the up and down arrows pass over images to the text above and below", async () => {
-    const vault = fakeVault({ "a.png": await png(80, 60) });
+    const vault = fakeVault({ "a.png": png(80, 60) });
     const view = mount("第一行\n看 ![[a.png]]\n第三行\n![[a.png]]\n第五行", vault);
     await expect.poll(() => sizesBelow(view, 3)).toHaveLength(1);
     // Column 0, so the caret never lands right after a ![[, where ↑↓ choose a link suggestion.
@@ -417,7 +412,7 @@ describe("editing around images", () => {
   });
 
   test("copying puts the source on the clipboard, not the image", async () => {
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("前\n![[a.png]]\n後", vault);
     await expect.poll(() => sizesBelow(view, 1)).toHaveLength(1);
     view.select({ anchor: { line: 0, column: 0 }, focus: { line: 2, column: 1 } });
@@ -434,7 +429,7 @@ describe("editing around images", () => {
   });
 
   test("undo and redo take the image away and bring it back", async () => {
-    const vault = fakeVault({ "a.png": await png(40, 30) });
+    const vault = fakeVault({ "a.png": png(40, 30) });
     const view = mount("", vault);
     await userEvent.keyboard("![[[[a.png]]");
     await view.settled();
@@ -469,7 +464,7 @@ describe.runIf(inChromium)("composing on a line with images", () => {
   ])(
     "keeps its images, boxes and source in place, never redrawn: $text",
     async ({ text, column }) => {
-      const vault = fakeVault({ "a.png": await png(80, 60) });
+      const vault = fakeVault({ "a.png": png(80, 60) });
       const view = mount(`${text}\n下一行`, vault);
       await expect.poll(() => sizesBelow(view, 0)).toEqual(["80x60"]);
       await placeCaret(view, 0, column);
@@ -503,7 +498,7 @@ const drawnSize = (element: Element): [number, number] => {
 
 describe("an embed's size", () => {
   test("|300 sets the width, the height following; |300x200 sets both", async () => {
-    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const vault = fakeVault({ "a.png": png(60, 40) });
     const view = mount("![[a.png|300]]\n![[a.png|300x100]]\n![[a.png|abc]]", vault);
     await expect
       .poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length))
@@ -514,7 +509,7 @@ describe("an embed's size", () => {
   });
 
   test("![說明|300](…) and ![說明|300x200](http://…) set it the same way", async () => {
-    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const vault = fakeVault({ "a.png": png(60, 40) });
     const view = mount(`![說明|300](a.png)\n![|200x100](${WEB_IMAGE})\n![說明|abc](a.png)`, vault);
     await expect
       .poll(() => [0, 1, 2].map((line) => imagesBelow(view, line).length))
@@ -525,7 +520,7 @@ describe("an embed's size", () => {
   });
 
   test("a size wider than the text column shrinks to it, keeping its proportions", async () => {
-    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const vault = fakeVault({ "a.png": png(60, 40) });
     const view = mount("![[a.png|5000]]\n![[a.png|5000x1000]]", vault);
     await expect.poll(() => [0, 1].map((line) => imagesBelow(view, line).length)).toEqual([1, 1]);
     const column = Math.round(rectOf(view.element).width);
@@ -540,7 +535,7 @@ describe("an embed's size", () => {
   });
 
   test("an image with a width and a height keeps its place while it loads, so no line below moves", async () => {
-    const bytes = await png(60, 40);
+    const bytes = png(60, 40);
     let finish = () => {};
     const view = mountForTest("![[新.png|300x200]]\n下一行\n再下一行", {
       images: {
@@ -561,7 +556,7 @@ describe("an embed's size", () => {
   });
 
   test("a width alone keeps its place while it loads when the image was seen before", async () => {
-    const vault = fakeVault({ "seen.png": await png(60, 40) });
+    const vault = fakeVault({ "seen.png": png(60, 40) });
     const first = mount("![[seen.png]]", vault);
     await expect.poll(() => sizesBelow(first, 0)).toEqual(["60x40"]);
     await unmountAll();
@@ -577,7 +572,7 @@ describe("an embed's size", () => {
   });
 
   test("changing the size redraws the image at the new size at once", async () => {
-    const vault = fakeVault({ "a.png": await png(60, 40) });
+    const vault = fakeVault({ "a.png": png(60, 40) });
     const view = mount("看 ![[a.png|300]]", vault);
     await expect.poll(() => imagesBelow(view, 0)).toHaveLength(1);
     const image = imagesBelow(view, 0)[0];
