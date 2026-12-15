@@ -4,10 +4,12 @@ import { panic } from "../../lib/result/index.ts";
 import { caret, type Selection } from "../core/index.ts";
 import type { EditorView } from "./index.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { lineAt, mountForTest, mouse, placeCaret, unmountAll } from "./testing.ts";
+import { lineAt, mountForTest, mouse, placeCaret, unmountAll, withClipboard } from "./testing.ts";
 
-// The clipboard is shared by every test in this file (one browser context),
-// so each test puts on it what it pastes before pasting.
+// The real clipboard is one for the whole browser, shared with every other
+// test file running at once. Each clipboard test runs inside withClipboard,
+// a lock held in Node, so no other file writes the clipboard between its
+// copy and its paste.
 
 const SELECTION_COLOUR = "rgb(10, 20, 30)";
 
@@ -212,81 +214,88 @@ describe("replacing and deleting a selection", () => {
 });
 
 describe("the clipboard", () => {
-  test("copy puts the raw Markdown of the selection on the clipboard, symbols included", async () => {
-    const view = mount("# Title\n\nsome **bold** and `code`");
-    await selectRange(view, range([0, 2], [2, 13]));
-    await userEvent.copy();
-    await view.settled();
-    expect(view.text()).toBe("# Title\n\nsome **bold** and `code`");
-    await placeCaret(view, 2, 24);
-    await userEvent.paste();
-    await view.settled();
-    expect(view.text()).toBe("# Title\n\nsome **bold** and `code`Title\n\nsome **bold**");
-  });
+  test("copy puts the raw Markdown of the selection on the clipboard, symbols included", () =>
+    withClipboard(async () => {
+      const view = mount("# Title\n\nsome **bold** and `code`");
+      await selectRange(view, range([0, 2], [2, 13]));
+      await userEvent.copy();
+      await view.settled();
+      expect(view.text()).toBe("# Title\n\nsome **bold** and `code`");
+      await placeCaret(view, 2, 24);
+      await userEvent.paste();
+      await view.settled();
+      expect(view.text()).toBe("# Title\n\nsome **bold** and `code`Title\n\nsome **bold**");
+    }));
 
-  test("copy writes the selection's raw text as text/plain", async () => {
-    const view = mount("a\r\n**b**");
-    await selectRange(view, range([0, 0], [1, 4]));
-    await userEvent.copy();
-    await view.settled();
-    expect(await plainTextOnClipboard()).toBe("a\r\n**b*");
-  });
+  test("copy writes the selection's raw text as text/plain", () =>
+    withClipboard(async () => {
+      const view = mount("a\r\n**b**");
+      await selectRange(view, range([0, 0], [1, 4]));
+      await userEvent.copy();
+      await view.settled();
+      expect(await plainTextOnClipboard()).toBe("a\r\n**b*");
+    }));
 
-  test("cut puts the selection on the clipboard and removes it", async () => {
-    const view = mount("keep *this* here\nnext");
-    await selectRange(view, range([0, 5], [1, 2]));
-    await userEvent.cut();
-    await view.settled();
-    expect(view.text()).toBe("keep xt");
-    expect(lineTexts(view)).toEqual(["keep xt"]);
-    expect(view.state().selection).toEqual(caret(0, 5));
-    await placeCaret(view, 0, 7);
-    await userEvent.paste();
-    await view.settled();
-    expect(view.text()).toBe("keep xt*this* here\nne");
-  });
+  test("cut puts the selection on the clipboard and removes it", () =>
+    withClipboard(async () => {
+      const view = mount("keep *this* here\nnext");
+      await selectRange(view, range([0, 5], [1, 2]));
+      await userEvent.cut();
+      await view.settled();
+      expect(view.text()).toBe("keep xt");
+      expect(lineTexts(view)).toEqual(["keep xt"]);
+      expect(view.state().selection).toEqual(caret(0, 5));
+      await placeCaret(view, 0, 7);
+      await userEvent.paste();
+      await view.settled();
+      expect(view.text()).toBe("keep xt*this* here\nne");
+    }));
 
-  test("pasting several lines keeps every line break and blank line", async () => {
-    const view = mount("ab");
-    await putOnClipboard({ "text/plain": "one\n\n\ntwo\nthree" });
-    await placeCaret(view, 0, 1);
-    await userEvent.paste();
-    await view.settled();
-    expect(view.text()).toBe("aone\n\n\ntwo\nthreeb");
-    expect(lineTexts(view)).toEqual(["aone", "", "", "two", "threeb"]);
-    expect(view.state().selection).toEqual(caret(4, 5));
-  });
+  test("pasting several lines keeps every line break and blank line", () =>
+    withClipboard(async () => {
+      const view = mount("ab");
+      await putOnClipboard({ "text/plain": "one\n\n\ntwo\nthree" });
+      await placeCaret(view, 0, 1);
+      await userEvent.paste();
+      await view.settled();
+      expect(view.text()).toBe("aone\n\n\ntwo\nthreeb");
+      expect(lineTexts(view)).toEqual(["aone", "", "", "two", "threeb"]);
+      expect(view.state().selection).toEqual(caret(4, 5));
+    }));
 
-  test("pasting text with CRLF line breaks splits it into lines in the note's own ending", async () => {
-    const view = mount("ab");
-    await putOnClipboard({ "text/plain": "one\r\n\r\ntwo" });
-    await placeCaret(view, 0, 1);
-    await userEvent.paste();
-    await view.settled();
-    expect(lineTexts(view)).toEqual(["aone", "", "twob"]);
-    expect(view.text()).toBe("aone\n\ntwob");
-  });
+  test("pasting text with CRLF line breaks splits it into lines in the note's own ending", () =>
+    withClipboard(async () => {
+      const view = mount("ab");
+      await putOnClipboard({ "text/plain": "one\r\n\r\ntwo" });
+      await placeCaret(view, 0, 1);
+      await userEvent.paste();
+      await view.settled();
+      expect(lineTexts(view)).toEqual(["aone", "", "twob"]);
+      expect(view.text()).toBe("aone\n\ntwob");
+    }));
 
-  test("pasting formatted content from a web page brings in only its plain text", async () => {
-    const view = mount("ab");
-    await putOnClipboard({
-      "text/html": "<p><b>Bold</b> and <a href='https://example.com'>link</a></p>",
-      "text/plain": "Bold and link",
-    });
-    await placeCaret(view, 0, 1);
-    await userEvent.paste();
-    await view.settled();
-    expect(view.text()).toBe("aBold and linkb");
-    expect(lineAt(view, 0).querySelector("b, a, p")).toBeNull();
-    expect(lineTexts(view)).toEqual(["aBold and linkb"]);
-  });
+  test("pasting formatted content from a web page brings in only its plain text", () =>
+    withClipboard(async () => {
+      const view = mount("ab");
+      await putOnClipboard({
+        "text/html": "<p><b>Bold</b> and <a href='https://example.com'>link</a></p>",
+        "text/plain": "Bold and link",
+      });
+      await placeCaret(view, 0, 1);
+      await userEvent.paste();
+      await view.settled();
+      expect(view.text()).toBe("aBold and linkb");
+      expect(lineAt(view, 0).querySelector("b, a, p")).toBeNull();
+      expect(lineTexts(view)).toEqual(["aBold and linkb"]);
+    }));
 
-  test("pasting replaces the selection", async () => {
-    const view = mount("hello world");
-    await putOnClipboard({ "text/plain": "there" });
-    await selectRange(view, range([0, 6], [0, 11]));
-    await userEvent.paste();
-    await view.settled();
-    expect(view.text()).toBe("hello there");
-  });
+  test("pasting replaces the selection", () =>
+    withClipboard(async () => {
+      const view = mount("hello world");
+      await putOnClipboard({ "text/plain": "there" });
+      await selectRange(view, range([0, 6], [0, 11]));
+      await userEvent.paste();
+      await view.settled();
+      expect(view.text()).toBe("hello there");
+    }));
 });
