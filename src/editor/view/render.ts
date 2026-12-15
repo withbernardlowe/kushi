@@ -49,22 +49,22 @@ export const TASK_MARK_CLASS = "kushi-task-mark";
  * start or the selection covers its opening mark: the raw `#`s or `- [ ]`
  * show instead of the level marker or the box.
  */
-const SOURCE_ATTRIBUTE = "data-show-source";
+export const SOURCE_ATTRIBUTE = "data-show-source";
 
 /** Set on a checked task's line element, whose text steps back to ink-meta. */
-const CHECKED_ATTRIBUTE = "data-checked";
+export const CHECKED_ATTRIBUTE = "data-checked";
 
 /**
  * Holds a list marker and the indent before it, drawn faint and hanging
  * outside the text, `marker-gap` left of it (see editor.css).
  */
-const LINE_MARK_CLASS = "kushi-line-mark";
+export const LINE_MARK_CLASS = "kushi-line-mark";
 
 /** Holds the whitespace right before a line's text, hanging just left of it, unseen. */
-const HANGING_SPACE_CLASS = "kushi-hanging-space";
+export const HANGING_SPACE_CLASS = "kushi-hanging-space";
 
 /** Holds an inline delimiter (`**`, `*`, `==`, `~~`, `` ` ``), always drawn faint. */
-const MARK_CLASS = "kushi-mark";
+export const MARK_CLASS = "kushi-mark";
 
 /**
  * Styles drawn on one element around all of a styled range, delimiters
@@ -72,7 +72,7 @@ const MARK_CLASS = "kushi-mark";
  */
 type BoxStyle = Extract<InlineStyle, "code" | "highlight">;
 
-const BOX_CLASSES: Readonly<Record<BoxStyle, string>> = {
+export const BOX_CLASSES: Readonly<Record<BoxStyle, string>> = {
   code: "kushi-code",
   highlight: "kushi-highlight",
 };
@@ -90,14 +90,14 @@ export const LINK_CLASS = "kushi-link";
 const LINK_TEXT_CLASS = "kushi-link-text";
 
 /** Holds a link's source (`[`, `](url)`, `[[`, `]]`), shown only while it is expanded. */
-const LINK_MARK_CLASS = "kushi-link-mark";
+export const LINK_MARK_CLASS = "kushi-link-mark";
 
 /**
  * Holds the `#` between an internal link's note and heading, which shows
  * as ` › ` while the link is collapsed (see editor.css). The `#` is in a
  * link-mark element inside it, so it hides with the link's other source.
  */
-const LINK_SEPARATOR_CLASS = "kushi-link-separator";
+export const LINK_SEPARATOR_CLASS = "kushi-link-separator";
 
 /**
  * The image area: drawn right after a line element that holds embeds, not
@@ -109,11 +109,14 @@ export const FIGURES_CLASS = "kushi-figures";
 /** Where one embed's image (or the box saying why there is none) is drawn. */
 export const FIGURE_CLASS = "kushi-figure";
 
+/** Set on each figure to the target of the embed it is drawn for, as written. */
+export const FIGURE_TARGET_ATTRIBUTE = "data-target";
+
 /**
  * Set on the line element of a line that holds embeds and whitespace only:
  * its source is hidden, keeping its place, unless the line shows its source.
  */
-const EMBED_ONLY_ATTRIBUTE = "data-embed-only";
+export const EMBED_ONLY_ATTRIBUTE = "data-embed-only";
 
 /** The image area drawn after each line element that has one. */
 const figuresOf = new WeakMap<Element, HTMLElement>();
@@ -133,6 +136,7 @@ const renderFigures = (embeds: readonly Embed[]): HTMLElement => {
   for (const embed of embeds) {
     const figure = document.createElement("span");
     figure.className = FIGURE_CLASS;
+    figure.setAttribute(FIGURE_TARGET_ATTRIBUTE, embed.target);
     embedsOfFigures.set(figure, embed);
     area.append(figure);
   }
@@ -140,9 +144,9 @@ const renderFigures = (embeds: readonly Embed[]): HTMLElement => {
 };
 
 /** Set on a link element while the selection touches it: its source shows. */
-const EXPANDED_ATTRIBUTE = "data-expanded";
+export const EXPANDED_ATTRIBUTE = "data-expanded";
 
-const STYLE_CLASSES: Readonly<Record<Exclude<InlineStyle, BoxStyle | "link">, string>> = {
+export const STYLE_CLASSES: Readonly<Record<Exclude<InlineStyle, BoxStyle | "link">, string>> = {
   strong: "kushi-strong",
   em: "kushi-em",
   strike: "kushi-strike",
@@ -374,29 +378,36 @@ export const renderNote = (root: HTMLElement, note: NoteText): void => {
  * line element stays as it is. When the edit changed the note's indent unit,
  * every line's level may have changed, so the whole note is redrawn: the
  * price of letting notes indented by two and by four spaces both nest one
- * level per step (see `NoteContext`).
+ * level per step (see `NoteContext`). Returns the lines it drew, by the
+ * note's numbering.
  */
-export const renderChange = (root: HTMLElement, note: NoteText, change: LineChange): void => {
+export const renderChange = (
+  root: HTMLElement,
+  note: NoteText,
+  change: LineChange,
+): readonly number[] => {
   const { from, removed, inserted } = change;
-  if (removed === 0 && inserted === 0) return;
+  if (removed === 0 && inserted === 0) return [];
   const { indentUnit, blocks } = noteContextOf(note);
   if (root.dataset[INDENT_UNIT_KEY] !== String(indentUnit)) {
     renderNote(root, note);
-    return;
+    return note.lines.map((_, index) => index);
   }
   const old = lineElementsOf(root);
   const shift = inserted - removed;
   if (old.length + shift !== note.lines.length) {
     panic(`the editor draws ${old.length} lines; an edit replaced ${from}+${removed}`);
   }
+  const drawn: number[] = [];
   const lines = note.lines.map((_, index) => {
     const kept =
       index < from ? old[index] : index >= from + inserted ? old[index - shift] : undefined;
-    return kept !== undefined && sameBlockLine(drawnBlocks.get(kept), blocks[index])
-      ? kept
-      : drawLine(note, index);
+    if (kept !== undefined && sameBlockLine(drawnBlocks.get(kept), blocks[index])) return kept;
+    drawn.push(index);
+    return drawLine(note, index);
   });
   placeLines(root, lines, blocks);
+  return drawn;
 };
 
 /**

@@ -4,7 +4,15 @@ import { vaultFilesOf, type VaultFiles } from "../../core/links/index.ts";
 import { childPath, type VaultEntry } from "../../core/vault/index.ts";
 import { caret } from "../core/index.ts";
 import type { EditorView, LinkFiles } from "./index.ts";
-import { inChromium, measureLayout, mountForTest, placeCaret, unmountAll } from "./testing.ts";
+import { type CandidateSnapshot, snapshotOf } from "./snapshot.ts";
+import {
+  inChromium,
+  lineAt,
+  measureLayout,
+  mountForTest,
+  placeCaret,
+  unmountAll,
+} from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -41,15 +49,36 @@ const mount = (text: string, paths: readonly string[] | undefined = VAULT): Edit
     linkFiles: filesOf(paths === undefined ? undefined : vaultFilesOf(paths.map(file))).files,
   });
 
+/** The open link suggestions' element, for how they look; null when they are closed. */
 const list = (): HTMLElement | null =>
   document.querySelector<HTMLElement>(".kushi-link-suggestions:popover-open");
 
-/** What the open link suggestions list, top to bottom; empty when they are closed. */
-const shown = (): string[] =>
-  Array.from(list()?.querySelectorAll("[role=option]") ?? [], (option) => option.textContent);
+const suggestionsOf = (view: EditorView) => snapshotOf(view).linkSuggestions;
 
-const chosen = (): string | null | undefined =>
-  list()?.querySelector("[role=option][aria-selected=true]")?.textContent;
+/** Whether the link suggestions are open. */
+const isOpen = (view: EditorView): boolean => suggestionsOf(view).open;
+
+/** A candidate as its option reads: its name, then its folder if shown. */
+const labelOf = ({ name, folder }: CandidateSnapshot): string => name + (folder ?? "");
+
+/** What the open link suggestions list, top to bottom; empty when they are closed. */
+const shown = (view: EditorView): string[] => {
+  const suggestions = suggestionsOf(view);
+  return suggestions.open ? suggestions.candidates.map(labelOf) : [];
+};
+
+const chosen = (view: EditorView): string | undefined => {
+  const suggestions = suggestionsOf(view);
+  if (!suggestions.open || suggestions.chosen === undefined) return undefined;
+  const candidate = suggestions.candidates[suggestions.chosen];
+  return candidate === undefined ? undefined : labelOf(candidate);
+};
+
+/** The status the open link suggestions show instead of candidates, if any. */
+const statusOf = (view: EditorView): string | undefined => {
+  const suggestions = suggestionsOf(view);
+  return suggestions.open ? suggestions.status : undefined;
+};
 
 /** `element`'s text, each bold run of it in brackets. */
 const boldIn = (element: Element | null | undefined): string => {
@@ -84,57 +113,60 @@ describe("link suggestions", () => {
     const view = mount("");
     await userEvent.keyboard(OPEN);
     await expect
-      .poll(shown)
+      .poll(() => shown(view))
       .toEqual(["中文輸入法的精妙奧義", "散步", "想法", "aaa.jpeg", "Kushi 設計"]);
     expect(view.text()).toBe("[[");
   });
 
   test("typing ![[ lists them too", async () => {
-    mount("");
+    const view = mount("");
     await userEvent.keyboard(`!${OPEN}`);
-    await expect.poll(shown).toHaveLength(VAULT.length);
+    await expect.poll(() => shown(view)).toHaveLength(VAULT.length);
   });
 
   test("what is typed after [[ narrows the list to names holding it", async () => {
     const view = mount("寫到[[精妙");
     await placeCaret(view, 0, 6);
-    await expect.poll(shown).toEqual(["中文輸入法的精妙奧義"]);
+    await expect.poll(() => shown(view)).toEqual(["中文輸入法的精妙奧義"]);
     await userEvent.keyboard("k");
-    await expect.poll(shown).toEqual([]);
+    await expect.poll(() => shown(view)).toEqual([]);
   });
 
   test("English names match whatever the case", async () => {
-    mount("");
+    const view = mount("");
     await userEvent.keyboard(`${OPEN}kushi`);
-    await expect.poll(shown).toEqual(["Kushi 設計"]);
+    await expect.poll(() => shown(view)).toEqual(["Kushi 設計"]);
   });
 
   test("the first suggestion is chosen; ↑↓ move the choice, not the caret", async () => {
     const view = mount("");
     await userEvent.keyboard(OPEN);
-    await expect.poll(chosen).toBe("中文輸入法的精妙奧義");
+    await expect.poll(() => chosen(view)).toBe("中文輸入法的精妙奧義");
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
-    await expect.poll(chosen).toBe("想法");
+    expect(chosen(view)).toBe("想法");
     await userEvent.keyboard("{ArrowUp}");
-    await expect.poll(chosen).toBe("散步");
+    expect(chosen(view)).toBe("散步");
     expect(view.state().selection).toEqual(caret(0, 2));
   });
 
   test("Enter writes the chosen note's name, closes the link and puts the caret after ]]", async () => {
     const view = mount("");
     await userEvent.keyboard(`前${OPEN}想`);
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
     await userEvent.keyboard("{Enter}");
+    await view.settled();
     expect(view.text()).toBe("前[[想法]]");
     expect(view.state().selection).toEqual(caret(0, 7));
-    await expect.poll(list).toBeNull();
+    await view.settled();
+    expect(isOpen(view)).toBe(false);
   });
 
   test("Tab picks too; a file other than a note keeps its extension", async () => {
     const view = mount("");
     await userEvent.keyboard(`!${OPEN}aaa`);
-    await expect.poll(shown).toEqual(["aaa.jpeg"]);
+    await expect.poll(() => shown(view)).toEqual(["aaa.jpeg"]);
     await userEvent.keyboard("{Tab}");
+    await view.settled();
     expect(view.text()).toBe("![[aaa.jpeg]]");
     expect(view.state().selection).toEqual(caret(0, 13));
   });
@@ -143,38 +175,39 @@ describe("link suggestions", () => {
     const SHARED = ["2026/想法.md", "想法.md", "2025/想法.md", "散步.md", "日記/散步/想法.md"];
 
     /** The folder each listed option shows, top to bottom; "" when it shows none. */
-    const folders = (): string[] =>
-      Array.from(
-        list()?.querySelectorAll("[role=option]") ?? [],
-        (option) => option.querySelector(".kushi-link-suggestions-folder")?.textContent ?? "",
-      );
+    const folders = (view: EditorView): string[] => {
+      const suggestions = suggestionsOf(view);
+      return suggestions.open ? suggestions.candidates.map(({ folder }) => folder ?? "") : [];
+    };
 
     test("each file sharing it shows its folder; a name no other file has shows none", async () => {
-      mount("", SHARED);
+      const view = mount("", SHARED);
       await userEvent.keyboard(OPEN);
-      await expect.poll(folders).toEqual(["", "2025", "2026", "日記/散步", "/"]);
-      expect(shown()).toEqual(["散步", "想法2025", "想法2026", "想法日記/散步", "想法/"]);
+      await expect.poll(() => folders(view)).toEqual(["", "2025", "2026", "日記/散步", "/"]);
+      expect(shown(view)).toEqual(["散步", "想法2025", "想法2026", "想法日記/散步", "想法/"]);
     });
 
     test("picking one writes its whole path, as Obsidian does", async () => {
       const view = mount("", SHARED);
       await userEvent.keyboard(`${OPEN}想`);
-      await expect.poll(folders).toContain("2025");
-      const index = folders().indexOf("日記/散步");
+      await expect.poll(() => folders(view)).toContain("2025");
+      const index = folders(view).indexOf("日記/散步");
       for (let step = 0; step < index; step++) await userEvent.keyboard("{ArrowDown}");
       await userEvent.keyboard("{Enter}");
+      await view.settled();
       expect(view.text()).toBe("[[日記/散步/想法]]");
     });
 
     test("picking in an alias'd link replaces only the name and keeps the alias", async () => {
       const view = mount("[[舊|別名]] 後", SHARED);
       await placeCaret(view, 0, 3);
-      await expect.poll(shown).toHaveLength(0);
+      await expect.poll(() => shown(view)).toHaveLength(0);
       await userEvent.keyboard("{Backspace}想");
-      await expect.poll(folders).toContain("2026");
-      const index = folders().indexOf("2026");
+      await expect.poll(() => folders(view)).toContain("2026");
+      const index = folders(view).indexOf("2026");
       for (let step = 0; step < index; step++) await userEvent.keyboard("{ArrowDown}");
       await userEvent.keyboard("{Enter}");
+      await view.settled();
       expect(view.text()).toBe("[[2026/想法|別名]] 後");
     });
   });
@@ -208,21 +241,25 @@ describe("link suggestions", () => {
   test("one undo goes back to what was typed before picking", async () => {
     const view = mount("");
     await userEvent.keyboard(`${OPEN}想`);
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
     await userEvent.keyboard("{Enter}");
+    await view.settled();
     expect(view.text()).toBe("[[想法]]");
     await userEvent.keyboard("{Control>}z{/Control}");
+    await view.settled();
     expect(view.text()).toBe("[[想");
   });
 
   test("Esc closes the list and keeps what was typed; Enter then starts a new line", async () => {
     const view = mount("");
     await userEvent.keyboard(`${OPEN}想`);
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
     await userEvent.keyboard("{Escape}");
-    await expect.poll(list).toBeNull();
+    await view.settled();
+    expect(isOpen(view)).toBe(false);
     expect(view.text()).toBe("[[想");
     await userEvent.keyboard("{Enter}");
+    await view.settled();
     expect(view.text()).toBe("[[想\n");
   });
 
@@ -231,43 +268,47 @@ describe("link suggestions", () => {
     { typed: "#", why: "#" },
     { typed: "|", why: "|" },
   ])("typing $why closes the list", async ({ typed }) => {
-    mount("");
+    const view = mount("");
     await userEvent.keyboard(`${OPEN}想`);
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
     await userEvent.keyboard(typed);
-    await expect.poll(list).toBeNull();
+    await view.settled();
+    expect(isOpen(view)).toBe(false);
   });
 
   test("moving the caret out of the [[… closes the list", async () => {
     const view = mount("前面 [[想\n下一行");
     await placeCaret(view, 0, 6);
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
     await placeCaret(view, 1, 1);
-    await expect.poll(list).toBeNull();
+    await view.settled();
+    expect(isOpen(view)).toBe(false);
     await placeCaret(view, 0, 1);
-    await expect.poll(list).toBeNull();
+    await view.settled();
+    expect(isOpen(view)).toBe(false);
   });
 
   test("says when nothing matches", async () => {
-    mount("");
+    const view = mount("");
     await userEvent.keyboard(`${OPEN}xyz`);
-    await expect.poll(() => list()?.textContent).toBe("沒有相符的檔案");
-    expect(shown()).toEqual([]);
+    await expect.poll(() => statusOf(view)).toBe("沒有相符的檔案");
+    expect(shown(view)).toEqual([]);
   });
 
   test("says the files are still being listed, and lists them once they are", async () => {
     const vault = filesOf(undefined);
-    mountForTest("", { linkFiles: vault.files });
+    const view = mountForTest("", { linkFiles: vault.files });
     await userEvent.keyboard(OPEN);
-    await expect.poll(() => list()?.textContent).toBe("正在列出檔案…");
+    await expect.poll(() => statusOf(view)).toBe("正在列出檔案…");
     vault.list(["散步.md"]);
-    await expect.poll(shown).toEqual(["散步"]);
+    await expect.poll(() => shown(view)).toEqual(["散步"]);
   });
 
   test("an editor given no files opens no list", async () => {
-    mountForTest("");
+    const view = mountForTest("");
     await userEvent.keyboard(OPEN);
-    expect(list()).toBeNull();
+    await view.settled();
+    expect(isOpen(view)).toBe(false);
   });
 
   test("floats below the caret without moving the note's text", async () => {
@@ -275,20 +316,20 @@ describe("link suggestions", () => {
     await placeCaret(view, 1, 0);
     const before = measureLayout(view.element);
     await placeCaret(view, 1, 2);
-    await expect.poll(shown).toHaveLength(VAULT.length);
+    await expect.poll(() => shown(view)).toHaveLength(VAULT.length);
     expect(measureLayout(view.element)).toEqual(before);
-    const line = view.element.children[1]?.getBoundingClientRect();
+    const line = lineAt(view, 1).getBoundingClientRect();
     const box = list()?.getBoundingClientRect();
     expect(box?.top).toBeGreaterThanOrEqual(line?.bottom ?? Infinity);
   });
 
   test("a selectionchange that changes nothing leaves the list as it is drawn", async () => {
-    mount("");
+    const view = mount("");
     await userEvent.keyboard(`${OPEN}想`);
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
     const option = list()?.querySelector("[role=option]");
     document.dispatchEvent(new Event("selectionchange"));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await view.settled();
     expect(list()?.querySelector("[role=option]")).toBe(option);
   });
 });
@@ -318,17 +359,18 @@ describe.runIf(inChromium)("link suggestions while composing with an IME", () =>
   test("↑↓ and Enter go to the IME: the choice stays and nothing is picked", async () => {
     const view = mount("");
     await userEvent.keyboard(OPEN);
-    await expect.poll(chosen).toBe("中文輸入法的精妙奧義");
+    await expect.poll(() => chosen(view)).toBe("中文輸入法的精妙奧義");
     await compose("ㄒ");
     await pressDuringComposition("ArrowDown");
     await pressDuringComposition("ArrowUp");
     await pressDuringComposition("ArrowDown");
     await compose("想");
     await pressDuringComposition("Enter");
-    expect(chosen()).toBe("中文輸入法的精妙奧義");
+    expect(chosen(view)).toBe("中文輸入法的精妙奧義");
     await commit("想");
+    await view.settled();
     expect(view.text()).toBe("[[想");
-    await expect.poll(shown).toEqual(["想法"]);
+    await expect.poll(() => shown(view)).toEqual(["想法"]);
   });
 });
 
@@ -338,67 +380,72 @@ describe.runIf(inChromium)("link suggestions filter on what the IME commits", ()
   test("while ㄐㄧㄥ is composed the list stays; once 精 is committed it lists the names holding 精, the first chosen", async () => {
     const view = mount("", VAULT_WITH_精);
     await userEvent.keyboard(`${OPEN}{ArrowDown}`);
-    await expect.poll(shown).toHaveLength(4);
-    const before = shown();
-    const chosenBefore = chosen();
+    await expect.poll(() => shown(view)).toHaveLength(4);
+    const before = shown(view);
+    const chosenBefore = chosen(view);
     expect(chosenBefore).toBe(before[1]);
     for (const text of ["ㄐ", "ㄐㄧ", "ㄐㄧㄥ"]) {
       await compose(text);
-      expect(shown()).toEqual(before);
-      expect(chosen()).toBe(chosenBefore);
+      expect(shown(view)).toEqual(before);
+      expect(chosen(view)).toBe(chosenBefore);
     }
     await compose("精");
-    expect(shown()).toEqual(before);
+    expect(shown(view)).toEqual(before);
     await commit("精");
+    await view.settled();
     expect(view.text()).toBe("[[精");
     await expect
-      .poll(() => shown().toSorted())
+      .poll(() => shown(view).toSorted())
       .toEqual(["中文輸入法的精妙奧義", "精靈"].toSorted());
-    expect(chosen()).toBe(shown()[0]);
+    expect(chosen(view)).toBe(shown(view)[0]);
   });
 
   test("cancelling the composition brings back the list and the choice from before it", async () => {
     const view = mount("", VAULT_WITH_精);
     await userEvent.keyboard(`${OPEN}{ArrowDown}`);
-    await expect.poll(shown).toHaveLength(4);
-    const before = shown();
-    const chosenBefore = chosen();
+    await expect.poll(() => shown(view)).toHaveLength(4);
+    const before = shown(view);
+    const chosenBefore = chosen(view);
     await compose("ㄐㄧㄥ");
     await compose("精");
     await compose(""); // Esc: the IME cancels the composition
+    await view.settled();
     expect(view.text()).toBe("[[");
-    await expect.poll(shown).toEqual(before);
-    expect(chosen()).toBe(chosenBefore);
+    await expect.poll(() => shown(view)).toEqual(before);
+    expect(chosen(view)).toBe(chosenBefore);
     expect(view.state().selection).toEqual(caret(0, 2));
   });
 
   test("a second composition right after a commit filters again on its own commit", async () => {
     const view = mount("", VAULT_WITH_精);
     await userEvent.keyboard(OPEN);
+    await view.settled();
     await compose("ㄐㄧㄥ");
     await commit("精");
-    await expect.poll(shown).toHaveLength(2);
+    await expect.poll(() => shown(view)).toHaveLength(2);
     await compose("ㄇㄧㄠ");
-    expect(shown()).toHaveLength(2);
+    expect(shown(view)).toHaveLength(2);
     await commit("妙");
+    await view.settled();
     expect(view.text()).toBe("[[精妙");
-    await expect.poll(shown).toEqual(["中文輸入法的精妙奧義"]);
-    expect(chosen()).toBe("中文輸入法的精妙奧義");
+    await expect.poll(() => shown(view)).toEqual(["中文輸入法的精妙奧義"]);
+    expect(chosen(view)).toBe("中文輸入法的精妙奧義");
   });
 
   test("files listed again mid-composition wait for the commit", async () => {
     const vault = filesOf(vaultFilesOf(VAULT_WITH_精.map(file)));
     const view = mountForTest("", { linkFiles: vault.files });
     await userEvent.keyboard(OPEN);
-    await expect.poll(shown).toHaveLength(4);
-    const before = shown();
+    await expect.poll(() => shown(view)).toHaveLength(4);
+    const before = shown(view);
     await compose("ㄐㄧㄥ");
     vault.list([...VAULT_WITH_精, "精神.md"]);
-    expect(shown()).toEqual(before);
+    expect(shown(view)).toEqual(before);
     await commit("精");
+    await view.settled();
     expect(view.text()).toBe("[[精");
     await expect
-      .poll(() => shown().toSorted())
+      .poll(() => shown(view).toSorted())
       .toEqual(["中文輸入法的精妙奧義", "精神", "精靈"].toSorted());
   });
 });

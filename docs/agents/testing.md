@@ -50,6 +50,16 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 中文輸入法的測試方法另外寫在 [editor-input.md](editor-input.md)。
 
+### 編輯器測試：snapshot、`settled()` 與自動檢查
+
+編輯器的行為照 [ADR 0010](../adr/0010-drive-the-editor-with-real-input-observe-with-snapshots.md) 驗證：用真實輸入操作，用語意快照（snapshot）觀察。工具都在 `src/editor/view/` 的 `snapshot.ts` 與 `testing.ts`：
+
+- **操作**：鍵盤用 `userEvent`，滑鼠用 `testing.ts` 的 `mouse`，組字用 CDP（見 [editor-input.md](editor-input.md)）。不要直接呼叫 `applyEditIntent` 或自己改模型，那會跳過最容易壞的輸入層。
+- **等**：每次輸入之後 `await view.settled()`。它在組字結束並對齊回模型、改到的行畫完、最後一個 `selectionchange` 處理完時 resolve，已經穩定時下一個 microtask 就 resolve。它不等圖片載入，也不等連結建議的搜尋，要等這些時另外等。不要用 `setTimeout` 或重試迴圈猜要等多久。
+- **觀察**：`snapshotOf(view)` 從 DOM 讀出畫面實際顯示的東西：每一行的原文、種類、是否顯示原文、行內 span、展開的連結、嵌入，加上選取範圍、是否在組字、連結建議的狀態。斷言寫在 snapshot 上，不要自己用 `querySelector` 找 class。它只讀編輯器寫的結構與屬性，不讀 computed style，所以 Chromium 與 Firefox 讀到的一樣；字型、符號是否真的藏起來這類外觀，交給截圖與版面測試。
+- **一致性檢查**（consistency check）：`checkConsistency(view)` 比對畫面與模型應該渲染出的樣子，回傳不一致的清單（一致時是空陣列）；`formatMismatches` 把清單寫成訊息，最多列 5 筆。
+- **自動檢查**：`testing.ts` 的 `unmountAll` 在拆掉每個 `mountForTest` 的編輯器之前，先等它 `settled()`，再跑整篇的一致性檢查，有不一致就讓測試失敗。所以一個測試弄壞了它沒斷言的行，也一樣會紅。測試檔都在 `afterEach` 呼叫它，不用另外寫；效能與 DOM 改動數測試在量測期間不呼叫任何檢查，量完後由它檢查一次。
+
 ### 編輯器的效能關卡
 
 效能關卡不用絕對毫秒當門檻。同樣的程式碼，在舊電腦、模擬執行的瀏覽器、忙碌的 CI runner 上可能慢好幾倍，在很快的開發機上又可能把「每次輸入整篇重來」的退步放過，所以「16ms 內」這種數字在不同機器上會得到不同結論。改由三種任何機器都得到同樣結論的關卡守門，各抓不同的退步：
@@ -88,9 +98,57 @@ KUSHI_TRACE=1 pnpm exec vitest run --project browser src/editor/view/editor.perf
 機器能確認的，自己先確認、先修好，再交給人。
 
 - **外觀**：改了 UI 或樣式，就用 `pnpm dev` 跑起來（網址加上 `?fake-vault=empty`、`ready`、`needs-permission` 或 `unsupported`，就用記憶體裡的範例筆記庫打開 app，不用點真的目錄選擇器；只在 `pnpm dev` 有效；`ready` 時這個記憶體筆記庫也是 `globalThis.kushiDevVault`，可以在 Playwright 的 `page.evaluate` 裡用 `writeOutside`、`failWrites` 做出衝突和存檔失敗），用 Playwright 截圖，自己打開截圖看，對照 `docs/design-system.md`，有不對的先修，修完再截一次。淺色和深色都截（Playwright 的 `colorScheme`），也截出相關的狀態，例如游標停在某處、選取範圍、hover。要確認某個樣式有沒有生效，就截開和關兩個版本，再用 `getBoundingClientRect` 量出差距。最後把截圖交給人看（傳給使用者，或附在 PR 裡），附上你看過、修過什麼。
-- **操作**：點擊、按鍵、選取、剪貼簿、組字這類行為，用 Playwright 在真的頁面上操作一次，檢查結果。會重複用到的確認寫成瀏覽器測試；一次性的確認，script 放在 repo 外的暫存目錄。
+- **操作**：點擊、按鍵、選取、剪貼簿、組字這類行為，用 Playwright 在真的頁面上操作一次，檢查結果。會重複用到的確認寫成瀏覽器測試；一次性的確認，script 放在 repo 外的暫存目錄。編輯器的行為用下面的 `kushiDevEditor` 讀結果，截圖只留給外觀。
 - **手感**才需要人親自試：打字的節奏和延遲感、真實輸入法的表現（候選視窗的位置與閃動、各平台的事件順序）、讀起來舒不舒服。報告或 PR 裡「需要人親自試」的項目只列這些。
 - repo 外的 script 解析不到 `playwright` 這個套件名稱，要用絕對路徑載入 repo 裡的：`import { chromium } from "<repo>/node_modules/playwright/index.mjs"`。
+
+### 用 `kushiDevEditor` 驗證編輯器
+
+`pnpm dev` 下，目前打開那則筆記的編輯器是 `globalThis.kushiDevEditor`，不用從 DOM 找編輯器。換一則筆記時它換成新的編輯器，離開筆記畫面（回到「從左邊選一篇筆記。」）時移除。有沒有 `?fake-vault` 都有，正式版沒有。它在 app 載入後另外載入（`import.meta.env.DEV` 下的動態 import），所以頁面剛打開時要先等它出現（下面例子裡的 `waitForFunction`）；在它載入前的輸入也不會跑增量檢查。它就是那個 `EditorView`（`text()`、`state()`、`composing()`、`settled()` 等），再加上兩個函式：
+
+- `snapshot()`：`snapshotOf` 讀出的 snapshot，可以直接從 `page.evaluate` 傳回來。
+- `check()`：整篇的一致性檢查（`checkConsistency`），一致時是 `[]`。
+
+用法是：用 Playwright 送真實輸入（鍵盤、滑鼠，組字用 CDP 的 `Input.imeSetComposition` 與 `Input.insertText`），每一步 `await settled()`，再讀 snapshot 或跑檢查。不要透過 `kushiDevEditor` 改編輯器（例如 `select`、`replace`），那會跳過輸入層（ADR 0010）。
+
+```js
+const page = await browser.newPage();
+await page.goto(
+  `http://localhost:5173/n/${encodeURIComponent("日記/2026-12-10.md")}?fake-vault=ready`,
+);
+await page.waitForFunction(() => globalThis.kushiDevEditor !== undefined);
+
+await page.locator(".kushi-line", { hasText: "今天把側欄做出來了。" }).click();
+await page.keyboard.press("End");
+await page.keyboard.press("Enter");
+await page.keyboard.type("- 買 **咖啡豆**");
+
+await page.evaluate(() => globalThis.kushiDevEditor.settled());
+const snapshot = await page.evaluate(() => globalThis.kushiDevEditor.snapshot());
+const mismatches = await page.evaluate(() => globalThis.kushiDevEditor.check());
+```
+
+這段跑完，`snapshot.selection` 是 `{ anchor: { line: 3, column: 11 }, focus: { line: 3, column: 11 } }`，`snapshot.lines[3]` 是：
+
+```json
+{
+  "text": "- 買 **咖啡豆**",
+  "kind": { "kind": "list-item", "level": 1 },
+  "showsSource": false,
+  "spans": [
+    { "from": 0, "to": 1, "role": "line-mark", "styles": [] },
+    { "from": 1, "to": 2, "role": "hanging-space", "styles": [] },
+    { "from": 2, "to": 4, "role": "text", "styles": [] },
+    { "from": 4, "to": 6, "role": "mark", "styles": ["strong"] },
+    { "from": 6, "to": 9, "role": "text", "styles": ["strong"] },
+    { "from": 9, "to": 11, "role": "mark", "styles": ["strong"] }
+  ]
+}
+```
+
+（這裡只列出幾個欄位，snapshot 的每一行還有展開的連結、嵌入等。）`mismatches` 是 `[]`。不是空的時，每一筆有行號（選取範圍那一筆沒有）、項目、預期值與實際值，就是畫面與模型不一致的地方，先修好再交給人。組字時，`imeSetComposition` 之後 `snapshot().composing` 是 `true`，`insertText` 結束組字後再 `settled()`，snapshot 就是對齊回模型的結果。
+
+`pnpm dev` 下另外還有增量檢查（incremental check）：app 給編輯器 `checkAfterInput` 選項（`snapshot.ts` 的 `logMismatches`），每次輸入處理完，就對改到的行、選取範圍與顯示原文的行跑一致性檢查，不一致時用 `console.error` 印出 `formatMismatches` 的訊息，編輯器照常運作。所以用 Playwright 操作時，順手收集 console 的 error（`page.on("console", …)`），有這則訊息就是畫面與模型不一致。它只看改到的行，沒改到的行壞了要靠 `check()` 才看得到。正式版不傳這個選項，也不 import 檢查模組；`scripts/verify-dist.ts` 會檢查正式版的 JavaScript 裡沒有這些程式。瀏覽器測試要打開它時，傳給 `mountForTest(text, { checkAfterInput: logMismatches })`。
 
 ## 版本比較（`pnpm perf:compare`）
 

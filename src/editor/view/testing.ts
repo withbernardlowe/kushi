@@ -17,6 +17,7 @@ import { caret } from "../core/index.ts";
 import { lineElementsOf } from "./dom-position.ts";
 import { type EditorOptions, type EditorView, mountEditor } from "./editor.ts";
 import type { LinkFiles } from "./link-suggestions.ts";
+import { checkConsistency, formatMismatches } from "./snapshot.ts";
 
 /**
  * The design tokens the editor's layout and colours depend on. The app
@@ -124,10 +125,22 @@ export const mountForTest = (text: string, options: EditorOptions = {}): EditorV
   return view;
 };
 
-/** Destroys every editor `mountForTest` made. Call it from `afterEach`. */
-export const unmountAll = (): void => {
+/**
+ * Destroys every editor `mountForTest` made. Call it from `afterEach`.
+ * First waits until each one has handled the input given so far (see
+ * `settled`), except one a test left composing, whose composition will
+ * never end (the check leaves its composing lines to the browser), then checks that its screen agrees with its model (see
+ * `checkConsistency`), and fails the test with the mismatches if not, once
+ * every editor is gone. So a test that breaks lines it never asserts on
+ * still fails. Measuring tests call no check while they measure: this one
+ * runs after.
+ */
+export const unmountAll = async (): Promise<void> => {
+  await Promise.all(mounted.filter((view) => !view.composing()).map((view) => view.settled()));
+  const mismatches = mounted.flatMap((view) => checkConsistency(view));
   for (const view of mounted.splice(0)) view.destroy();
   document.body.replaceChildren();
+  if (mismatches.length > 0) panic(formatMismatches(mismatches));
 };
 
 /** The elements that draw each line, in order. */
@@ -136,10 +149,11 @@ export const lineElements = (view: EditorView): HTMLElement[] => lineElementsOf(
 export const lineAt = (view: EditorView, index: number): HTMLElement =>
   lineElements(view)[index] ?? panic(`no line ${index}`);
 
-/** Puts the caret at `line`, `column` and waits until the model has it. */
+/** Puts the caret at `line`, `column` and waits until the editor has handled the move (see `settled`). */
 export const placeCaret = async (view: EditorView, line: number, column: number) => {
   view.select(caret(line, column));
-  await expect.poll(() => view.state().selection).toEqual(caret(line, column));
+  await view.settled();
+  expect(view.state().selection).toEqual(caret(line, column));
 };
 
 /** A rectangle rounded to 1/100 px, so sub-pixel noise does not count as movement. */

@@ -32,6 +32,7 @@ describe("the text-changed notice", () => {
     const view = mount("");
     const changes = countChanges(view);
     await userEvent.keyboard("ab");
+    await view.settled();
     expect(changes()).toBe(2);
   });
 
@@ -47,10 +48,13 @@ describe("the text-changed notice", () => {
   test("comes for undo and redo", async () => {
     const view = mount("");
     await userEvent.keyboard("ab");
+    await view.settled();
     const changes = countChanges(view);
     await userEvent.keyboard(undoKeys);
+    await view.settled();
     expect(changes()).toBe(1);
     await userEvent.keyboard(redoKeys);
+    await view.settled();
     expect(changes()).toBe(2);
   });
 
@@ -58,6 +62,7 @@ describe("the text-changed notice", () => {
     const view = mount("一二三\n四五六");
     const changes = countChanges(view);
     await userEvent.keyboard("{ArrowRight}{ArrowDown}{Shift>}{ArrowLeft}{/Shift}");
+    await view.settled();
     await placeCaret(view, 1, 0);
     expect(changes()).toBe(0);
   });
@@ -66,7 +71,9 @@ describe("the text-changed notice", () => {
     const view = mount("一");
     const changes = countChanges(view);
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     await userEvent.keyboard(undoKeys);
+    await view.settled();
     expect(view.text()).toBe("一");
     expect(changes()).toBe(0);
   });
@@ -78,8 +85,10 @@ describe("the text-changed notice", () => {
       count += 1;
     });
     await userEvent.keyboard("a");
+    await view.settled();
     unsubscribe();
     await userEvent.keyboard("b");
+    await view.settled();
     expect(count).toBe(1);
   });
 
@@ -94,7 +103,8 @@ describe("the text-changed notice", () => {
     });
     expect(changes()).toBe(0);
     await cdp().send("Input.insertText", { text: "字" });
-    await expect.poll(changes).toBe(1);
+    await view.settled();
+    expect(changes()).toBe(1);
     expect(view.text()).toBe("字");
   });
 });

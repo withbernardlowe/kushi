@@ -22,7 +22,12 @@ import {
   saveNote,
 } from "../../core/saving/index.ts";
 import { caret, type NoteText, type Position } from "../../editor/core/index.ts";
-import { type LinkFiles, mountEditor } from "../../editor/view/index.ts";
+import {
+  type EditorOptions,
+  type EditorView,
+  type LinkFiles,
+  mountEditor,
+} from "../../editor/view/index.ts";
 import {
   type AsyncResult,
   err,
@@ -39,6 +44,37 @@ import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
+
+type DevEditorModule = typeof import("../dev-editor.ts");
+
+/**
+ * The tools dev builds give agents and developers (dev-editor.ts), loaded
+ * on the side; production builds neither load nor bundle them, which
+ * `scripts/verify-dist.ts` checks.
+ */
+const devEditorModule: Promise<DevEditorModule> | undefined = import.meta.env.DEV
+  ? import("../dev-editor.ts")
+  : undefined;
+/** The dev tools once loaded: an input handled before then goes unchecked. */
+let devEditor: DevEditorModule | undefined;
+void devEditorModule?.then((loaded) => {
+  devEditor = loaded;
+});
+
+/** Dev builds check the editor's screen against its model after each input and log what disagrees. */
+const devEditorOptions: Pick<EditorOptions, "checkAfterInput"> = import.meta.env.DEV
+  ? { checkAfterInput: (view, lines) => devEditor?.checkAfterInput(view, lines) }
+  : {};
+
+/**
+ * Gives agents `view` as `kushiDevEditor` in dev builds, once the dev tools
+ * are loaded; returns a function that takes it back, in that order.
+ */
+const showInDev = (view: EditorView): (() => void) => {
+  if (devEditorModule === undefined) return () => undefined;
+  const shown = devEditorModule.then((loaded) => loaded.showToAgents(view));
+  return () => void shown.then((hide) => hide());
+};
 
 /** A note's name as notices say it: its file name without `.md`. */
 const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
@@ -179,8 +215,10 @@ const editAndSave = (
   const editorOptions = {
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
+    ...devEditorOptions,
   };
   let view = mountEditor(host, opened.text, editorOptions);
+  let hideInDev = showInDev(view);
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";
   /** Writes wait while the file moves (`OpenNote.hold`). */
@@ -194,8 +232,10 @@ const editAndSave = (
     const focused = view.element.contains(document.activeElement);
     const { focus } = view.state().selection;
     unsubscribe();
+    hideInDev();
     view.destroy();
     view = mountEditor(host, text, editorOptions);
+    hideInDev = showInDev(view);
     unsubscribe = view.onTextChange(autosave.changed);
     if (!focused) return;
     view.focus();
@@ -368,6 +408,7 @@ const editAndSave = (
     removeOpenNote();
     stopChecking();
     unsubscribe();
+    hideInDev();
     closedWith = view.text();
     view.destroy();
     void tracked.close();

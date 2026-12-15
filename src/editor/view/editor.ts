@@ -10,6 +10,7 @@ import {
   applyEditIntent,
   caret as caretAt,
   changesText,
+  comparePositions,
   codeBlockContent,
   type EditIntent,
   createState,
@@ -17,6 +18,7 @@ import {
   type EditorState,
   emptyHistory,
   type History,
+  type LineChange,
   openingMarkEnd,
   openingMarkLineStart,
   indentsItems,
@@ -81,6 +83,27 @@ export type EditorView = {
    */
   readonly replace: (replacementsFor: (text: string) => readonly Replacement[]) => void;
   readonly focus: () => void;
+  /**
+   * Whether an IME composition is in progress: the browser is editing the
+   * lines it is on, and the model catches up when it ends.
+   */
+  readonly composing: () => boolean;
+  /**
+   * Whether the editor draws its selection's source: the lines that show
+   * their source and the links that are expanded. Not until the selection
+   * is first shown (the editor focused, a selection given, an edit made):
+   * a note just opened draws every line as rendered, whatever its model
+   * selection. Once shown, they follow the selection, focused or not.
+   */
+  readonly showsSelectionSource: () => boolean;
+  /**
+   * Resolves once the editor has handled the input given so far: no
+   * composition is in progress (one that ended has reached the model), the
+   * lines it changed are drawn, and the last selectionchange is handled.
+   * Does not wait for embedded images to load or for link suggestions to
+   * search. Already settled, it resolves on the next microtask.
+   */
+  readonly settled: () => Promise<void>;
   readonly destroy: () => void;
 };
 
@@ -90,7 +113,20 @@ export type EditorOptions = {
   readonly linkFiles?: LinkFiles;
   /** Where the images the note embeds come from; without it, embeds show no images. */
   readonly images?: ImageSource;
+  /**
+   * For dev builds: called after each input is handled, with the lines it
+   * drew (by the note's numbering), to check them against the model, as
+   * `logMismatches` in snapshot.ts does. Passed in rather than imported, so
+   * a production build, which passes none, leaves the check out.
+   */
+  readonly checkAfterInput?: (view: EditorView, lines: readonly number[]) => void;
 };
+
+/** Resolves after the next frame and the tasks queued before it, such as a selectionchange. */
+const afterFrame = () =>
+  new Promise<"frame">((resolve) =>
+    requestAnimationFrame(() => setTimeout(() => resolve("frame"), 0)),
+  );
 
 /** The browser refused to write the clipboard, for example without permission. */
 class ClipboardWriteFailed {
@@ -131,13 +167,21 @@ export const mountEditor = (
       ? { sync: () => {}, destroy: () => {} }
       : attachEmbedImages(element, options.images);
 
+  /** Runs the dev check on the lines an input drew, once the editor has handled it. */
+  const checkAfterInput = (lines: readonly number[]) => options.checkAfterInput?.(view, lines);
+
   const select = (selection: Selection) => {
     state = setSelection(state, selection);
     showSelection();
+    checkAfterInput([]);
   };
+
+  /** Whether `showSource` has run yet (see `EditorView.showsSelectionSource`). */
+  let selectionSourceShown = false;
 
   /** Redraws the source that shows depending on where the selection is. */
   const showSource = () => {
+    selectionSourceShown = true;
     showLineSource(element, state.note, state.selection);
     showLinkSource(element, state.selection);
   };
@@ -170,14 +214,24 @@ export const mountEditor = (
     for (const listener of textListeners) listener();
   };
 
+  /**
+   * Draws the lines `change` touched and the images they embed, shows the
+   * selection with `show`, then runs the dev check on the lines drawn.
+   * Every edit is drawn through here, so none goes unchecked.
+   */
+  const drawChange = (change: LineChange, show: () => void = showSelection) => {
+    const drawn = renderChange(element, state.note, change);
+    images.sync();
+    show();
+    checkAfterInput(drawn);
+  };
+
   const applyAndRender = (intent: EditIntent, range: Selection | undefined) => {
     const target = range === undefined ? syncedState() : setSelection(state, range);
     const edit = applyEditIntent(target, intent);
     history = recordEdit(history, target, edit, editKindOf(intent), performance.now());
     state = edit.state;
-    renderChange(element, state.note, edit.change);
-    images.sync();
-    showSelection();
+    drawChange(edit.change);
     if (changesText(target, edit)) textChanged();
   };
 
@@ -195,11 +249,11 @@ export const mountEditor = (
     const edit = replaceRanges(before, replacements);
     history = recordEdit(history, before, edit, "alone", performance.now());
     state = edit.state;
-    renderChange(element, state.note, edit.change);
-    images.sync();
     // Writing the DOM selection would take the focus from wherever it is.
-    if (element.contains(document.activeElement)) showSelection();
-    else showSource();
+    drawChange(edit.change, () => {
+      if (element.contains(document.activeElement)) showSelection();
+      else showSource();
+    });
     textChanged();
   };
 
@@ -210,14 +264,51 @@ export const mountEditor = (
     if (moved === undefined) return;
     history = moved.history;
     state = moved.edit.state;
-    renderChange(element, state.note, moved.edit.change);
-    images.sync();
-    showSelection();
-    if (!caret.reveal()) {
-      lineElementsOf(element)[state.selection.focus.line]?.scrollIntoView({ block: "nearest" });
-    }
+    drawChange(moved.edit.change, () => {
+      showSelection();
+      if (!caret.reveal()) {
+        lineElementsOf(element)[state.selection.focus.line]?.scrollIntoView({ block: "nearest" });
+      }
+    });
     // Only steps that changed the text are kept, so moving through one always does.
     textChanged();
+  };
+
+  /** Who waits for the editor to handle its next selectionchange or composition end. */
+  const handledWaiters: (() => void)[] = [];
+  const handled = () => {
+    for (const resolve of handledWaiters.splice(0)) resolve();
+  };
+  const nextHandled = () =>
+    new Promise<"handled">((resolve) => handledWaiters.push(() => resolve("handled")));
+  let destroyed = false;
+
+  /**
+   * Whether the DOM selection is somewhere the model does not have yet: the
+   * browser moved it, and the selectionchange that tells the editor is still
+   * to come. Outside the editor, the editor has nothing to handle.
+   */
+  const selectionPending = (): boolean => {
+    const dom = readDomSelection(element);
+    if (dom === undefined) return false;
+    const { anchor, focus } = state.selection;
+    return comparePositions(dom.anchor, anchor) !== 0 || comparePositions(dom.focus, focus) !== 0;
+  };
+
+  // Lines are redrawn while the editor handles an event, so once nothing is
+  // left to handle, they are drawn.
+  const settled = async (): Promise<void> => {
+    // Handlers change these while the loops wait.
+    const composing = () => composition !== undefined && !destroyed;
+    const selectionToHandle = () => selectionPending() && !destroyed;
+    while (composing()) await nextHandled();
+    while (selectionToHandle()) {
+      // The browser fires a selectionchange before the next frame's tasks are
+      // done; if none came, none is coming, so this resolves after a frame
+      // rather than waiting forever for one.
+      const by = await Promise.race([nextHandled(), afterFrame()]);
+      if (by === "frame") return;
+    }
   };
 
   /** The state with the selection the DOM has now, which the browser may have moved. */
@@ -295,9 +386,11 @@ export const mountEditor = (
       if (composition === undefined) {
         state = syncedState();
         selectionMoved();
+        checkAfterInput([]);
       } else {
         caret.update();
       }
+      handled();
     },
     onCompositionStart: () => {
       state = syncedState();
@@ -312,11 +405,10 @@ export const mountEditor = (
       history = recordEdit(history, state, ended.edit, "typing", performance.now());
       const before = state;
       state = ended.edit.state;
-      renderChange(element, state.note, ended.redraw);
-      images.sync();
-      showSelection();
+      drawChange(ended.redraw);
       if (changesText(before, ended.edit)) textChanged();
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
+      handled();
     },
   });
   const detachLinkOpening = attachLinkOpening(element);
@@ -375,7 +467,7 @@ export const mountEditor = (
   element.addEventListener("mousedown", onMouseDown);
   element.addEventListener("click", onClick);
 
-  return {
+  const view: EditorView = {
     element,
     state: () => state,
     text: () => serializeNoteText(state.note),
@@ -389,7 +481,12 @@ export const mountEditor = (
       element.focus();
       select(state.selection);
     },
+    composing: () => composition !== undefined,
+    showsSelectionSource: () => selectionSourceShown,
+    settled,
     destroy: () => {
+      destroyed = true;
+      handled();
       detachInput();
       suggestions.destroy();
       images.destroy();
@@ -405,4 +502,5 @@ export const mountEditor = (
       container.remove();
     },
   };
+  return view;
 };

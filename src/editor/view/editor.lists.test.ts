@@ -4,6 +4,7 @@ import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import type { EditorView } from "./index.ts";
 import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
@@ -53,7 +54,7 @@ describe("lists", () => {
     expect(charBox(view, 1, 2).left).toBeCloseTo(margin + INDENT, 0);
     expect(charBox(view, 2, 4).left).toBeCloseTo(margin + 2 * INDENT, 0);
     expect(charBox(view, 3, 6).left).toBeCloseTo(margin + 3 * INDENT, 0);
-    expect(lineAt(view, 2).textContent).toBe("  - 二");
+    expect(snapshotOf(view).lines[2]?.text).toBe("  - 二");
   });
 
   test("the marker shows as written, faint, its right edge marker-gap left of the text", () => {
@@ -71,13 +72,13 @@ describe("lists", () => {
     }
   });
 
-  test("two spaces, four spaces and a tab each nest one level", () => {
+  test("two spaces, four spaces and a tab each nest one level", async () => {
     for (const note of ["- 一\n  - 二", "- 一\n    - 二", "- 一\n\t- 二"]) {
       const view = mount(note);
       const textColumn = note.split("\n")[1]?.indexOf("二") ?? panic("no second item");
       const left = charBox(view, 1, textColumn).left;
       expect(left, `in ${JSON.stringify(note)}`).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
-      unmountAll();
+      await unmountAll();
     }
   });
 
@@ -122,6 +123,7 @@ describe("lists", () => {
     expect(charBox(view, 1, 6).left).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
     await placeCaret(view, 2, 2);
     await userEvent.keyboard("{Enter}  - 2");
+    await view.settled();
     expect(view.text()).toBe("- 一\n    - 二\n正文\n  - 2");
     expect(charBox(view, 3, 4).left).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
     expect(charBox(view, 1, 6).left).toBeCloseTo(marginOf(view) + 3 * INDENT, 0);
@@ -130,8 +132,10 @@ describe("lists", () => {
   test("typing - and a space starts an item; typing after it goes into the item's text", async () => {
     const view = mount("");
     await userEvent.keyboard("- ");
-    expect(lineAt(view, 0).dataset["kind"]).toBe("list-item");
+    await view.settled();
+    expect(snapshotOf(view).lines[0]?.kind.kind).toBe("list-item");
     await userEvent.keyboard("項目");
+    await view.settled();
     expect(view.text()).toBe("- 項目");
     expect(view.state().selection).toEqual(caret(0, 4));
     expect(charBox(view, 0, 2).left).toBeCloseTo(marginOf(view) + INDENT, 0);
@@ -143,15 +147,17 @@ describe("editing a list", () => {
     const view = mount("- 一");
     await placeCaret(view, 0, 3);
     await userEvent.keyboard("{Enter}二{Enter}{Enter}正文");
+    await view.settled();
     expect(view.text()).toBe("- 一\n- 二\n正文");
-    expect(lineAt(view, 1).dataset["kind"]).toBe("list-item");
-    expect(lineAt(view, 2).dataset["kind"]).toBe("body");
+    expect(snapshotOf(view).lines[1]?.kind.kind).toBe("list-item");
+    expect(snapshotOf(view).lines[2]?.kind.kind).toBe("body");
   });
 
   test("Shift+Enter breaks the line inside the item, its text lined up with the item's", async () => {
     const view = mount("- 一");
     await placeCaret(view, 0, 3);
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}續");
+    await view.settled();
     expect(view.text()).toBe("- 一\n  續");
     expect(charBox(view, 1, 2).left).toBeCloseTo(charBox(view, 0, 2).left, 0);
   });
@@ -160,11 +166,13 @@ describe("editing a list", () => {
     const view = mount("- 一\n- 二");
     await placeCaret(view, 1, 3);
     await userEvent.keyboard("{Tab}");
+    await view.settled();
     expect(view.text()).toBe("- 一\n  - 二");
     expect(view.state().selection).toEqual(caret(1, 5));
     expect(charBox(view, 1, 4).left).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
     expect(document.activeElement).toBe(view.element);
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await view.settled();
     expect(view.text()).toBe("- 一\n- 二");
     expect(view.state().selection).toEqual(caret(1, 3));
   });
@@ -173,6 +181,7 @@ describe("editing a list", () => {
     const view = mount("```\n- 不是清單\n```");
     await placeCaret(view, 1, 6);
     await userEvent.keyboard("{Enter}x");
+    await view.settled();
     expect(view.text()).toBe("```\n- 不是清單\nx\n```");
   });
 
@@ -182,6 +191,7 @@ describe("editing a list", () => {
     document.body.append(after);
     await placeCaret(view, 0, 1);
     await userEvent.keyboard("{Tab}");
+    await view.settled();
     expect(view.text()).toBe("正文");
     expect(document.activeElement).toBe(after);
   });
@@ -220,6 +230,7 @@ describe("the layout does not jump", () => {
     ];
     for (const key of keys) {
       await userEvent.keyboard(key);
+      await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
     for (let line = 0; line < 9; line++) {

@@ -15,11 +15,14 @@ describe("replacing text from outside the editor", () => {
     const view = mount("見 [[想法]]。");
     await placeCaret(view, 0, 0);
     await userEvent.keyboard("新");
+    await view.settled();
     view.replace(() => [{ line: 0, from: 5, to: 7, text: "新的靈感" }]);
     expect(view.text()).toBe("新見 [[新的靈感]]。");
     await userEvent.keyboard(undoKeys);
+    await view.settled();
     expect(view.text()).toBe("新見 [[想法]]。");
     await userEvent.keyboard(undoKeys);
+    await view.settled();
     expect(view.text()).toBe("見 [[想法]]。");
   });
 
@@ -29,6 +32,7 @@ describe("replacing text from outside the editor", () => {
     view.replace(renameLink);
     expect(view.state().selection).toEqual(caret(0, 11));
     await userEvent.keyboard("！");
+    await view.settled();
     expect(view.text()).toBe("見 [[新的靈感]]。！");
   });
 
@@ -51,6 +55,7 @@ describe("replacing text from outside the editor", () => {
     ]);
     expect(view.text()).toBe("見 [[想法]]");
     await cdp().send("Input.insertText", { text: "新" });
-    await expect.poll(() => view.text()).toBe("新見 [[新的靈感]]");
+    await view.settled();
+    expect(view.text()).toBe("新見 [[新的靈感]]");
   });
 });

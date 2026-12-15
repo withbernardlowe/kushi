@@ -2,54 +2,36 @@ import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret, type Selection } from "../core/index.ts";
-import { type EditorView, mountEditor } from "./index.ts";
-import { mouse } from "./testing.ts";
+import type { EditorView } from "./index.ts";
+import { snapshotOf } from "./snapshot.ts";
+import { lineAt, mountForTest, mouse, placeCaret, unmountAll } from "./testing.ts";
 
 // The clipboard is shared by every test in this file (one browser context),
 // so each test puts on it what it pastes before pasting.
 
 const SELECTION_COLOUR = "rgb(10, 20, 30)";
 
-const views: EditorView[] = [];
-
 const mount = (text: string): EditorView => {
-  const host = document.createElement("div");
-  host.style.setProperty("--note-body", "300 17px/1.8 sans-serif");
-  host.style.setProperty("--paragraph-gap", "0.9em");
+  const view = mountForTest(text);
+  // The host mountForTest made, which carries the design tokens.
+  const host = view.element.parentElement?.parentElement ?? panic("no host");
   host.style.setProperty("--selection", SELECTION_COLOUR);
-  document.body.append(host);
-  const view = mountEditor(host, text);
-  views.push(view);
-  view.focus();
   return view;
 };
 
-afterEach(() => {
-  for (const view of views.splice(0)) {
-    view.destroy();
-  }
-  document.body.replaceChildren();
-});
+afterEach(unmountAll);
 
-const lineAt = (view: EditorView, index: number): Element =>
-  view.element.children[index] ?? panic(`no line ${index}`);
-
-const lineTexts = (view: EditorView): (string | null)[] =>
-  Array.from(view.element.children, (line) => line.textContent);
+const lineTexts = (view: EditorView): string[] => snapshotOf(view).lines.map(({ text }) => text);
 
 const range = (anchor: [number, number], focus: [number, number]): Selection => ({
   anchor: { line: anchor[0], column: anchor[1] },
   focus: { line: focus[0], column: focus[1] },
 });
 
-const placeCaret = async (view: EditorView, line: number, column: number) => {
-  view.select(caret(line, column));
-  await expect.poll(() => view.state().selection).toEqual(caret(line, column));
-};
-
 const selectRange = async (view: EditorView, selection: Selection) => {
   view.select(selection);
-  await expect.poll(() => view.state().selection).toEqual(selection);
+  await view.settled();
+  expect(view.state().selection).toEqual(selection);
 };
 
 /**
@@ -117,9 +99,11 @@ describe("selecting", () => {
     const view = mount("hello\nworld");
     await placeCaret(view, 0, 3);
     await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 3], [0, 5]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 3], [0, 5]));
     await userEvent.keyboard("{Shift>}{ArrowDown}{End}{/Shift}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 3], [1, 5]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 3], [1, 5]));
   });
 
   test("dragging the mouse selects, and the model follows", async () => {
@@ -130,14 +114,16 @@ describe("selecting", () => {
     await mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2);
     await mouse.move(to.x, to.y);
     await mouse.up(to.x, to.y);
-    await expect.poll(() => view.state().selection).toEqual(range([0, 2], [1, 3]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 2], [1, 3]));
   });
 
   test("Ctrl/Cmd+A selects the whole note", async () => {
     const view = mount("# one\n\ntwo **b**\nthree");
     await placeCaret(view, 1, 0);
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 0], [3, 5]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 0], [3, 5]));
   });
 
   test("focus given back from a text box keeps the selection where it was", async () => {
@@ -147,11 +133,14 @@ describe("selecting", () => {
     document.body.append(box);
     box.focus();
     await userEvent.keyboard("abc");
+    await view.settled();
     // As a dialog that closes gives the focus back to what had it.
     view.element.focus();
-    await expect.poll(() => view.state().selection).toEqual(range([1, 1], [1, 3]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([1, 1], [1, 3]));
     await userEvent.keyboard("X");
-    await expect.poll(() => lineTexts(view)).toEqual(["hello", "wXld"]);
+    await view.settled();
+    expect(lineTexts(view)).toEqual(["hello", "wXld"]);
   });
 
   test("the selection is drawn in the selection colour", () => {
@@ -177,6 +166,7 @@ describe("replacing and deleting a selection", () => {
     const view = mount("hello world");
     await selectRange(view, range([0, 6], [0, 11]));
     await userEvent.keyboard("Kushi");
+    await view.settled();
     expect(view.text()).toBe("hello Kushi");
     expect(view.state().selection).toEqual(caret(0, 11));
   });
@@ -185,6 +175,7 @@ describe("replacing and deleting a selection", () => {
     const view = mount("one\ntwo\nthree");
     await selectRange(view, range([2, 2], [0, 1]));
     await userEvent.keyboard("X");
+    await view.settled();
     expect(view.text()).toBe("oXree");
     expect(lineTexts(view)).toEqual(["oXree"]);
   });
@@ -193,6 +184,7 @@ describe("replacing and deleting a selection", () => {
     const view = mount("one\n\ntwo\nthree");
     await selectRange(view, range([0, 2], [3, 2]));
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(view.text()).toBe("onree");
     expect(lineTexts(view)).toEqual(["onree"]);
     expect(view.state().selection).toEqual(caret(0, 2));
@@ -202,6 +194,7 @@ describe("replacing and deleting a selection", () => {
     const view = mount("one\ntwo\nthree");
     await selectRange(view, range([1, 3], [0, 1]));
     await userEvent.keyboard("{Delete}");
+    await view.settled();
     expect(view.text()).toBe("o\nthree");
     expect(lineTexts(view)).toEqual(["o", "three"]);
   });
@@ -209,8 +202,10 @@ describe("replacing and deleting a selection", () => {
   test("Ctrl/Cmd+A then typing replaces the whole note", async () => {
     const view = mount("one\ntwo");
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 0], [1, 3]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 0], [1, 3]));
     await userEvent.keyboard("z");
+    await view.settled();
     expect(view.text()).toBe("z");
     expect(lineTexts(view)).toEqual(["z"]);
   });
@@ -221,9 +216,11 @@ describe("the clipboard", () => {
     const view = mount("# Title\n\nsome **bold** and `code`");
     await selectRange(view, range([0, 2], [2, 13]));
     await userEvent.copy();
+    await view.settled();
     expect(view.text()).toBe("# Title\n\nsome **bold** and `code`");
     await placeCaret(view, 2, 24);
     await userEvent.paste();
+    await view.settled();
     expect(view.text()).toBe("# Title\n\nsome **bold** and `code`Title\n\nsome **bold**");
   });
 
@@ -231,6 +228,7 @@ describe("the clipboard", () => {
     const view = mount("a\r\n**b**");
     await selectRange(view, range([0, 0], [1, 4]));
     await userEvent.copy();
+    await view.settled();
     expect(await plainTextOnClipboard()).toBe("a\r\n**b*");
   });
 
@@ -238,11 +236,13 @@ describe("the clipboard", () => {
     const view = mount("keep *this* here\nnext");
     await selectRange(view, range([0, 5], [1, 2]));
     await userEvent.cut();
+    await view.settled();
     expect(view.text()).toBe("keep xt");
     expect(lineTexts(view)).toEqual(["keep xt"]);
     expect(view.state().selection).toEqual(caret(0, 5));
     await placeCaret(view, 0, 7);
     await userEvent.paste();
+    await view.settled();
     expect(view.text()).toBe("keep xt*this* here\nne");
   });
 
@@ -251,6 +251,7 @@ describe("the clipboard", () => {
     await putOnClipboard({ "text/plain": "one\n\n\ntwo\nthree" });
     await placeCaret(view, 0, 1);
     await userEvent.paste();
+    await view.settled();
     expect(view.text()).toBe("aone\n\n\ntwo\nthreeb");
     expect(lineTexts(view)).toEqual(["aone", "", "", "two", "threeb"]);
     expect(view.state().selection).toEqual(caret(4, 5));
@@ -261,6 +262,7 @@ describe("the clipboard", () => {
     await putOnClipboard({ "text/plain": "one\r\n\r\ntwo" });
     await placeCaret(view, 0, 1);
     await userEvent.paste();
+    await view.settled();
     expect(lineTexts(view)).toEqual(["aone", "", "twob"]);
     expect(view.text()).toBe("aone\n\ntwob");
   });
@@ -273,6 +275,7 @@ describe("the clipboard", () => {
     });
     await placeCaret(view, 0, 1);
     await userEvent.paste();
+    await view.settled();
     expect(view.text()).toBe("aBold and linkb");
     expect(lineAt(view, 0).querySelector("b, a, p")).toBeNull();
     expect(lineTexts(view)).toEqual(["aBold and linkb"]);
@@ -283,6 +286,7 @@ describe("the clipboard", () => {
     await putOnClipboard({ "text/plain": "there" });
     await selectRange(view, range([0, 6], [0, 11]));
     await userEvent.paste();
+    await view.settled();
     expect(view.text()).toBe("hello there");
   });
 });

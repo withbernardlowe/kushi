@@ -3,6 +3,7 @@ import { cdp, userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import type { EditorView } from "./index.ts";
+import { snapshotOf } from "./snapshot.ts";
 import {
   lineAt,
   lineElements,
@@ -13,14 +14,17 @@ import {
   unmountAll,
 } from "./testing.ts";
 
-afterEach(() => {
-  unmountAll();
+afterEach(async () => {
+  await unmountAll();
   vi.restoreAllMocks();
 });
 
 /** The element that draws the code block line `line` is in, or null outside one. */
 const blockOf = (view: EditorView, line: number): HTMLElement | null =>
   lineAt(view, line).closest<HTMLElement>(".kushi-code-block");
+
+/** The kind each line is drawn as. */
+const kindsOf = (view: EditorView): string[] => snapshotOf(view).lines.map(({ kind }) => kind.kind);
 
 const copyButtonOf = (view: EditorView, line: number): HTMLElement =>
   blockOf(view, line)?.querySelector<HTMLElement>("button") ?? panic(`no copy button at ${line}`);
@@ -42,7 +46,7 @@ describe("code blocks", () => {
       expect(lineStyle.fontFamily).toBe("monospace");
       expect(lineStyle.fontSize).toBe("14px");
     }
-    expect(lineElements(view).map((element) => element.textContent)).toEqual(NOTE.split("\n"));
+    expect(snapshotOf(view).lines.map(({ text }) => text)).toEqual(NOTE.split("\n"));
   });
 
   test("the ``` lines and the language name are faint; the content is shown as written", () => {
@@ -53,8 +57,9 @@ describe("code blocks", () => {
       expect(mark.textContent).toBe(line === 1 ? "```ts" : "```");
       expect(getComputedStyle(mark).color).toBe(faint);
     }
-    expect(lineAt(view, 3).dataset["kind"]).toBe("code-block");
-    expect(lineAt(view, 3).children).toHaveLength(0);
+    const content = snapshotOf(view).lines[3];
+    expect(content?.kind).toEqual({ kind: "code-block", part: "content" });
+    expect(content?.spans).toEqual([{ from: 0, to: 6, role: "text", styles: [] }]);
     expect(getComputedStyle(lineAt(view, 3)).fontWeight).toBe("400");
   });
 
@@ -68,8 +73,7 @@ describe("code blocks", () => {
   test("an opening ``` alone leaves the note below as it is (ADR 0005)", () => {
     const view = mount("```\n# 標題\n正文");
     expect(blockOf(view, 0)).toBeNull();
-    expect(lineAt(view, 0).dataset["kind"]).toBe("body");
-    expect(lineAt(view, 1).dataset["kind"]).toBe("heading");
+    expect(kindsOf(view).slice(0, 2)).toEqual(["body", "heading"]);
   });
 
   test("typing the closing ``` redraws the lines it encloses and no others; deleting it undoes that", async () => {
@@ -77,8 +81,9 @@ describe("code blocks", () => {
     const [before, , , , , after] = lineElements(view);
     await placeCaret(view, 4, 0);
     await userEvent.keyboard("```");
+    await view.settled();
     expect(view.text()).toBe("前\n```\n# 標題\n正文\n```\n後");
-    expect(lineElements(view).map((line) => line.dataset["kind"])).toEqual([
+    expect(kindsOf(view)).toEqual([
       "body",
       "code-block",
       "code-block",
@@ -92,18 +97,12 @@ describe("code blocks", () => {
     expect(view.state().selection).toEqual(caret(4, 3));
 
     await userEvent.keyboard("{Backspace}");
-    expect(lineElements(view).map((line) => line.dataset["kind"])).toEqual([
-      "body",
-      "body",
-      "heading",
-      "body",
-      "body",
-      "body",
-    ]);
+    await view.settled();
+    expect(kindsOf(view)).toEqual(["body", "body", "heading", "body", "body", "body"]);
     expect(blockOf(view, 1)).toBeNull();
     expect(lineAt(view, 0)).toBe(before);
     expect(lineAt(view, 5)).toBe(after);
-    expect(lineElements(view)).toHaveLength(6);
+    expect(snapshotOf(view).lines).toHaveLength(6);
     expect(view.element.querySelector(".kushi-code-block")).toBeNull();
   });
 
@@ -112,6 +111,7 @@ describe("code blocks", () => {
     const others = [0, 1, 3].map((line) => lineAt(view, line));
     await placeCaret(view, 2, 1);
     await userEvent.keyboard("c");
+    await view.settled();
     expect(view.text()).toBe("```\na\nbc\n```");
     expect([0, 1, 3].map((line) => lineAt(view, line))).toEqual(others);
     expect(blockOf(view, 2)).toBe(blockOf(view, 0));
@@ -121,17 +121,19 @@ describe("code blocks", () => {
     const view = mount("```\n- 項目\n```");
     await placeCaret(view, 1, 4);
     await userEvent.keyboard("{Enter}");
+    await view.settled();
     expect(view.text()).toBe("```\n- 項目\n\n```");
     expect(view.state().selection).toEqual(caret(2, 0));
     expect(blockOf(view, 2)).toBe(blockOf(view, 0));
     await userEvent.keyboard("x");
+    await view.settled();
     expect(view.text()).toBe("```\n- 項目\nx\n```");
   });
 
   test("code wider than the text column scrolls inside the block; the column keeps its width", async () => {
     const short = mount("```\nx\n```");
     const width = short.element.getBoundingClientRect().width;
-    unmountAll();
+    await unmountAll();
     const view = mount(`\`\`\`\n${"const wide = 1; ".repeat(40)}\n\`\`\`\n正文`);
     expect(view.element.getBoundingClientRect().width).toBe(width);
     const block = blockOf(view, 1) ?? panic("no code block");
@@ -168,6 +170,7 @@ describe("code blocks", () => {
     await placeCaret(view, 0, 1);
     await userEvent.hover(lineAt(view, 2));
     await userEvent.click(copyButtonOf(view, 2));
+    await view.settled();
     expect(writeText).toHaveBeenCalledWith("const a = 1;\r\n\r\nb");
     expect(view.state().selection).toEqual(caret(0, 1));
     expect(view.text()).toBe("正文\r\n```ts\r\nconst a = 1;\r\n\r\nb\r\n```\r\n");
@@ -187,6 +190,7 @@ describe("code blocks", () => {
     await placeCaret(view, 0, 0);
     for (const key of ["{ArrowDown}", "{ArrowDown}", "{End}", "{ArrowDown}", "{ArrowDown}"]) {
       await userEvent.keyboard(key);
+      await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
   });
@@ -203,7 +207,8 @@ describe("code blocks", () => {
     await compose("ㄒ");
     await compose("新");
     await cdp().send("Input.insertText", { text: "新" });
-    await expect.poll(() => view.text()).toBe("```\na新b\n```");
+    await view.settled();
+    expect(view.text()).toBe("```\na新b\n```");
     expect(blockOf(view, 1)).toBe(blockOf(view, 0));
     expect(view.state().selection).toEqual(caret(1, 2));
   });

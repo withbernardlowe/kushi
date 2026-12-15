@@ -13,12 +13,14 @@ import {
   inChromium,
   unmountAll,
 } from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
 const selectRange = async (view: EditorView, selection: Selection) => {
   view.select(selection);
-  await expect.poll(() => view.state().selection).toEqual(selection);
+  await view.settled();
+  expect(view.state().selection).toEqual(selection);
 };
 
 /** The element holding a heading's raw `#`s. */
@@ -72,7 +74,7 @@ describe("headings", () => {
   test("H1 is 1.5 times the body size, H2 1.2 times, and every level is weight 600", () => {
     const view = mount("# 一\n## 二\n### 三\n###### 六\n正文");
     const style = (line: number) => getComputedStyle(lineAt(view, line));
-    expect(lineAt(view, 0).dataset).toMatchObject({ kind: "heading", level: "1" });
+    expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "heading", level: 1 });
     expect(style(0).fontSize).toBe("25.5px");
     expect(style(1).fontSize).toBe("20.4px");
     expect(style(2).fontSize).toBe("17px");
@@ -84,7 +86,7 @@ describe("headings", () => {
     const view = mount("## 標題\n正文");
     await placeCaret(view, 1, 0);
     expect(charLeft(view, 0, 3)).toBeCloseTo(charLeft(view, 1, 0), 0);
-    expect(lineAt(view, 0).textContent).toBe("## 標題");
+    expect(snapshotOf(view).lines[0]?.text).toBe("## 標題");
     expect(showsSource(view, 0)).toEqual({ source: false, marker: true });
     expect(getComputedStyle(markOf(view, 0), "::before").content).toBe('"H2"');
     const marker = markOf(view, 0).getBoundingClientRect();
@@ -93,7 +95,7 @@ describe("headings", () => {
 
   test("# with no space after it is plain text", () => {
     const view = mount("#標題");
-    expect(lineAt(view, 0).dataset["kind"]).toBe("body");
+    expect(snapshotOf(view).lines[0]?.kind.kind).toBe("body");
     expect(getComputedStyle(lineAt(view, 0)).fontSize).toBe("17px");
   });
 
@@ -118,10 +120,12 @@ describe("headings", () => {
     const view = mount("## 標題文字\n正文");
     await placeCaret(view, 0, 5);
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection.focus.column).toBeLessThanOrEqual(3);
+    await view.settled();
+    expect(view.state().selection.focus.column).toBeLessThanOrEqual(3);
     expect(showsSource(view, 0)).toEqual({ source: true, marker: false });
     await userEvent.keyboard("{ArrowDown}");
-    await expect.poll(() => view.state().selection.focus.line).toBe(1);
+    await view.settled();
+    expect(view.state().selection.focus.line).toBe(1);
     expect(showsSource(view, 0)).toEqual({ source: false, marker: true });
   });
 });
@@ -160,6 +164,7 @@ describe("the layout does not jump", () => {
     ];
     for (const key of keys) {
       await userEvent.keyboard(key);
+      await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
     for (let line = 0; line < 9; line++) {
@@ -177,8 +182,9 @@ describe("editing a heading", () => {
     const view = mount("## 標題\n正文");
     await placeCaret(view, 0, 5);
     await userEvent.keyboard("ABC");
+    await view.settled();
     expect(view.text()).toBe("## 標題ABC\n正文");
-    expect(lineAt(view, 0).dataset["kind"]).toBe("heading");
+    expect(snapshotOf(view).lines[0]?.kind.kind).toBe("heading");
     expect(view.state().selection).toEqual(caret(0, 8));
   });
 
@@ -186,6 +192,7 @@ describe("editing a heading", () => {
     const view = mount("## 標題");
     await placeCaret(view, 0, 3);
     await userEvent.keyboard("新");
+    await view.settled();
     expect(view.text()).toBe("## 新標題");
     expect(view.state().selection).toEqual(caret(0, 4));
   });
@@ -194,10 +201,12 @@ describe("editing a heading", () => {
     const view = mount("標題");
     await placeCaret(view, 0, 0);
     await userEvent.keyboard("#");
-    expect(lineAt(view, 0).dataset["kind"]).toBe("body");
+    await view.settled();
+    expect(snapshotOf(view).lines[0]?.kind.kind).toBe("body");
     await userEvent.keyboard(" ");
+    await view.settled();
     expect(view.text()).toBe("# 標題");
-    expect(lineAt(view, 0).dataset).toMatchObject({ kind: "heading", level: "1" });
+    expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "heading", level: 1 });
     expect(view.state().selection).toEqual(caret(0, 2));
   });
 
@@ -222,11 +231,22 @@ describe("editing a heading", () => {
         });
       await compose("ㄒ");
       await compose("新");
-      expect(markOf(view, 0).textContent).toBe("## ");
+      expect(snapshotOf(view).lines[0]?.spans[0]).toEqual({
+        from: 0,
+        to: 3,
+        role: "heading-mark",
+        styles: [],
+      });
       await cdp().send("Input.insertText", { text: "新" });
-      await expect.poll(() => view.text()).toBe("## 新標題\n正文");
-      expect(lineAt(view, 0).dataset["kind"]).toBe("heading");
-      expect(markOf(view, 0).textContent).toBe("## ");
+      await view.settled();
+      expect(view.text()).toBe("## 新標題\n正文");
+      expect(snapshotOf(view).lines[0]?.kind.kind).toBe("heading");
+      expect(snapshotOf(view).lines[0]?.spans[0]).toEqual({
+        from: 0,
+        to: 3,
+        role: "heading-mark",
+        styles: [],
+      });
       expect(view.state().selection).toEqual(caret(0, 4));
     },
   );
@@ -237,8 +257,9 @@ describe("editing a heading", () => {
       const view = mount("正文\n## 第二節");
       await placeCaret(view, 0, 2);
       await userEvent.keyboard(`{Enter}${typed}`);
+      await view.settled();
       expect(view.text()).toBe(`正文\n${typed}\n## 第二節`);
-      expect(lineAt(view, 1).dataset["kind"]).toBe("heading");
+      expect(snapshotOf(view).lines[1]?.kind.kind).toBe("heading");
       const empty = lineAt(view, 1).getBoundingClientRect();
       const next = lineAt(view, 2).getBoundingClientRect();
       expect(empty.height).toBeGreaterThan(20);
@@ -250,6 +271,7 @@ describe("editing a heading", () => {
       );
       expect(inMark).toBeNull();
       await userEvent.keyboard("新");
+      await view.settled();
       expect(view.text()).toBe(`正文\n${typed}新\n## 第二節`);
       expect(view.state().selection).toEqual(caret(1, typed.length + 1));
     },
@@ -268,9 +290,15 @@ describe("editing a heading", () => {
         });
       await compose("ㄒ");
       await compose("新");
-      expect(markOf(view, 1).textContent).toBe("# ");
+      expect(snapshotOf(view).lines[1]?.spans[0]).toEqual({
+        from: 0,
+        to: 2,
+        role: "heading-mark",
+        styles: [],
+      });
       await cdp().send("Input.insertText", { text: "新" });
-      await expect.poll(() => view.text()).toBe("正文\n# 新\n## 第二節");
+      await view.settled();
+      expect(view.text()).toBe("正文\n# 新\n## 第二節");
       expect(view.state().selection).toEqual(caret(1, 3));
     },
   );
@@ -279,8 +307,9 @@ describe("editing a heading", () => {
     const view = mount("## 標題");
     await placeCaret(view, 0, 3);
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(view.text()).toBe("##標題");
-    expect(lineAt(view, 0).dataset["kind"]).toBe("body");
+    expect(snapshotOf(view).lines[0]?.kind.kind).toBe("body");
     expect(view.state().selection).toEqual(caret(0, 2));
   });
 
@@ -288,13 +317,13 @@ describe("editing a heading", () => {
     const view = mount("## 標題文字");
     await placeCaret(view, 0, 7);
     await userEvent.keyboard("{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}");
-    await expect
-      .poll(() => view.state().selection)
-      .toEqual({
-        anchor: { line: 0, column: 7 },
-        focus: { line: 0, column: 5 },
-      });
+    await view.settled();
+    expect(view.state().selection).toEqual({
+      anchor: { line: 0, column: 7 },
+      focus: { line: 0, column: 5 },
+    });
     await userEvent.keyboard("X");
+    await view.settled();
     expect(view.text()).toBe("## 標題X");
   });
 });
@@ -318,13 +347,15 @@ describe("moving through a heading's mark", () => {
     const before = measureLayout(view.element);
     for (const column of [2, 1, 0]) {
       await userEvent.keyboard("{ArrowLeft}");
-      await expect.poll(() => view.state().selection).toEqual(caret(0, column));
+      await view.settled();
+      expect(view.state().selection).toEqual(caret(0, column));
       expect(showsSource(view, 0)).toEqual(SOURCE);
       expect(measureLayout(view.element), `at ${column}`).toEqual(before);
     }
     for (const column of [1, 2, 3]) {
       await userEvent.keyboard("{ArrowRight}");
-      await expect.poll(() => view.state().selection).toEqual(caret(0, column));
+      await view.settled();
+      expect(view.state().selection).toEqual(caret(0, column));
       expect(measureLayout(view.element), `at ${column}`).toEqual(before);
     }
     expect(showsSource(view, 0)).toEqual(MARKER);
@@ -337,11 +368,13 @@ describe("moving through a heading's mark", () => {
       await placeCaret(view, 0, text.length);
       for (let column = text.length - 1; column >= 0; column--) {
         await userEvent.keyboard("{ArrowLeft}");
-        await expect.poll(() => view.state().selection).toEqual(caret(0, column));
+        await view.settled();
+        expect(view.state().selection).toEqual(caret(0, column));
       }
       for (let column = 1; column <= text.length; column++) {
         await userEvent.keyboard("{ArrowRight}");
-        await expect.poll(() => view.state().selection).toEqual(caret(0, column));
+        await view.settled();
+        expect(view.state().selection).toEqual(caret(0, column));
       }
     },
   );
@@ -351,13 +384,16 @@ describe("moving through a heading's mark", () => {
     await placeCaret(view, 1, 0);
     for (const column of [0, 1, 2, 3, 4]) {
       await userEvent.keyboard("{ArrowRight}");
-      await expect.poll(() => view.state().selection).toEqual(caret(2, column));
+      await view.settled();
+      expect(view.state().selection).toEqual(caret(2, column));
     }
     await placeCaret(view, 2, 0);
     await userEvent.keyboard("{ArrowLeft}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
     await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
-    await expect.poll(() => view.state().selection).toEqual(range([1, 0], [2, 1]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([1, 0], [2, 1]));
   });
 
   test("Shift+ArrowLeft selects into the mark: the # shows and the selected part is drawn selected", async () => {
@@ -371,16 +407,18 @@ describe("moving through a heading's mark", () => {
     ];
     for (const [column, drawn] of steps) {
       await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
-      await expect.poll(() => view.state().selection).toEqual(range([0, 3], [0, column]));
+      await view.settled();
+      expect(view.state().selection).toEqual(range([0, 3], [0, column]));
       expect(showsSource(view, 0)).toEqual(SOURCE);
-      await expect.poll(drawnSelection).toBe(drawn);
+      expect(drawnSelection()).toBe(drawn);
       expect(measureLayout(view.element), `at ${column}`).toEqual(before);
     }
     expect(getComputedStyle(markOf(view, 0), "::selection").backgroundColor).toBe(
       "rgba(47, 111, 176, 0.22)",
     );
     await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 3], [0, 2]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 3], [0, 2]));
   });
 
   test("a selection over heading text only keeps the marker; across lines, only headings whose mark is selected show their #", async () => {
@@ -411,9 +449,11 @@ describe("Home on a heading", () => {
     await placeCaret(view, 0, 6);
     const before = measureLayout(view.element);
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 3));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 3));
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 0));
     expect(showsSource(view, 0)).toEqual(SOURCE);
     expect(measureLayout(view.element)).toEqual(before);
   });
@@ -422,18 +462,21 @@ describe("Home on a heading", () => {
     const view = mount("## 標題文字");
     await placeCaret(view, 0, 2);
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 0));
   });
 
   test("Shift+Home selects by the same two steps", async () => {
     const view = mount("## 標題文字");
     await placeCaret(view, 0, 6);
     await userEvent.keyboard("{Shift>}{Home}{/Shift}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 6], [0, 3]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 6], [0, 3]));
     await userEvent.keyboard("{Shift>}{Home}{/Shift}");
-    await expect.poll(() => view.state().selection).toEqual(range([0, 6], [0, 0]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 6], [0, 0]));
     expect(showsSource(view, 0)).toEqual(SOURCE);
-    await expect.poll(drawnSelection).toBe("## 標題文");
+    expect(drawnSelection()).toBe("## 標題文");
   });
 
   test("on a later visual line of a wrapped heading goes to the start of that visual row", async () => {
@@ -447,11 +490,13 @@ describe("Home on a heading", () => {
     await placeCaret(view, 0, text.length);
     for (let press = 0; press < 2; press++) {
       await userEvent.keyboard("{Home}");
-      await expect.poll(() => view.state().selection).toEqual(caret(0, rowStart));
+      await view.settled();
+      expect(view.state().selection).toEqual(caret(0, rowStart));
     }
     await placeCaret(view, 0, 5);
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 2));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 2));
   });
 
   test("at the start of the second visual row of a wrapped heading stays on that row", async () => {
@@ -462,7 +507,7 @@ describe("Home on a heading", () => {
     while (charTop(view, 0, rowStart) === charTop(view, 0, 2)) rowStart++;
     await placeCaret(view, 0, rowStart);
     await userEvent.keyboard("{Home}");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await view.settled();
     expect(view.state().selection).toEqual(caret(0, rowStart));
   });
 });
@@ -477,18 +522,22 @@ describe("dragging the mouse into a heading's mark", () => {
     const y = line.top + line.height / 2;
     const charAt = (column: number) => charLeft(view, 0, column);
     await mouse.down(charAt(8) + 1, y);
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 8));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 8));
     for (const x of [charAt(5), charAt(2) + 2, charAt(2) - 2]) await mouse.move(x, y);
     const hash = markOf(view, 0).getBoundingClientRect();
     await mouse.move(hash.left + 2, y);
-    await expect.poll(() => view.state().selection).toEqual(range([0, 8], [0, 0]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 8], [0, 0]));
     for (const x of [hash.left - 10, hash.left - 60]) {
       await mouse.move(x, y);
-      await expect.poll(() => view.state().selection).toEqual(range([0, 8], [0, 0]));
-      await expect.poll(drawnSelection).toBe("# 在咖啡店寫字");
+      await view.settled();
+      expect(view.state().selection).toEqual(range([0, 8], [0, 0]));
+      expect(drawnSelection()).toBe("# 在咖啡店寫字");
     }
     await mouse.up(hash.left - 60, y);
-    await expect.poll(() => view.state().selection).toEqual(range([0, 8], [0, 0]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 8], [0, 0]));
     expect(showsSource(view, 0)).toEqual(SOURCE);
     expect(measureLayout(view.element)).toEqual(before);
   });
@@ -506,10 +555,12 @@ describe("dragging the mouse up and down in the margin left of a heading", () =>
     await mouse.down(charLeft(view, 0, 8) + 1, line.top + line.height / 2);
     for (const y of [line.top - 20, line.top + 4, line.top + line.height / 2, line.top - 4]) {
       await mouse.move(margin, y);
-      await expect.poll(() => view.state().selection).toEqual(range([0, 8], [0, 0]));
-      await expect.poll(drawnSelection).toBe("# 在咖啡店寫字");
+      await view.settled();
+      expect(view.state().selection).toEqual(range([0, 8], [0, 0]));
+      expect(drawnSelection()).toBe("# 在咖啡店寫字");
     }
     await mouse.up(margin, line.top - 4);
+    await view.settled();
   });
 });
 
@@ -522,6 +573,7 @@ describe("clicking a heading's level marker", () => {
     const y = mark.top + mark.height / 2;
     expect(document.elementFromPoint(x, y)).toBe(markOf(view, line));
     await mouse.click(x, y, modifiers);
+    await view.settled();
   };
 
   test("puts the caret at the start of the heading text and shows the #", async () => {
@@ -530,7 +582,8 @@ describe("clicking a heading's level marker", () => {
     await placeCaret(view, 0, 1);
     const before = measureLayout(view.element);
     await pressMarker(view, 1);
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 3));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 3));
     expect(showsSource(view, 1)).toEqual(SOURCE);
     expect(measureLayout(view.element)).toEqual(before);
   });
@@ -540,8 +593,7 @@ describe("clicking a heading's level marker", () => {
     view.element.parentElement?.style.setProperty("padding-inline-start", "80px");
     await placeCaret(view, 0, 1);
     await pressMarker(view, 1);
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 2));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await view.settled();
     expect(view.state().selection).toEqual(caret(1, 2));
   });
 
@@ -550,6 +602,7 @@ describe("clicking a heading's level marker", () => {
     view.element.parentElement?.style.setProperty("padding-inline-start", "80px");
     await placeCaret(view, 0, 1);
     await pressMarker(view, 1, ["Shift"]);
-    await expect.poll(() => view.state().selection).toEqual(range([0, 1], [1, 3]));
+    await view.settled();
+    expect(view.state().selection).toEqual(range([0, 1], [1, 3]));
   });
 });

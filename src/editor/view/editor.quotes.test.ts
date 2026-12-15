@@ -10,6 +10,7 @@ import {
   placeCaret,
   unmountAll,
 } from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
@@ -53,7 +54,7 @@ describe("quotes", () => {
     expect(charBox(view, 1, 2).left).toBeCloseTo(margin + INDENT, 0);
     expect(charBox(view, 2, 4).left).toBeCloseTo(margin + 2 * INDENT, 0);
     expect(charBox(view, 3, 4).left).toBeCloseTo(margin + 3 * INDENT, 0);
-    expect(lineAt(view, 2).textContent).toBe("> > 二層");
+    expect(snapshotOf(view).lines[2]?.text).toBe("> > 二層");
   });
 
   test("each > is faint, its right edge marker-gap left of its level's text", () => {
@@ -104,9 +105,10 @@ describe("quotes", () => {
   test("bold and links in a quote show as anywhere else", () => {
     const view = mount("> 有**粗體**和[連結](https://example.com)");
     expect(styleAt(view, 0, 5).fontWeight).toBe("600");
-    expect(lineAt(view, 0).querySelector("[data-url]")?.getAttribute("data-url")).toBe(
-      "https://example.com",
-    );
+    const line = snapshotOf(view).lines[0];
+    expect(line?.links.map(({ from, to }) => line.text.slice(from, to))).toEqual([
+      "[連結](https://example.com)",
+    ]);
   });
 
   test("a callout is drawn as a quote, its [!note] plain text", () => {
@@ -121,9 +123,10 @@ describe("editing a quote", () => {
     const view = mount("> > 一");
     await placeCaret(view, 0, 5);
     await userEvent.keyboard("{Enter}二{Enter}{Enter}正文");
+    await view.settled();
     expect(view.text()).toBe("> > 一\n> > 二\n正文");
-    expect(lineAt(view, 1).dataset["kind"]).toBe("quote");
-    expect(lineAt(view, 2).dataset["kind"]).toBe("body");
+    expect(snapshotOf(view).lines[1]?.kind.kind).toBe("quote");
+    expect(snapshotOf(view).lines[2]?.kind.kind).toBe("body");
   });
 });
 
@@ -157,6 +160,7 @@ describe("the layout does not jump", () => {
     ];
     for (const key of keys) {
       await userEvent.keyboard(key);
+      await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
     for (let line = 0; line < 8; line++) {
@@ -181,13 +185,17 @@ describe("dragging the mouse left over a nested quote's >s", () => {
       focus: { line: 0, column: focus },
     });
     await mouse.down(charBox(view, 0, 6).left + 1, y);
-    await expect.poll(() => view.state().selection).toEqual(selected(6, 6));
+    await view.settled();
+    expect(view.state().selection).toEqual(selected(6, 6));
     // Between the outer > and the inner one: the inner > and what follows it are selected.
     await mouse.move(charBox(view, 0, 2).left - 2, y);
-    await expect.poll(() => view.state().selection).toEqual(selected(6, 2));
+    await view.settled();
+    expect(view.state().selection).toEqual(selected(6, 2));
     // Past the outer >: the whole line from its start.
     await mouse.move(charBox(view, 0, 0).left - 10, y);
-    await expect.poll(() => view.state().selection).toEqual(selected(6, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(selected(6, 0));
     await mouse.up(charBox(view, 0, 0).left - 10, y);
+    await view.settled();
   });
 });

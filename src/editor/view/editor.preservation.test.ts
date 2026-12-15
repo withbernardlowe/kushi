@@ -87,13 +87,23 @@ describe("a note with every format, read and written back (story 63)", () => {
     expect(view.text()).toBe(NOTE);
   });
 
-  test("is the same after the arrow keys walk through all of it", async () => {
-    const view = mount(NOTE);
-    await placeCaret(view, 0, 0);
-    for (let step = 0; step < NOTE.length; step++) await userEvent.keyboard("{ArrowRight}");
-    for (let step = 0; step < 30; step++) await userEvent.keyboard("{ArrowUp}");
-    expect(view.text()).toBe(NOTE);
-  });
+  // Some 600 key presses take about 8s alone, and twice that while other
+  // browser test files run beside it. Past the default timeout the loop
+  // goes on pressing keys into the tests after it, so give it room.
+  const WALK_TIMEOUT_MS = 60_000;
+
+  test(
+    "is the same after the arrow keys walk through all of it",
+    async () => {
+      const view = mount(NOTE);
+      await placeCaret(view, 0, 0);
+      for (let step = 0; step < NOTE.length; step++) await userEvent.keyboard("{ArrowRight}");
+      for (let step = 0; step < 30; step++) await userEvent.keyboard("{ArrowUp}");
+      await view.settled();
+      expect(view.text()).toBe(NOTE);
+    },
+    WALK_TIMEOUT_MS,
+  );
 
   test.runIf(inChromium)(
     "composing in a line with collapsed links and a › gives exactly the composed text",
@@ -110,6 +120,7 @@ describe("a note with every format, read and written back (story 63)", () => {
       await compose("ㄓㄨˋ");
       await compose("注音");
       await commit("注音");
+      await view.settled();
       expect(view.text()).toBe(noteWith(6, 4, "注音"));
     },
   );
@@ -121,6 +132,7 @@ describe("a note with every format, read and written back (story 63)", () => {
       await placeCaret(view, 5, 4);
       await compose("字");
       await commit("字");
+      await view.settled();
       expect(view.text()).toBe(noteWith(5, 4, "字"));
     },
   );
@@ -138,6 +150,7 @@ describe("a note with every format, read and written back (story 63)", () => {
         await compose("ㄗ");
         await commit("字");
       }
+      await view.settled();
       const expected = NOTE.split("\r\n")
         .with(20, "# 字不是標題")
         .with(21, "```字")
@@ -160,6 +173,7 @@ describe("a note with every format, read and written back (story 63)", () => {
         await compose("ㄗ");
         await commit("字");
       }
+      await view.settled();
       const expected = NOTE.split("\r\n")
         .with(22, "![[圖片.png]]  字")
         .with(23, "看 字![[不在.png]] 和 ![[圖片.png|300]] ![[圖片.png|120x80]]")
@@ -173,6 +187,7 @@ describe("a note with every format, read and written back (story 63)", () => {
     await placeCaret(view, 13, 8);
     await compose("ㄓ");
     await compose("");
+    await view.settled();
     expect(view.text()).toBe(NOTE);
   });
 });
