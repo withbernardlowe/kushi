@@ -378,29 +378,36 @@ export const renderNote = (root: HTMLElement, note: NoteText): void => {
  * line element stays as it is. When the edit changed the note's indent unit,
  * every line's level may have changed, so the whole note is redrawn: the
  * price of letting notes indented by two and by four spaces both nest one
- * level per step (see `NoteContext`).
+ * level per step (see `NoteContext`). Returns the lines it drew, by the
+ * note's numbering.
  */
-export const renderChange = (root: HTMLElement, note: NoteText, change: LineChange): void => {
+export const renderChange = (
+  root: HTMLElement,
+  note: NoteText,
+  change: LineChange,
+): readonly number[] => {
   const { from, removed, inserted } = change;
-  if (removed === 0 && inserted === 0) return;
+  if (removed === 0 && inserted === 0) return [];
   const { indentUnit, blocks } = noteContextOf(note);
   if (root.dataset[INDENT_UNIT_KEY] !== String(indentUnit)) {
     renderNote(root, note);
-    return;
+    return note.lines.map((_, index) => index);
   }
   const old = lineElementsOf(root);
   const shift = inserted - removed;
   if (old.length + shift !== note.lines.length) {
     panic(`the editor draws ${old.length} lines; an edit replaced ${from}+${removed}`);
   }
+  const drawn: number[] = [];
   const lines = note.lines.map((_, index) => {
     const kept =
       index < from ? old[index] : index >= from + inserted ? old[index - shift] : undefined;
-    return kept !== undefined && sameBlockLine(drawnBlocks.get(kept), blocks[index])
-      ? kept
-      : drawLine(note, index);
+    if (kept !== undefined && sameBlockLine(drawnBlocks.get(kept), blocks[index])) return kept;
+    drawn.push(index);
+    return drawLine(note, index);
   });
   placeLines(root, lines, blocks);
+  return drawn;
 };
 
 /**
