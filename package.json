@@ -10,6 +10,7 @@
     "lint": "oxlint --type-aware",
     "format": "oxfmt",
     "test": "vitest run",
+    "test:perf": "vitest run --project perf",
     "check": "node scripts/check.ts",
     "check:fast": "node scripts/check.ts --fast",
     "perf:compare": "node scripts/perf/compare.ts"

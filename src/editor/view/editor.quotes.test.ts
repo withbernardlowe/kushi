@@ -9,6 +9,7 @@ import {
   mouse,
   placeCaret,
   unmountAll,
+  whileRunning,
 } from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -142,7 +143,7 @@ describe("the layout does not jump", () => {
     "引用之後的正文。",
   ].join("\n");
 
-  test("moving the caret through quotes and their > moves nothing", async () => {
+  test("moving the caret through quotes and their > moves nothing", async ({ signal }) => {
     const view = mount(NOTE);
     await placeCaret(view, 0, 3);
     const before = measureLayout(view.element);
@@ -164,7 +165,7 @@ describe("the layout does not jump", () => {
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
     for (let line = 0; line < 8; line++) {
-      for (const column of [0, 1, 2, 3, 4, 5]) {
+      for (const column of whileRunning(signal, [0, 1, 2, 3, 4, 5])) {
         if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
         await placeCaret(view, line, column);
         expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);

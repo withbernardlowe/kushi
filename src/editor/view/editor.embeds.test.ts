@@ -15,6 +15,7 @@ import {
   placeCaret,
   solidPng,
   unmountAll,
+  withClipboard,
 } from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -416,11 +417,13 @@ describe("editing around images", () => {
     await expect.poll(() => sizesBelow(view, 1)).toHaveLength(1);
     view.select({ anchor: { line: 0, column: 0 }, focus: { line: 2, column: 1 } });
     await view.settled();
-    await userEvent.copy();
-    await view.settled();
-    await placeCaret(view, 2, 1);
-    await userEvent.paste();
-    await view.settled();
+    await withClipboard(async () => {
+      await userEvent.copy();
+      await view.settled();
+      await placeCaret(view, 2, 1);
+      await userEvent.paste();
+      await view.settled();
+    });
     expect(view.text()).toBe("前\n![[a.png]]\n後前\n![[a.png]]\n後");
     await expect.poll(() => sizesBelow(view, 3)).toHaveLength(1);
   });

@@ -2,7 +2,7 @@
  * Helpers for the editor's browser tests. Test-only: nothing in the editor
  * imports this module.
  */
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { commands, server } from "vitest/browser";
 import { vaultFilesOf } from "../../core/links/index.ts";
 import { treeOf } from "../../core/links/testing.ts";
@@ -246,6 +246,32 @@ export const placeCaret = async (view: EditorView, line: number, column: number)
   expect(view.state().selection).toEqual(caret(line, column));
 };
 
+/**
+ * Each of `steps` (or `0` up to `steps`, given a count), stopping the test
+ * with the reason `signal` was aborted for, before each step, once it is.
+ * Pass the test context's `signal`, which Vitest aborts when the test times
+ * out: a loop that sends dozens of inputs or more then stops at its timeout,
+ * instead of going on typing into the tests after it.
+ *
+ * ```ts
+ * test("…", async ({ signal }) => {
+ *   for (const _ of whileRunning(signal, 600)) await userEvent.keyboard("{ArrowRight}");
+ * });
+ * ```
+ */
+export function whileRunning(signal: AbortSignal, steps: number): Generator<number>;
+export function whileRunning<T>(signal: AbortSignal, steps: Iterable<T>): Generator<T>;
+export function* whileRunning<T>(
+  signal: AbortSignal,
+  steps: number | Iterable<T>,
+): Generator<number | T> {
+  const all = typeof steps === "number" ? Array.from({ length: steps }, (_, step) => step) : steps;
+  for (const step of all) {
+    signal.throwIfAborted();
+    yield step;
+  }
+}
+
 /** A rectangle rounded to 1/100 px, so sub-pixel noise does not count as movement. */
 export type Box = {
   readonly left: number;
@@ -328,6 +354,8 @@ type MouseAction = {
 declare module "vitest/browser" {
   interface BrowserCommands {
     mouse: (action: MouseAction) => Promise<void>;
+    lockClipboard: () => Promise<number>;
+    unlockClipboard: (token: number) => Promise<void>;
   }
 }
 
@@ -356,4 +384,35 @@ export const mouse = {
   /** Presses and releases the left button at the point, holding `modifiers`. */
   click: (x: number, y: number, modifiers: readonly MouseModifier[] = []) =>
     commands.mouse({ type: "click", x, y, modifiers }),
+};
+
+/**
+ * Runs `body` holding the real clipboard, so no other test file writes it in
+ * between. The browser has one clipboard and test files run at once; wrap
+ * the whole of a test's use of it, from the first copy or cut to the last
+ * paste. Tests that only mock `navigator.clipboard` or read an event's own
+ * `clipboardData` do not need it. The clipboard is released when `body`
+ * settles, or when the test ends if `body` never does (a timed-out test).
+ *
+ * ```ts
+ * await withClipboard(async () => {
+ *   await userEvent.copy();
+ *   await userEvent.paste();
+ * });
+ * ```
+ */
+export const withClipboard = async <T>(body: () => Promise<T>): Promise<T> => {
+  const token = await commands.lockClipboard();
+  let held = true;
+  const release = async () => {
+    if (!held) return;
+    held = false;
+    await commands.unlockClipboard(token);
+  };
+  onTestFinished(release);
+  try {
+    return await body();
+  } finally {
+    await release();
+  }
 };
