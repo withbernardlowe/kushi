@@ -406,6 +406,23 @@ export type Mismatch = {
  */
 export type CheckScope = "whole" | { readonly lines: readonly number[] };
 
+/** The items of a composing line the browser edits itself until the composition ends. */
+const BROWSER_OWNED_ITEMS: ReadonlySet<MismatchItem> = new Set(["text", "spans"]);
+
+/**
+ * The model's lines an IME composition in progress is on, if one is: the
+ * browser edits their text in the DOM, joining them when it replaces a
+ * selection across lines, and the model catches up only when it ends. The
+ * model's selection stays where the composition started until then.
+ */
+const composingLines = (view: EditorView): ReadonlySet<number> | undefined => {
+  if (!view.composing()) return undefined;
+  const { start, end } = orderedRange(view.state().selection);
+  const lines = new Set<number>();
+  for (let line = start.line; line <= end.line; line++) lines.add(line);
+  return lines;
+};
+
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -428,14 +445,17 @@ const linesTheSelectionShapes = (
 
 /**
  * How the screen of `view` disagrees with its model: none when they agree.
- * Compares the number of lines; the DOM selection with the model's, unless
- * a composition is in progress (the browser then moves it itself) or it is
+ * Compares the number of lines, unless a composition is in progress; the
+ * DOM selection with the model's, unless a composition is in progress (the
+ * browser then moves it itself) or it is
  * not in the editor (the model keeps it for when the focus comes back); and,
  * for each line in `scope`, its text, its kind, its spans and its embeds
  * with what `describeLine` says, and whether it shows its source and which
  * of its links are expanded with what the model's selection makes them
  * (`linesShowingSource`, `selectionTouches`), or none of either before the
- * editor first shows its selection (`showsSelectionSource`). A mismatch is an expected
+ * editor first shows its selection (`showsSelectionSource`). The text and
+ * spans of the lines a composition is on are the browser's until it ends,
+ * so they are not compared meanwhile. A mismatch is an expected
  * outcome, not a defect, so it is returned, not raised.
  *
  * When a line is missing or extra on screen, the lines before and after it
@@ -463,8 +483,9 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   const showingSource = new Set(
     view.showsSelectionSource() ? linesShowingSource(note, selection) : [],
   );
+  const browserOwns = composingLines(view);
   const mismatches: Mismatch[] = [];
-  if (expectedCount !== actualCount) {
+  if (expectedCount !== actualCount && browserOwns === undefined) {
     mismatches.push({
       line: head,
       item: "line-count",
@@ -492,6 +513,7 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
     const expected = expectedLine(view, index, showingSource);
     const actual = lineSnapshotOf(element);
     for (const item of LINE_ITEMS) {
+      if (browserOwns?.has(index) === true && BROWSER_OWNED_ITEMS.has(item)) continue;
       if (!equal(expected[item], actual[item])) {
         mismatches.push({ line: index, item, expected: expected[item], actual: actual[item] });
       }

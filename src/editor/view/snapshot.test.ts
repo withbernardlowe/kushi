@@ -353,4 +353,16 @@ describe("unmountAll", () => {
     await expect(unmountAll()).rejects.toThrow(/line 3: text: expected "- 項目", actual "\* 項目"/);
     expect(document.body.children).toHaveLength(0);
   });
+
+  test.runIf(inChromium)(
+    "passes an editor left composing: the browser owns the composing line until it ends",
+    async () => {
+      const view = mountForTest("上\n\n下");
+      await placeCaret(view, 1, 0);
+      await compose("ㄓ");
+      expect(view.composing()).toBe(true);
+      expect(snapshotOf(view).lines[1]?.text).toBe("ㄓ");
+      await expect(unmountAll()).resolves.toBeUndefined();
+    },
+  );
 });
