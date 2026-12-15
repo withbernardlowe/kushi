@@ -9,9 +9,11 @@ import {
   fontFamilies,
   measureLayout,
   mountForTest as mount,
+  ONE_CALL_AT_A_TIME_TIMEOUT_MS,
   placeCaret,
   inChromium,
   unmountAll,
+  whileRunning,
 } from "./testing.ts";
 
 afterEach(unmountAll);
@@ -202,32 +204,38 @@ describe("the layout does not jump", () => {
     "最後一行。",
   ].join("\n");
 
-  test("moving the caret into and out of every inline style, a divider and a table moves nothing", async () => {
-    const view = mount(NOTE);
-    await placeCaret(view, 8, 0);
-    // The kai face swapping in once it loads moves text; that is not the caret.
-    await document.fonts.ready;
-    const before = measureLayout(view.element);
-    for (const [line, text] of NOTE.split("\n").entries()) {
-      for (let column = 0; column <= text.length; column++) {
-        await placeCaret(view, line, column);
-        expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
+  // 17 presses, each checked before the next, so one call to the browser
+  // each (see ONE_CALL_AT_A_TIME_TIMEOUT_MS).
+  test(
+    "moving the caret into and out of every inline style, a divider and a table moves nothing",
+    async ({ signal }) => {
+      const view = mount(NOTE);
+      await placeCaret(view, 8, 0);
+      // The kai face swapping in once it loads moves text; that is not the caret.
+      await document.fonts.ready;
+      const before = measureLayout(view.element);
+      for (const [line, text] of NOTE.split("\n").entries()) {
+        for (const column of whileRunning(signal, text.length + 1)) {
+          await placeCaret(view, line, column);
+          expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
+        }
       }
-    }
-    await placeCaret(view, 1, 0);
-    for (const key of [
-      ...Array<string>(12).fill("{ArrowRight}"),
-      "{ArrowDown}",
-      "{End}",
-      "{ArrowUp}",
-      "{Home}",
-      "{ArrowUp}",
-    ]) {
-      await userEvent.keyboard(key);
-      await view.settled();
-      expect(measureLayout(view.element), `after ${key}`).toEqual(before);
-    }
-  });
+      await placeCaret(view, 1, 0);
+      for (const key of whileRunning(signal, [
+        ...Array<string>(12).fill("{ArrowRight}"),
+        "{ArrowDown}",
+        "{End}",
+        "{ArrowUp}",
+        "{Home}",
+        "{ArrowUp}",
+      ])) {
+        await userEvent.keyboard(key);
+        await view.settled();
+        expect(measureLayout(view.element), `after ${key}`).toEqual(before);
+      }
+    },
+    ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  );
 });
 
 describe("editing a line with inline styles", () => {

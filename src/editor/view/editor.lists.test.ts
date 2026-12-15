@@ -3,7 +3,15 @@ import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import type { EditorView } from "./index.ts";
-import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
+import {
+  lineAt,
+  measureLayout,
+  mountForTest as mount,
+  ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  placeCaret,
+  unmountAll,
+  whileRunning,
+} from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
@@ -210,35 +218,41 @@ describe("the layout does not jump", () => {
     "清單之後的正文。",
   ].join("\n");
 
-  test("moving the caret through list items and their markers moves nothing", async () => {
-    const view = mount(NOTE);
-    await placeCaret(view, 0, 3);
-    const before = measureLayout(view.element);
-    const keys = [
-      "{ArrowDown}",
-      "{Home}",
-      "{ArrowRight}",
-      "{ArrowRight}",
-      "{End}",
-      ...Array<string>(8).fill("{ArrowDown}"),
-      "{Home}",
-      "{ArrowLeft}",
-      "{ArrowUp}",
-      "{Home}",
-      "{ArrowLeft}",
-      "{ArrowUp}",
-    ];
-    for (const key of keys) {
-      await userEvent.keyboard(key);
-      await view.settled();
-      expect(measureLayout(view.element), `after ${key}`).toEqual(before);
-    }
-    for (let line = 0; line < 9; line++) {
-      for (const column of [0, 1, 2, 3, 4, 5]) {
-        if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
-        await placeCaret(view, line, column);
-        expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
+  // 19 presses, each checked before the next, so one call to the browser
+  // each (see ONE_CALL_AT_A_TIME_TIMEOUT_MS).
+  test(
+    "moving the caret through list items and their markers moves nothing",
+    async ({ signal }) => {
+      const view = mount(NOTE);
+      await placeCaret(view, 0, 3);
+      const before = measureLayout(view.element);
+      const keys = [
+        "{ArrowDown}",
+        "{Home}",
+        "{ArrowRight}",
+        "{ArrowRight}",
+        "{End}",
+        ...Array<string>(8).fill("{ArrowDown}"),
+        "{Home}",
+        "{ArrowLeft}",
+        "{ArrowUp}",
+        "{Home}",
+        "{ArrowLeft}",
+        "{ArrowUp}",
+      ];
+      for (const key of whileRunning(signal, keys)) {
+        await userEvent.keyboard(key);
+        await view.settled();
+        expect(measureLayout(view.element), `after ${key}`).toEqual(before);
       }
-    }
-  });
+      for (let line = 0; line < 9; line++) {
+        for (const column of whileRunning(signal, [0, 1, 2, 3, 4, 5])) {
+          if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
+          await placeCaret(view, line, column);
+          expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
+        }
+      }
+    },
+    ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  );
 });

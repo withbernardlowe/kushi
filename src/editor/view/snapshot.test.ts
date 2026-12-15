@@ -147,14 +147,16 @@ test("snapshotOf reads the link suggestions: open or not, the candidates, the ch
   expect(snapshotOf(view).linkSuggestions).toEqual({ open: false });
   // userEvent writes a literal `[` as `[[`.
   await userEvent.keyboard("[[[[散");
-  await expect.poll(() => snapshotOf(view).linkSuggestions).toEqual({
-    open: true,
-    candidates: [
-      { name: "散步", folder: "散文" },
-      { name: "散步", folder: "/" },
-    ],
-    chosen: 0,
-  });
+  await expect
+    .poll(() => snapshotOf(view).linkSuggestions)
+    .toEqual({
+      open: true,
+      candidates: [
+        { name: "散步", folder: "散文" },
+        { name: "散步", folder: "/" },
+      ],
+      chosen: 0,
+    });
   await userEvent.keyboard("{ArrowDown}");
   await view.settled();
   expect(snapshotOf(view).linkSuggestions).toMatchObject({ open: true, chosen: 1 });

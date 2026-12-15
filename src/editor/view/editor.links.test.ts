@@ -2,7 +2,14 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
-import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
+import {
+  lineAt,
+  measureLayout,
+  mountForTest as mount,
+  placeCaret,
+  unmountAll,
+  withClipboard,
+} from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 afterEach(async () => {
@@ -79,7 +86,9 @@ describe("external links", () => {
       (event) => (copied = event.clipboardData?.getData("text/plain") ?? ""),
       { once: true },
     );
-    await userEvent.copy();
+    // The copy writes the real clipboard; hold it so no other file's copy
+    // and paste is caught in between.
+    await withClipboard(() => userEvent.copy());
     await view.settled();
     expect(copied).toBe(`一行\n${LINE}\n下`);
   });

@@ -31,6 +31,7 @@ import {
 } from "../core/performance-testing.ts";
 import { CARET_CLASS } from "./caret.ts";
 import type { EditorOptions, EditorView } from "./editor.ts";
+import { solidPng } from "./solid-png.ts";
 import { fakeVault, mountForTest } from "./testing.ts";
 
 // The pure half runs in Node and is tested there.
@@ -327,15 +328,6 @@ export const domChanges = async (
   }
 };
 
-/** A PNG `width` by `height`, filled with one colour. */
-const png = async (width: number, height: number): Promise<Uint8Array<ArrayBuffer>> => {
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d") ?? panic("no 2d context");
-  context.fillRect(0, 0, width, height);
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  return new Uint8Array(await blob.arrayBuffer());
-};
-
 const IMAGES = 20;
 
 /**
@@ -365,7 +357,7 @@ export const mountWithImagesFor = async (text: string): Promise<EditorView> => {
   const note = withImages(text);
   const files: Record<string, Uint8Array<ArrayBuffer>> = {};
   for (let index = 0; index < IMAGES; index++) {
-    files[`附件/圖${index}.png`] = await png(200 + index * 10, 120);
+    files[`附件/圖${index}.png`] = solidPng(200 + index * 10, 120);
   }
   const vault = fakeVault(files);
   const view = mountForTest(note, {

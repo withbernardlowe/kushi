@@ -7,6 +7,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vitest/config";
 import { browserCommands } from "./scripts/browser-commands.ts";
 import { colorToken, readTokensCss } from "./scripts/color-tokens.ts";
+import { testProjects } from "./scripts/test-projects.ts";
 import { traceCommands, tracingRequested } from "./scripts/trace.ts";
 
 // The commit the build shows, to tell which version is deployed. CI passes
@@ -134,45 +135,11 @@ export default defineConfig({
     }),
   ],
   test: {
-    projects: [
-      {
-        // lib/, core/, editor/core/, and tooling: no DOM, plain Node.
-        test: {
-          name: "node",
-          environment: "node",
-          include: [
-            "src/lib/**/*.test.ts",
-            "src/core/**/*.test.ts",
-            "src/editor/core/**/*.test.ts",
-            "scripts/**/*.test.ts",
-            "lint/**/*.test.ts",
-          ],
-        },
-      },
-      {
-        // editor/view/, adapters/, app/: a real browser, never jsdom (see docs/agents/testing.md).
-        extends: true,
-        test: {
-          name: "browser",
-          include: [
-            "src/editor/view/**/*.test.{ts,tsx}",
-            "src/adapters/**/*.test.{ts,tsx}",
-            "src/app/**/*.test.{ts,tsx}",
-          ],
-          // With several test files at once, Firefox now and then drops a
-          // mouse drag (seen in editor.selection and editor.headings); one
-          // file at a time it does not. Chromium keeps running them at once.
-          fileParallelism: testBrowserName !== "firefox" && !tracing,
-          provide: { tracing },
-          browser: {
-            enabled: true,
-            headless: true,
-            provider: browserProvider,
-            instances: [{ browser: testBrowserName }],
-            commands: { ...browserCommands, ...traceCommands },
-          },
-        },
-      },
-    ],
+    projects: testProjects({
+      browserName: testBrowserName,
+      tracing,
+      provider: browserProvider,
+      commands: { ...browserCommands, ...traceCommands },
+    }),
   },
 });
