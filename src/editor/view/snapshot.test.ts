@@ -3,7 +3,8 @@ import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { checkConsistency, formatMismatches, type Mismatch, snapshotOf } from "./snapshot.ts";
 import { caret } from "../core/index.ts";
-import { lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
+import { commit, compose } from "./performance-testing.ts";
+import { fakeVault, inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -125,6 +126,40 @@ describe("snapshotOf, as the caret moves", () => {
       { showsSource: false, links: [{ from: 1, to: 18, expanded: true }] },
     ]);
   });
+});
+
+test.runIf(inChromium)("snapshotOf reads whether a composition is in progress", async () => {
+  const view = mountForTest("一");
+  await placeCaret(view, 0, 1);
+  expect(snapshotOf(view).composing).toBe(false);
+  await compose("ㄋㄧˇ");
+  await expect.poll(() => snapshotOf(view).composing).toBe(true);
+  await commit("你");
+  await view.settled();
+  expect(snapshotOf(view).composing).toBe(false);
+  expect(view.text()).toBe("一你");
+});
+
+test("snapshotOf reads the link suggestions: open or not, the candidates, the chosen one", async () => {
+  const vault = fakeVault({ "散步.md": "gone", "散文/散步.md": "gone", "想法.md": "gone" });
+  const view = mountForTest("", { linkFiles: vault.linkFiles });
+  expect(snapshotOf(view).linkSuggestions).toEqual({ open: false });
+  // userEvent writes a literal `[` as `[[`.
+  await userEvent.keyboard("[[[[散");
+  await expect.poll(() => snapshotOf(view).linkSuggestions).toEqual({
+    open: true,
+    candidates: [
+      { name: "散步", folder: "散文" },
+      { name: "散步", folder: "/" },
+    ],
+    chosen: 0,
+  });
+  await userEvent.keyboard("{ArrowDown}");
+  await view.settled();
+  expect(snapshotOf(view).linkSuggestions).toMatchObject({ open: true, chosen: 1 });
+  await userEvent.keyboard("{Escape}");
+  await view.settled();
+  expect(snapshotOf(view).linkSuggestions).toEqual({ open: false });
 });
 
 const NOTE = "# 標題\n\n看 **粗** 字\n- 項目";

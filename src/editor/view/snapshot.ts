@@ -25,6 +25,7 @@ import {
 } from "../core/index.ts";
 import { lineElementsOf, lineTextOf, readDomSelection } from "./dom-position.ts";
 import type { EditorView } from "./editor.ts";
+import { LINK_SUGGESTIONS_CLASS } from "./link-suggestions.ts";
 import {
   BOX_CLASSES,
   CHECKED_ATTRIBUTE,
@@ -95,6 +96,27 @@ export type LineSnapshot = {
   readonly embeds: readonly string[];
 };
 
+/** A file the link suggestions offer: its name as listed, and its folder when shown. */
+export type CandidateSnapshot = {
+  readonly name: string;
+  /** Shown only when files of the same name are in other folders; `/` is the vault's root. */
+  readonly folder?: string;
+};
+
+/**
+ * The link suggestions: closed, or open with the candidates in order, the
+ * chosen one's index, and the status shown instead of candidates
+ * (listing the files, nothing matches).
+ */
+export type LinkSuggestionsSnapshot =
+  | { readonly open: false }
+  | {
+      readonly open: true;
+      readonly candidates: readonly CandidateSnapshot[];
+      readonly chosen?: number;
+      readonly status?: string;
+    };
+
 /** What the editor shows. */
 export type EditorSnapshot = {
   readonly lines: readonly LineSnapshot[];
@@ -103,13 +125,37 @@ export type EditorSnapshot = {
    * is not in the editor (the focus is elsewhere).
    */
   readonly selection: Selection | undefined;
+  /** Whether an IME composition is in progress. */
+  readonly composing: boolean;
+  readonly linkSuggestions: LinkSuggestionsSnapshot;
 };
 
 /** Reads what `view` shows from its DOM. */
 export const snapshotOf = (view: EditorView): EditorSnapshot => ({
   lines: lineElementsOf(view.element).map(lineSnapshotOf),
   selection: readDomSelection(view.element),
+  composing: view.composing(),
+  linkSuggestions: linkSuggestionsOf(view),
 });
+
+const linkSuggestionsOf = (view: EditorView): LinkSuggestionsSnapshot => {
+  const list = view.element.parentElement?.querySelector(`.${LINK_SUGGESTIONS_CLASS}`);
+  if (list == null || !list.matches(":popover-open")) return { open: false };
+  const options = Array.from(list.querySelectorAll("[role=option]"));
+  const candidates = options.map((option): CandidateSnapshot => {
+    const name = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-name`)?.textContent ?? "";
+    const folder = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-folder`)?.textContent;
+    return folder == null ? { name } : { name, folder };
+  });
+  const chosen = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
+  const status = list.querySelector(`.${LINK_SUGGESTIONS_CLASS}-status`)?.textContent;
+  return {
+    open: true,
+    candidates,
+    ...(chosen === -1 ? {} : { chosen }),
+    ...(status == null ? {} : { status }),
+  };
+};
 
 const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
   text: lineTextOf(element),
