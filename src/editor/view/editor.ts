@@ -104,6 +104,13 @@ export type EditorOptions = {
   readonly linkFiles?: LinkFiles;
   /** Where the images the note embeds come from; without it, embeds show no images. */
   readonly images?: ImageSource;
+  /**
+   * For dev builds: called after each input is handled, with the lines it
+   * drew (by the note's numbering), to check them against the model, as
+   * `logMismatches` in snapshot.ts does. Passed in rather than imported, so
+   * a production build, which passes none, leaves the check out.
+   */
+  readonly checkAfterInput?: (view: EditorView, lines: readonly number[]) => void;
 };
 
 /** Resolves after the next frame and the tasks queued before it, such as a selectionchange. */
@@ -151,9 +158,13 @@ export const mountEditor = (
       ? { sync: () => {}, destroy: () => {} }
       : attachEmbedImages(element, options.images);
 
+  /** Runs the dev check on the lines an input drew, once the editor has handled it. */
+  const checkAfterInput = (lines: readonly number[]) => options.checkAfterInput?.(view, lines);
+
   const select = (selection: Selection) => {
     state = setSelection(state, selection);
     showSelection();
+    checkAfterInput([]);
   };
 
   /** Redraws the source that shows depending on where the selection is. */
@@ -195,10 +206,11 @@ export const mountEditor = (
     const edit = applyEditIntent(target, intent);
     history = recordEdit(history, target, edit, editKindOf(intent), performance.now());
     state = edit.state;
-    renderChange(element, state.note, edit.change);
+    const drawn = renderChange(element, state.note, edit.change);
     images.sync();
     showSelection();
     if (changesText(target, edit)) textChanged();
+    checkAfterInput(drawn);
   };
 
   /** Edits from outside waiting for a composition to end. */
@@ -215,12 +227,13 @@ export const mountEditor = (
     const edit = replaceRanges(before, replacements);
     history = recordEdit(history, before, edit, "alone", performance.now());
     state = edit.state;
-    renderChange(element, state.note, edit.change);
+    const drawn = renderChange(element, state.note, edit.change);
     images.sync();
     // Writing the DOM selection would take the focus from wherever it is.
     if (element.contains(document.activeElement)) showSelection();
     else showSource();
     textChanged();
+    checkAfterInput(drawn);
   };
 
   /** Undo or redo: back to the state before or after a step, scrolled to its caret. */
@@ -230,7 +243,7 @@ export const mountEditor = (
     if (moved === undefined) return;
     history = moved.history;
     state = moved.edit.state;
-    renderChange(element, state.note, moved.edit.change);
+    const drawn = renderChange(element, state.note, moved.edit.change);
     images.sync();
     showSelection();
     if (!caret.reveal()) {
@@ -238,6 +251,7 @@ export const mountEditor = (
     }
     // Only steps that changed the text are kept, so moving through one always does.
     textChanged();
+    checkAfterInput(drawn);
   };
 
   /** Who waits for the editor to handle its next selectionchange or composition end. */
@@ -351,6 +365,7 @@ export const mountEditor = (
       if (composition === undefined) {
         state = syncedState();
         selectionMoved();
+        checkAfterInput([]);
       } else {
         caret.update();
       }
@@ -369,10 +384,11 @@ export const mountEditor = (
       history = recordEdit(history, state, ended.edit, "typing", performance.now());
       const before = state;
       state = ended.edit.state;
-      renderChange(element, state.note, ended.redraw);
+      const drawn = renderChange(element, state.note, ended.redraw);
       images.sync();
       showSelection();
       if (changesText(before, ended.edit)) textChanged();
+      checkAfterInput(drawn);
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
       handled();
     },
@@ -433,7 +449,7 @@ export const mountEditor = (
   element.addEventListener("mousedown", onMouseDown);
   element.addEventListener("click", onClick);
 
-  return {
+  const view: EditorView = {
     element,
     state: () => state,
     text: () => serializeNoteText(state.note),
@@ -467,4 +483,5 @@ export const mountEditor = (
       container.remove();
     },
   };
+  return view;
 };

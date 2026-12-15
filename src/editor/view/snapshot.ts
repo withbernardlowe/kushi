@@ -504,3 +504,15 @@ export const formatMismatches = (mismatches: readonly Mismatch[]): string => {
     ...(rest > 0 ? [`… and ${rest} more (${mismatches.length} in all).`] : []),
   ].join("\n");
 };
+
+/**
+ * Checks the lines an input drew, and the lines the selection shapes (see
+ * `CheckScope`), and logs what disagrees with `console.error`, without
+ * stopping the editor. The app passes it as the editor's `checkAfterInput`
+ * in dev builds.
+ */
+export const logMismatches = (view: EditorView, lines: readonly number[]): void => {
+  const mismatches = checkConsistency(view, { lines });
+  // oxlint-disable-next-line no-console -- dev only: the console is where a developer driving the editor looks
+  if (mismatches.length > 0) console.error(formatMismatches(mismatches));
+};
