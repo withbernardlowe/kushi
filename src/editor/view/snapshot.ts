@@ -17,15 +17,19 @@ import {
   type InlineStyle,
   isListLine,
   type LineDescription,
+  linesShowingSource,
+  type Selection,
+  selectionTouches,
   type Span,
   type SpanRole,
 } from "../core/index.ts";
-import { lineElementsOf, lineTextOf } from "./dom-position.ts";
+import { lineElementsOf, lineTextOf, readDomSelection } from "./dom-position.ts";
 import type { EditorView } from "./editor.ts";
 import {
   BOX_CLASSES,
   CHECKED_ATTRIBUTE,
   EMBED_ONLY_ATTRIBUTE,
+  EXPANDED_ATTRIBUTE,
   FIGURE_CLASS,
   FIGURE_TARGET_ATTRIBUTE,
   FIGURES_CLASS,
@@ -36,6 +40,7 @@ import {
   LINK_MARK_CLASS,
   LINK_SEPARATOR_CLASS,
   MARK_CLASS,
+  SOURCE_ATTRIBUTE,
   STYLE_CLASSES,
   TASK_MARK_CLASS,
 } from "./render.ts";
@@ -66,12 +71,26 @@ export type SpanSnapshot = {
   readonly styles: readonly InlineStyle[];
 };
 
+/** A link on a line: the range of the line's text it covers, and whether its source shows. */
+export type LinkSnapshot = {
+  readonly from: number;
+  readonly to: number;
+  readonly expanded: boolean;
+};
+
 /** One line as drawn. */
 export type LineSnapshot = {
   /** The raw text the line element holds. */
   readonly text: string;
   readonly kind: LineKind;
+  /**
+   * Whether the line shows its hidden source: a heading's `#`s, a task's
+   * `- [ ]`, the source of a line of embeds only.
+   */
+  readonly showsSource: boolean;
   readonly spans: readonly SpanSnapshot[];
+  /** The line's links, in order. */
+  readonly links: readonly LinkSnapshot[];
   /** The target of each embed whose image is drawn below the line, in order. */
   readonly embeds: readonly string[];
 };
@@ -79,17 +98,29 @@ export type LineSnapshot = {
 /** What the editor shows. */
 export type EditorSnapshot = {
   readonly lines: readonly LineSnapshot[];
+  /**
+   * The DOM selection in the model's lines and columns; undefined when it
+   * is not in the editor (the focus is elsewhere).
+   */
+  readonly selection: Selection | undefined;
 };
 
 /** Reads what `view` shows from its DOM. */
 export const snapshotOf = (view: EditorView): EditorSnapshot => ({
   lines: lineElementsOf(view.element).map(lineSnapshotOf),
+  selection: readDomSelection(view.element),
 });
 
 const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
   text: lineTextOf(element),
   kind: kindOf(element),
+  showsSource: element.hasAttribute(SOURCE_ATTRIBUTE),
   spans: spansOf(element),
+  links: Array.from(element.querySelectorAll<HTMLElement>(`.${LINK_CLASS}`), (link) => ({
+    from: Number(link.dataset["from"]),
+    to: Number(link.dataset["to"]),
+    expanded: link.hasAttribute(EXPANDED_ATTRIBUTE),
+  })),
   embeds: embedsBelow(element),
 });
 
@@ -251,14 +282,38 @@ const expectedKind = (description: LineDescription): LineKind =>
     embedOnly: description.embedOnly === true,
   });
 
-/** What line `index` of the view's note should look like on screen, worked out from the model. */
-const expectedLine = (view: EditorView, index: number): LineSnapshot => {
-  const { note } = view.state();
+/** The links among `spans`, each once, expanded as `showLinkSource` expands them. */
+const expectedLinks = (
+  spans: readonly Span[],
+  selection: Selection,
+  index: number,
+): LinkSnapshot[] => {
+  const links = new Map<number, LinkSnapshot>();
+  for (const { link } of spans) {
+    if (link === undefined || links.has(link.from)) continue;
+    const expanded = selectionTouches(selection, index, link);
+    links.set(link.from, { from: link.from, to: link.to, expanded });
+  }
+  return [...links.values()];
+};
+
+/**
+ * What line `index` of the view's note should look like on screen, worked
+ * out from the model; `showingSource` are the lines that show their source.
+ */
+const expectedLine = (
+  view: EditorView,
+  index: number,
+  showingSource: ReadonlySet<number>,
+): LineSnapshot => {
+  const { note, selection } = view.state();
   const description = describeNoteLine(note, index);
   return {
     text: note.lines[index]?.text ?? "",
     kind: expectedKind(description),
+    showsSource: showingSource.has(index),
     spans: expectedSpans(description.spans),
+    links: expectedLinks(description.spans, selection, index),
     embeds: embedsOf(description).map((embed) => embed.target),
   };
 };
@@ -311,6 +366,7 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   ) {
     tail += 1;
   }
+  const showingSource = new Set(linesShowingSource(note, view.state().selection));
   const mismatches: Mismatch[] = [];
   if (expectedCount !== actualCount) {
     mismatches.push({ line: head, item: "line-count", expected: expectedCount, actual: actualCount });
@@ -326,7 +382,7 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   for (const index of lines.toSorted((a, b) => a - b)) {
     const element = elementFor(index);
     if (element === undefined) continue;
-    const expected = expectedLine(view, index);
+    const expected = expectedLine(view, index, showingSource);
     const actual = lineSnapshotOf(element);
     for (const item of ["text", "kind", "spans", "embeds"] as const) {
       if (!equal(expected[item], actual[item])) {

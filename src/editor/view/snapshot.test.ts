@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "vitest";
+import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { checkConsistency, formatMismatches, type Mismatch, snapshotOf } from "./snapshot.ts";
-import { lineAt, mountForTest, unmountAll } from "./testing.ts";
+import { caret } from "../core/index.ts";
+import { lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -12,10 +14,13 @@ describe("snapshotOf", () => {
       {
         text: "## 標題",
         kind: { kind: "heading", level: 2 },
+        // The caret is at the start of the heading.
+        showsSource: true,
         spans: [
           { from: 0, to: 3, role: "heading-mark", styles: [] },
           { from: 3, to: 5, role: "text", styles: [] },
         ],
+        links: [],
         embeds: [],
       },
     ]);
@@ -86,6 +91,39 @@ describe("snapshotOf", () => {
     const [line] = linesOf("![[貓.png]] ![[狗.png]]");
     expect(line?.kind).toEqual({ kind: "body", embedOnly: true });
     expect(line?.embeds).toEqual(["貓.png", "狗.png"]);
+  });
+});
+
+describe("snapshotOf, as the caret moves", () => {
+  test("reads the selection in lines and columns, and none when it is outside the editor", async () => {
+    const view = mountForTest("一二三\n四五");
+    await placeCaret(view, 0, 1);
+    await userEvent.keyboard("{ArrowDown}");
+    await view.settled();
+    expect(snapshotOf(view).selection).toEqual(caret(1, 1));
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    outside.focus();
+    await view.settled();
+    expect(snapshotOf(view).selection).toBeUndefined();
+  });
+
+  test("reads which lines show their source and which links are expanded", async () => {
+    const view = mountForTest("# 標題\n看[連結](https://a.b)");
+    await placeCaret(view, 0, 1);
+    await view.settled();
+    const before = snapshotOf(view).lines;
+    expect(before.map(({ showsSource, links }) => ({ showsSource, links }))).toEqual([
+      { showsSource: true, links: [] },
+      { showsSource: false, links: [{ from: 1, to: 18, expanded: false }] },
+    ]);
+    await placeCaret(view, 1, 3);
+    await view.settled();
+    const after = snapshotOf(view).lines;
+    expect(after.map(({ showsSource, links }) => ({ showsSource, links }))).toEqual([
+      { showsSource: false, links: [] },
+      { showsSource: false, links: [{ from: 1, to: 18, expanded: true }] },
+    ]);
   });
 });
 
