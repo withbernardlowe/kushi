@@ -3,6 +3,7 @@ import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { checkConsistency, formatMismatches, type Mismatch, snapshotOf } from "./snapshot.ts";
 import { caret } from "../core/index.ts";
+import { mountEditor } from "./editor.ts";
 import { commit, compose } from "./performance-testing.ts";
 import { fakeVault, inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
@@ -174,6 +175,22 @@ describe("checkConsistency", () => {
   test("finds nothing when the screen agrees with the model", () => {
     expect(checkConsistency(mountForTest(NOTE))).toEqual([]);
   });
+
+  test.each(["# 標題\n\n內文", "[連結](https://example.com)\n\n內文"])(
+    "finds nothing on an editor never focused, which shows no source and no link expanded yet: %j",
+    (text) => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const view = mountEditor(host, text);
+      try {
+        const [first] = snapshotOf(view).lines;
+        expect(first?.showsSource).toBe(false);
+        expect(first?.links.some((link) => link.expanded)).toBe(false);
+        expect(checkConsistency(view)).toEqual([]);
+      } finally {
+        view.destroy();
+      }
+    },
+  );
 
   test("reports a line whose text differs", async () => {
     const view = mountForTest(NOTE);

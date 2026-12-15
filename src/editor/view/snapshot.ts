@@ -329,16 +329,19 @@ const expectedKind = (description: LineDescription): LineKind =>
     embedOnly: description.embedOnly === true,
   });
 
-/** The links among `spans`, each once, expanded as `showLinkSource` expands them. */
+/**
+ * The links among `spans`, each once, expanded as `showLinkSource` expands
+ * them for `selection`; none expanded when the editor draws no selection yet.
+ */
 const expectedLinks = (
   spans: readonly Span[],
-  selection: Selection,
+  selection: Selection | undefined,
   index: number,
 ): LinkSnapshot[] => {
   const links = new Map<number, LinkSnapshot>();
   for (const { link } of spans) {
     if (link === undefined || links.has(link.from)) continue;
-    const expanded = selectionTouches(selection, index, link);
+    const expanded = selection !== undefined && selectionTouches(selection, index, link);
     links.set(link.from, { from: link.from, to: link.to, expanded });
   }
   return [...links.values()];
@@ -360,7 +363,11 @@ const expectedLine = (
     kind: expectedKind(description),
     showsSource: showingSource.has(index),
     spans: expectedSpans(description.spans),
-    links: expectedLinks(description.spans, selection, index),
+    links: expectedLinks(
+      description.spans,
+      view.showsSelectionSource() ? selection : undefined,
+      index,
+    ),
     embeds: embedsOf(description).map((embed) => embed.target),
   };
 };
@@ -427,7 +434,8 @@ const linesTheSelectionShapes = (
  * for each line in `scope`, its text, its kind, its spans and its embeds
  * with what `describeLine` says, and whether it shows its source and which
  * of its links are expanded with what the model's selection makes them
- * (`linesShowingSource`, `selectionTouches`). A mismatch is an expected
+ * (`linesShowingSource`, `selectionTouches`), or none of either before the
+ * editor first shows its selection (`showsSelectionSource`). A mismatch is an expected
  * outcome, not a defect, so it is returned, not raised.
  *
  * When a line is missing or extra on screen, the lines before and after it
@@ -452,10 +460,17 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   ) {
     tail += 1;
   }
-  const showingSource = new Set(linesShowingSource(note, selection));
+  const showingSource = new Set(
+    view.showsSelectionSource() ? linesShowingSource(note, selection) : [],
+  );
   const mismatches: Mismatch[] = [];
   if (expectedCount !== actualCount) {
-    mismatches.push({ line: head, item: "line-count", expected: expectedCount, actual: actualCount });
+    mismatches.push({
+      line: head,
+      item: "line-count",
+      expected: expectedCount,
+      actual: actualCount,
+    });
   }
   const domSelection = readDomSelection(view.element);
   if (!view.composing() && domSelection !== undefined && !equal(domSelection, selection)) {

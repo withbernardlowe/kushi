@@ -88,6 +88,14 @@ export type EditorView = {
    */
   readonly composing: () => boolean;
   /**
+   * Whether the editor draws its selection's source: the lines that show
+   * their source and the links that are expanded. Not until the selection
+   * is first shown (the editor focused, a selection given, an edit made):
+   * a note just opened draws every line as rendered, whatever its model
+   * selection. Once shown, they follow the selection, focused or not.
+   */
+  readonly showsSelectionSource: () => boolean;
+  /**
    * Resolves once the editor has handled the input given so far: no
    * composition is in progress (one that ended has reached the model), the
    * lines it changed are drawn, and the last selectionchange is handled.
@@ -167,8 +175,12 @@ export const mountEditor = (
     checkAfterInput([]);
   };
 
+  /** Whether `showSource` has run yet (see `EditorView.showsSelectionSource`). */
+  let selectionSourceShown = false;
+
   /** Redraws the source that shows depending on where the selection is. */
   const showSource = () => {
+    selectionSourceShown = true;
     showLineSource(element, state.note, state.selection);
     showLinkSource(element, state.selection);
   };
@@ -464,6 +476,7 @@ export const mountEditor = (
       select(state.selection);
     },
     composing: () => composition !== undefined,
+    showsSelectionSource: () => selectionSourceShown,
     settled,
     destroy: () => {
       destroyed = true;
