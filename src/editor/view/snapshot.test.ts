@@ -1,0 +1,199 @@
+import { afterEach, describe, expect, test } from "vitest";
+import { panic } from "../../lib/result/index.ts";
+import { checkConsistency, formatMismatches, type Mismatch, snapshotOf } from "./snapshot.ts";
+import { lineAt, mountForTest, unmountAll } from "./testing.ts";
+
+afterEach(unmountAll);
+
+describe("snapshotOf", () => {
+  test("reads a heading's text, kind and spans from the screen", () => {
+    const view = mountForTest("## 標題");
+    expect(snapshotOf(view).lines).toEqual([
+      {
+        text: "## 標題",
+        kind: { kind: "heading", level: 2 },
+        spans: [
+          { from: 0, to: 3, role: "heading-mark", styles: [] },
+          { from: 3, to: 5, role: "text", styles: [] },
+        ],
+        embeds: [],
+      },
+    ]);
+  });
+
+  const linesOf = (text: string) => snapshotOf(mountForTest(text)).lines;
+  const plain = (from: number, to: number) => ({ from, to, role: "text", styles: [] });
+
+  test("reads list items, tasks and quotes with their level and marks", () => {
+    expect(linesOf("- 一\n  - [x] 二\n> 三").map(({ kind, spans }) => ({ kind, spans }))).toEqual([
+      {
+        kind: { kind: "list-item", level: 1 },
+        spans: [
+          { from: 0, to: 1, role: "line-mark", styles: [] },
+          { from: 1, to: 2, role: "hanging-space", styles: [] },
+          plain(2, 3),
+        ],
+      },
+      {
+        kind: { kind: "task", level: 2, checked: true },
+        spans: [
+          { from: 0, to: 7, role: "task-mark", styles: [] },
+          { from: 7, to: 8, role: "hanging-space", styles: [] },
+          plain(8, 9),
+        ],
+      },
+      {
+        kind: { kind: "quote", quoteDepth: 1 },
+        spans: [
+          { from: 0, to: 1, role: "line-mark", styles: [] },
+          { from: 1, to: 2, role: "hanging-space", styles: [] },
+          plain(2, 3),
+        ],
+      },
+    ]);
+  });
+
+  test("reads a code block's and the frontmatter's parts", () => {
+    const lines = linesOf("---\ntitle: 筆記\n---\n```js\nlet a\n```");
+    expect(lines.map(({ kind }) => kind)).toEqual([
+      { kind: "frontmatter", part: "open" },
+      { kind: "frontmatter", part: "content" },
+      { kind: "frontmatter", part: "close" },
+      { kind: "code-block", part: "open" },
+      { kind: "code-block", part: "content" },
+      { kind: "code-block", part: "close" },
+    ]);
+    expect(lines[1]?.spans).toEqual([{ from: 0, to: 5, role: "mark", styles: [] }, plain(5, 9)]);
+    expect(lines[4]?.spans).toEqual([plain(0, 5)]);
+  });
+
+  test("reads a paragraph's link and bold text", () => {
+    const [line] = linesOf("看 **粗** 和 [連結](https://a.b)");
+    expect(line?.kind).toEqual({ kind: "body" });
+    expect(line?.spans).toEqual([
+      plain(0, 2),
+      { from: 2, to: 4, role: "mark", styles: ["strong"] },
+      { from: 4, to: 5, role: "text", styles: ["strong"] },
+      { from: 5, to: 7, role: "mark", styles: ["strong"] },
+      plain(7, 10),
+      { from: 10, to: 11, role: "link-mark", styles: ["link"] },
+      { from: 11, to: 13, role: "text", styles: ["link"] },
+      { from: 13, to: 27, role: "link-mark", styles: ["link"] },
+    ]);
+  });
+
+  test("reads how many images a line embeds, and their paths", () => {
+    const [line] = linesOf("![[貓.png]] ![[狗.png]]");
+    expect(line?.kind).toEqual({ kind: "body", embedOnly: true });
+    expect(line?.embeds).toEqual(["貓.png", "狗.png"]);
+  });
+});
+
+const NOTE = "# 標題\n\n看 **粗** 字\n- 項目";
+
+/** The first text node in `element`. */
+const firstText = (element: Element): Text => {
+  const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+  return node instanceof Text ? node : panic("no text in the element");
+};
+
+describe("checkConsistency", () => {
+  test("finds nothing when the screen agrees with the model", () => {
+    expect(checkConsistency(mountForTest(NOTE))).toEqual([]);
+  });
+
+  test("reports a line whose text differs", () => {
+    const view = mountForTest(NOTE);
+    firstText(lineAt(view, 3)).data = "*";
+    expect(checkConsistency(view)).toEqual([
+      { line: 3, item: "text", expected: "- 項目", actual: "* 項目" },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    expect(unmountAll).toThrow("disagrees with its model");
+  });
+
+  test("reports an extra line where it is", () => {
+    const view = mountForTest(NOTE);
+    lineAt(view, 1).after(lineAt(view, 3).cloneNode(true));
+    expect(checkConsistency(view)).toEqual([
+      { line: 2, item: "line-count", expected: 4, actual: 5 },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    expect(unmountAll).toThrow("disagrees with its model");
+  });
+
+  test("reports a missing line where it is", () => {
+    const view = mountForTest(NOTE);
+    lineAt(view, 2).remove();
+    expect(checkConsistency(view)).toEqual([
+      { line: 2, item: "line-count", expected: 4, actual: 3 },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    expect(unmountAll).toThrow("disagrees with its model");
+  });
+
+  test("reports a span drawn as the wrong role", () => {
+    const view = mountForTest(NOTE);
+    const mark = lineAt(view, 2).querySelector(".kushi-mark") ?? panic("no mark");
+    mark.classList.remove("kushi-mark");
+    const [mismatch] = checkConsistency(view);
+    expect(mismatch).toMatchObject({ line: 2, item: "spans" });
+    expect(mismatch?.expected).toContainEqual({ from: 2, to: 4, role: "mark", styles: ["strong"] });
+    expect(mismatch?.actual).toContainEqual({ from: 2, to: 5, role: "text", styles: ["strong"] });
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    expect(unmountAll).toThrow("disagrees with its model");
+  });
+
+  test("reports a line drawn as the wrong kind", () => {
+    const view = mountForTest(NOTE);
+    lineAt(view, 0).dataset["level"] = "3";
+    expect(checkConsistency(view)).toEqual([
+      {
+        line: 0,
+        item: "kind",
+        expected: { kind: "heading", level: 1 },
+        actual: { kind: "heading", level: 3 },
+      },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    expect(unmountAll).toThrow("disagrees with its model");
+  });
+
+  test("checks only the given lines when asked to", () => {
+    const view = mountForTest(NOTE);
+    firstText(lineAt(view, 3)).data = "*";
+    lineAt(view, 0).dataset["level"] = "3";
+    expect(checkConsistency(view, { lines: [1, 2] })).toEqual([]);
+    expect(checkConsistency(view, { lines: [3] })).toMatchObject([{ line: 3, item: "text" }]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    expect(unmountAll).toThrow("disagrees with its model");
+  });
+});
+
+describe("formatMismatches", () => {
+  const mismatch = (line: number): Mismatch => ({ line, item: "text", expected: "a", actual: "b" });
+
+  test("lists each mismatch with its line, item, expected and actual value", () => {
+    expect(formatMismatches([mismatch(3)])).toBe(
+      'The editor\'s screen disagrees with its model in 1 place:\n- line 3: text: expected "a", actual "b"',
+    );
+  });
+
+  test("lists only the first five, and counts the rest", () => {
+    const message = formatMismatches([0, 1, 2, 3, 4, 5, 6].map(mismatch));
+    expect(message.split("\n")).toEqual([
+      "The editor's screen disagrees with its model in 7 places:",
+      ...[0, 1, 2, 3, 4].map((line) => `- line ${line}: text: expected "a", actual "b"`),
+      "… and 2 more (7 in all).",
+    ]);
+  });
+});
+
+describe("unmountAll", () => {
+  test("fails when an editor's screen disagrees with its model", () => {
+    const view = mountForTest(NOTE);
+    firstText(lineAt(view, 3)).data = "*";
+    expect(() => unmountAll()).toThrow(/line 3: text: expected "- 項目", actual "\* 項目"/);
+    expect(document.body.children).toHaveLength(0);
+  });
+});

@@ -1,0 +1,358 @@
+/**
+ * What the editor shows, read back from the screen, and whether that agrees
+ * with the model. For tests and for agents checking the editor in dev:
+ * nothing the editor needs to run imports this module, so a production build
+ * leaves it out.
+ *
+ * The snapshot is read from the DOM, never worked out from the model, so a
+ * broken screen shows up in it. It reads only the structure and attributes
+ * the editor writes (line elements, the classes of span elements, data
+ * attributes), never computed styles, so it reads the same in every browser.
+ * Its shape follows the code: it is not a frozen interface.
+ */
+import {
+  type BlockPart,
+  describeNoteLine,
+  embedsOf,
+  type InlineStyle,
+  isListLine,
+  type LineDescription,
+  type Span,
+  type SpanRole,
+} from "../core/index.ts";
+import { lineElementsOf, lineTextOf } from "./dom-position.ts";
+import type { EditorView } from "./editor.ts";
+import {
+  BOX_CLASSES,
+  CHECKED_ATTRIBUTE,
+  EMBED_ONLY_ATTRIBUTE,
+  FIGURE_CLASS,
+  FIGURE_TARGET_ATTRIBUTE,
+  FIGURES_CLASS,
+  HANGING_SPACE_CLASS,
+  HEADING_MARK_CLASS,
+  LINE_MARK_CLASS,
+  LINK_CLASS,
+  LINK_MARK_CLASS,
+  LINK_SEPARATOR_CLASS,
+  MARK_CLASS,
+  STYLE_CLASSES,
+  TASK_MARK_CLASS,
+} from "./render.ts";
+
+/**
+ * What kind of line a line is drawn as, with what sets it apart from other
+ * lines of its kind. Mirrors `LineDescription`, keeping only what the line
+ * element records: `level` is a heading's level or a list line's level,
+ * `quoteDepth` how many `>`s a quote or a quoted list line has.
+ */
+export type LineKind = {
+  readonly kind: LineDescription["kind"] | (string & {});
+  readonly level?: number;
+  readonly quoteDepth?: number;
+  readonly part?: BlockPart;
+  readonly checked?: true;
+  readonly embedOnly?: true;
+};
+
+/**
+ * A range of a line's text as drawn: its role and the inline styles it is
+ * inside, in a fixed order. Neighbouring ranges drawn alike are one span.
+ */
+export type SpanSnapshot = {
+  readonly from: number;
+  readonly to: number;
+  readonly role: SpanRole;
+  readonly styles: readonly InlineStyle[];
+};
+
+/** One line as drawn. */
+export type LineSnapshot = {
+  /** The raw text the line element holds. */
+  readonly text: string;
+  readonly kind: LineKind;
+  readonly spans: readonly SpanSnapshot[];
+  /** The target of each embed whose image is drawn below the line, in order. */
+  readonly embeds: readonly string[];
+};
+
+/** What the editor shows. */
+export type EditorSnapshot = {
+  readonly lines: readonly LineSnapshot[];
+};
+
+/** Reads what `view` shows from its DOM. */
+export const snapshotOf = (view: EditorView): EditorSnapshot => ({
+  lines: lineElementsOf(view.element).map(lineSnapshotOf),
+});
+
+const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
+  text: lineTextOf(element),
+  kind: kindOf(element),
+  spans: spansOf(element),
+  embeds: embedsBelow(element),
+});
+
+const numberIn = (value: string | undefined): number | undefined =>
+  value === undefined || value === "" ? undefined : Number(value);
+
+/** A kind without the fields that are undefined, so two kinds compare equal by value. */
+const lineKind = (fields: {
+  kind: string;
+  level: number | undefined;
+  quoteDepth: number | undefined;
+  part: BlockPart | undefined;
+  checked: boolean;
+  embedOnly: boolean;
+}): LineKind => ({
+  kind: fields.kind,
+  ...(fields.level === undefined ? {} : { level: fields.level }),
+  ...(fields.quoteDepth === undefined ? {} : { quoteDepth: fields.quoteDepth }),
+  ...(fields.part === undefined ? {} : { part: fields.part }),
+  ...(fields.checked ? { checked: true } : {}),
+  ...(fields.embedOnly ? { embedOnly: true } : {}),
+});
+
+const PARTS: readonly BlockPart[] = ["open", "content", "close"];
+
+const kindOf = (element: HTMLElement): LineKind => {
+  const { kind = "", level, part, quoteDepth } = element.dataset;
+  return lineKind({
+    kind,
+    level: numberIn(level) ?? numberIn(element.style.getPropertyValue("--list-level")),
+    quoteDepth: numberIn(quoteDepth),
+    part: PARTS.find((known) => known === part),
+    checked: element.hasAttribute(CHECKED_ATTRIBUTE),
+    embedOnly: element.hasAttribute(EMBED_ONLY_ATTRIBUTE),
+  });
+};
+
+/** The classes that give a span its role, nearest first wins. */
+const ROLE_CLASSES: readonly (readonly [string, SpanRole])[] = [
+  [LINK_SEPARATOR_CLASS, "link-separator"],
+  [LINK_MARK_CLASS, "link-mark"],
+  [MARK_CLASS, "mark"],
+  [HEADING_MARK_CLASS, "heading-mark"],
+  [LINE_MARK_CLASS, "line-mark"],
+  [TASK_MARK_CLASS, "task-mark"],
+  [HANGING_SPACE_CLASS, "hanging-space"],
+];
+
+/** Every inline style, in the order a snapshot lists them, with the class that draws it. */
+const STYLE_ORDER: readonly (readonly [InlineStyle, string])[] = [
+  ["link", LINK_CLASS],
+  ["code", BOX_CLASSES.code],
+  ["highlight", BOX_CLASSES.highlight],
+  ["strong", STYLE_CLASSES.strong],
+  ["em", STYLE_CLASSES.em],
+  ["strike", STYLE_CLASSES.strike],
+];
+
+/**
+ * The role of a text node: from the nearest element around it that gives
+ * one, except that a link mark inside a link separator is the separator.
+ */
+const roleOf = (ancestors: readonly Element[]): SpanRole => {
+  for (const element of ancestors) {
+    const found = ROLE_CLASSES.find(([className]) => element.classList.contains(className));
+    if (found === undefined) continue;
+    const [, role] = found;
+    if (role !== "link-mark") return role;
+    const separator = ancestors.some((around) => around.classList.contains(LINK_SEPARATOR_CLASS));
+    return separator ? "link-separator" : role;
+  }
+  return "text";
+};
+
+const stylesOf = (ancestors: readonly Element[]): InlineStyle[] =>
+  STYLE_ORDER.filter(([, className]) =>
+    ancestors.some((element) => element.classList.contains(className)),
+  ).map(([style]) => style);
+
+/** The elements between `node` and the line element, nearest first. */
+const ancestorsOf = (node: Node, line: Element): Element[] => {
+  const ancestors: Element[] = [];
+  for (let element = node.parentElement; element !== null && element !== line;) {
+    ancestors.push(element);
+    element = element.parentElement;
+  }
+  return ancestors;
+};
+
+const sameStyles = (a: readonly InlineStyle[], b: readonly InlineStyle[]): boolean =>
+  a.length === b.length && a.every((style, index) => style === b[index]);
+
+/** `spans` with each run of neighbours drawn alike joined into one. */
+const joined = (spans: readonly SpanSnapshot[]): SpanSnapshot[] => {
+  const result: SpanSnapshot[] = [];
+  for (const span of spans) {
+    const last = result.at(-1);
+    if (
+      last !== undefined &&
+      last.to === span.from &&
+      last.role === span.role &&
+      sameStyles(last.styles, span.styles)
+    ) {
+      result[result.length - 1] = { ...last, to: span.to };
+    } else {
+      result.push(span);
+    }
+  }
+  return result;
+};
+
+const spansOf = (line: HTMLElement): SpanSnapshot[] => {
+  const spans: SpanSnapshot[] = [];
+  let at = 0;
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    if (length === 0) continue;
+    const ancestors = ancestorsOf(node, line);
+    spans.push({ from: at, to: at + length, role: roleOf(ancestors), styles: stylesOf(ancestors) });
+    at += length;
+  }
+  return joined(spans);
+};
+
+/** The targets of the figures in the image area drawn right after `line`, if any. */
+const embedsBelow = (line: HTMLElement): string[] => {
+  const area = line.nextElementSibling;
+  if (area === null || !area.classList.contains(FIGURES_CLASS)) return [];
+  return Array.from(area.querySelectorAll(`.${FIGURE_CLASS}`)).map(
+    (figure) => figure.getAttribute(FIGURE_TARGET_ATTRIBUTE) ?? "",
+  );
+};
+
+/** The spans `describeLine` gives, as a snapshot lists them. */
+const expectedSpans = (spans: readonly Span[]): SpanSnapshot[] =>
+  joined(
+    spans.map((span) => ({
+      from: span.from,
+      to: span.to,
+      role: span.role,
+      styles: STYLE_ORDER.filter(([style]) => span.styles.includes(style)).map(([style]) => style),
+    })),
+  );
+
+const expectedKind = (description: LineDescription): LineKind =>
+  lineKind({
+    kind: description.kind,
+    level:
+      description.kind === "heading" || isListLine(description) ? description.level : undefined,
+    quoteDepth:
+      description.kind === "quote"
+        ? description.depth
+        : "quoteDepth" in description
+          ? description.quoteDepth
+          : undefined,
+    part: "part" in description ? description.part : undefined,
+    checked: description.kind === "task" && description.checked,
+    embedOnly: description.embedOnly === true,
+  });
+
+/** What line `index` of the view's note should look like on screen, worked out from the model. */
+const expectedLine = (view: EditorView, index: number): LineSnapshot => {
+  const { note } = view.state();
+  const description = describeNoteLine(note, index);
+  return {
+    text: note.lines[index]?.text ?? "",
+    kind: expectedKind(description),
+    spans: expectedSpans(description.spans),
+    embeds: embedsOf(description).map((embed) => embed.target),
+  };
+};
+
+/**
+ * What a mismatch is about. `line-count` and the per-line items so far;
+ * more (the selection, the lines showing their source) can join the union.
+ */
+export type MismatchItem = "line-count" | "text" | "kind" | "spans" | "embeds";
+
+/** One way the screen disagrees with the model. */
+export type Mismatch = {
+  /** The model's line it is on; for `line-count`, where the lines start to differ. */
+  readonly line?: number;
+  readonly item: MismatchItem;
+  readonly expected: unknown;
+  readonly actual: unknown;
+};
+
+/** Which part of the note to check: all of it, or only some lines (by the model's numbering). */
+export type CheckScope = "whole" | { readonly lines: readonly number[] };
+
+const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * How the screen of `view` disagrees with its model: none when they agree.
+ * Compares the number of lines and, for each line in `scope`, its text, its
+ * kind, its spans and its embeds with what `describeLine` says. A mismatch
+ * is an expected outcome, not a defect, so it is returned, not raised.
+ *
+ * When a line is missing or extra on screen, the lines before and after it
+ * are still matched up with the model's, so only the line count is reported
+ * for it, at the line where the two start to differ.
+ */
+export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"): Mismatch[] => {
+  const { note } = view.state();
+  const elements = lineElementsOf(view.element);
+  const expectedTexts = note.lines.map((line) => line.text);
+  const actualTexts = elements.map(lineTextOf);
+  const expectedCount = expectedTexts.length;
+  const actualCount = actualTexts.length;
+  const shortest = Math.min(expectedCount, actualCount);
+  // How many lines on screen agree with the model's from the start, and then from the end.
+  let head = 0;
+  while (head < shortest && actualTexts[head] === expectedTexts[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < shortest - head &&
+    actualTexts[actualCount - 1 - tail] === expectedTexts[expectedCount - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const mismatches: Mismatch[] = [];
+  if (expectedCount !== actualCount) {
+    mismatches.push({ line: head, item: "line-count", expected: expectedCount, actual: actualCount });
+  }
+  /** The element drawing model line `index`, if it is matched up with one. */
+  const elementFor = (index: number): HTMLElement | undefined => {
+    if (index < head || expectedCount === actualCount) return elements[index];
+    if (index >= expectedCount - tail) return elements[index - expectedCount + actualCount];
+    return undefined;
+  };
+  const lines =
+    scope === "whole" ? expectedTexts.map((_, index) => index) : [...new Set(scope.lines)];
+  for (const index of lines.toSorted((a, b) => a - b)) {
+    const element = elementFor(index);
+    if (element === undefined) continue;
+    const expected = expectedLine(view, index);
+    const actual = lineSnapshotOf(element);
+    for (const item of ["text", "kind", "spans", "embeds"] as const) {
+      if (!equal(expected[item], actual[item])) {
+        mismatches.push({ line: index, item, expected: expected[item], actual: actual[item] });
+      }
+    }
+  }
+  return mismatches;
+};
+
+/** How many mismatches a message lists before it only counts the rest. */
+const LISTED = 5;
+
+/**
+ * A message listing `mismatches`: the first five, one per line, then how
+ * many more there are.
+ */
+export const formatMismatches = (mismatches: readonly Mismatch[]): string => {
+  const listed = mismatches.slice(0, LISTED).map((mismatch) => {
+    const where = mismatch.line === undefined ? "" : `line ${mismatch.line}: `;
+    return `- ${where}${mismatch.item}: expected ${JSON.stringify(mismatch.expected)}, actual ${JSON.stringify(mismatch.actual)}`;
+  });
+  const rest = mismatches.length - listed.length;
+  return [
+    `The editor's screen disagrees with its model in ${mismatches.length} place${mismatches.length === 1 ? "" : "s"}:`,
+    ...listed,
+    ...(rest > 0 ? [`… and ${rest} more (${mismatches.length} in all).`] : []),
+  ].join("\n");
+};
