@@ -10,9 +10,7 @@ import {
   unmountAll,
 } from "./testing.ts";
 
-afterEach(() => {
-  unmountAll();
-});
+afterEach(unmountAll);
 
 const NOTE = [
   "---",

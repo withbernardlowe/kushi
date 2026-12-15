@@ -71,13 +71,13 @@ describe("lists", () => {
     }
   });
 
-  test("two spaces, four spaces and a tab each nest one level", () => {
+  test("two spaces, four spaces and a tab each nest one level", async () => {
     for (const note of ["- 一\n  - 二", "- 一\n    - 二", "- 一\n\t- 二"]) {
       const view = mount(note);
       const textColumn = note.split("\n")[1]?.indexOf("二") ?? panic("no second item");
       const left = charBox(view, 1, textColumn).left;
       expect(left, `in ${JSON.stringify(note)}`).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
-      unmountAll();
+      await unmountAll();
     }
   });
 

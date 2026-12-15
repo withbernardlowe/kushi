@@ -56,7 +56,7 @@ const run = async (
   const redrawn = before
     .map((element, index) => (element.isConnected ? -1 : index))
     .filter((index) => index !== -1 && (index < line || index > line + (scenario.redraws ?? 0)));
-  unmountAll();
+  await unmountAll();
   return { changes, redrawn };
 };
 

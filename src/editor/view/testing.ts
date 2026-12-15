@@ -127,13 +127,16 @@ export const mountForTest = (text: string, options: EditorOptions = {}): EditorV
 
 /**
  * Destroys every editor `mountForTest` made. Call it from `afterEach`.
- * First checks that each one's screen agrees with its model (see
+ * First waits until each one has handled the input given so far (see
+ * `settled`), except one a test left composing, whose composition will
+ * never end, then checks that its screen agrees with its model (see
  * `checkConsistency`), and fails the test with the mismatches if not, once
  * every editor is gone. So a test that breaks lines it never asserts on
  * still fails. Measuring tests call no check while they measure: this one
  * runs after.
  */
-export const unmountAll = (): void => {
+export const unmountAll = async (): Promise<void> => {
+  await Promise.all(mounted.filter((view) => !view.composing()).map((view) => view.settled()));
   const mismatches = mounted.flatMap((view) => checkConsistency(view));
   for (const view of mounted.splice(0)) view.destroy();
   document.body.replaceChildren();

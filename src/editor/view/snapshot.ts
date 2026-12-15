@@ -18,6 +18,7 @@ import {
   isListLine,
   type LineDescription,
   linesShowingSource,
+  orderedRange,
   type Selection,
   selectionTouches,
   type Span,
@@ -364,38 +365,77 @@ const expectedLine = (
   };
 };
 
-/**
- * What a mismatch is about. `line-count` and the per-line items so far;
- * more (the selection, the lines showing their source) can join the union.
- */
-export type MismatchItem = "line-count" | "text" | "kind" | "spans" | "embeds";
+/** What a mismatch is about: the line count, the selection, or one item of a line. */
+export type MismatchItem =
+  | "line-count"
+  | "selection"
+  | "text"
+  | "kind"
+  | "showsSource"
+  | "spans"
+  | "links"
+  | "embeds";
+
+/** The items of a line a check compares, in the order it reports them. */
+const LINE_ITEMS = ["text", "kind", "showsSource", "spans", "links", "embeds"] as const;
 
 /** One way the screen disagrees with the model. */
 export type Mismatch = {
-  /** The model's line it is on; for `line-count`, where the lines start to differ. */
+  /**
+   * The model's line it is on; for `line-count`, where the lines start to
+   * differ; none for `selection`.
+   */
   readonly line?: number;
   readonly item: MismatchItem;
   readonly expected: unknown;
   readonly actual: unknown;
 };
 
-/** Which part of the note to check: all of it, or only some lines (by the model's numbering). */
+/**
+ * Which part of the note to check: all of it, or only some lines (by the
+ * model's numbering). Only some lines always takes in, too, the lines the
+ * selection is on and the lines that show their source or have a link
+ * expanded, on screen or by the model, since moving the selection changes those.
+ */
 export type CheckScope = "whole" | { readonly lines: readonly number[] };
 
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
+ * The lines whose look depends on where the selection is: the ones it is
+ * on, and the ones that show their source or have a link expanded, by the
+ * model (`showingSource`) or on screen.
+ */
+const linesTheSelectionShapes = (
+  view: EditorView,
+  showingSource: ReadonlySet<number>,
+): number[] => {
+  const { start, end } = orderedRange(view.state().selection);
+  const lines = [...showingSource];
+  for (let line = start.line; line <= end.line; line++) lines.push(line);
+  lineElementsOf(view.element).forEach((element, index) => {
+    if (element.matches(`[${SOURCE_ATTRIBUTE}], :has([${EXPANDED_ATTRIBUTE}])`)) lines.push(index);
+  });
+  return lines;
+};
+
+/**
  * How the screen of `view` disagrees with its model: none when they agree.
- * Compares the number of lines and, for each line in `scope`, its text, its
- * kind, its spans and its embeds with what `describeLine` says. A mismatch
- * is an expected outcome, not a defect, so it is returned, not raised.
+ * Compares the number of lines; the DOM selection with the model's, unless
+ * a composition is in progress (the browser then moves it itself) or it is
+ * not in the editor (the model keeps it for when the focus comes back); and,
+ * for each line in `scope`, its text, its kind, its spans and its embeds
+ * with what `describeLine` says, and whether it shows its source and which
+ * of its links are expanded with what the model's selection makes them
+ * (`linesShowingSource`, `selectionTouches`). A mismatch is an expected
+ * outcome, not a defect, so it is returned, not raised.
  *
  * When a line is missing or extra on screen, the lines before and after it
  * are still matched up with the model's, so only the line count is reported
  * for it, at the line where the two start to differ.
  */
 export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"): Mismatch[] => {
-  const { note } = view.state();
+  const { note, selection } = view.state();
   const elements = lineElementsOf(view.element);
   const expectedTexts = note.lines.map((line) => line.text);
   const actualTexts = elements.map(lineTextOf);
@@ -412,10 +452,14 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   ) {
     tail += 1;
   }
-  const showingSource = new Set(linesShowingSource(note, view.state().selection));
+  const showingSource = new Set(linesShowingSource(note, selection));
   const mismatches: Mismatch[] = [];
   if (expectedCount !== actualCount) {
     mismatches.push({ line: head, item: "line-count", expected: expectedCount, actual: actualCount });
+  }
+  const domSelection = readDomSelection(view.element);
+  if (!view.composing() && domSelection !== undefined && !equal(domSelection, selection)) {
+    mismatches.push({ item: "selection", expected: selection, actual: domSelection });
   }
   /** The element drawing model line `index`, if it is matched up with one. */
   const elementFor = (index: number): HTMLElement | undefined => {
@@ -424,13 +468,15 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
     return undefined;
   };
   const lines =
-    scope === "whole" ? expectedTexts.map((_, index) => index) : [...new Set(scope.lines)];
+    scope === "whole"
+      ? expectedTexts.map((_, index) => index)
+      : [...new Set([...scope.lines, ...linesTheSelectionShapes(view, showingSource)])];
   for (const index of lines.toSorted((a, b) => a - b)) {
     const element = elementFor(index);
     if (element === undefined) continue;
     const expected = expectedLine(view, index, showingSource);
     const actual = lineSnapshotOf(element);
-    for (const item of ["text", "kind", "spans", "embeds"] as const) {
+    for (const item of LINE_ITEMS) {
       if (!equal(expected[item], actual[item])) {
         mismatches.push({ line: index, item, expected: expected[item], actual: actual[item] });
       }

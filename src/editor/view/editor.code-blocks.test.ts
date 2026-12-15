@@ -13,8 +13,8 @@ import {
   unmountAll,
 } from "./testing.ts";
 
-afterEach(() => {
-  unmountAll();
+afterEach(async () => {
+  await unmountAll();
   vi.restoreAllMocks();
 });
 
@@ -131,7 +131,7 @@ describe("code blocks", () => {
   test("code wider than the text column scrolls inside the block; the column keeps its width", async () => {
     const short = mount("```\nx\n```");
     const width = short.element.getBoundingClientRect().width;
-    unmountAll();
+    await unmountAll();
     const view = mount(`\`\`\`\n${"const wide = 1; ".repeat(40)}\n\`\`\`\n正文`);
     expect(view.element.getBoundingClientRect().width).toBe(width);
     const block = blockOf(view, 1) ?? panic("no code block");
