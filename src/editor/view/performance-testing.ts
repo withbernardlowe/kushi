@@ -31,7 +31,8 @@ import {
 } from "../core/performance-testing.ts";
 import { CARET_CLASS } from "./caret.ts";
 import type { EditorOptions, EditorView } from "./editor.ts";
-import { fakeVault, mountForTest, solidPng } from "./testing.ts";
+import { solidPng } from "./solid-png.ts";
+import { fakeVault, mountForTest } from "./testing.ts";
 
 // The pure half runs in Node and is tested there.
 export {
