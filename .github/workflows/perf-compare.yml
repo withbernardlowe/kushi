@@ -1,9 +1,11 @@
 name: perf-compare
 
-# `pnpm perf:compare` on every PR that changes the editor: is it slower than
-# the anchor version (scripts/perf/anchor.txt)? The same command agents run
+# On every PR that changes the editor: `pnpm test:perf`, does any scenario's
+# p95 pass the 50ms limit? Then `pnpm perf:compare`, is it slower than the
+# anchor version (scripts/perf/anchor.txt)? The same commands agents run
 # locally; see docs/agents/testing.md (版本比較). A workflow of its own, so
-# it runs next to `check` and PRs that do not touch the editor skip it.
+# it runs next to `check` and PRs that do not touch the editor skip it. The
+# timing gates are not in `pnpm check`: machine load can turn them red.
 on:
   pull_request:
     # What the measurement page builds from or measures with: the editor and
@@ -52,5 +54,7 @@ jobs:
       - name: Install Chromium headless shell
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --only-shell chromium
+      # The timing gates (*.perf.test.ts): a catastrophic regression on any machine.
+      - run: pnpm test:perf
       # On failure the log lists both versions' numbers per scenario and the next step.
       - run: pnpm perf:compare

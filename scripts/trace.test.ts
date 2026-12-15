@@ -18,11 +18,11 @@ describe("traceFileName", () => {
   test("names the trace after the test file and the test", () => {
     expect(
       traceFileName(
-        "/repo/src/editor/view/editor.performance.test.ts",
+        "/repo/src/editor/view/editor.perf.test.ts",
         "editor performance > typing at the start",
         new Set(),
       ),
-    ).toBe("editor.performance.test--editor-performance-typing-at-the-start.json");
+    ).toBe("editor.perf.test--editor-performance-typing-at-the-start.json");
   });
 
   test("keeps Chinese and drops characters a file name cannot hold", () => {
