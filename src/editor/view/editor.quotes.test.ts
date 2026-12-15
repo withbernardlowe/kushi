@@ -9,6 +9,7 @@ import {
   mouse,
   placeCaret,
   unmountAll,
+  ONE_CALL_AT_A_TIME_TIMEOUT_MS,
   whileRunning,
 } from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -143,35 +144,41 @@ describe("the layout does not jump", () => {
     "引用之後的正文。",
   ].join("\n");
 
-  test("moving the caret through quotes and their > moves nothing", async ({ signal }) => {
-    const view = mount(NOTE);
-    await placeCaret(view, 0, 3);
-    const before = measureLayout(view.element);
-    const keys = [
-      "{ArrowDown}",
-      "{Home}",
-      "{ArrowRight}",
-      "{End}",
-      ...Array<string>(7).fill("{ArrowDown}"),
-      "{Home}",
-      "{ArrowLeft}",
-      "{ArrowUp}",
-      "{Home}",
-      "{ArrowLeft}",
-    ];
-    for (const key of keys) {
-      await userEvent.keyboard(key);
-      await view.settled();
-      expect(measureLayout(view.element), `after ${key}`).toEqual(before);
-    }
-    for (let line = 0; line < 8; line++) {
-      for (const column of whileRunning(signal, [0, 1, 2, 3, 4, 5])) {
-        if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
-        await placeCaret(view, line, column);
-        expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
+  // 16 presses, each checked before the next, so one call to the browser
+  // each (see ONE_CALL_AT_A_TIME_TIMEOUT_MS).
+  test(
+    "moving the caret through quotes and their > moves nothing",
+    async ({ signal }) => {
+      const view = mount(NOTE);
+      await placeCaret(view, 0, 3);
+      const before = measureLayout(view.element);
+      const keys = [
+        "{ArrowDown}",
+        "{Home}",
+        "{ArrowRight}",
+        "{End}",
+        ...Array<string>(7).fill("{ArrowDown}"),
+        "{Home}",
+        "{ArrowLeft}",
+        "{ArrowUp}",
+        "{Home}",
+        "{ArrowLeft}",
+      ];
+      for (const key of whileRunning(signal, keys)) {
+        await userEvent.keyboard(key);
+        await view.settled();
+        expect(measureLayout(view.element), `after ${key}`).toEqual(before);
       }
-    }
-  });
+      for (let line = 0; line < 8; line++) {
+        for (const column of whileRunning(signal, [0, 1, 2, 3, 4, 5])) {
+          if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
+          await placeCaret(view, line, column);
+          expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
+        }
+      }
+    },
+    ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  );
 });
 
 describe("dragging the mouse left over a nested quote's >s", () => {
