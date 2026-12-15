@@ -2,17 +2,17 @@ import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
+import type { EditorView } from "./editor.ts";
 import { commit, compose, pasteText } from "./performance-testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
-const lineTexts = (view: ReturnType<typeof mountForTest>): string[] =>
-  snapshotOf(view).lines.map(({ text }) => text);
+const lineTexts = (view: EditorView): string[] => snapshotOf(view).lines.map(({ text }) => text);
 
 /** Whether each line shows its hidden source. */
-const showingSource = (view: ReturnType<typeof mountForTest>): boolean[] =>
+const showingSource = (view: EditorView): boolean[] =>
   snapshotOf(view).lines.map(({ showsSource }) => showsSource);
 
 /** The first text node inside `element`. */

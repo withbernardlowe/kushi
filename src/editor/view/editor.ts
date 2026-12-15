@@ -304,7 +304,8 @@ export const mountEditor = (
     while (composing()) await nextHandled();
     while (selectionToHandle()) {
       // The browser fires a selectionchange before the next frame's tasks are
-      // done; if none came, none is coming.
+      // done; if none came, none is coming, so this resolves after a frame
+      // rather than waiting forever for one.
       const by = await Promise.race([nextHandled(), afterFrame()]);
       if (by === "frame") return;
     }
