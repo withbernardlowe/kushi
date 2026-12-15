@@ -158,7 +158,11 @@ describe("web images", () => {
   });
 
   test("a URL that fails to load says it cannot be loaded, by its file name or else its host", async () => {
-    const broken = WEB_IMAGE.replace("web-50x40.png", "not%20there.png?size=2");
+    // Port 1 is a bad port in the Fetch standard: the browser fails the load
+    // at once, without a request. A missing file on the test server would not
+    // do: Vite answers it with the app's index.html, which under load and
+    // beside other test files can take seconds (issue #119).
+    const broken = "http://localhost:1/images/not%20there.png?size=2";
     const host = `${new URL(import.meta.url).origin}/`;
     const view = mount(`![說明](${broken})\n![說明](${host})`, fakeVault({}));
     await expect
