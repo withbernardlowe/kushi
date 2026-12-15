@@ -2,41 +2,20 @@ import { afterEach, describe, expect, test } from "vitest";
 import { cdp } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
-import { lineElementsOf } from "./dom-position.ts";
-import { type EditorView, mountEditor } from "./index.ts";
-import { inChromium } from "./testing.ts";
+import type { EditorView } from "./index.ts";
+import { snapshotOf } from "./snapshot.ts";
+import { inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 // IME composition is simulated over CDP: `Input.imeSetComposition` starts or
 // updates a composition (an empty string cancels it), `Input.insertText`
 // commits it. See docs/agents/editor-input.md.
 
-const views: EditorView[] = [];
+afterEach(unmountAll);
 
-const mount = (text: string): EditorView => {
-  const host = document.createElement("div");
-  host.style.setProperty("--note-body", "300 17px/1.8 sans-serif");
-  host.style.setProperty("--paragraph-gap", "0.9em");
-  document.body.append(host);
-  const view = mountEditor(host, text);
-  views.push(view);
-  view.focus();
-  return view;
-};
+/** The raw text of each line on screen. */
+const lineTexts = (view: EditorView): string[] => snapshotOf(view).lines.map(({ text }) => text);
 
-afterEach(() => {
-  for (const view of views.splice(0)) {
-    view.destroy();
-  }
-  document.body.replaceChildren();
-});
-
-const lineAt = (view: EditorView, index: number): Element =>
-  view.element.children[index] ?? panic(`no line ${index}`);
-
-const placeCaret = async (view: EditorView, line: number, column: number) => {
-  view.select(caret(line, column));
-  await expect.poll(() => view.state().selection).toEqual(caret(line, column));
-};
+const kindOfLine = (view: EditorView, index: number) => snapshotOf(view).lines[index]?.kind;
 
 /** Shows `text` as the composition in progress, the way an IME does for each key. */
 const compose = (text: string) =>
@@ -72,70 +51,76 @@ const pressDuringComposition = async (key: "Enter" | "Escape", effect: () => Pro
 
 describe.runIf(inChromium)("composing with an IME", () => {
   test("a composed word goes into the note where the caret was", async () => {
-    const view = mount("我想\n下一行");
+    const view = mountForTest("我想\n下一行");
     await placeCaret(view, 0, 2);
     await compose("ㄓ");
     await compose("ㄓㄨˋ");
     await compose("注音");
     await commit("注音");
+    await view.settled();
     expect(view.text()).toBe("我想注音\n下一行");
     expect(view.state().selection).toEqual(caret(0, 4));
-    expect(lineAt(view, 0).textContent).toBe("我想注音");
+    expect(lineTexts(view)[0]).toBe("我想注音");
   });
 
   test("Enter while composing only picks the candidate: no new line", async () => {
-    const view = mount("一\n二");
+    const view = mountForTest("一\n二");
     await placeCaret(view, 0, 1);
     await compose("ㄓㄨˋ");
     await compose("注");
     await pressDuringComposition("Enter", () => commit("注"));
+    await view.settled();
     expect(view.text()).toBe("一注\n二");
-    expect(view.element.children).toHaveLength(2);
+    expect(snapshotOf(view).lines).toHaveLength(2);
     expect(view.state().selection).toEqual(caret(0, 2));
   });
 
   test("Enter while composing in a list item only picks the candidate: no new item", async () => {
-    const view = mount("- 一");
+    const view = mountForTest("- 一");
     await placeCaret(view, 0, 3);
     await compose("ㄓㄨˋ");
     await compose("注");
     await pressDuringComposition("Enter", () => commit("注"));
+    await view.settled();
     expect(view.text()).toBe("- 一注");
-    expect(lineElementsOf(view.element)).toHaveLength(1);
+    expect(snapshotOf(view).lines).toHaveLength(1);
     expect(view.state().selection).toEqual(caret(0, 4));
   });
 
   test("Enter while composing in a quote only picks the candidate: the quote does not continue", async () => {
-    const view = mount("> 一");
+    const view = mountForTest("> 一");
     await placeCaret(view, 0, 3);
     await compose("ㄓㄨˋ");
     await compose("注");
     await pressDuringComposition("Enter", () => commit("注"));
+    await view.settled();
     expect(view.text()).toBe("> 一注");
-    expect(lineElementsOf(view.element)).toHaveLength(1);
+    expect(snapshotOf(view).lines).toHaveLength(1);
     expect(view.state().selection).toEqual(caret(0, 4));
   });
 
   test("Backspace while composing removes only Zhuyin, never the text before it", async () => {
-    const view = mount("已經確定");
+    const view = mountForTest("已經確定");
     await placeCaret(view, 0, 4);
     await compose("ㄉ");
     await compose("ㄉㄜ");
     await compose("ㄉ"); // Backspace
     await compose(""); // Backspace again: nothing left to compose
+    await view.settled();
     expect(view.text()).toBe("已經確定");
-    expect(lineAt(view, 0).textContent).toBe("已經確定");
+    expect(lineTexts(view)[0]).toBe("已經確定");
     expect(view.state().selection).toEqual(caret(0, 4));
   });
 
   test("Esc half-way through leaves nothing of the composition behind", async () => {
-    const view = mount("前\n後");
+    const view = mountForTest("前\n後");
     await placeCaret(view, 0, 1);
     await compose("ㄓㄨ");
     await compose("注");
     await pressDuringComposition("Escape", () => compose(""));
+    await view.settled();
     expect(view.text()).toBe("前\n後");
-    expect(lineAt(view, 0).textContent).toBe("前");
+    expect(lineTexts(view)[0]).toBe("前");
     expect(view.state().selection).toEqual(caret(0, 1));
   });
 
@@ -154,37 +139,42 @@ describe.runIf(inChromium)("composing with an IME", () => {
     { where: "after -", text: "- ", line: 0, column: 2, after: "- 注音" },
     { where: "at the end of the last line", text: "a\nb", line: 1, column: 1, after: "a\nb注音" },
   ])("works $where", async ({ text, line, column, after }) => {
-    const view = mount(text);
+    const view = mountForTest(text);
     await placeCaret(view, line, column);
     await compose("ㄓ");
     await compose("注音");
     await commit("注音");
+    await view.settled();
     expect(view.text()).toBe(after);
-    expect(lineAt(view, line).textContent).toBe(after.split("\n")[line]);
+    expect(lineTexts(view)[line]).toBe(after.split("\n")[line]);
     expect(view.state().selection).toEqual(caret(line, column + 2));
   });
 
   test("the composing line is not redrawn, and its Markdown is judged only once committed", async () => {
-    const view = mount("上\n\n下");
+    const view = mountForTest("上\n\n下");
     await placeCaret(view, 1, 0);
     const composing = lineAt(view, 1);
-    expect(composing.getAttribute("data-kind")).toBe("blank");
+    expect(kindOfLine(view, 1)).toEqual({ kind: "blank" });
     await compose("ㄓ");
     await compose("注");
+    // The same element: the line was not redrawn.
     expect(lineAt(view, 1)).toBe(composing);
-    expect(composing.getAttribute("data-kind")).toBe("blank");
+    expect(kindOfLine(view, 1)).toEqual({ kind: "blank" });
     await commit("注");
-    expect(lineAt(view, 1).getAttribute("data-kind")).toBe("body");
+    await view.settled();
+    expect(kindOfLine(view, 1)).toEqual({ kind: "body" });
   });
 
   test("the drawn caret follows the composed text", async () => {
-    const view = mount("abc");
+    const view = mountForTest("abc");
     await placeCaret(view, 0, 3);
     const drawn = () =>
       document.querySelector<HTMLElement>(".kushi-caret") ?? panic("no caret drawn");
     const before = drawn().getBoundingClientRect().left;
     await compose("注音");
     await expect.poll(() => drawn().getBoundingClientRect().left).toBeGreaterThan(before + 20);
+    // End the composition, so the check after the test compares a settled screen.
+    await commit("注音");
   });
 
   test.each([
@@ -199,16 +189,16 @@ describe.runIf(inChromium)("composing with an IME", () => {
       after: "ab注yz",
     },
   ])("composing over a selection $where replaces it", async ({ selection, after }) => {
-    const view = mount("abcd\nxyz");
+    const view = mountForTest("abcd\nxyz");
     view.select(selection);
-    await expect.poll(() => view.state().selection).toEqual(selection);
+    await view.settled();
+    expect(view.state().selection).toEqual(selection);
     await compose("ㄓ");
     await compose("注");
     await commit("注");
+    await view.settled();
     expect(view.text()).toBe(after);
-    expect(Array.from(view.element.children, (line) => line.textContent)).toEqual(
-      after.split("\n"),
-    );
+    expect(lineTexts(view)).toEqual(after.split("\n"));
     const column = after.indexOf("注") + 1;
     expect(view.state().selection).toEqual(caret(0, column));
   });

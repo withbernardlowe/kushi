@@ -2,63 +2,37 @@ import { afterEach, describe, expect, test } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
-import { type EditorView, mountEditor } from "./index.ts";
-import { inChromium } from "./testing.ts";
+import type { EditorView } from "./index.ts";
+import { snapshotOf } from "./snapshot.ts";
+import {
+  inChromium,
+  lineAt,
+  lineElements,
+  mountForTest,
+  placeCaret,
+  unmountAll,
+} from "./testing.ts";
 
-const views: EditorView[] = [];
+afterEach(unmountAll);
 
-const mount = (text: string): EditorView => {
-  const host = document.createElement("div");
-  // The app supplies the design tokens; these are the two the layout depends on.
-  host.style.setProperty("--note-body", "300 17px/1.8 sans-serif");
-  host.style.setProperty("--paragraph-gap", "0.9em");
-  document.body.append(host);
-  const view = mountEditor(host, text);
-  views.push(view);
-  view.focus();
-  return view;
-};
-
-afterEach(() => {
-  for (const view of views.splice(0)) {
-    view.destroy();
-  }
-  document.body.replaceChildren();
-});
-
-/** The elements that draw each line, in order. */
-const lineElements = (view: EditorView): HTMLElement[] =>
-  Array.from(view.element.children).filter((child) => child instanceof HTMLElement);
-
-const lineAt = (view: EditorView, index: number): HTMLElement =>
-  lineElements(view)[index] ?? panic(`no line ${index}`);
-
-/** Puts the caret at `line`, `column` and gives the browser a moment to settle. */
-const placeCaret = async (view: EditorView, line: number, column: number) => {
-  view.select(caret(line, column));
-  await expect.poll(() => view.state().selection).toEqual(caret(line, column));
-};
+/** The raw text of each line on screen. */
+const lineTexts = (view: EditorView): string[] => snapshotOf(view).lines.map(({ text }) => text);
 
 describe("showing a note", () => {
   test("draws one element per line of raw text, Markdown shown as plain text", () => {
-    const view = mount("# 標題\n**粗體**\n\n- 清單");
-    expect(lineElements(view).map((line) => line.textContent)).toEqual([
-      "# 標題",
-      "**粗體**",
-      "",
-      "- 清單",
-    ]);
+    const view = mountForTest("# 標題\n**粗體**\n\n- 清單");
+    expect(lineTexts(view)).toEqual(["# 標題", "**粗體**", "", "- 清單"]);
   });
 
   test("keeps trailing spaces visible as part of the line", () => {
-    const view = mount("a  \nb");
-    expect(lineAt(view, 0).textContent).toBe("a  ");
+    const view = mountForTest("a  \nb");
+    expect(lineTexts(view)[0]).toBe("a  ");
   });
 
   test.runIf(inChromium)(
     "body text turns to weight 400 only below 1.5 device pixels per CSS pixel",
     async () => {
-      mount("正文");
+      mountForTest("正文");
       // Emulating a pixel ratio from the test does not re-evaluate the test
       // frame's stylesheets, only matchMedia, so ask matchMedia whether the
       // rule that turns body text to 400 applies at each ratio.
@@ -99,61 +73,70 @@ describe("showing a note", () => {
 
 describe("typing", () => {
   test("letters, digits and punctuation appear where the caret is", async () => {
-    const view = mount("ab\ncd");
+    const view = mountForTest("ab\ncd");
     await placeCaret(view, 0, 1);
     await userEvent.keyboard("Xy 12,.!");
+    await view.settled();
     expect(view.text()).toBe("aXy 12,.!b\ncd");
-    expect(lineAt(view, 0).textContent).toBe("aXy 12,.!b");
+    expect(lineTexts(view)[0]).toBe("aXy 12,.!b");
     expect(view.state().selection).toEqual(caret(0, 9));
   });
 
   test("clicking a line puts the caret on it", async () => {
-    const view = mount("first line\nsecond line\nthird line");
+    const view = mountForTest("first line\nsecond line\nthird line");
     await userEvent.click(lineAt(view, 1), { position: { x: 1, y: 5 } });
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
     await userEvent.keyboard("Z");
+    await view.settled();
     expect(view.text()).toBe("first line\nZsecond line\nthird line");
   });
 
   test("redraws only the lines an edit touched", async () => {
-    const view = mount("one\ntwo\nthree");
+    const view = mountForTest("one\ntwo\nthree");
     const [first, second, third] = lineElements(view);
     await placeCaret(view, 1, 3);
     await userEvent.keyboard("!");
+    await view.settled();
+    // The same elements: the lines were not redrawn.
     const after = lineElements(view);
     expect(after[0]).toBe(first);
     expect(after[2]).toBe(third);
-    expect(after[1]?.textContent).toBe("two!");
+    expect(lineTexts(view)[1]).toBe("two!");
     expect(second).toBeDefined();
   });
 });
 
 describe("deleting", () => {
   test("Backspace and Delete remove whole graphemes", async () => {
-    const view = mount("a👩‍👩‍👧éb");
+    const view = mountForTest("a👩‍👩‍👧éb");
     await placeCaret(view, 0, "a👩‍👩‍👧".length);
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(view.text()).toBe("aéb");
     await userEvent.keyboard("{Delete}");
+    await view.settled();
     expect(view.text()).toBe("ab");
-    expect(lineAt(view, 0).textContent).toBe("ab");
+    expect(lineTexts(view)[0]).toBe("ab");
   });
 
   test("Backspace at the start of a line joins it to the line above", async () => {
-    const view = mount("one\ntwo\nthree");
+    const view = mountForTest("one\ntwo\nthree");
     await placeCaret(view, 1, 0);
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(view.text()).toBe("onetwo\nthree");
-    expect(lineElements(view).map((line) => line.textContent)).toEqual(["onetwo", "three"]);
+    expect(lineTexts(view)).toEqual(["onetwo", "three"]);
     expect(view.state().selection).toEqual(caret(0, 3));
   });
 });
 
 describe("line breaks and paragraphs", () => {
   test("Enter inserts one newline; the new line sits right below, with no paragraph gap", async () => {
-    const view = mount("abcd");
+    const view = mountForTest("abcd");
     await placeCaret(view, 0, 2);
     await userEvent.keyboard("{Enter}");
+    await view.settled();
     expect(view.text()).toBe("ab\ncd");
     expect(view.state().selection).toEqual(caret(1, 0));
     const [top, bottom] = lineElements(view).map((line) => line.getBoundingClientRect());
@@ -161,7 +144,7 @@ describe("line breaks and paragraphs", () => {
   });
 
   test("a blank line is only paragraph-gap tall, and every blank line in a row is kept", () => {
-    const view = mount("para one\n\n\n\npara two");
+    const view = mountForTest("para one\n\n\n\npara two");
     const gap = Number.parseFloat(getComputedStyle(lineAt(view, 0)).fontSize) * 0.9;
     for (const index of [1, 2, 3]) {
       expect(lineAt(view, index).getBoundingClientRect().height).toBeCloseTo(gap, 0);
@@ -170,17 +153,19 @@ describe("line breaks and paragraphs", () => {
   });
 
   test("the caret can stop on a blank line and text typed there lands on it", async () => {
-    const view = mount("one\n\n\ntwo");
+    const view = mountForTest("one\n\n\ntwo");
     await userEvent.click(lineAt(view, 2));
-    await expect.poll(() => view.state().selection).toEqual(caret(2, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(2, 0));
     await userEvent.keyboard("x");
+    await view.settled();
     expect(view.text()).toBe("one\n\nx\ntwo");
   });
 });
 
 describe("the caret", () => {
   test("is drawn 2px wide where the selection is, on text and on a blank line", async () => {
-    const view = mount("abc\n\nxyz");
+    const view = mountForTest("abc\n\nxyz");
     const drawn = () =>
       document.querySelector<HTMLElement>(".kushi-caret") ?? panic("no caret drawn");
     await placeCaret(view, 2, 1);
@@ -198,7 +183,7 @@ describe("the caret", () => {
   });
 
   test("is hidden while text is selected or the editor is not focused", async () => {
-    const view = mount("abc");
+    const view = mountForTest("abc");
     view.select({ anchor: { line: 0, column: 0 }, focus: { line: 0, column: 2 } });
     expect(document.querySelector<HTMLElement>(".kushi-caret")?.hidden).toBe(true);
     await placeCaret(view, 0, 1);
@@ -209,18 +194,23 @@ describe("the caret", () => {
 
 describe("moving the caret with the keyboard", () => {
   test("arrow keys, Home and End move natively and the model follows", async () => {
-    const view = mount("hello\nworld");
+    const view = mountForTest("hello\nworld");
     await placeCaret(view, 0, 2);
     await userEvent.keyboard("{ArrowRight}");
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 3));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 3));
     await userEvent.keyboard("{ArrowDown}");
-    await expect.poll(() => view.state().selection.focus.line).toBe(1);
+    await view.settled();
+    expect(view.state().selection.focus.line).toBe(1);
     await userEvent.keyboard("{End}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 5));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 5));
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
     await userEvent.keyboard("{ArrowLeft}");
-    await expect.poll(() => view.state().selection).toEqual(caret(0, 5));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(0, 5));
   });
 });
 
@@ -232,7 +222,7 @@ describe("dragging and dropping text", () => {
   };
 
   test("dropping text into the note changes nothing", () => {
-    const view = mount("ab");
+    const view = mountForTest("ab");
     view.select(caret(0, 1));
     const data = new DataTransfer();
     data.setData("text/plain", "dropped");
@@ -244,7 +234,7 @@ describe("dragging and dropping text", () => {
   });
 
   test("dragging selected text out of the note neither starts nor deletes anything", () => {
-    const view = mount("abcd");
+    const view = mountForTest("abcd");
     view.select({ anchor: { line: 0, column: 1 }, focus: { line: 0, column: 3 } });
     const init = { bubbles: true, cancelable: true };
     expect(fire(view, new DragEvent("dragstart", init))).toBe(true);
