@@ -12,6 +12,7 @@ import {
   placeCaret,
   inChromium,
   unmountAll,
+  whileRunning,
 } from "./testing.ts";
 
 afterEach(async () => {
@@ -176,13 +177,13 @@ describe("code blocks", () => {
     expect(view.text()).toBe("正文\r\n```ts\r\nconst a = 1;\r\n\r\nb\r\n```\r\n");
   });
 
-  test("moving the caret through a code block moves nothing", async () => {
+  test("moving the caret through a code block moves nothing", async ({ signal }) => {
     const view = mount(NOTE);
     await placeCaret(view, 5, 0);
     await document.fonts.ready;
     const before = measureLayout(view.element);
     for (const [line, text] of NOTE.split("\n").entries()) {
-      for (let column = 0; column <= text.length; column++) {
+      for (const column of whileRunning(signal, text.length + 1)) {
         await placeCaret(view, line, column);
         expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
       }

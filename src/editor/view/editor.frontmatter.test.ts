@@ -2,7 +2,14 @@ import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
+import {
+  lineAt,
+  measureLayout,
+  mountForTest as mount,
+  placeCaret,
+  unmountAll,
+  whileRunning,
+} from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -99,13 +106,13 @@ describe("frontmatter", () => {
     expect(kinds(view)).toEqual(["body", "heading", "divider", "body"]);
   });
 
-  test("moving the caret through frontmatter moves nothing", async () => {
+  test("moving the caret through frontmatter moves nothing", async ({ signal }) => {
     const view = mount(NOTE);
     await placeCaret(view, 8, 0);
     await document.fonts.ready;
     const before = measureLayout(view.element);
     for (const [line, text] of NOTE.split("\n").entries()) {
-      for (let column = 0; column <= text.length; column++) {
+      for (const column of whileRunning(signal, text.length + 1)) {
         await placeCaret(view, line, column);
         expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
       }
