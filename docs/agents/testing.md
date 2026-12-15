@@ -57,7 +57,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 - **操作**：鍵盤用 `userEvent`，滑鼠用 `testing.ts` 的 `mouse`，組字用 CDP（見 [editor-input.md](editor-input.md)）。不要直接呼叫 `applyEditIntent` 或自己改模型，那會跳過最容易壞的輸入層。
 - **等**：每次輸入之後 `await view.settled()`。它在組字結束並對齊回模型、改到的行畫完、最後一個 `selectionchange` 處理完時 resolve，已經穩定時下一個 microtask 就 resolve。它不等圖片載入，也不等連結建議的搜尋，要等這些時另外等。不要用 `setTimeout` 或重試迴圈猜要等多久。
-- **長迴圈**（long loop）：送超過幾十次輸入的迴圈（逐欄 `placeCaret`、一路按方向鍵），用 `testing.ts` 的 `whileRunning(signal, steps)` 走每一步，`signal` 取自測試 context（`async ({ signal }) => …`）。測試逾時，Vitest 會 abort 這個 `signal`，迴圈在下一步之前就丟錯停下；不用它的話，逾時後迴圈還會繼續送輸入，打進後面的測試，一個逾時變成好幾個失敗。要送很多次同一個鍵時，用 `userEvent.keyboard` 的重複語法（例如 `{ArrowRight>50/}`）一次送一批，減少與瀏覽器之間的往返。
+- **長迴圈**（long loop）：送超過幾十次輸入的迴圈（逐欄 `placeCaret`、一路按方向鍵），用 `testing.ts` 的 `whileRunning(signal, steps)` 走每一步，`signal` 取自測試 context（`async ({ signal }) => …`）。測試逾時，Vitest 會 abort 這個 `signal`，迴圈在下一步之前就丟錯停下；不用它的話，逾時後迴圈還會繼續送輸入，打進後面的測試，一個逾時變成好幾個失敗。要送很多次同一個鍵時，用 `userEvent.keyboard` 的重複語法（例如 `{ArrowRight>10/}`）一次送一批，減少與瀏覽器之間的往返；每一批也要經過 `whileRunning`。已經送出的一批停不下來，逾時後整批還是會打進後面的測試，所以一批要小（十個左右）。
 - **觀察**：`snapshotOf(view)` 從 DOM 讀出畫面實際顯示的東西：每一行的原文、種類、是否顯示原文、行內 span、展開的連結、嵌入，加上選取範圍、是否在組字、連結建議的狀態。斷言寫在 snapshot 上，不要自己用 `querySelector` 找 class。它只讀編輯器寫的結構與屬性，不讀 computed style，所以 Chromium 與 Firefox 讀到的一樣；字型、符號是否真的藏起來這類外觀，交給截圖與版面測試。
 - **一致性檢查**（consistency check）：`checkConsistency(view)` 比對畫面與模型應該渲染出的樣子，回傳不一致的清單（一致時是空陣列）；`formatMismatches` 把清單寫成訊息，最多列 5 筆。
 - **自動檢查**：`testing.ts` 的 `unmountAll` 在拆掉每個 `mountForTest` 的編輯器之前，先等它 `settled()`，再跑整篇的一致性檢查，有不一致就讓測試失敗。所以一個測試弄壞了它沒斷言的行，也一樣會紅。測試檔都在 `afterEach` 呼叫它，不用另外寫；效能與 DOM 改動數測試在量測期間不呼叫任何檢查，量完後由它檢查一次。
@@ -70,7 +70,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - **50ms 上限**（`editor.perf.test.ts`，在 `pnpm test:perf` 裡，不在 `pnpm check` 裡，只在 Chromium）：一萬字筆記裡每個情境的 p95 小於 50ms，只擋任何機器上都看得出來的災難性退步。`[[` 在一萬與十萬個檔案時打字的情境也只受這個上限約束：照 ADR 0006，第一個字母幾乎符合所有名稱，搜尋本來就隨檔案數增加，超過上限就是該換二字索引的訊號。
 - **版本比較**（`pnpm perf:compare`，見下面）：同一台機器上交錯量測錨點版本與目前的版本，超過 1.2 倍就失敗。它抓的是 DOM 改動數看不到的變慢，例如每次按鍵重新解析整篇，或一點一點累積的退步。
 
-50ms 上限雖然只擋災難性的退步，量的仍是絕對毫秒：好幾個 agent 同時在一台機器上跑瀏覽器測試（load 6 到 10）時，它偶爾會紅，每次是不同的情境，同一份程式單獨跑又會通過（#139）。`pnpm check` 紅了應該代表程式真的壞了，所以時間關卡不放在 `pnpm check`，改由 `pnpm test:perf` 跑：Vitest 的 `perf` project 只收 `*.perf.test.ts`，`browser` project 排除它們，`pnpm check` 只跑 `node` 與 `browser` 兩個 project。之後新增的時間關卡只要把檔名取成 `*.perf.test.ts`，不必改設定或 check 腳本。CI 在動到編輯器的 PR 上由 `perf-compare` workflow 跑 `pnpm test:perf`（見下面的「版本比較」）；Firefox job 跑的是 `browser` project，本來就不含時間關卡。跟機器無關的 DOM 改動數關卡留在 `pnpm check`。
+50ms 上限雖然只擋災難性的退步，量的仍是絕對毫秒：好幾個 agent 同時在一台機器上跑瀏覽器測試（load 6 到 10）時，它偶爾會紅，每次是不同的情境，同一份程式單獨跑又會通過（#139）。`pnpm check` 紅了應該代表程式真的壞了，所以時間關卡不放在 `pnpm check`，改由 `pnpm test:perf` 跑：Vitest 的 `perf` project 收 `src/` 底下所有的 `*.perf.test.ts`，在瀏覽器裡跑（放在 `src/core/` 的也一樣），`node` 與 `browser` 兩個 project 都排除它們，`pnpm check` 只跑 `node` 與 `browser` 兩個 project。之後新增的時間關卡只要把檔名取成 `*.perf.test.ts`，不必改設定或 check 腳本。CI 在動到編輯器的 PR 上由 `perf-compare` workflow 跑 `pnpm test:perf`（見下面的「版本比較」）；Firefox job 跑的是 `browser` project，本來就不含時間關卡。跟機器無關的 DOM 改動數關卡留在 `pnpm check`。
 
 長、短筆記的**時間比值**關卡延後到 #108：現在的編輯器每次輸入本來就有隨長度增加的工作（強制排版、對所有行的查詢），長短比已經在 2 倍左右，分不出現況和「每次重新解析整篇」這類退步，要等這些工作去掉後再上。
 

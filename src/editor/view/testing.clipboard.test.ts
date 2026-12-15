@@ -1,21 +1,40 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { commands } from "vitest/browser";
 import { withClipboard } from "./testing.ts";
 
-/** Waits a few macrotasks, long enough for another holder to slip in if it could. */
-const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("withClipboard", () => {
-  test("runs two holders started together one after the other, never interleaved", async () => {
+  test("makes a second holder wait until the first is done, never interleaved", async () => {
     const events: string[] = [];
-    const hold = (name: string) =>
-      withClipboard(async () => {
-        events.push(`${name} start`);
-        await pause();
-        events.push(`${name} end`);
-        return name;
-      });
-    const results = await Promise.all([hold("a"), hold("b")]);
-    expect(results).toEqual(["a", "b"]);
+    // The first holder keeps the clipboard until the second has asked for it
+    // (or, were there no lock, has started), so the second always gets its
+    // chance to slip in.
+    const { promise: secondTried, resolve: secondHasTried } = Promise.withResolvers<void>();
+    const { promise: firstHolds, resolve: firstHasIt } = Promise.withResolvers<void>();
+    const first = withClipboard(async () => {
+      events.push("a start");
+      firstHasIt();
+      await secondTried;
+      events.push("a end");
+      return "a";
+    });
+    await firstHolds;
+    const lock = commands.lockClipboard.bind(commands);
+    vi.spyOn(commands, "lockClipboard").mockImplementation(() => {
+      const asked = lock();
+      secondHasTried();
+      return asked;
+    });
+    const second = withClipboard(() => {
+      events.push("b start");
+      secondHasTried();
+      events.push("b end");
+      return Promise.resolve("b");
+    });
+    expect(await Promise.all([first, second])).toEqual(["a", "b"]);
     expect(events).toEqual(["a start", "a end", "b start", "b end"]);
   });
 

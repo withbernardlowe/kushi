@@ -13,11 +13,11 @@ import {
   mountForTest,
   mouse,
   placeCaret,
-  solidPng,
   unmountAll,
   withClipboard,
 } from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { solidPng } from "./solid-png.ts";
 
 afterEach(async () => {
   vi.restoreAllMocks();

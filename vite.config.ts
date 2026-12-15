@@ -85,8 +85,9 @@ const versionJson = (): Plugin => ({
   },
 });
 
-// Tests that run in a real browser. A file named `*.perf.test.ts` is a timing
-// gate: it goes to the `perf` project instead of `browser`.
+// Tests that run in a real browser. A file named `*.perf.test.ts` anywhere
+// under src/ is a timing gate: it goes to the `perf` project, which runs in a
+// browser, and neither `node` nor `browser` picks it up.
 const BROWSER_TESTS = [
   "src/editor/view/**/*.test.{ts,tsx}",
   "src/adapters/**/*.test.{ts,tsx}",
@@ -94,8 +95,13 @@ const BROWSER_TESTS = [
 ];
 const PERF_TESTS = "src/**/*.perf.test.ts";
 
-/** What the `browser` and `perf` projects share: the browser and its commands. */
-const browserTestOptions = {
+/**
+ * What the `browser` and `perf` projects share: the browser and its commands.
+ * Each project gets a fresh copy, because Vitest writes the project's name
+ * into the browser instance; one shared object would label every browser
+ * file with the last project's name.
+ */
+const browserTestOptions = () => ({
   // With several test files at once, Firefox now and then drops a
   // mouse drag (seen in editor.selection and editor.headings); one
   // file at a time it does not. Chromium keeps running them at once.
@@ -108,7 +114,7 @@ const browserTestOptions = {
     instances: [{ browser: testBrowserName } as const],
     commands: { ...browserCommands, ...traceCommands },
   },
-};
+});
 
 export default defineConfig({
   define: {
@@ -172,6 +178,7 @@ export default defineConfig({
             "scripts/**/*.test.ts",
             "lint/**/*.test.ts",
           ],
+          exclude: [...configDefaults.exclude, PERF_TESTS],
         },
       },
       {
@@ -181,7 +188,7 @@ export default defineConfig({
           name: "browser",
           include: BROWSER_TESTS,
           exclude: [...configDefaults.exclude, PERF_TESTS],
-          ...browserTestOptions,
+          ...browserTestOptions(),
         },
       },
       {
@@ -189,7 +196,7 @@ export default defineConfig({
         // machine is, so they stay out of `pnpm check` and run in
         // `pnpm test:perf` (see docs/agents/testing.md, 編輯器的效能關卡).
         extends: true,
-        test: { name: "perf", include: [PERF_TESTS], ...browserTestOptions },
+        test: { name: "perf", include: [PERF_TESTS], ...browserTestOptions() },
       },
     ],
   },
