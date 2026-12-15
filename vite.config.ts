@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import type { Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { browserCommands } from "./scripts/browser-commands.ts";
 import { colorToken, readTokensCss } from "./scripts/color-tokens.ts";
 import { traceCommands, tracingRequested } from "./scripts/trace.ts";
@@ -85,6 +85,31 @@ const versionJson = (): Plugin => ({
   },
 });
 
+// Tests that run in a real browser. A file named `*.perf.test.ts` is a timing
+// gate: it goes to the `perf` project instead of `browser`.
+const BROWSER_TESTS = [
+  "src/editor/view/**/*.test.{ts,tsx}",
+  "src/adapters/**/*.test.{ts,tsx}",
+  "src/app/**/*.test.{ts,tsx}",
+];
+const PERF_TESTS = "src/**/*.perf.test.ts";
+
+/** What the `browser` and `perf` projects share: the browser and its commands. */
+const browserTestOptions = {
+  // With several test files at once, Firefox now and then drops a
+  // mouse drag (seen in editor.selection and editor.headings); one
+  // file at a time it does not. Chromium keeps running them at once.
+  fileParallelism: testBrowserName !== "firefox" && !tracing,
+  provide: { tracing },
+  browser: {
+    enabled: true,
+    headless: true,
+    provider: browserProvider,
+    instances: [{ browser: testBrowserName } as const],
+    commands: { ...browserCommands, ...traceCommands },
+  },
+};
+
 export default defineConfig({
   define: {
     "import.meta.env.VITE_COMMIT_SHORT": JSON.stringify(commitSha.slice(0, 7)),
@@ -154,24 +179,17 @@ export default defineConfig({
         extends: true,
         test: {
           name: "browser",
-          include: [
-            "src/editor/view/**/*.test.{ts,tsx}",
-            "src/adapters/**/*.test.{ts,tsx}",
-            "src/app/**/*.test.{ts,tsx}",
-          ],
-          // With several test files at once, Firefox now and then drops a
-          // mouse drag (seen in editor.selection and editor.headings); one
-          // file at a time it does not. Chromium keeps running them at once.
-          fileParallelism: testBrowserName !== "firefox" && !tracing,
-          provide: { tracing },
-          browser: {
-            enabled: true,
-            headless: true,
-            provider: browserProvider,
-            instances: [{ browser: testBrowserName }],
-            commands: { ...browserCommands, ...traceCommands },
-          },
+          include: BROWSER_TESTS,
+          exclude: [...configDefaults.exclude, PERF_TESTS],
+          ...browserTestOptions,
         },
+      },
+      {
+        // The timing gates: how long an input takes depends on how busy the
+        // machine is, so they stay out of `pnpm check` and run in
+        // `pnpm test:perf` (see docs/agents/testing.md, 編輯器的效能關卡).
+        extends: true,
+        test: { name: "perf", include: [PERF_TESTS], ...browserTestOptions },
       },
     ],
   },

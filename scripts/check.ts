@@ -1,6 +1,7 @@
 // `pnpm check`: the one command that says whether a change is correct.
 // Regenerates the route tree, then runs the type check, lint, and tests in
 // order and prints only what failed.
+// The timing gates are not part of it; `pnpm test:perf` runs them.
 // `pnpm check:fast` (`--fast`) skips the browser tests; the Stop hook runs it
 // and stays within a few seconds. Run the full `pnpm check` before a PR.
 import { spawn } from "node:child_process";
@@ -14,7 +15,12 @@ export const STEPS: readonly Step[] = [
   { name: "routes", command: ["tsr", "generate"] },
   { name: "typecheck", command: ["tsc", "-b", "--pretty", "false"] },
   { name: "lint", command: ["oxlint", "--type-aware", "--format", "agent"] },
-  { name: "test", command: ["vitest", "run", "--reporter", "agent"] },
+  // The timing gates (`*.perf.test.ts`, the `perf` project) depend on how
+  // busy the machine is, so they run in `pnpm test:perf` instead.
+  {
+    name: "test",
+    command: ["vitest", "run", "--project", "node", "--project", "browser", "--reporter", "agent"],
+  },
 ];
 
 export const FAST_STEPS: readonly Step[] = STEPS.map((step) =>
