@@ -3,6 +3,7 @@
 // work the same in every browser Playwright drives, unlike CDP. The tests
 // call them through the helpers in src/editor/view/testing.ts.
 import type { BrowserCommand } from "vitest/node";
+import { createLock } from "./lock.ts";
 
 /** A modifier key held while a mouse button changes, as Playwright names it. */
 export type MouseModifier = "Alt" | "Control" | "Meta" | "Shift";
@@ -37,4 +38,21 @@ const mouse: BrowserCommand<[action: MouseAction]> = async (context, action) => 
   for (const key of modifiers.toReversed()) await keyboard.up(key);
 };
 
-export const browserCommands = { mouse };
+/**
+ * The real clipboard is one for the whole browser, and test files run at
+ * once, so a test that writes it and reads it back takes this lock for the
+ * whole of it. Every test file talks to this one Node process, which is why
+ * the lock lives here. Tests take it through `withClipboard` in
+ * src/editor/view/testing.ts.
+ */
+const clipboard = createLock();
+
+/** Waits until no other test holds the clipboard, takes it, and gives back the token to release it. */
+const lockClipboard: BrowserCommand = () => clipboard.acquire();
+
+/** Releases the clipboard taken with `token`. */
+const unlockClipboard: BrowserCommand<[token: number]> = (_context, token) => {
+  clipboard.release(token);
+};
+
+export const browserCommands = { mouse, lockClipboard, unlockClipboard };
