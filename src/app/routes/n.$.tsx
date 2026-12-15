@@ -32,6 +32,7 @@ import {
   type Result,
   unreachable,
 } from "../../lib/result/index.ts";
+import { showToAgents } from "../dev-editor.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote } from "../vault/open-notes.ts";
@@ -188,6 +189,10 @@ const editAndSave = (
     ...(checkAfterInput === undefined ? {} : { checkAfterInput }),
   };
   let view = mountEditor(host, opened.text, editorOptions);
+  /** Gives agents the editor under `pnpm dev`; the production build leaves this out. */
+  const showInDev = (shown: typeof view) =>
+    import.meta.env.DEV ? showToAgents(shown) : () => undefined;
+  let hideInDev = showInDev(view);
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";
   /** Writes wait while the file moves (`OpenNote.hold`). */
@@ -201,8 +206,10 @@ const editAndSave = (
     const focused = view.element.contains(document.activeElement);
     const { focus } = view.state().selection;
     unsubscribe();
+    hideInDev();
     view.destroy();
     view = mountEditor(host, text, editorOptions);
+    hideInDev = showInDev(view);
     unsubscribe = view.onTextChange(autosave.changed);
     if (!focused) return;
     view.focus();
@@ -375,6 +382,7 @@ const editAndSave = (
     removeOpenNote();
     stopChecking();
     unsubscribe();
+    hideInDev();
     closedWith = view.text();
     view.destroy();
     void tracked.close();
