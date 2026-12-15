@@ -42,6 +42,21 @@ describe("route tree", () => {
   });
 });
 
+describe("pnpm check", () => {
+  test("runs the Node and browser tests, leaving the timing gates to pnpm test:perf", () => {
+    expect(tests?.command).toEqual([
+      "vitest",
+      "run",
+      "--project",
+      "node",
+      "--project",
+      "browser",
+      "--reporter",
+      "agent",
+    ]);
+  });
+});
+
 describe("pnpm check:fast", () => {
   test("runs only the Node tests, leaving the browser tests to pnpm check and CI", () => {
     const vitest = FAST_STEPS.find((step) => step.name === "test");
