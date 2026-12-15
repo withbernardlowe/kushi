@@ -10,6 +10,7 @@ import {
   applyEditIntent,
   caret as caretAt,
   changesText,
+  comparePositions,
   codeBlockContent,
   type EditIntent,
   createState,
@@ -81,6 +82,14 @@ export type EditorView = {
    */
   readonly replace: (replacementsFor: (text: string) => readonly Replacement[]) => void;
   readonly focus: () => void;
+  /**
+   * Resolves once the editor has handled the input given so far: no
+   * composition is in progress (one that ended has reached the model), the
+   * lines it changed are drawn, and the last selectionchange is handled.
+   * Does not wait for embedded images to load or for link suggestions to
+   * search. Already settled, it resolves on the next microtask.
+   */
+  readonly settled: () => Promise<void>;
   readonly destroy: () => void;
 };
 
@@ -91,6 +100,12 @@ export type EditorOptions = {
   /** Where the images the note embeds come from; without it, embeds show no images. */
   readonly images?: ImageSource;
 };
+
+/** Resolves after the next frame and the tasks queued before it, such as a selectionchange. */
+const afterFrame = () =>
+  new Promise<"frame">((resolve) =>
+    requestAnimationFrame(() => setTimeout(() => resolve("frame"), 0)),
+  );
 
 /** The browser refused to write the clipboard, for example without permission. */
 class ClipboardWriteFailed {
@@ -220,6 +235,42 @@ export const mountEditor = (
     textChanged();
   };
 
+  /** Who waits for the editor to handle its next selectionchange or composition end. */
+  const handledWaiters: (() => void)[] = [];
+  const handled = () => {
+    for (const resolve of handledWaiters.splice(0)) resolve();
+  };
+  const nextHandled = () =>
+    new Promise<"handled">((resolve) => handledWaiters.push(() => resolve("handled")));
+  let destroyed = false;
+
+  /**
+   * Whether the DOM selection is somewhere the model does not have yet: the
+   * browser moved it, and the selectionchange that tells the editor is still
+   * to come. Outside the editor, the editor has nothing to handle.
+   */
+  const selectionPending = (): boolean => {
+    const dom = readDomSelection(element);
+    if (dom === undefined) return false;
+    const { anchor, focus } = state.selection;
+    return comparePositions(dom.anchor, anchor) !== 0 || comparePositions(dom.focus, focus) !== 0;
+  };
+
+  // Lines are redrawn while the editor handles an event, so once nothing is
+  // left to handle, they are drawn.
+  const settled = async (): Promise<void> => {
+    // Handlers change these while the loops wait.
+    const composing = () => composition !== undefined && !destroyed;
+    const selectionToHandle = () => selectionPending() && !destroyed;
+    while (composing()) await nextHandled();
+    while (selectionToHandle()) {
+      // The browser fires a selectionchange before the next frame's tasks are
+      // done; if none came, none is coming.
+      const by = await Promise.race([nextHandled(), afterFrame()]);
+      if (by === "frame") return;
+    }
+  };
+
   /** The state with the selection the DOM has now, which the browser may have moved. */
   const syncedState = (): EditorState => {
     const selection = readDomSelection(element);
@@ -298,6 +349,7 @@ export const mountEditor = (
       } else {
         caret.update();
       }
+      handled();
     },
     onCompositionStart: () => {
       state = syncedState();
@@ -317,6 +369,7 @@ export const mountEditor = (
       showSelection();
       if (changesText(before, ended.edit)) textChanged();
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
+      handled();
     },
   });
   const detachLinkOpening = attachLinkOpening(element);
@@ -389,7 +442,10 @@ export const mountEditor = (
       element.focus();
       select(state.selection);
     },
+    settled,
     destroy: () => {
+      destroyed = true;
+      handled();
       detachInput();
       suggestions.destroy();
       images.destroy();

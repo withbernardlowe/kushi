@@ -52,6 +52,7 @@ export {
 } from "./opening-mark.ts";
 export {
   caret,
+  comparePositions,
   isCollapsed,
   orderedRange,
   type Position,
