@@ -49,8 +49,12 @@ const NOTE = [
   "\t結尾沒有換行",
 ].join("\r\n");
 
-/** How many arrow key presses go to the browser in one call. */
-const KEYS_PER_BATCH = 50;
+/**
+ * How many arrow key presses go to the browser in one call. Kept small: once
+ * sent, a batch cannot be stopped, so after a timeout up to this many presses
+ * still reach the next test.
+ */
+const KEYS_PER_BATCH = 10;
 
 /** Mounts `text` with the images it embeds drawn, as the app does. */
 const mount = (text: string): EditorView => {
@@ -116,7 +120,9 @@ describe("a note with every format, read and written back (story 63)", () => {
       for (const _ of whileRunning(signal, Math.ceil(NOTE.length / KEYS_PER_BATCH))) {
         await userEvent.keyboard(`{ArrowRight>${KEYS_PER_BATCH}/}`);
       }
-      await userEvent.keyboard("{ArrowUp>30/}");
+      for (const _ of whileRunning(signal, 3)) {
+        await userEvent.keyboard(`{ArrowUp>${KEYS_PER_BATCH}/}`);
+      }
       await view.settled();
       expect(view.text()).toBe(NOTE);
     },
