@@ -97,6 +97,32 @@ KUSHI_TRACE=1 pnpm test:perf src/editor/view/editor.perf.test.ts -t "typing in t
 3. 在 **Main** 軌道把那段時間拉大，看 `Event: beforeinput` 等事件底下的呼叫堆疊；Bottom-Up 分頁依函式加總，最容易看出是哪個函式或是 Recalculate Style、Layout 吃掉時間。
 4. 跟一個沒有退步的版本（例如 `main`）各錄一份比較，差在哪裡通常一眼就看得出來。
 
+## 在本機重現高負載
+
+好幾個 agent 同時在一台機器上跑瀏覽器測試時（load average 4 到 10），只在負載下才出現的失敗會冒出來（#139）。懷疑一個測試在負載下不穩，或要確認修好了，就自己把負載拉高再跑：同時跑三份 `pnpm check`。不用另外安裝 `stress` 之類的工具，三份 `pnpm check` 的瀏覽器測試就是平常會遇到的那種負載。
+
+三份要各自在不同的 worktree 跑，同一個 commit：同一個目錄裡的三份會共用 `routeTree.gen.ts`、`tsc -b` 的 build 資訊與 `.vitest/`，互相覆蓋。worktree 放在 repo 外，例如暫存目錄：
+
+```bash
+dir=$(mktemp -d)
+for i in 1 2 3; do
+  git worktree add --detach "$dir/load-$i" HEAD
+  (cd "$dir/load-$i" && pnpm install --frozen-lockfile)
+done
+uptime
+for i in 1 2 3; do
+  (cd "$dir/load-$i" && pnpm check > "$dir/check-$i.log" 2>&1; echo "copy $i: exit $?") &
+done
+sleep 60; uptime
+wait
+```
+
+- 還沒 commit 的改動不會進新的 worktree，先 commit（或用 WIP commit）再建。
+- `pnpm install` 從 pnpm 的 store 連結，第二次之後很快；Playwright 的瀏覽器裝在使用者的快取目錄，三個 worktree 共用。
+- 跑之前與跑到一半各記一次 `uptime`，結果連同 load average 一起寫進報告，才知道是在多高的負載下過的或紅的。一輪通過不代表穩定，連續跑三輪。
+- 某一份紅了，先看是哪個測試、錯誤訊息是什麼，再用同一個 commit 單獨跑那個測試檔，分辨是負載才出現的問題還是真的壞了。
+- 跑完用 `git worktree remove --force "$dir/load-$i"` 拆掉三個 worktree。
+
 ## 交給人之前先自己驗證
 
 機器能確認的，自己先確認、先修好，再交給人。
