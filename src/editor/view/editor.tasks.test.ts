@@ -4,6 +4,7 @@ import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import type { EditorView } from "./index.ts";
 import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
@@ -72,8 +73,8 @@ describe("task lines", () => {
   test("a task's text is indented like a list item's; its box hangs marker-gap left of it", async () => {
     const view = mount("正文\n- [ ] 買咖啡豆\n  - [x] 第二層");
     await placeCaret(view, 0, 1);
-    expect(lineAt(view, 1).dataset["kind"]).toBe("task");
-    expect(lineAt(view, 1).textContent).toBe("- [ ] 買咖啡豆");
+    expect(snapshotOf(view).lines[1]?.kind.kind).toBe("task");
+    expect(snapshotOf(view).lines[1]?.text).toBe("- [ ] 買咖啡豆");
     expect(charBox(view, 1, 6).left).toBeCloseTo(marginOf(view) + INDENT, 0);
     expect(charBox(view, 2, 8).left).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
     for (const line of [1, 2]) {
@@ -97,12 +98,15 @@ describe("task lines", () => {
     const view = mount("正文\n- [ ] 一\n- [X] 二");
     await placeCaret(view, 0, 1);
     await clickBox(view, 1);
+    await view.settled();
     expect(view.text()).toBe("正文\n- [x] 一\n- [X] 二");
     expect(view.state().selection).toEqual(caret(0, 1));
-    expect(document.getSelection()?.focusNode?.textContent).toBe("正文");
+    expect(snapshotOf(view).selection).toEqual(caret(0, 1));
     await clickBox(view, 2);
+    await view.settled();
     expect(view.text()).toBe("正文\n- [x] 一\n- [ ] 二");
     await clickBox(view, 1);
+    await view.settled();
     expect(view.text()).toBe("正文\n- [ ] 一\n- [ ] 二");
     expect(view.state().selection).toEqual(caret(0, 1));
     expect(document.activeElement).toBe(view.element);
@@ -128,24 +132,29 @@ describe("task lines", () => {
     const view = mount("正文\n- [ ] 任務");
     await placeCaret(view, 0, 2);
     await userEvent.keyboard("{ArrowRight}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
     expect(showsSource(view, 1)).toEqual({ source: true, box: false });
     await placeCaret(view, 1, 8);
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 6));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 6));
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 4));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 4));
     await userEvent.keyboard("{Home}");
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 0));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
   });
 
   test("a task in a quote hangs its box inside the quote and toggles like any other", async () => {
     const view = mount("正文\n> - [ ] 引用裡的任務");
     await placeCaret(view, 0, 1);
-    expect(lineAt(view, 1).dataset["kind"]).toBe("task");
+    expect(snapshotOf(view).lines[1]?.kind.kind).toBe("task");
     expect(charBox(view, 1, 8).left).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
     expect(boxOf(view, 1).right).toBeCloseTo(charBox(view, 1, 8).left - MARKER_GAP, 0);
     await clickBox(view, 1);
+    await view.settled();
     expect(view.text()).toBe("正文\n> - [x] 引用裡的任務");
     expect(view.state().selection).toEqual(caret(0, 1));
   });
@@ -154,15 +163,17 @@ describe("task lines", () => {
     const view = mount("- [x] 一");
     await placeCaret(view, 0, 7);
     await userEvent.keyboard("{Enter}二{Enter}{Enter}正文");
+    await view.settled();
     expect(view.text()).toBe("- [x] 一\n- [ ] 二\n正文");
-    expect(lineAt(view, 1).dataset["kind"]).toBe("task");
-    expect(lineAt(view, 2).dataset["kind"]).toBe("body");
+    expect(snapshotOf(view).lines[1]?.kind.kind).toBe("task");
+    expect(snapshotOf(view).lines[2]?.kind.kind).toBe("body");
   });
 
   test("Tab nests a task a level in, its text moving one indent right", async () => {
     const view = mount("- [ ] 一\n- [ ] 二");
     await placeCaret(view, 1, 7);
     await userEvent.keyboard("{Tab}");
+    await view.settled();
     expect(view.text()).toBe("- [ ] 一\n  - [ ] 二");
     expect(charBox(view, 1, 8).left).toBeCloseTo(marginOf(view) + 2 * INDENT, 0);
   });
@@ -186,6 +197,7 @@ describe("the layout does not jump", () => {
     const before = measureLayout(view.element);
     for (const key of ["{ArrowDown}", "{Home}", "{ArrowRight}", "{End}", "{ArrowDown}", "{Home}"]) {
       await userEvent.keyboard(key);
+      await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
     for (let line = 0; line < 8; line++) {
