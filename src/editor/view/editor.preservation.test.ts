@@ -87,13 +87,22 @@ describe("a note with every format, read and written back (story 63)", () => {
     expect(view.text()).toBe(NOTE);
   });
 
-  test("is the same after the arrow keys walk through all of it", async () => {
-    const view = mount(NOTE);
-    await placeCaret(view, 0, 0);
-    for (let step = 0; step < NOTE.length; step++) await userEvent.keyboard("{ArrowRight}");
-    for (let step = 0; step < 30; step++) await userEvent.keyboard("{ArrowUp}");
-    expect(view.text()).toBe(NOTE);
-  });
+  // Some 600 key presses take about 8s alone, and twice that while other
+  // browser test files run beside it. Past the default timeout the loop
+  // goes on pressing keys into the tests after it, so give it room.
+  const WALK_TIMEOUT_MS = 60_000;
+
+  test(
+    "is the same after the arrow keys walk through all of it",
+    async () => {
+      const view = mount(NOTE);
+      await placeCaret(view, 0, 0);
+      for (let step = 0; step < NOTE.length; step++) await userEvent.keyboard("{ArrowRight}");
+      for (let step = 0; step < 30; step++) await userEvent.keyboard("{ArrowUp}");
+      expect(view.text()).toBe(NOTE);
+    },
+    WALK_TIMEOUT_MS,
+  );
 
   test.runIf(inChromium)(
     "composing in a line with collapsed links and a › gives exactly the composed text",

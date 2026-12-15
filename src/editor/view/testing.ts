@@ -17,6 +17,7 @@ import { caret } from "../core/index.ts";
 import { lineElementsOf } from "./dom-position.ts";
 import { type EditorOptions, type EditorView, mountEditor } from "./editor.ts";
 import type { LinkFiles } from "./link-suggestions.ts";
+import { checkConsistency, formatMismatches } from "./snapshot.ts";
 
 /**
  * The design tokens the editor's layout and colours depend on. The app
@@ -124,10 +125,19 @@ export const mountForTest = (text: string, options: EditorOptions = {}): EditorV
   return view;
 };
 
-/** Destroys every editor `mountForTest` made. Call it from `afterEach`. */
+/**
+ * Destroys every editor `mountForTest` made. Call it from `afterEach`.
+ * First checks that each one's screen agrees with its model (see
+ * `checkConsistency`), and fails the test with the mismatches if not, once
+ * every editor is gone. So a test that breaks lines it never asserts on
+ * still fails. Measuring tests call no check while they measure: this one
+ * runs after.
+ */
 export const unmountAll = (): void => {
+  const mismatches = mounted.flatMap((view) => checkConsistency(view));
   for (const view of mounted.splice(0)) view.destroy();
   document.body.replaceChildren();
+  if (mismatches.length > 0) panic(formatMismatches(mismatches));
 };
 
 /** The elements that draw each line, in order. */
