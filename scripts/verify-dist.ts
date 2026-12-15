@@ -1,6 +1,8 @@
 // `node scripts/verify-dist.ts [dir]`: checks that `vite build` produced an
 // installable PWA, with a web app manifest and a service worker, plus the
-// version.json the app reads to tell whether it is out of date. CI runs it
+// version.json the app reads to tell whether it is out of date, and that no
+// dev-only code made it into the JavaScript (the agents' kushiDevEditor and
+// the editor's snapshot module, see docs/agents/testing.md). CI runs it
 // after `pnpm build`, before deploying. Installing and going offline are
 // checked by hand (see issue #7).
 import { readdir, readFile } from "node:fs/promises";
@@ -63,7 +65,29 @@ const versionProblems = (files: DistFiles): readonly string[] => {
   return [];
 };
 
-/** What keeps the build from being an installable PWA; empty when nothing does. */
+/**
+ * Text only dev-only code holds, with what it is: the global the app gives
+ * agents under `pnpm dev`, and the message `formatMismatches` in
+ * src/editor/view/snapshot.ts writes, which minifying leaves as it is.
+ */
+const DEV_ONLY_MARKERS: readonly (readonly [string, string])[] = [
+  ["kushiDevEditor", "kushiDevEditor"],
+  ["disagrees with its model", "the editor's snapshot module"],
+];
+
+const devOnlyProblems = (files: DistFiles): readonly string[] =>
+  [...files]
+    .filter(([path]) => path.endsWith(".js"))
+    .flatMap(([path, text]) =>
+      DEV_ONLY_MARKERS.filter(([marker]) => text.includes(marker)).map(
+        ([, what]) => `${path} contains dev-only code (${what})`,
+      ),
+    );
+
+/**
+ * What keeps the build from being an installable PWA, or puts dev-only code
+ * in it; empty when nothing does.
+ */
 export const findProblems = (files: DistFiles): readonly string[] => {
   const problems: string[] = [];
   const html = files.get("index.html") ?? "";
@@ -71,7 +95,12 @@ export const findProblems = (files: DistFiles): readonly string[] => {
     problems.push(`index.html does not link ${MANIFEST}`);
   }
   if (!files.has("sw.js")) problems.push("sw.js is missing");
-  return [...problems, ...manifestProblems(files), ...versionProblems(files)];
+  return [
+    ...problems,
+    ...manifestProblems(files),
+    ...versionProblems(files),
+    ...devOnlyProblems(files),
+  ];
 };
 
 const readDist = async (dir: string): Promise<DistFiles> => {
@@ -89,7 +118,7 @@ const main = async (): Promise<void> => {
   const dir = process.argv[2] ?? "dist";
   const problems = findProblems(await readDist(dir));
   if (problems.length === 0) {
-    process.stdout.write(`${dir} is an installable PWA\n`);
+    process.stdout.write(`${dir} is an installable PWA without dev-only code\n`);
     return;
   }
   process.stderr.write(`${problems.map((problem) => `✗ ${problem}`).join("\n")}\n`);

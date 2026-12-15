@@ -2,9 +2,20 @@ import type { EditorView } from "../editor/view/index.ts";
 import {
   checkConsistency,
   type EditorSnapshot,
+  logMismatches,
   type Mismatch,
   snapshotOf,
 } from "../editor/view/snapshot.ts";
+
+// Dev builds only: the app loads this module with a dynamic import under
+// `import.meta.env.DEV`, so a production build neither loads nor bundles
+// it, nor the snapshot module it imports (scripts/verify-dist.ts checks).
+
+/**
+ * The editor's `checkAfterInput` in dev builds: logs how the lines an input
+ * drew disagree with the model (`logMismatches`).
+ */
+export const checkAfterInput = logMismatches;
 
 /**
  * The open note's editor as `globalThis.kushiDevEditor` gives it to agents

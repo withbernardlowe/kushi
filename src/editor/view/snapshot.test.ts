@@ -3,6 +3,7 @@ import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { checkConsistency, formatMismatches, type Mismatch, snapshotOf } from "./snapshot.ts";
 import { caret } from "../core/index.ts";
+import { mountEditor } from "./editor.ts";
 import { commit, compose } from "./performance-testing.ts";
 import { fakeVault, inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
@@ -175,6 +176,22 @@ describe("checkConsistency", () => {
     expect(checkConsistency(mountForTest(NOTE))).toEqual([]);
   });
 
+  test.each(["# 標題\n\n內文", "[連結](https://example.com)\n\n內文"])(
+    "finds nothing on an editor never focused, which shows no source and no link expanded yet: %j",
+    (text) => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const view = mountEditor(host, text);
+      try {
+        const [first] = snapshotOf(view).lines;
+        expect(first?.showsSource).toBe(false);
+        expect(first?.links.some((link) => link.expanded)).toBe(false);
+        expect(checkConsistency(view)).toEqual([]);
+      } finally {
+        view.destroy();
+      }
+    },
+  );
+
   test("reports a line whose text differs", async () => {
     const view = mountForTest(NOTE);
     firstText(lineAt(view, 3)).data = "*";
@@ -231,6 +248,27 @@ describe("checkConsistency", () => {
     // The screen was broken on purpose; the end-of-test check sees it too.
     await expect(unmountAll()).rejects.toThrow("disagrees with its model");
   });
+
+  test.each([
+    { attribute: "kind", value: "mystery", drawn: { kind: "mystery", level: "1" } },
+    { attribute: "level", value: "一", drawn: { kind: "heading", level: "一" } },
+    { attribute: "part", value: "middle", drawn: { kind: "heading", level: "1", part: "middle" } },
+  ])(
+    "reports a line drawn with a $attribute it does not know, as it was drawn",
+    async ({ attribute, value, drawn }) => {
+      const view = mountForTest(NOTE);
+      lineAt(view, 0).dataset[attribute] = value;
+      expect(checkConsistency(view)).toEqual([
+        {
+          line: 0,
+          item: "kind",
+          expected: { kind: "heading", level: 1 },
+          actual: { kind: "unrecognized", drawn },
+        },
+      ]);
+      await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+    },
+  );
 
   test("reports a DOM selection that is not the model's", async () => {
     const view = mountForTest(NOTE);
@@ -336,4 +374,16 @@ describe("unmountAll", () => {
     await expect(unmountAll()).rejects.toThrow(/line 3: text: expected "- 項目", actual "\* 項目"/);
     expect(document.body.children).toHaveLength(0);
   });
+
+  test.runIf(inChromium)(
+    "passes an editor left composing: the browser owns the composing line until it ends",
+    async () => {
+      const view = mountForTest("上\n\n下");
+      await placeCaret(view, 1, 0);
+      await compose("ㄓ");
+      expect(view.composing()).toBe(true);
+      expect(snapshotOf(view).lines[1]?.text).toBe("ㄓ");
+      await expect(unmountAll()).resolves.toBeUndefined();
+    },
+  );
 });

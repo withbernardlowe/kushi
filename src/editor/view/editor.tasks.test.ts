@@ -134,7 +134,7 @@ describe("task lines", () => {
     await userEvent.keyboard("{ArrowRight}");
     await view.settled();
     expect(view.state().selection).toEqual(caret(1, 0));
-    expect(showsSource(view, 1)).toEqual({ source: true, box: false });
+    expect(snapshotOf(view).lines[1]?.showsSource).toBe(true);
     await placeCaret(view, 1, 8);
     await userEvent.keyboard("{Home}");
     await view.settled();

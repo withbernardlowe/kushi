@@ -30,7 +30,7 @@ describe("kushiDevEditor, the open note's editor for agents in dev", () => {
     await renderApp("/n/日記/2026-12-10.md", sampleReady());
     await expect.poll(devEditorText).toBeDefined();
     const editor = globalThis.kushiDevEditor ?? panic("no kushiDevEditor");
-    editor.focus();
+    // Not focused, as an agent finds it before clicking: nothing shows its source yet.
     await editor.settled();
     expect(editor.snapshot().lines.map((line) => line.text)).toEqual([
       "# 2026-12-10",

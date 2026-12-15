@@ -26,7 +26,12 @@ import {
 } from "../core/index.ts";
 import { lineElementsOf, lineTextOf, readDomSelection } from "./dom-position.ts";
 import type { EditorView } from "./editor.ts";
-import { LINK_SUGGESTIONS_CLASS } from "./link-suggestions.ts";
+import {
+  LINK_SUGGESTIONS_CLASS,
+  SUGGESTION_FOLDER_CLASS,
+  SUGGESTION_NAME_CLASS,
+  SUGGESTION_STATUS_CLASS,
+} from "./link-suggestions.ts";
 import {
   BOX_CLASSES,
   CHECKED_ATTRIBUTE,
@@ -53,14 +58,23 @@ import {
  * element records: `level` is a heading's level or a list line's level,
  * `quoteDepth` how many `>`s a quote or a quoted list line has.
  */
-export type LineKind = {
-  readonly kind: LineDescription["kind"] | (string & {});
+export type KnownLineKind = {
+  readonly kind: LineDescription["kind"];
   readonly level?: number;
   readonly quoteDepth?: number;
   readonly part?: BlockPart;
   readonly checked?: true;
   readonly embedOnly?: true;
 };
+
+/**
+ * A line kind as drawn, or, when the line element records a kind, number or
+ * part no `LineDescription` has, what it records (`drawn`), which the model
+ * never expects, so the check reports it.
+ */
+export type LineKind =
+  | KnownLineKind
+  | { readonly kind: "unrecognized"; readonly drawn: Readonly<Record<string, string>> };
 
 /**
  * A range of a line's text as drawn: its role and the inline styles it is
@@ -144,12 +158,12 @@ const linkSuggestionsOf = (view: EditorView): LinkSuggestionsSnapshot => {
   if (list == null || !list.matches(":popover-open")) return { open: false };
   const options = Array.from(list.querySelectorAll("[role=option]"));
   const candidates = options.map((option): CandidateSnapshot => {
-    const name = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-name`)?.textContent ?? "";
-    const folder = option.querySelector(`.${LINK_SUGGESTIONS_CLASS}-folder`)?.textContent;
+    const name = option.querySelector(`.${SUGGESTION_NAME_CLASS}`)?.textContent ?? "";
+    const folder = option.querySelector(`.${SUGGESTION_FOLDER_CLASS}`)?.textContent;
     return folder == null ? { name } : { name, folder };
   });
   const chosen = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
-  const status = list.querySelector(`.${LINK_SUGGESTIONS_CLASS}-status`)?.textContent;
+  const status = list.querySelector(`.${SUGGESTION_STATUS_CLASS}`)?.textContent;
   return {
     open: true,
     candidates,
@@ -171,18 +185,34 @@ const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
   embeds: embedsBelow(element),
 });
 
-const numberIn = (value: string | undefined): number | undefined =>
-  value === undefined || value === "" ? undefined : Number(value);
+/** Every kind of line a `LineDescription` has, so one drawn can be told known. */
+const LINE_KINDS: Readonly<Record<LineDescription["kind"], true>> = {
+  blank: true,
+  divider: true,
+  body: true,
+  heading: true,
+  quote: true,
+  "list-item": true,
+  task: true,
+  "list-continuation": true,
+  "code-block": true,
+  frontmatter: true,
+};
+
+const isLineKind = (value: string): value is LineDescription["kind"] =>
+  Object.hasOwn(LINE_KINDS, value);
+
+const PARTS: readonly BlockPart[] = ["open", "content", "close"];
 
 /** A kind without the fields that are undefined, so two kinds compare equal by value. */
 const lineKind = (fields: {
-  kind: string;
+  kind: LineDescription["kind"];
   level: number | undefined;
   quoteDepth: number | undefined;
   part: BlockPart | undefined;
   checked: boolean;
   embedOnly: boolean;
-}): LineKind => ({
+}): KnownLineKind => ({
   kind: fields.kind,
   ...(fields.level === undefined ? {} : { level: fields.level }),
   ...(fields.quoteDepth === undefined ? {} : { quoteDepth: fields.quoteDepth }),
@@ -191,13 +221,30 @@ const lineKind = (fields: {
   ...(fields.embedOnly ? { embedOnly: true } : {}),
 });
 
-const PARTS: readonly BlockPart[] = ["open", "content", "close"];
+/** What a line element records of its kind, by name, leaving out what it does not record. */
+const drawnKindOf = (element: HTMLElement): Record<string, string> => {
+  const { kind, level, part, quoteDepth } = element.dataset;
+  const listLevel = element.style.getPropertyValue("--list-level");
+  const drawn: Record<string, string> = {};
+  for (const [name, value] of Object.entries({ kind, level, part, quoteDepth, listLevel })) {
+    if (value !== undefined && value !== "") drawn[name] = value;
+  }
+  return drawn;
+};
 
 const kindOf = (element: HTMLElement): LineKind => {
-  const { kind = "", level, part, quoteDepth } = element.dataset;
+  const drawn = drawnKindOf(element);
+  const { kind = "", level, part, quoteDepth, listLevel } = drawn;
+  const numbers = [level, quoteDepth, listLevel];
+  const recognized =
+    isLineKind(kind) &&
+    numbers.every((value) => value === undefined || /^\d+$/.test(value)) &&
+    (part === undefined || PARTS.some((known) => known === part));
+  if (!recognized) return { kind: "unrecognized", drawn };
+  const numberIn = (value: string | undefined) => (value === undefined ? undefined : Number(value));
   return lineKind({
     kind,
-    level: numberIn(level) ?? numberIn(element.style.getPropertyValue("--list-level")),
+    level: numberIn(level ?? listLevel),
     quoteDepth: numberIn(quoteDepth),
     part: PARTS.find((known) => known === part),
     checked: element.hasAttribute(CHECKED_ATTRIBUTE),
@@ -313,7 +360,7 @@ const expectedSpans = (spans: readonly Span[]): SpanSnapshot[] =>
     })),
   );
 
-const expectedKind = (description: LineDescription): LineKind =>
+const expectedKind = (description: LineDescription): KnownLineKind =>
   lineKind({
     kind: description.kind,
     level:
@@ -329,16 +376,19 @@ const expectedKind = (description: LineDescription): LineKind =>
     embedOnly: description.embedOnly === true,
   });
 
-/** The links among `spans`, each once, expanded as `showLinkSource` expands them. */
+/**
+ * The links among `spans`, each once, expanded as `showLinkSource` expands
+ * them for `selection`; none expanded when the editor draws no selection yet.
+ */
 const expectedLinks = (
   spans: readonly Span[],
-  selection: Selection,
+  selection: Selection | undefined,
   index: number,
 ): LinkSnapshot[] => {
   const links = new Map<number, LinkSnapshot>();
   for (const { link } of spans) {
     if (link === undefined || links.has(link.from)) continue;
-    const expanded = selectionTouches(selection, index, link);
+    const expanded = selection !== undefined && selectionTouches(selection, index, link);
     links.set(link.from, { from: link.from, to: link.to, expanded });
   }
   return [...links.values()];
@@ -360,7 +410,11 @@ const expectedLine = (
     kind: expectedKind(description),
     showsSource: showingSource.has(index),
     spans: expectedSpans(description.spans),
-    links: expectedLinks(description.spans, selection, index),
+    links: expectedLinks(
+      description.spans,
+      view.showsSelectionSource() ? selection : undefined,
+      index,
+    ),
     embeds: embedsOf(description).map((embed) => embed.target),
   };
 };
@@ -399,6 +453,23 @@ export type Mismatch = {
  */
 export type CheckScope = "whole" | { readonly lines: readonly number[] };
 
+/** The items of a composing line the browser edits itself until the composition ends. */
+const BROWSER_OWNED_ITEMS: ReadonlySet<MismatchItem> = new Set(["text", "spans"]);
+
+/**
+ * The model's lines an IME composition in progress is on, if one is: the
+ * browser edits their text in the DOM, joining them when it replaces a
+ * selection across lines, and the model catches up only when it ends. The
+ * model's selection stays where the composition started until then.
+ */
+const composingLines = (view: EditorView): ReadonlySet<number> | undefined => {
+  if (!view.composing()) return undefined;
+  const { start, end } = orderedRange(view.state().selection);
+  const lines = new Set<number>();
+  for (let line = start.line; line <= end.line; line++) lines.add(line);
+  return lines;
+};
+
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -421,13 +492,17 @@ const linesTheSelectionShapes = (
 
 /**
  * How the screen of `view` disagrees with its model: none when they agree.
- * Compares the number of lines; the DOM selection with the model's, unless
- * a composition is in progress (the browser then moves it itself) or it is
+ * Compares the number of lines, unless a composition is in progress; the
+ * DOM selection with the model's, unless a composition is in progress (the
+ * browser then moves it itself) or it is
  * not in the editor (the model keeps it for when the focus comes back); and,
  * for each line in `scope`, its text, its kind, its spans and its embeds
  * with what `describeLine` says, and whether it shows its source and which
  * of its links are expanded with what the model's selection makes them
- * (`linesShowingSource`, `selectionTouches`). A mismatch is an expected
+ * (`linesShowingSource`, `selectionTouches`), or none of either before the
+ * editor first shows its selection (`showsSelectionSource`). The text and
+ * spans of the lines a composition is on are the browser's until it ends,
+ * so they are not compared meanwhile. A mismatch is an expected
  * outcome, not a defect, so it is returned, not raised.
  *
  * When a line is missing or extra on screen, the lines before and after it
@@ -452,10 +527,18 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
   ) {
     tail += 1;
   }
-  const showingSource = new Set(linesShowingSource(note, selection));
+  const showingSource = new Set(
+    view.showsSelectionSource() ? linesShowingSource(note, selection) : [],
+  );
+  const browserOwns = composingLines(view);
   const mismatches: Mismatch[] = [];
-  if (expectedCount !== actualCount) {
-    mismatches.push({ line: head, item: "line-count", expected: expectedCount, actual: actualCount });
+  if (expectedCount !== actualCount && browserOwns === undefined) {
+    mismatches.push({
+      line: head,
+      item: "line-count",
+      expected: expectedCount,
+      actual: actualCount,
+    });
   }
   const domSelection = readDomSelection(view.element);
   if (!view.composing() && domSelection !== undefined && !equal(domSelection, selection)) {
@@ -477,6 +560,7 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
     const expected = expectedLine(view, index, showingSource);
     const actual = lineSnapshotOf(element);
     for (const item of LINE_ITEMS) {
+      if (browserOwns?.has(index) === true && BROWSER_OWNED_ITEMS.has(item)) continue;
       if (!equal(expected[item], actual[item])) {
         mismatches.push({ line: index, item, expected: expected[item], actual: actual[item] });
       }

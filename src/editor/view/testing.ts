@@ -129,7 +129,7 @@ export const mountForTest = (text: string, options: EditorOptions = {}): EditorV
  * Destroys every editor `mountForTest` made. Call it from `afterEach`.
  * First waits until each one has handled the input given so far (see
  * `settled`), except one a test left composing, whose composition will
- * never end, then checks that its screen agrees with its model (see
+ * never end (the check leaves its composing lines to the browser), then checks that its screen agrees with its model (see
  * `checkConsistency`), and fails the test with the mismatches if not, once
  * every editor is gone. So a test that breaks lines it never asserts on
  * still fails. Measuring tests call no check while they measure: this one
