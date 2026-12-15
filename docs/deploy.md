@@ -4,7 +4,7 @@ Kushi 部署在 Cloudflare Workers，只用靜態資源（Workers Static Assets�
 
 - **正式版**：`kushi.<子網域>.workers.dev`。`main` 上的 check 通過後，`check.yml` 的 `deploy` job 執行 `wrangler deploy`。
 - **PR 預覽版**：`pr-<編號>-kushi.<子網域>.workers.dev`。PR 上的 check 通過後，`preview` job 執行 `wrangler versions upload --preview-alias pr-<編號>`，並在 PR 上留一則留言，之後每次部署都更新這則留言。從 fork 發的 PR 拿不到 secrets，會跳過這個 job。
-- 兩個 job 部署前都會跑 `node scripts/verify-dist.ts`，確認 build 產物裡有 manifest、service worker 和 `version.json`。
+- 兩個 job 部署前都會跑 `node scripts/verify-dist.ts`，確認 build 產物裡有 manifest、service worker 和 `version.json`，而且 JavaScript 裡沒有只給 dev 用的程式（`kushiDevEditor` 與編輯器的 snapshot 模組）。
 - 畫面上的 commit 短 hash 表示部署的是哪一版。PR 預覽版顯示的是 PR head 的 hash。
 
 ## 新版本怎麼送到使用者手上
