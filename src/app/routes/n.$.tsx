@@ -40,6 +40,12 @@ import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
 
+// Dev builds check the editor's screen against its model after each input
+// and log what disagrees; production builds neither run nor bundle the check.
+const checkAfterInput = import.meta.env.DEV
+  ? (await import("../../editor/view/snapshot.ts")).logMismatches
+  : undefined;
+
 /** A note's name as notices say it: its file name without `.md`. */
 const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
 
@@ -179,6 +185,7 @@ const editAndSave = (
   const editorOptions = {
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
+    ...(checkAfterInput === undefined ? {} : { checkAfterInput }),
   };
   let view = mountEditor(host, opened.text, editorOptions);
   let saved = opened.saved;
