@@ -32,6 +32,7 @@ import {
   type Result,
   unreachable,
 } from "../../lib/result/index.ts";
+import { showToAgents } from "../dev-editor.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote } from "../vault/open-notes.ts";
@@ -39,6 +40,12 @@ import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
+
+// Dev builds check the editor's screen against its model after each input
+// and log what disagrees; production builds neither run nor bundle the check.
+const checkAfterInput = import.meta.env.DEV
+  ? (await import("../../editor/view/snapshot.ts")).logMismatches
+  : undefined;
 
 /** A note's name as notices say it: its file name without `.md`. */
 const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
@@ -179,8 +186,13 @@ const editAndSave = (
   const editorOptions = {
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
+    ...(checkAfterInput === undefined ? {} : { checkAfterInput }),
   };
   let view = mountEditor(host, opened.text, editorOptions);
+  /** Gives agents the editor under `pnpm dev`; the production build leaves this out. */
+  const showInDev = (shown: typeof view) =>
+    import.meta.env.DEV ? showToAgents(shown) : () => undefined;
+  let hideInDev = showInDev(view);
   let saved = opened.saved;
   let whereabouts: Whereabouts = "there";
   /** Writes wait while the file moves (`OpenNote.hold`). */
@@ -194,8 +206,10 @@ const editAndSave = (
     const focused = view.element.contains(document.activeElement);
     const { focus } = view.state().selection;
     unsubscribe();
+    hideInDev();
     view.destroy();
     view = mountEditor(host, text, editorOptions);
+    hideInDev = showInDev(view);
     unsubscribe = view.onTextChange(autosave.changed);
     if (!focused) return;
     view.focus();
@@ -368,6 +382,7 @@ const editAndSave = (
     removeOpenNote();
     stopChecking();
     unsubscribe();
+    hideInDev();
     closedWith = view.text();
     view.destroy();
     void tracked.close();
