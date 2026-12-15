@@ -1,14 +1,8 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
-import {
-  lineAt,
-  lineElements,
-  measureLayout,
-  mountForTest as mount,
-  placeCaret,
-  unmountAll,
-} from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
+import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -28,7 +22,7 @@ const FAINT = "rgb(179, 176, 170)";
 const META = "rgb(154, 151, 146)";
 
 const kinds = (view: ReturnType<typeof mount>) =>
-  lineElements(view).map((line) => line.dataset["kind"]);
+  snapshotOf(view).lines.map(({ kind }) => kind.kind);
 
 describe("frontmatter", () => {
   test("its lines are font-mono and ink-meta; the --- lines and property names are ink-faint", () => {
@@ -59,16 +53,18 @@ describe("frontmatter", () => {
       expect(mark.textContent).toBe(text);
       expect(getComputedStyle(mark).color).toBe(FAINT);
     }
-    expect(lineAt(view, 3).querySelector(".kushi-mark")).toBeNull();
-    expect(lineAt(view, 4).children).toHaveLength(0);
+    const lines = snapshotOf(view).lines;
+    expect(lines[3]?.spans.map(({ role }) => role)).not.toContain("mark");
+    expect(lines[4]?.spans).toEqual([{ from: 0, to: 6, role: "text", styles: [] }]);
     expect(getComputedStyle(lineAt(view, 6)).fontFamily).toBe("sans-serif");
-    expect(lineElements(view).map((element) => element.textContent)).toEqual(NOTE.split("\n"));
+    expect(lines.map(({ text }) => text)).toEqual(NOTE.split("\n"));
   });
 
   test("a --- first line alone leaves the note below as it is (ADR 0005)", async () => {
     const view = mount("\n# 標題\n正文");
     await placeCaret(view, 0, 0);
     await userEvent.keyboard("---");
+    await view.settled();
     expect(view.text()).toBe("---\n# 標題\n正文");
     expect(kinds(view)).toEqual(["divider", "heading", "body"]);
   });
@@ -78,6 +74,7 @@ describe("frontmatter", () => {
     const after = lineAt(view, 4);
     await placeCaret(view, 3, 0);
     await userEvent.keyboard("---");
+    await view.settled();
     expect(view.text()).toBe("---\ntitle: x\n# 標題\n---\n後");
     expect(kinds(view)).toEqual([
       "frontmatter",
@@ -89,6 +86,7 @@ describe("frontmatter", () => {
     expect(lineAt(view, 4)).toBe(after);
 
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(kinds(view)).toEqual(["divider", "body", "heading", "body", "body"]);
     expect(lineAt(view, 4)).toBe(after);
   });
@@ -97,6 +95,7 @@ describe("frontmatter", () => {
     const view = mount("---\n# a\n---\n正文");
     await placeCaret(view, 0, 3);
     await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(kinds(view)).toEqual(["body", "heading", "divider", "body"]);
   });
 

@@ -3,21 +3,17 @@ import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import { commit, compose, pasteText } from "./performance-testing.ts";
-import {
-  inChromium,
-  lineAt,
-  lineElements,
-  mountForTest,
-  placeCaret,
-  unmountAll,
-} from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
+import { inChromium, lineAt, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
-const SOURCE_SHOWN = "data-show-source";
+const lineTexts = (view: ReturnType<typeof mountForTest>): string[] =>
+  snapshotOf(view).lines.map(({ text }) => text);
 
-const lineTexts = (view: ReturnType<typeof mountForTest>): (string | null)[] =>
-  lineElements(view).map((line) => line.textContent);
+/** Whether each line shows its hidden source. */
+const showingSource = (view: ReturnType<typeof mountForTest>): boolean[] =>
+  snapshotOf(view).lines.map(({ showsSource }) => showsSource);
 
 /** The first text node inside `element`. */
 const firstTextIn = (element: Element): Node =>
@@ -82,8 +78,7 @@ describe("settled", () => {
     await userEvent.keyboard("{ArrowDown}");
     await view.settled();
     expect(view.state().selection.focus.line).toBe(1);
-    expect(lineAt(view, 1).hasAttribute(SOURCE_SHOWN)).toBe(true);
-    expect(lineAt(view, 0).hasAttribute(SOURCE_SHOWN)).toBe(false);
+    expect(showingSource(view)).toEqual([false, true]);
   });
 
   test("waits for the selectionchange of a selection the browser moved", async () => {
@@ -94,8 +89,7 @@ describe("settled", () => {
     document.getSelection()?.collapse(firstTextIn(lineAt(view, 1)), 0);
     await view.settled();
     expect(view.state().selection).toEqual(caret(1, 0));
-    expect(lineAt(view, 1).hasAttribute(SOURCE_SHOWN)).toBe(true);
-    expect(lineAt(view, 0).hasAttribute(SOURCE_SHOWN)).toBe(false);
+    expect(showingSource(view)).toEqual([false, true]);
   });
 
   test("when the editor is already settled, it resolves on the next microtask", async () => {

@@ -149,10 +149,11 @@ export const lineElements = (view: EditorView): HTMLElement[] => lineElementsOf(
 export const lineAt = (view: EditorView, index: number): HTMLElement =>
   lineElements(view)[index] ?? panic(`no line ${index}`);
 
-/** Puts the caret at `line`, `column` and waits until the model has it. */
+/** Puts the caret at `line`, `column` and waits until the editor has handled the move (see `settled`). */
 export const placeCaret = async (view: EditorView, line: number, column: number) => {
   view.select(caret(line, column));
-  await expect.poll(() => view.state().selection).toEqual(caret(line, column));
+  await view.settled();
+  expect(view.state().selection).toEqual(caret(line, column));
 };
 
 /** A rectangle rounded to 1/100 px, so sub-pixel noise does not count as movement. */

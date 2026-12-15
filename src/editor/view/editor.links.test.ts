@@ -3,6 +3,7 @@ import { userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
 import { lineAt, measureLayout, mountForTest as mount, placeCaret, unmountAll } from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -31,7 +32,7 @@ describe("external links", () => {
   test("a link shows only its text, in the text colour, with a faint line-strong underline", async () => {
     const view = mount(`${LINE}\n下一行`);
     await placeCaret(view, 1, 0);
-    expect(lineAt(view, 0).textContent).toBe(LINE);
+    expect(snapshotOf(view).lines[0]?.text).toBe(LINE);
     expect(shown(view, 0)).toBe("前面文字後面");
     const style = getComputedStyle(linkTextAt(view, 0));
     expect(style.color).toBe(INK);
@@ -59,15 +60,18 @@ describe("external links", () => {
     const view = mount(`${LINE}\n下一行`);
     await placeCaret(view, 0, 29);
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
-    await expect.poll(() => shown(view, 0)).toBe(LINE);
+    await view.settled();
+    expect(shown(view, 0)).toBe(LINE);
     await userEvent.keyboard("{ArrowDown}");
-    await expect.poll(() => shown(view, 0)).toBe("前面文字後面");
+    await view.settled();
+    expect(shown(view, 0)).toBe("前面文字後面");
   });
 
   test("a selection that covers a link expands it, so what is highlighted is what is copied", async () => {
     const view = mount(`第一行\n${LINE}\n下一行`);
     view.select({ anchor: { line: 0, column: 1 }, focus: { line: 2, column: 1 } });
-    await expect.poll(() => shown(view, 1)).toBe(LINE);
+    await view.settled();
+    expect(shown(view, 1)).toBe(LINE);
     expect(document.getSelection()?.toString()).toContain(LINE);
     let copied = "";
     document.addEventListener(
@@ -76,12 +80,16 @@ describe("external links", () => {
       { once: true },
     );
     await userEvent.copy();
+    await view.settled();
     expect(copied).toBe(`一行\n${LINE}\n下`);
   });
 
   test("a bare URL is a link shown in full, with the same underline", () => {
     const view = mount("見 https://example.com/a 這裡");
-    expect(linkAt(view, 0).textContent).toBe("https://example.com/a");
+    const [line] = snapshotOf(view).lines;
+    expect(line?.links.map(({ from, to }) => line.text.slice(from, to))).toEqual([
+      "https://example.com/a",
+    ]);
     expect(shown(view, 0)).toBe("見 https://example.com/a 這裡");
     expect(getComputedStyle(linkTextAt(view, 0)).textDecorationColor).toBe(LINE_STRONG);
   });
@@ -91,6 +99,7 @@ describe("external links", () => {
     const view = mount(`${LINE}\n下一行`);
     await placeCaret(view, 1, 0);
     await userEvent.click(linkAt(view, 0), { modifiers: ["ControlOrMeta"] });
+    await view.settled();
     expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
     expect(view.state().selection).toEqual({
       anchor: { line: 1, column: 0 },
@@ -104,7 +113,8 @@ describe("external links", () => {
     const view = mount(`${LINE}\n下一行`);
     await placeCaret(view, 1, 0);
     await userEvent.click(linkAt(view, 0));
-    await expect.poll(() => view.state().selection.focus.line).toBe(0);
+    await view.settled();
+    expect(view.state().selection.focus.line).toBe(0);
     expect(open).not.toHaveBeenCalled();
     expect(shown(view, 0)).toBe(LINE);
   });
@@ -114,6 +124,7 @@ describe("external links", () => {
     const view = mount("[危險](javascript:alert(1))\n下一行");
     await placeCaret(view, 1, 0);
     await userEvent.click(linkAt(view, 0), { modifiers: ["ControlOrMeta"] });
+    await view.settled();
     expect(open).not.toHaveBeenCalled();
   });
 });
@@ -146,7 +157,7 @@ describe("internal links", () => {
   test("[[note]] shows the note, [[note|alias]] the alias, [[note#heading]] 'note › heading', underlined", async () => {
     const view = mount(NOTE);
     await placeCaret(view, 1, 0);
-    expect(lineAt(view, 0).textContent).toBe(NOTE.split("\n")[0]);
+    expect(snapshotOf(view).lines[0]?.text).toBe(NOTE.split("\n")[0]);
     expect(linksAt(view, 0).map(drawn)).toEqual(COLLAPSED);
     for (const link of linksAt(view, 0)) {
       const text = link.querySelector(".kushi-link-text") ?? panic("no link text");
@@ -193,7 +204,7 @@ describe("internal links", () => {
 
   test("an embed ![[ ]] is plain text", () => {
     const view = mount("![[圖.png]]");
-    expect(linksAt(view, 0)).toEqual([]);
+    expect(snapshotOf(view).lines[0]?.links).toEqual([]);
     expect(shown(view, 0)).toBe("![[圖.png]]");
   });
 
@@ -203,8 +214,10 @@ describe("internal links", () => {
     await placeCaret(view, 1, 0);
     const [note, alias] = linksAt(view, 0);
     await userEvent.click(note ?? panic("no link"), { modifiers: ["ControlOrMeta"] });
+    await view.settled();
     await userEvent.click(alias ?? panic("no link"));
-    await expect.poll(() => view.state().selection.focus.line).toBe(0);
+    await view.settled();
+    expect(view.state().selection.focus.line).toBe(0);
     expect(open).not.toHaveBeenCalled();
     expect(view.text()).toBe(NOTE);
   });
@@ -261,16 +274,16 @@ describe("the link preview", () => {
     await userEvent.hover(linkTextAt(view, 0));
     await expect.poll(openPreview, { timeout: 2000 }).not.toBeNull();
     await userEvent.click(openPreview()?.querySelector("button") ?? panic("no 編輯"));
-    await expect
-      .poll(() => view.state().selection)
-      .toEqual({
-        anchor: { line: 0, column: 26 },
-        focus: { line: 0, column: 26 },
-      });
+    await view.settled();
+    expect(view.state().selection).toEqual({
+      anchor: { line: 0, column: 26 },
+      focus: { line: 0, column: 26 },
+    });
     expect(shown(view, 0)).toBe(LINE);
     expect(document.activeElement).toBe(view.element);
     await expect.poll(openPreview).toBeNull();
     await userEvent.keyboard("/a");
+    await view.settled();
     expect(view.text()).toBe("前面[文字](https://example.com/a)後面\n下一行");
   });
 
@@ -283,7 +296,8 @@ describe("the link preview", () => {
       "https://x.org/a)",
     );
     await userEvent.click(openPreview()?.querySelector("button") ?? panic("no 編輯"));
-    await expect.poll(() => view.state().selection.focus).toEqual({ line: 0, column: 21 });
+    await view.settled();
+    expect(view.state().selection.focus).toEqual({ line: 0, column: 21 });
   });
 });
 
@@ -304,6 +318,7 @@ describe("pasting a URL", () => {
     const view = mount("讀這篇文章\n下一行");
     view.select({ anchor: { line: 0, column: 1 }, focus: { line: 0, column: 3 } });
     paste(view, "https://example.com/a");
+    await view.settled();
     expect(view.text()).toBe("讀[這篇](https://example.com/a)文章\n下一行");
     expect(view.state().selection).toEqual({
       anchor: { line: 0, column: 28 },

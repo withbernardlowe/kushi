@@ -3,6 +3,7 @@ import { cdp, userEvent } from "vitest/browser";
 import { panic } from "../../lib/result/index.ts";
 import { caret } from "../core/index.ts";
 import type { EditorView } from "./index.ts";
+import { snapshotOf } from "./snapshot.ts";
 import {
   lineAt,
   fontFamilies,
@@ -14,6 +15,10 @@ import {
 } from "./testing.ts";
 
 afterEach(unmountAll);
+
+/** What line `index` is drawn as. */
+const lineOf = (view: EditorView, index: number) =>
+  snapshotOf(view).lines[index] ?? panic(`no line ${index}`);
 
 const INK = "rgb(42, 42, 42)";
 const INK_FAINT = "rgb(179, 176, 170)";
@@ -39,7 +44,7 @@ const styleAt = (view: EditorView, line: number, column: number): CSSStyleDeclar
 describe("inline styles", () => {
   test("**bold** is weight 600 and its ** stay, faint", () => {
     const view = mount("一段**粗體**文字");
-    expect(lineAt(view, 0).textContent).toBe("一段**粗體**文字");
+    expect(lineOf(view, 0).text).toBe("一段**粗體**文字");
     expect(styleAt(view, 0, 4).fontWeight).toBe("600");
     expect(styleAt(view, 0, 0).fontWeight).not.toBe("600");
     for (const column of [2, 3, 6, 7]) expect(styleAt(view, 0, column).color).toBe(INK_FAINT);
@@ -133,7 +138,7 @@ describe("inline styles", () => {
   test("a divider is its faint --- followed by a thin line-strong rule to the end of the line", () => {
     const view = mount("上一段\n---\n下一段");
     const line = lineAt(view, 1);
-    expect(line.textContent).toBe("---");
+    expect(lineOf(view, 1).text).toBe("---");
     expect(styleAt(view, 1, 0).color).toBe(INK_FAINT);
     const mark = line.firstElementChild ?? panic("no mark");
     const rule = getComputedStyle(mark, "::after");
@@ -167,18 +172,20 @@ describe("inline styles", () => {
   test("unclosed * and ** and 2*3*4 are drawn as plain text", () => {
     const view = mount("**未閉合\n*也是\n2*3*4");
     for (const line of [0, 1, 2]) {
-      expect(lineAt(view, line).children).toHaveLength(0);
+      const { text, spans } = lineOf(view, line);
+      expect(spans).toEqual([{ from: 0, to: text.length, role: "text", styles: [] }]);
       expect(styleAt(view, line, 0).color).toBe(INK);
     }
   });
 
   test("typing * on the next line leaves this line's drawing alone", async () => {
     const view = mount("開頭*斜\n");
-    const before = lineAt(view, 0).innerHTML;
+    const before = lineOf(view, 0);
     await placeCaret(view, 1, 0);
     await userEvent.keyboard("*");
+    await view.settled();
     expect(view.text()).toBe("開頭*斜\n*");
-    expect(lineAt(view, 0).innerHTML).toBe(before);
+    expect(lineOf(view, 0)).toEqual(before);
   });
 });
 
@@ -217,6 +224,7 @@ describe("the layout does not jump", () => {
       "{ArrowUp}",
     ]) {
       await userEvent.keyboard(key);
+      await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
   });
@@ -229,18 +237,21 @@ describe("editing a line with inline styles", () => {
     const line = lineAt(view, 1);
     const { width, height } = line.getBoundingClientRect();
     await userEvent.click(line, { position: { x: width - 20, y: height / 2 } });
-    await expect.poll(() => view.state().selection.focus.line).toBe(1);
+    await view.settled();
+    expect(view.state().selection.focus.line).toBe(1);
   });
 
   test("typing inside bold adds bold text; typing the closing * turns the text italic", async () => {
     const view = mount("**粗體** 和 *斜");
     await placeCaret(view, 0, 4);
     await userEvent.keyboard("ab");
+    await view.settled();
     expect(view.text()).toBe("**粗體ab** 和 *斜");
     expect(styleAt(view, 0, 5).fontWeight).toBe("600");
     expect(styleAt(view, 0, 12).fontStyle).toBe("normal");
     await placeCaret(view, 0, 13);
     await userEvent.keyboard("*");
+    await view.settled();
     expect(view.text()).toBe("**粗體ab** 和 *斜*");
     expect(styleAt(view, 0, 12).fontStyle).toBe("italic");
     expect(view.state().selection).toEqual(caret(0, 14));
@@ -260,7 +271,8 @@ describe("editing a line with inline styles", () => {
       await compose("ㄒ");
       await compose("新");
       await cdp().send("Input.insertText", { text: "新" });
-      await expect.poll(() => view.text()).toBe("**粗新體**\n下一行");
+      await view.settled();
+      expect(view.text()).toBe("**粗新體**\n下一行");
       expect(styleAt(view, 0, 3).fontWeight).toBe("600");
       expect(view.state().selection).toEqual(caret(0, 4));
     },
@@ -270,10 +282,13 @@ describe("editing a line with inline styles", () => {
     const view = mount("前**粗體**後");
     await placeCaret(view, 0, 1);
     await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}");
-    await expect
-      .poll(() => view.state().selection)
-      .toEqual({ anchor: { line: 0, column: 1 }, focus: { line: 0, column: 5 } });
+    await view.settled();
+    expect(view.state().selection).toEqual({
+      anchor: { line: 0, column: 1 },
+      focus: { line: 0, column: 5 },
+    });
     await userEvent.keyboard("X");
+    await view.settled();
     expect(view.text()).toBe("前X**後");
   });
 });

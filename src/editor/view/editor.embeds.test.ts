@@ -15,6 +15,7 @@ import {
   placeCaret,
   unmountAll,
 } from "./testing.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -63,7 +64,7 @@ describe("image embeds", () => {
     const vault = fakeVault({ "附件/a.png": await png(40, 30), "b.png": await png(20, 10) });
     const view = mount("![[a.png]]\n文字", vault);
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
-    expect(lineAt(view, 0).textContent).toBe("![[a.png]]");
+    expect(snapshotOf(view).lines[0]?.text).toBe("![[a.png]]");
     expect(view.text()).toBe("![[a.png]]\n文字");
   });
 
@@ -77,8 +78,7 @@ describe("image embeds", () => {
     // An embed's file is read as its figure is drawn, on mounting; the image
     // shown below line 2 means reading is done, and only a.png was read.
     await expect.poll(() => sizesBelow(view, 2)).toEqual(["40x30"]);
-    expect(lineAt(view, 0).nextElementSibling).toBe(lineAt(view, 1));
-    expect(lineAt(view, 1).nextElementSibling).toBe(lineAt(view, 2));
+    expect(snapshotOf(view).lines.map(({ embeds }) => embeds)).toEqual([[], [], ["a.png"]]);
     expect(vault.reads).toEqual(["a.png"]);
   });
 });
@@ -298,8 +298,9 @@ describe("loading", () => {
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
     await placeCaret(view, 0, 12);
     for (let index = 0; index < 10; index++) await userEvent.keyboard("{Backspace}");
+    await view.settled();
     expect(view.text()).toBe("看 ");
-    expect(lineAt(view, 0).nextElementSibling).toBeNull();
+    expect(snapshotOf(view).lines[0]?.embeds).toEqual([]);
     await expect.poll(() => revoked.mock.calls.length).toBe(1);
   });
 
@@ -374,6 +375,7 @@ describe("a figure that cannot show its image", () => {
     await expect.poll(() => figuresBelow(view, 0)[0]?.textContent).toBe("找不到 b.png");
     view.select({ anchor: { line: 0, column: 5 }, focus: { line: 0, column: 6 } });
     await userEvent.keyboard("a");
+    await view.settled();
     expect(view.text()).toBe("看 ![[a.png]]");
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
   });
@@ -387,7 +389,8 @@ describe("editing around images", () => {
     await expect.poll(() => sizesBelow(view, 1)).toHaveLength(2);
     const image = rectOf(imagesBelow(view, 1)[1] ?? panic("no image"));
     await mouse.click(image.left + 10, image.top + 10);
-    await expect.poll(() => view.state().selection).toEqual(caret(1, 21));
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 21));
     expect(getComputedStyle(lineAt(view, 1)).opacity).toBe("1");
     expect(document.activeElement).toBe(view.element);
   });
@@ -401,10 +404,12 @@ describe("editing around images", () => {
     const lines: number[] = [];
     for (let step = 0; step < 4; step++) {
       await userEvent.keyboard("{ArrowDown}");
+      await view.settled();
       lines.push(view.state().selection.focus.line);
     }
     for (let step = 0; step < 4; step++) {
       await userEvent.keyboard("{ArrowUp}");
+      await view.settled();
       lines.push(view.state().selection.focus.line);
     }
     expect(lines).toEqual([1, 2, 3, 4, 3, 2, 1, 0]);
@@ -415,9 +420,12 @@ describe("editing around images", () => {
     const view = mount("前\n![[a.png]]\n後", vault);
     await expect.poll(() => sizesBelow(view, 1)).toHaveLength(1);
     view.select({ anchor: { line: 0, column: 0 }, focus: { line: 2, column: 1 } });
+    await view.settled();
     await userEvent.copy();
+    await view.settled();
     await placeCaret(view, 2, 1);
     await userEvent.paste();
+    await view.settled();
     expect(view.text()).toBe("前\n![[a.png]]\n後前\n![[a.png]]\n後");
     await expect.poll(() => sizesBelow(view, 3)).toHaveLength(1);
   });
@@ -426,12 +434,15 @@ describe("editing around images", () => {
     const vault = fakeVault({ "a.png": await png(40, 30) });
     const view = mount("", vault);
     await userEvent.keyboard("![[[[a.png]]");
+    await view.settled();
     expect(view.text()).toBe("![[a.png]]");
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
     await userEvent.keyboard("{Control>}z{/Control}");
+    await view.settled();
     expect(view.text()).toBe("");
-    expect(lineAt(view, 0).nextElementSibling).toBeNull();
+    expect(snapshotOf(view).lines[0]?.embeds).toEqual([]);
     await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    await view.settled();
     expect(view.text()).toBe("![[a.png]]");
     await expect.poll(() => sizesBelow(view, 0)).toEqual(["40x30"]);
   });
@@ -569,6 +580,7 @@ describe("an embed's size", () => {
     const image = imagesBelow(view, 0)[0];
     view.select({ anchor: { line: 0, column: 11 }, focus: { line: 0, column: 12 } });
     await userEvent.keyboard("1");
+    await view.settled();
     expect(view.text()).toBe("看 ![[a.png|100]]");
     expect(imagesBelow(view, 0)[0]).toBe(image);
     expect(drawnSize(image ?? panic("no image"))).toEqual([100, 67]);
