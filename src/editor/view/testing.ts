@@ -156,6 +156,32 @@ export const placeCaret = async (view: EditorView, line: number, column: number)
   expect(view.state().selection).toEqual(caret(line, column));
 };
 
+/**
+ * Each of `steps` (or `0` up to `steps`, given a count), stopping the test
+ * with the reason `signal` was aborted for, before each step, once it is.
+ * Pass the test context's `signal`, which Vitest aborts when the test times
+ * out: a loop that sends dozens of inputs or more then stops at its timeout,
+ * instead of going on typing into the tests after it.
+ *
+ * ```ts
+ * test("…", async ({ signal }) => {
+ *   for (const _ of whileRunning(signal, 600)) await userEvent.keyboard("{ArrowRight}");
+ * });
+ * ```
+ */
+export function whileRunning(signal: AbortSignal, steps: number): Generator<number>;
+export function whileRunning<T>(signal: AbortSignal, steps: Iterable<T>): Generator<T>;
+export function* whileRunning<T>(
+  signal: AbortSignal,
+  steps: number | Iterable<T>,
+): Generator<number | T> {
+  const all = typeof steps === "number" ? Array.from({ length: steps }, (_, step) => step) : steps;
+  for (const step of all) {
+    signal.throwIfAborted();
+    yield step;
+  }
+}
+
 /** A rectangle rounded to 1/100 px, so sub-pixel noise does not count as movement. */
 export type Box = {
   readonly left: number;

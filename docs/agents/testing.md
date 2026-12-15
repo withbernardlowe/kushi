@@ -57,6 +57,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 - **操作**：鍵盤用 `userEvent`，滑鼠用 `testing.ts` 的 `mouse`，組字用 CDP（見 [editor-input.md](editor-input.md)）。不要直接呼叫 `applyEditIntent` 或自己改模型，那會跳過最容易壞的輸入層。
 - **等**：每次輸入之後 `await view.settled()`。它在組字結束並對齊回模型、改到的行畫完、最後一個 `selectionchange` 處理完時 resolve，已經穩定時下一個 microtask 就 resolve。它不等圖片載入，也不等連結建議的搜尋，要等這些時另外等。不要用 `setTimeout` 或重試迴圈猜要等多久。
+- **長迴圈**（long loop）：送超過幾十次輸入的迴圈（逐欄 `placeCaret`、一路按方向鍵），用 `testing.ts` 的 `whileRunning(signal, steps)` 走每一步，`signal` 取自測試 context（`async ({ signal }) => …`）。測試逾時，Vitest 會 abort 這個 `signal`，迴圈在下一步之前就丟錯停下；不用它的話，逾時後迴圈還會繼續送輸入，打進後面的測試，一個逾時變成好幾個失敗。要送很多次同一個鍵時，用 `userEvent.keyboard` 的重複語法（例如 `{ArrowRight>50/}`）一次送一批，減少與瀏覽器之間的往返。
 - **觀察**：`snapshotOf(view)` 從 DOM 讀出畫面實際顯示的東西：每一行的原文、種類、是否顯示原文、行內 span、展開的連結、嵌入，加上選取範圍、是否在組字、連結建議的狀態。斷言寫在 snapshot 上，不要自己用 `querySelector` 找 class。它只讀編輯器寫的結構與屬性，不讀 computed style，所以 Chromium 與 Firefox 讀到的一樣；字型、符號是否真的藏起來這類外觀，交給截圖與版面測試。
 - **一致性檢查**（consistency check）：`checkConsistency(view)` 比對畫面與模型應該渲染出的樣子，回傳不一致的清單（一致時是空陣列）；`formatMismatches` 把清單寫成訊息，最多列 5 筆。
 - **自動檢查**：`testing.ts` 的 `unmountAll` 在拆掉每個 `mountForTest` 的編輯器之前，先等它 `settled()`，再跑整篇的一致性檢查，有不一致就讓測試失敗。所以一個測試弄壞了它沒斷言的行，也一樣會紅。測試檔都在 `afterEach` 呼叫它，不用另外寫；效能與 DOM 改動數測試在量測期間不呼叫任何檢查，量完後由它檢查一次。

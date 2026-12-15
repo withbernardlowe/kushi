@@ -4,7 +4,15 @@ import { COFFEE_CUP_PNG } from "../../core/vault/sample-images.ts";
 import { childPath } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";
 import type { EditorView } from "./index.ts";
-import { fakeVault, lineAt, mountForTest, placeCaret, inChromium, unmountAll } from "./testing.ts";
+import {
+  fakeVault,
+  lineAt,
+  mountForTest,
+  placeCaret,
+  inChromium,
+  unmountAll,
+  whileRunning,
+} from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -40,6 +48,9 @@ const NOTE = [
   '![說明](附件/圖片.png) 與 ![](<不在 這裡.png> "t") ![](javascript:x)',
   "\t結尾沒有換行",
 ].join("\r\n");
+
+/** How many arrow key presses go to the browser in one call. */
+const KEYS_PER_BATCH = 50;
 
 /** Mounts `text` with the images it embeds drawn, as the app does. */
 const mount = (text: string): EditorView => {
@@ -78,27 +89,34 @@ describe("a note with every format, read and written back (story 63)", () => {
     expect(mount(NOTE).text()).toBe(NOTE);
   });
 
-  test("is the same after the caret visits every column, expanding and collapsing every link", async () => {
+  test("is the same after the caret visits every column, expanding and collapsing every link", async ({
+    signal,
+  }) => {
     const view = mount(NOTE);
     const lines = view.state().note.lines;
     for (const [line, { text }] of lines.entries()) {
-      for (let column = 0; column <= text.length; column++) await placeCaret(view, line, column);
+      for (const column of whileRunning(signal, text.length + 1)) {
+        await placeCaret(view, line, column);
+      }
     }
     expect(view.text()).toBe(NOTE);
   });
 
-  // Some 600 key presses take about 8s alone, and twice that while other
-  // browser test files run beside it. Past the default timeout the loop
-  // goes on pressing keys into the tests after it, so give it room.
+  // Some 600 presses, sent in batches to save calls to the browser. That
+  // only halves the time: most of it is the browser handling each press, so
+  // under load (other browser test files beside it) the walk still runs past
+  // the default timeout, so it gets more room.
   const WALK_TIMEOUT_MS = 60_000;
 
   test(
     "is the same after the arrow keys walk through all of it",
-    async () => {
+    async ({ signal }) => {
       const view = mount(NOTE);
       await placeCaret(view, 0, 0);
-      for (let step = 0; step < NOTE.length; step++) await userEvent.keyboard("{ArrowRight}");
-      for (let step = 0; step < 30; step++) await userEvent.keyboard("{ArrowUp}");
+      for (const _ of whileRunning(signal, Math.ceil(NOTE.length / KEYS_PER_BATCH))) {
+        await userEvent.keyboard(`{ArrowRight>${KEYS_PER_BATCH}/}`);
+      }
+      await userEvent.keyboard("{ArrowUp>30/}");
       await view.settled();
       expect(view.text()).toBe(NOTE);
     },

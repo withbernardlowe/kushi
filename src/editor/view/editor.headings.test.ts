@@ -12,6 +12,7 @@ import {
   placeCaret,
   inChromium,
   unmountAll,
+  whileRunning,
 } from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -143,7 +144,9 @@ describe("the layout does not jump", () => {
     "最後一段。",
   ].join("\n");
 
-  test("moving the caret between any two lines, and to a heading's start and away, moves nothing", async () => {
+  test("moving the caret between any two lines, and to a heading's start and away, moves nothing", async ({
+    signal,
+  }) => {
     const view = mount(NOTE);
     await placeCaret(view, 2, 3);
     const before = measureLayout(view.element);
@@ -168,7 +171,7 @@ describe("the layout does not jump", () => {
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
     for (let line = 0; line < 9; line++) {
-      for (const column of [0, 1, 2, 3]) {
+      for (const column of whileRunning(signal, [0, 1, 2, 3])) {
         if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
         await placeCaret(view, line, column);
         expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);

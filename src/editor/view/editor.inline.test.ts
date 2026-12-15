@@ -12,6 +12,7 @@ import {
   placeCaret,
   inChromium,
   unmountAll,
+  whileRunning,
 } from "./testing.ts";
 
 afterEach(unmountAll);
@@ -202,14 +203,16 @@ describe("the layout does not jump", () => {
     "最後一行。",
   ].join("\n");
 
-  test("moving the caret into and out of every inline style, a divider and a table moves nothing", async () => {
+  test("moving the caret into and out of every inline style, a divider and a table moves nothing", async ({
+    signal,
+  }) => {
     const view = mount(NOTE);
     await placeCaret(view, 8, 0);
     // The kai face swapping in once it loads moves text; that is not the caret.
     await document.fonts.ready;
     const before = measureLayout(view.element);
     for (const [line, text] of NOTE.split("\n").entries()) {
-      for (let column = 0; column <= text.length; column++) {
+      for (const column of whileRunning(signal, text.length + 1)) {
         await placeCaret(view, line, column);
         expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
       }
