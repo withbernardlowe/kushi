@@ -70,7 +70,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - **50ms 上限**（`editor.perf.test.ts`，在 `pnpm test:perf` 裡，不在 `pnpm check` 裡，只在 Chromium）：一萬字筆記裡每個情境的 p95 小於 50ms，只擋任何機器上都看得出來的災難性退步。`[[` 在一萬與十萬個檔案時打字的情境也只受這個上限約束：照 ADR 0006，第一個字母幾乎符合所有名稱，搜尋本來就隨檔案數增加，超過上限就是該換二字索引的訊號。
 - **版本比較**（`pnpm perf:compare`，見下面）：同一台機器上交錯量測錨點版本與目前的版本，超過 1.2 倍就失敗。它抓的是 DOM 改動數看不到的變慢，例如每次按鍵重新解析整篇，或一點一點累積的退步。
 
-50ms 上限雖然只擋災難性的退步，量的仍是絕對毫秒：好幾個 agent 同時在一台機器上跑瀏覽器測試（load 6 到 10）時，它偶爾會紅，每次是不同的情境，同一份程式單獨跑又會通過（#139）。`pnpm check` 紅了應該代表程式真的壞了，所以時間關卡不放在 `pnpm check`，改由 `pnpm test:perf` 跑：Vitest 的 `perf` project 只收 `*.perf.test.ts`，`browser` project 排除它們，`pnpm check` 只跑 `node` 與 `browser` 兩個 project。之後新增的時間關卡只要把檔名取成 `*.perf.test.ts`，不必改設定或 check 腳本。CI 在動到編輯器的 PR 上由 `perf-compare` workflow 跑 `pnpm test:perf`（見下面的「版本比較」）；Firefox job 跑的是 `browser` project，本來就不含時間關卡。跟機器無關的 DOM 改動數關卡留在 `pnpm check`。
+50ms 上限雖然只擋災難性的退步，量的仍是絕對毫秒：好幾個 agent 同時在一台機器上跑瀏覽器測試（load 6 到 10）時，它偶爾會紅，每次是不同的情境，同一份程式單獨跑又會通過（#139）。`pnpm check` 紅了應該代表程式真的壞了，所以時間關卡不放在 `pnpm check`，改由 `pnpm test:perf` 跑：Vitest 的 `perf` project 收 `src/` 底下所有的 `*.perf.test.ts`，在瀏覽器裡跑（放在 `src/core/` 的也一樣），`node` 與 `browser` 兩個 project 都排除它們，`pnpm check` 只跑 `node` 與 `browser` 兩個 project。之後新增的時間關卡只要把檔名取成 `*.perf.test.ts`，不必改設定或 check 腳本。CI 在動到編輯器的 PR 上由 `perf-compare` workflow 跑 `pnpm test:perf`（見下面的「版本比較」）；Firefox job 跑的是 `browser` project，本來就不含時間關卡。跟機器無關的 DOM 改動數關卡留在 `pnpm check`。
 
 長、短筆記的**時間比值**關卡延後到 #108：現在的編輯器每次輸入本來就有隨長度增加的工作（強制排版、對所有行的查詢），長短比已經在 2 倍左右，分不出現況和「每次重新解析整篇」這類退步，要等這些工作去掉後再上。
 

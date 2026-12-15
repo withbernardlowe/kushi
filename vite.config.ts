@@ -85,8 +85,9 @@ const versionJson = (): Plugin => ({
   },
 });
 
-// Tests that run in a real browser. A file named `*.perf.test.ts` is a timing
-// gate: it goes to the `perf` project instead of `browser`.
+// Tests that run in a real browser. A file named `*.perf.test.ts` anywhere
+// under src/ is a timing gate: it goes to the `perf` project, which runs in a
+// browser, and neither `node` nor `browser` picks it up.
 const BROWSER_TESTS = [
   "src/editor/view/**/*.test.{ts,tsx}",
   "src/adapters/**/*.test.{ts,tsx}",
@@ -177,6 +178,7 @@ export default defineConfig({
             "scripts/**/*.test.ts",
             "lint/**/*.test.ts",
           ],
+          exclude: [...configDefaults.exclude, PERF_TESTS],
         },
       },
       {
