@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault, type MemoryVault } from "../core/vault/memory-vault.ts";
-import { inChromium } from "../editor/view/testing.ts";
+import { inChromium, ONE_CALL_AT_A_TIME_TIMEOUT_MS, whileRunning } from "../editor/view/testing.ts";
 import { panic } from "../lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
@@ -369,16 +369,25 @@ describe("the notes opened last, with nothing typed", () => {
     expect(listedNames()).not.toContain("想法");
   });
 
-  test("lists 8 at most", async () => {
-    const files: Record<string, string> = {};
-    for (let index = 1; index <= 10; index++) files[`筆記${index}.md`] = `# ${index}\n`;
-    await renderApp("/", ready(createMemoryVault({ name: "筆記庫", files })));
-    for (let index = 1; index <= 10; index++) await openFromTree(`筆記${index}.md`, `# ${index}\n`);
-    await openSwitcher();
-    await expect
-      .poll(listedNames)
-      .toEqual(Array.from({ length: 8 }, (_, index) => `筆記${9 - index}`));
-  });
+  // Ten notes opened by clicking each in the file tree and waiting for it to
+  // load, one call to the browser each (see ONE_CALL_AT_A_TIME_TIMEOUT_MS);
+  // fewer than ten would not reach the limit, as the open note is not listed.
+  test(
+    "lists 8 at most",
+    async ({ signal }) => {
+      const files: Record<string, string> = {};
+      for (let index = 1; index <= 10; index++) files[`筆記${index}.md`] = `# ${index}\n`;
+      await renderApp("/", ready(createMemoryVault({ name: "筆記庫", files })));
+      for (const index of whileRunning(signal, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])) {
+        await openFromTree(`筆記${index}.md`, `# ${index}\n`);
+      }
+      await openSwitcher();
+      await expect
+        .poll(listedNames)
+        .toEqual(Array.from({ length: 8 }, (_, index) => `筆記${9 - index}`));
+    },
+    ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  );
 
   test("are still there once the app is loaded again, and each vault has its own", async () => {
     await renderApp("/", ready(notes()));

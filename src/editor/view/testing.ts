@@ -182,6 +182,16 @@ export function* whileRunning<T>(
   }
 }
 
+/**
+ * The timeout for a test that sends a dozen or more key presses or clicks
+ * one call at a time because it checks something after each. Alone a call
+ * takes a few milliseconds, but with three `pnpm check` at once (load about
+ * 40 on 16 cores) one took up to 750ms, so twenty of them ran past Vitest's
+ * default 15 seconds (#139). Pass it as the test's timeout and send each
+ * call through `whileRunning`.
+ */
+export const ONE_CALL_AT_A_TIME_TIMEOUT_MS = 60_000;
+
 /** A rectangle rounded to 1/100 px, so sub-pixel noise does not count as movement. */
 export type Box = {
   readonly left: number;
