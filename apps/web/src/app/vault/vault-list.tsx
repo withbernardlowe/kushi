@@ -144,6 +144,7 @@ export const VaultListScreen = (props: VaultListProps) => {
         <OfflineAccessDialog
           vaultName={settingAccess.name}
           current={settingAccess.offlineAccess}
+          canSyncToFolder={server.signIn.canSyncToFolder}
           onApply={(access) => server.onSetOfflineAccess(settingAccess, access)}
           onClose={() => setSettingAccess(undefined)}
         />

@@ -6,6 +6,7 @@ import "../styles/base.css";
 import "../styles/vault.css";
 import "../styles/notice.css";
 import "../styles/shell.css";
+import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
 import {
   type AutosaveGroup,
@@ -61,6 +62,8 @@ type OpenVault = {
   readonly comingBack: ComingBack;
   readonly openNotes: OpenNotes;
   readonly recentNotes: RecentNotesStore;
+  /** 離線存取 chosen in the vault list, applied once the vault is open. */
+  readonly applying?: OfflineAccess;
 };
 
 /** The vault list, and what went wrong opening a vault from it, if anything. */
@@ -73,8 +76,14 @@ type ListShown = {
 /** Until the source has answered, nothing is shown. */
 type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
-const openVault = (vault: Vault, clock: Clock, capabilities: Capabilities = {}): OpenVault => ({
+const openVault = (
+  vault: Vault,
+  clock: Clock,
+  capabilities: Capabilities = {},
+  applying?: OfflineAccess,
+): OpenVault => ({
   _tag: "Ready",
+  ...(applying === undefined ? {} : { applying }),
   vault,
   capabilities,
   autosaves: createAutosaveGroup(),
@@ -222,17 +231,19 @@ const Workspace = () => {
    * Switches to `vault`, once every change in the vault open now is written;
    * `beforeSwitch` runs between the two, e.g. to leave the last vault's note.
    * A change that cannot be written keeps the vault open now, with the
-   * change and the notice that says it was not written.
+   * change and the notice that says it was not written. `applying` is
+   * 離線存取 chosen in the list, applied once the vault is open.
    */
   const switchTo = async (
     vault: Vault,
     capabilities?: Capabilities,
     beforeSwitch?: () => Promise<void>,
+    applying?: OfflineAccess,
   ) => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
     await beforeSwitch?.();
-    setState(openVault(vault, clock, capabilities));
+    setState(openVault(vault, clock, capabilities, applying));
     setGeneration((count) => count + 1);
   };
 
@@ -306,6 +317,15 @@ const Workspace = () => {
                     return true;
                   },
                   onSetOfflineAccess: (vault, access) => {
+                    // A folder to pick, or 停止同步 to confirm: the vault opens and asks there.
+                    if (access === "folder" || vault.offlineAccess === "folder") {
+                      void server
+                        .choose(vault)
+                        .then((opened) =>
+                          switchTo(opened.vault, opened.capabilities, undefined, access),
+                        );
+                      return;
+                    }
                     server.setOfflineAccess(vault, access);
                     void showList();
                   },
@@ -328,6 +348,7 @@ const Workspace = () => {
                       onOpenOther={() => void openOther()}
                       onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
                       onSwitchVault={() => void switchVault()}
+                      {...(state.applying === undefined ? {} : { applying: state.applying })}
                     />
                   </CapabilitiesContext>
                 </RecentNotesContext>

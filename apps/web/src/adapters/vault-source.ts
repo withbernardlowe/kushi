@@ -3,7 +3,7 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { Capabilities, VaultAdapter } from "@kushi/core/sync/capabilities.ts";
-import type { OfflineAccess } from "./remote-vault.ts";
+import type { BrowserOfflineAccess, OfflineAccess } from "./remote-vault.ts";
 
 /**
  * Where the app stands when it starts: the vault opened last time, ready to
@@ -83,8 +83,15 @@ export interface ServerSignIn {
   readonly choose: (vault: VaultSummary) => Promise<VaultAdapter>;
   /** Creates a vault named `name` on the server and opens it. */
   readonly create: (name: string) => AsyncResult<VaultAdapter, ServerRequestFailed>;
-  /** Sets how much of `vault` on the server signed in to this device keeps. */
-  readonly setOfflineAccess: (vault: VaultSummary, access: OfflineAccess) => void;
+  /** Whether this browser can sync a vault to a folder on the computer (同步到電腦上的目錄). */
+  readonly canSyncToFolder: boolean;
+  /**
+   * Sets how much of `vault` on the server signed in to this device keeps,
+   * between the two kept in the browser. Syncing to a folder, or stopping,
+   * goes through the open vault (`RemoteStatus`): it picks the folder, or
+   * asks first.
+   */
+  readonly setOfflineAccess: (vault: VaultSummary, access: BrowserOfflineAccess) => void;
 }
 
 /** What came of asking for a folder. Cancelling the picker is not an error. */

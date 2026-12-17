@@ -850,6 +850,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       if (created._tag === "Err") return err(new ServerRequestFailed(created.error));
       return ok(await openOnServer(connection.value.server, created.value));
     },
+    canSyncToFolder: showDirectoryPicker !== undefined,
     setOfflineAccess: (vault, access) => {
       const connection = loadConnection();
       if (connection !== undefined) {
