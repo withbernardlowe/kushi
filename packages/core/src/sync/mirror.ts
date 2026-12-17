@@ -91,6 +91,8 @@ export type MirrorOptions = {
   readonly base: MirrorBase;
   /** The time a conflict copy is named after. */
   readonly now: () => Date;
+  /** Told how many of the `total` files this sync looks at it has gone through, from 0. */
+  readonly onProgress?: (done: number, total: number) => void;
 };
 
 /** What stops a sync: the server or the local folder cannot be used at all. */
@@ -507,7 +509,12 @@ export const syncMirror = async (
   }
 
   const allFiles = new Set([...localFiles.keys(), ...remoteFiles.keys(), ...baseFiles.keys()]);
+  const total = allFiles.size;
+  let done = 0;
+  options.onProgress?.(done, total);
   for (const raw of [...allFiles].toSorted(byPath)) {
+    if (done > 0) options.onProgress?.(done, total);
+    done += 1;
     const path = toPath(raw);
     if (path === undefined || excluded(raw, "file")) continue;
     const localHash = localFiles.get(raw);
@@ -573,6 +580,8 @@ export const syncMirror = async (
     const resolved = await resolveConflict(path, remoteFile);
     if (resolved._tag === "Err") return resolved;
   }
+
+  if (total > 0) options.onProgress?.(total, total);
 
   const folders = await syncFolders(options, excluded, skipped);
   if (folders._tag === "Err") return folders;

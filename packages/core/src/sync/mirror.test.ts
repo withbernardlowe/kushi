@@ -209,3 +209,24 @@ describe("the full mirror, whatever both sides do in between", () => {
     );
   });
 });
+
+test("a sync tells how many of the files it looks at it has gone through", async () => {
+  const remote = createMemoryServerVault({ files: { "a.md": "a", "b.md": "b", "c.png": "c" } });
+  const local = createMemoryLocalFolder({});
+  const progress: [number, number][] = [];
+
+  await syncMirror({
+    local,
+    remote,
+    base: EMPTY_MIRROR_BASE,
+    now: () => AT,
+    onProgress: (done, total) => progress.push([done, total]),
+  });
+
+  expect(progress).toEqual([
+    [0, 3],
+    [1, 3],
+    [2, 3],
+    [3, 3],
+  ]);
+});
