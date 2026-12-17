@@ -1,7 +1,7 @@
 // What the CLI needs from a Kushi server, beyond one vault's sync protocol:
 // its API version, the vaults a grant reaches, and signing in.
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
-import type { RequestError, ServerVault } from "@kushi/core/sync/protocol.ts";
+import type { RequestError, ServerUnreachable, ServerVault } from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 
 /** One Kushi server, reached with one grant. */
@@ -33,18 +33,82 @@ export type Tokens = {
   readonly expiresAt?: number;
 };
 
-/** Signing in, refreshing or signing out did not work. */
-export class AuthFailed {
-  readonly _tag = "AuthFailed";
-  constructor(readonly reason: string) {}
+/**
+ * The URL does not look like a Kushi server: its OAuth authorization server
+ * metadata is missing (`status` is the HTTP status) or makes no sense
+ * (`status` is undefined).
+ */
+export class NotKushiServer {
+  readonly _tag = "NotKushiServer";
+  constructor(readonly status?: number) {}
 }
+
+/** The user did not finish signing in in the browser in time. */
+export class LoginTimedOut {
+  readonly _tag = "LoginTimedOut";
+}
+
+/**
+ * The browser came back without a code: the user denied the request, or the
+ * server redirected back with `error` (an OAuth error code, when it gave one).
+ */
+export class AuthorizationDenied {
+  readonly _tag = "AuthorizationDenied";
+  constructor(readonly error: string | undefined) {}
+}
+
+/**
+ * The token endpoint would not give tokens, for a code or a refresh token:
+ * `status` is its HTTP status and `error` the OAuth error code, when it gave one.
+ */
+export class TokenRequestFailed {
+  readonly _tag = "TokenRequestFailed";
+  constructor(
+    readonly status: number,
+    readonly error: string | undefined,
+  ) {}
+}
+
+/** The server did not confirm revoking a grant: `status` is its HTTP status. */
+export class RevocationFailed {
+  readonly _tag = "RevocationFailed";
+  constructor(readonly status: number) {}
+}
+
+/** The browser came back with a state other than the one sent: not this sign-in's answer. */
+export class StateMismatch {
+  readonly _tag = "StateMismatch";
+}
+
+/** The CLI could not listen on a port of 127.0.0.1 for the browser to come back to. */
+export class LoopbackUnavailable {
+  readonly _tag = "LoopbackUnavailable";
+  constructor(readonly cause: unknown) {}
+}
+
+/** Tokens to refresh that have no refresh token. */
+export class NoRefreshToken {
+  readonly _tag = "NoRefreshToken";
+}
+
+/** Why signing in, refreshing or signing out did not work. */
+export type AuthError =
+  | AuthorizationDenied
+  | LoginTimedOut
+  | LoopbackUnavailable
+  | NoRefreshToken
+  | NotKushiServer
+  | RevocationFailed
+  | ServerUnreachable
+  | StateMismatch
+  | TokenRequestFailed;
 
 /** Signing in to a server and out again. */
 export type Authenticator = {
   /** Signs in (in the browser, with a passkey) and gives the tokens. */
-  readonly login: (origin: string) => AsyncResult<Tokens, AuthFailed>;
+  readonly login: (origin: string) => AsyncResult<Tokens, AuthError>;
   /** New tokens for ones whose access token has run out. */
-  readonly refresh: (origin: string, tokens: Tokens) => AsyncResult<Tokens, AuthFailed>;
+  readonly refresh: (origin: string, tokens: Tokens) => AsyncResult<Tokens, AuthError>;
   /** Revokes the grant the tokens belong to. */
-  readonly revoke: (origin: string, tokens: Tokens) => AsyncResult<void, AuthFailed>;
+  readonly revoke: (origin: string, tokens: Tokens) => AsyncResult<void, AuthError>;
 };

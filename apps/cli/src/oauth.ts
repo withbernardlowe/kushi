@@ -7,7 +7,20 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
-import { type Authenticator, AuthFailed, type Tokens } from "./server.ts";
+import { ServerUnreachable } from "@kushi/core/sync/protocol.ts";
+import {
+  type AuthError,
+  type Authenticator,
+  AuthorizationDenied,
+  LoginTimedOut,
+  LoopbackUnavailable,
+  NoRefreshToken,
+  NotKushiServer,
+  RevocationFailed,
+  StateMismatch,
+  TokenRequestFailed,
+  type Tokens,
+} from "./server.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** Where the CLI's client metadata document is on every Kushi server. */
@@ -39,23 +52,22 @@ const pkce = () => {
   return { verifier, challenge };
 };
 
-const unreachable = (origin: string) => (cause: unknown) =>
-  new AuthFailed(`連不到 ${origin}（${String(cause)}）`);
+const unreachable = (cause: unknown) => new ServerUnreachable(cause);
 
 /** The server's OAuth endpoints, from its authorization server metadata. */
-const discover = async (deps: OAuthDeps, origin: string): AsyncResult<Endpoints, AuthFailed> => {
+const discover = async (deps: OAuthDeps, origin: string): AsyncResult<Endpoints, AuthError> => {
   const response = await fromPromise(
     deps.fetch(`${origin}/.well-known/oauth-authorization-server`, { method: "GET", headers: {} }),
-    unreachable(origin),
+    unreachable,
   );
   if (response._tag === "Err") return response;
   if (response.value.status !== 200) {
-    return err(new AuthFailed(`${origin} 不像是 Kushi 伺服器（HTTP ${response.value.status}）`));
+    return err(new NotKushiServer(response.value.status));
   }
-  const json = await fromPromise(response.value.json(), unreachable(origin));
+  const json = await fromPromise(response.value.json(), () => new NotKushiServer());
   if (json._tag === "Err") return json;
   const metadata = json.value;
-  if (!isRecord(metadata)) return err(new AuthFailed(`${origin} 的 OAuth 設定讀不懂`));
+  if (!isRecord(metadata)) return err(new NotKushiServer());
   const authorize = metadata["authorization_endpoint"];
   const token = metadata["token_endpoint"];
   const revocation = metadata["revocation_endpoint"] ?? token;
@@ -64,7 +76,7 @@ const discover = async (deps: OAuthDeps, origin: string): AsyncResult<Endpoints,
     typeof token !== "string" ||
     typeof revocation !== "string"
   ) {
-    return err(new AuthFailed(`${origin} 的 OAuth 設定讀不懂`));
+    return err(new NotKushiServer());
   }
   return ok({ authorize, token, revocation });
 };
@@ -72,20 +84,19 @@ const discover = async (deps: OAuthDeps, origin: string): AsyncResult<Endpoints,
 /** Posts a form to the token endpoint and reads the tokens it gives. */
 const requestTokens = async (
   deps: OAuthDeps,
-  origin: string,
   url: string,
   form: Record<string, string>,
-): AsyncResult<Tokens, AuthFailed> => {
+): AsyncResult<Tokens, AuthError> => {
   const response = await fromPromise(
     deps.fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(form).toString(),
     }),
-    unreachable(origin),
+    unreachable,
   );
   if (response._tag === "Err") return response;
-  const json = await fromPromise(response.value.json(), unreachable(origin));
+  const json = await fromPromise(response.value.json(), unreachable);
   if (json._tag === "Err") return json;
   const body = json.value;
   if (
@@ -93,8 +104,8 @@ const requestTokens = async (
     !isRecord(body) ||
     typeof body["access_token"] !== "string"
   ) {
-    const reason = isRecord(body) && typeof body["error"] === "string" ? body["error"] : "";
-    return err(new AuthFailed(`換不到 token（HTTP ${response.value.status} ${reason}）`));
+    const error = isRecord(body) && typeof body["error"] === "string" ? body["error"] : undefined;
+    return err(new TokenRequestFailed(response.value.status, error));
   }
   const refreshToken = body["refresh_token"];
   const expiresIn = body["expires_in"];
@@ -108,6 +119,7 @@ const requestTokens = async (
 };
 
 type Callback = { readonly code: string; readonly state: string };
+type CallbackResult = Awaited<AsyncResult<Callback, AuthorizationDenied | LoginTimedOut>>;
 
 /**
  * Listens on a free port of 127.0.0.1 for the browser to come back to
@@ -115,12 +127,9 @@ type Callback = { readonly code: string; readonly state: string };
  */
 const loopback = async (
   timeoutMs: number,
-): AsyncResult<
-  { redirectUri: string; callback: AsyncResult<Callback, AuthFailed> },
-  AuthFailed
-> => {
-  let settle: (result: Awaited<AsyncResult<Callback, AuthFailed>>) => void = () => {};
-  const callback = new Promise<Awaited<AsyncResult<Callback, AuthFailed>>>((resolve) => {
+): AsyncResult<{ redirectUri: string; callback: Promise<CallbackResult> }, LoopbackUnavailable> => {
+  let settle: (result: CallbackResult) => void = () => {};
+  const callback = new Promise<CallbackResult>((resolve) => {
     settle = resolve;
   });
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
@@ -142,7 +151,7 @@ const loopback = async (
     settle(
       done
         ? ok({ code, state })
-        : err(new AuthFailed(url.searchParams.get("error") ?? "瀏覽器沒有帶回授權碼")),
+        : err(new AuthorizationDenied(url.searchParams.get("error") ?? undefined)),
     );
   });
   const listening = await fromPromise(
@@ -153,10 +162,10 @@ const loopback = async (
         resolve(typeof address === "object" && address !== null ? address.port : 0);
       });
     }),
-    (cause) => new AuthFailed(`開不了本機的連接埠（${String(cause)}）`),
+    (cause) => new LoopbackUnavailable(cause),
   );
   if (listening._tag === "Err") return listening;
-  const timer = setTimeout(() => settle(err(new AuthFailed("等太久，登入沒有完成"))), timeoutMs);
+  const timer = setTimeout(() => settle(err(new LoginTimedOut())), timeoutMs);
   const finished = callback.finally(() => {
     clearTimeout(timer);
     server.close();
@@ -192,8 +201,8 @@ export const createOAuthAuthenticator = (deps: OAuthDeps): Authenticator => ({
     await fromPromise(deps.openBrowser(url.href), () => undefined);
     const came = await callback;
     if (came._tag === "Err") return came;
-    if (came.value.state !== state) return err(new AuthFailed("瀏覽器帶回的 state 不對"));
-    return requestTokens(deps, origin, endpoints.value.token, {
+    if (came.value.state !== state) return err(new StateMismatch());
+    return requestTokens(deps, endpoints.value.token, {
       grant_type: "authorization_code",
       code: came.value.code,
       redirect_uri: redirectUri,
@@ -203,10 +212,10 @@ export const createOAuthAuthenticator = (deps: OAuthDeps): Authenticator => ({
     });
   },
   refresh: async (origin, tokens) => {
-    if (tokens.refreshToken === undefined) return err(new AuthFailed("沒有 refresh token"));
+    if (tokens.refreshToken === undefined) return err(new NoRefreshToken());
     const endpoints = await discover(deps, origin);
     if (endpoints._tag === "Err") return endpoints;
-    return requestTokens(deps, origin, endpoints.value.token, {
+    return requestTokens(deps, endpoints.value.token, {
       grant_type: "refresh_token",
       refresh_token: tokens.refreshToken,
       client_id: `${origin}${CLI_CLIENT_PATH}`,
@@ -226,11 +235,11 @@ export const createOAuthAuthenticator = (deps: OAuthDeps): Authenticator => ({
           client_id: `${origin}${CLI_CLIENT_PATH}`,
         }).toString(),
       }),
-      unreachable(origin),
+      unreachable,
     );
     if (response._tag === "Err") return response;
     return response.value.status === 200
       ? ok(undefined)
-      : err(new AuthFailed(`撤銷失敗（HTTP ${response.value.status}）`));
+      : err(new RevocationFailed(response.value.status));
   },
 });

@@ -32,7 +32,7 @@ import {
 } from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { OpenFolder } from "./node-folder.ts";
-import type { Authenticator, OpenServer, ServerClient, Tokens } from "./server.ts";
+import type { AuthError, Authenticator, OpenServer, ServerClient, Tokens } from "./server.ts";
 import type { Binding, CliStore, SyncState } from "./store.ts";
 
 export type CliDeps = {
@@ -105,6 +105,34 @@ const describeRequestError = (origin: string, error: RequestError): Failure => {
       return versionFailure(origin, error.server);
     case "ServerUnreachable":
       return new Failure(`連不到 ${origin}。`);
+    default:
+      return unreachable(error);
+  }
+};
+
+/** What went wrong signing in or out, as the CLI has always worded it. */
+const authReason = (origin: string, error: AuthError): string => {
+  switch (error._tag) {
+    case "AuthorizationDenied":
+      return error.error ?? "瀏覽器沒有帶回授權碼";
+    case "LoginTimedOut":
+      return "等太久，登入沒有完成";
+    case "LoopbackUnavailable":
+      return `開不了本機的連接埠（${String(error.cause)}）`;
+    case "NoRefreshToken":
+      return "沒有 refresh token";
+    case "NotKushiServer":
+      return error.status === undefined
+        ? `${origin} 的 OAuth 設定讀不懂`
+        : `${origin} 不像是 Kushi 伺服器（HTTP ${error.status}）`;
+    case "RevocationFailed":
+      return `撤銷失敗（HTTP ${error.status}）`;
+    case "ServerUnreachable":
+      return `連不到 ${origin}（${String(error.cause)}）`;
+    case "StateMismatch":
+      return "瀏覽器帶回的 state 不對";
+    case "TokenRequestFailed":
+      return `換不到 token（HTTP ${error.status} ${error.error ?? ""}）`;
     default:
       return unreachable(error);
   }
@@ -212,7 +240,7 @@ const login = (deps: CliDeps, url: string | undefined): AsyncResult<void, Failur
     const origin = yield* originOf(url);
     const tokens = yield* orFail(
       await deps.auth.login(origin),
-      (error) => new Failure(`登入 ${origin} 失敗：${error.reason}`),
+      (error) => new Failure(`登入 ${origin} 失敗：${authReason(origin, error)}`),
     );
     yield* orFail(
       await deps.store.saveTokens(origin, tokens),
@@ -237,7 +265,8 @@ const logout = async (deps: CliDeps, url: string | undefined): AsyncResult<void,
   if (deleted._tag === "Err")
     return err(new Failure(`刪不了 token：${String(deleted.error.cause)}`));
   if (revoked?._tag !== "Ok") {
-    const reason = revoked?._tag === "Err" ? revoked.error.reason : "token 檔讀不了";
+    const reason =
+      revoked?._tag === "Err" ? authReason(origin.value, revoked.error) : "token 檔讀不了";
     return err(
       new Failure(
         `已刪除本機的 token，但伺服器沒有確認撤銷（${reason}）。可以在帳號頁撤銷這個授權。`,
