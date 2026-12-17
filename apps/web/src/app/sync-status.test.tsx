@@ -58,7 +58,7 @@ const visit = (
     readonly requests?: string[];
   } = {},
 ): VaultSource =>
-  withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
+  withKushiServer(fakeVaultSource({}), {
     appOrigin: APP_ORIGIN,
     fetch:
       options.requests === undefined ? server.fetch : loggingFetch(server.fetch, options.requests),

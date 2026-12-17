@@ -22,6 +22,14 @@ export const readOfflineAccess = (
   vault: string,
 ): OfflineAccess => STORED[settings.read(keyOf(server, vault)) ?? ""] ?? "opened";
 
+/** Sets how much of `vault` on `server` this device keeps. */
+export const writeOfflineAccess = (
+  settings: SettingStore,
+  server: string,
+  vault: string,
+  access: OfflineAccess,
+): void => settings.write(keyOf(server, vault), access === "opened" ? undefined : access);
+
 /**
  * The setting of `vault` on `server`, read and written as it is used.
  * Making it for the vault opened first after the upgrade carries the old
@@ -32,11 +40,9 @@ export const offlineAccessSetting = (
   server: string,
   vault: string,
 ): DeviceSetting<OfflineAccess> => {
-  const key = keyOf(server, vault);
-  const write = (access: OfflineAccess) =>
-    settings.write(key, access === "opened" ? undefined : access);
+  const write = (access: OfflineAccess) => writeOfflineAccess(settings, server, vault, access);
   if (settings.read(OLD_OFFLINE_ALL_KEY) === "on") {
-    if (settings.read(key) === undefined) write("browser");
+    if (settings.read(keyOf(server, vault)) === undefined) write("browser");
     settings.write(OLD_OFFLINE_ALL_KEY, undefined);
   }
   return { read: () => readOfflineAccess(settings, server, vault), write };
