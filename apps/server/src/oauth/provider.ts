@@ -54,3 +54,7 @@ export const oauthProvider = (origin: string, site: SiteHandler): OAuthProvider 
   providers.set(origin, provider);
   return provider;
 };
+
+/** The provider's helpers for requests to `origin`, outside its own handlers. */
+export const oauthHelpers = (origin: string, env: Env, site: SiteHandler): OAuthHelpers =>
+  getOAuthApi(optionsFor(origin, site), env);

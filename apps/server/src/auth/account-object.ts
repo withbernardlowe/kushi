@@ -44,6 +44,9 @@ export type PasskeySummary = {
   readonly lastUsedAt: number | null;
 };
 
+/** An OAuth grant, as the provider names it: its ID and its account's. */
+export type GrantRef = { readonly id: string; readonly accountId: string };
+
 export type AccountView = Account & { readonly passkeys: readonly PasskeySummary[] };
 
 /** What a registration code is for. */
@@ -559,5 +562,82 @@ export class AccountObject extends DurableObject {
         accountId,
       )
       .toArray();
+  }
+
+  // OAuth grants ---------------------------------------------------------
+  // The OAuth provider keeps the grants; this keeps what it does not: when
+  // each was last used, and the refresh tokens it has retired.
+
+  /**
+   * Records that the token endpoint issued the refresh token `issuedHash` for
+   * the grant, in exchange for `presentedHash` (null for an authorization
+   * code). Once a refresh token's successor is used, the provider no longer
+   * takes it, and neither does the client that holds the successor: it is
+   * retired, and presenting it again means a copy is in other hands.
+   */
+  refreshTokenIssued(grant: GrantRef, presentedHash: string | null, issuedHash: string): void {
+    const known = this.sql
+      .exec<{ current_refresh_hash: string; previous_refresh_hash: string | null }>(
+        "SELECT current_refresh_hash, previous_refresh_hash FROM grants WHERE id = ?",
+        grant.id,
+      )
+      .toArray()[0];
+    if (
+      known !== undefined &&
+      known.previous_refresh_hash !== null &&
+      presentedHash === known.current_refresh_hash
+    ) {
+      this.sql.exec(
+        "INSERT OR IGNORE INTO retired_refresh_tokens (hash, grant_id, account_id) VALUES (?, ?, ?)",
+        known.previous_refresh_hash,
+        grant.id,
+        grant.accountId,
+      );
+    }
+    this.sql.exec(
+      `INSERT INTO grants (id, account_id, current_refresh_hash, previous_refresh_hash, last_used_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         current_refresh_hash = excluded.current_refresh_hash,
+         previous_refresh_hash = excluded.previous_refresh_hash,
+         last_used_at = excluded.last_used_at`,
+      grant.id,
+      grant.accountId,
+      issuedHash,
+      presentedHash,
+      Date.now(),
+    );
+  }
+
+  /** The grant a retired refresh token belonged to, if `hash` is one. */
+  retiredRefreshToken(hash: string): GrantRef | undefined {
+    return this.sql
+      .exec<GrantRef>(
+        "SELECT grant_id AS id, account_id AS accountId FROM retired_refresh_tokens WHERE hash = ?",
+        hash,
+      )
+      .toArray()[0];
+  }
+
+  /** Records that a client used the grant `grantId` just now. */
+  grantUsed(grantId: string): void {
+    this.sql.exec("UPDATE grants SET last_used_at = ? WHERE id = ?", Date.now(), grantId);
+  }
+
+  /** When each of the account's grants was last used, by grant ID. */
+  grantsLastUsed(accountId: string): Record<string, number> {
+    const rows = this.sql
+      .exec<{ id: string; last_used_at: number }>(
+        "SELECT id, last_used_at FROM grants WHERE account_id = ?",
+        accountId,
+      )
+      .toArray();
+    return Object.fromEntries(rows.map((row) => [row.id, row.last_used_at]));
+  }
+
+  /** Forgets a grant the OAuth provider revoked. */
+  forgetGrant(grantId: string): void {
+    this.sql.exec("DELETE FROM grants WHERE id = ?", grantId);
+    this.sql.exec("DELETE FROM retired_refresh_tokens WHERE grant_id = ?", grantId);
   }
 }
