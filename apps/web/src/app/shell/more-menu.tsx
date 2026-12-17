@@ -5,14 +5,18 @@ import { itemsIn, moveFocus } from "./menu.ts";
 
 /**
  * The top bar's ⋯ menu (Menu in docs/design-system.md): 快速切換… with its
- * shortcut, and 開啟其他目錄. A popover the button toggles: it closes on Esc, on a click
- * outside, and once an item is chosen.
+ * shortcut, 離線也能打開全部筆記 for a vault on a server, and 開啟其他目錄. A
+ * popover the button toggles: it closes on Esc, on a click outside, and
+ * once an item is chosen.
  */
 export const MoreMenu = (props: {
   readonly onOpenOther: () => void;
   /** Opens the quick switcher. */
   readonly onQuickSwitcher: () => void;
+  /** 離線也能打開全部筆記, where the vault is on a server: whether it is on, and turning it. */
+  readonly offlineAll?: { readonly on: boolean; readonly set: (on: boolean) => void };
 }) => {
+  const { offlineAll } = props;
   const triggerId = useId();
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -72,6 +76,24 @@ export const MoreMenu = (props: {
             快速切換…
             <span className="menu-shortcut">{shortcutLabel("quickSwitcher", platform())}</span>
           </button>
+          {offlineAll !== undefined && (
+            <button
+              type="button"
+              className="menu-item"
+              role="menuitemcheckbox"
+              aria-checked={offlineAll.on}
+              onClick={() => {
+                offlineAll.set(!offlineAll.on);
+                // The check mark changes before the menu goes.
+                setTimeout(() => menu.current?.hidePopover(), CHECKED_SHOWN_MS);
+              }}
+            >
+              離線也能打開全部筆記
+              <span className="menu-check" aria-hidden="true">
+                ✓
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="menu-item"
@@ -85,6 +107,9 @@ export const MoreMenu = (props: {
     </>
   );
 };
+
+/** How long a checked item shows its new state before the menu closes. */
+const CHECKED_SHOWN_MS = 300;
 
 /** ⋯: three dots, 16px, in the text colour (Icons in docs/design-system.md). */
 const MoreIcon = () => (

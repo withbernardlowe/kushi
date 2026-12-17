@@ -64,6 +64,8 @@ const visit = (
   });
 
 const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+const noticeText = () =>
+  Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
@@ -165,7 +167,7 @@ describe("offline on a Kushi server", () => {
       .toHaveAttribute("aria-disabled", "true");
     // Forced: Playwright takes an aria-disabled item for not clickable.
     await userEvent.click(rename, { force: true });
-    expect(document.querySelector(".file-tree input")).toBeNull();
+    expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
   });
 
   test("offline, F2 on a row says renaming waits for the connection", async () => {
@@ -176,8 +178,8 @@ describe("offline on a Kushi server", () => {
     // A folder: clicking it opens it, focus staying on its row.
     await userEvent.click(row("日記"));
     await userEvent.keyboard("{F2}");
-    await expect.element(page.getByText("離線時無法改名")).toBeVisible();
-    expect(document.querySelector(".file-tree input")).toBeNull();
+    await expect.poll(noticeText).toBe("離線時無法改名。");
+    expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
   });
 
   test("back online, 改名 works again", async () => {
