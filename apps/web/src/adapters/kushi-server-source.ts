@@ -102,6 +102,8 @@ export type KushiServerOptions = {
   readonly localCopies?: LocalCopyMemory;
   /** How long after a change made in Kushi a Local Copy syncs (ms); tests give 0. */
   readonly syncDelay?: number;
+  /** How often a Local Copy looks at its folder for changes made outside Kushi (ms). */
+  readonly lookEvery?: number;
 };
 
 const CONNECTION_KEY = "kushi-server";
@@ -484,6 +486,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
           syncedAt: at,
         }),
       ...(options.syncDelay === undefined ? {} : { syncDelay: options.syncDelay }),
+      ...(options.lookEvery === undefined ? {} : { lookEvery: options.lookEvery }),
     });
 
   /** Syncs `vault` to `folder`, bound to it, on this device from now on. */

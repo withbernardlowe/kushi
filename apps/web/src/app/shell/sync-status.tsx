@@ -99,7 +99,7 @@ const SyncDetails = (props: {
           </p>
         </>
       )}
-      {noteOf(state)}
+      {noteOf(state, remote.localFolder)}
       {facts.length > 0 && (
         <dl className="sync-details-facts">
           {facts.map(([name, value]) => (
@@ -191,7 +191,8 @@ const headingOf = (state: SyncState, vaultName: string, folder?: string): string
   }
 };
 
-const noteOf = (state: SyncState): ReactNode => {
+/** What the details add below the facts; `localFolder` set, the vault renames offline too. */
+const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
   switch (state._tag) {
     case "Synced":
     case "Syncing":
@@ -217,7 +218,7 @@ const noteOf = (state: SyncState): ReactNode => {
           {state.pending === 0
             ? "恢復連線後自動同步。"
             : `${state.pending} 筆修改還沒送出，恢復連線後自動送出。`}
-          {`${OFFLINE_RENAME}。`}
+          {localFolder === undefined && `${OFFLINE_RENAME}。`}
         </p>
       );
     default:
