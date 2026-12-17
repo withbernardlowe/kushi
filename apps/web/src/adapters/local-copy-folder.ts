@@ -4,7 +4,13 @@
 // else yet.
 import { type AsyncResult, err, fromPromise, ok, tryCatch } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
+import { isNote } from "@kushi/core/core/vault/index.ts";
+import {
+  DEFAULT_IGNORE_TEXT,
+  IGNORE_FILE_PATH,
+  LOCAL_STATE_FOLDER,
+  parseExcludedPaths,
+} from "@kushi/core/sync/excluded-paths.ts";
 import { LocalFolderFailed } from "@kushi/core/sync/local-folder.ts";
 import {
   EMPTY_LOCAL_SYNC_STATE,
@@ -146,6 +152,72 @@ export const isEmptyFolder = (
     (cause) => new LocalFolderFailed(root.name, cause),
   );
 
+/** What a folder holds that a sync would upload, and what it would leave out. */
+export type FolderSurvey = {
+  readonly notes: number;
+  readonly others: number;
+  /** How many files and folders the rules leave out, at the top of what they exclude. */
+  readonly leftOut: number;
+  /** Their names (a folder's ending in `/`), the first few. */
+  readonly leftOutNames: readonly string[];
+  /** Whether the folder has its own `.kushi/ignore`. */
+  readonly hasRules: boolean;
+};
+
+/**
+ * Counts what `root` would upload: its notes and other files, under its
+ * `.kushi/ignore` or the default rules when it has none, without going into
+ * an excluded folder. Kushi's own `.kushi/` is not counted.
+ */
+export const surveyFolder = async (
+  root: FileSystemDirectoryHandle,
+): AsyncResult<FolderSurvey, LocalFolderFailed> => {
+  const rules = await readText(root, IGNORE_FILE_PATH);
+  if (rules._tag === "Err") return rules;
+  const excluded = parseExcludedPaths(rules.value ?? DEFAULT_IGNORE_TEXT);
+  const kushiFolder = LOCAL_STATE_FOLDER.split("/")[0];
+  return fromPromise(
+    async () => {
+      let notes = 0;
+      let others = 0;
+      const leftOut: string[] = [];
+      const walk = async (folder: FileSystemDirectoryHandle, prefix: string) => {
+        for await (const handle of folder.values()) {
+          const path = `${prefix}${handle.name}`;
+          if (path === kushiFolder) continue;
+          const kind = handle.kind === "directory" ? "folder" : "file";
+          if (SYSTEM_FILES.has(handle.name)) continue;
+          if (excluded.isExcluded(path, kind)) {
+            leftOut.push(kind === "folder" ? `${handle.name}/` : handle.name);
+          } else if (handle.kind === "directory") await walk(handle, `${path}/`);
+          else if (isNote(path)) notes += 1;
+          else others += 1;
+        }
+      };
+      await walk(root, "");
+      return {
+        notes,
+        others,
+        leftOut: leftOut.length,
+        leftOutNames: [...new Set(leftOut)].toSorted().slice(0, 6),
+        hasRules: rules.value !== undefined,
+      };
+    },
+    (cause) => new LocalFolderFailed(root.name, cause),
+  );
+};
+
+/** Writes the default rules to `root`'s `.kushi/ignore`, unless it has its own. */
+export const writeDefaultIgnore = async (
+  root: FileSystemDirectoryHandle,
+): AsyncResult<void, LocalFolderFailed> => {
+  const rules = await readText(root, IGNORE_FILE_PATH);
+  if (rules._tag === "Err") return rules;
+  return rules.value === undefined
+    ? writeText(root, IGNORE_FILE_PATH, DEFAULT_IGNORE_TEXT)
+    : ok(undefined);
+};
+
 /** The folder picker failed, other than by being closed. */
 export class PickerFailed {
   readonly _tag = "PickerFailed";
@@ -159,18 +231,21 @@ class PickerCancelled {
 
 /**
  * What came of picking a folder for a Local Copy: a folder ready to sync,
- * bound to the vault; the picker closed; or a folder holding other files,
- * or bound to another vault, left as it was.
+ * bound to the vault; the picker closed; a folder holding files and bound
+ * to nothing, which could be uploaded; or one bound to another vault. The
+ * last two are left as they were.
  */
 export type PickedFolder =
   | { readonly _tag: "Ready"; readonly folder: FileSystemDirectoryHandle }
   | { readonly _tag: "Cancelled" }
+  | { readonly _tag: "HasFiles"; readonly folder: FileSystemDirectoryHandle }
   | { readonly _tag: "NotEmpty"; readonly folder: string };
 
 /**
  * Asks for a folder to sync the vault `binding` names to. A folder already
  * bound to it (by `kushi init`, or by this app) is taken as it is; an empty
- * one is bound to it. Anything else is NotEmpty, and stays untouched.
+ * one is bound to it. One holding files is HasFiles, one bound to another
+ * vault NotEmpty; both stay untouched.
  */
 export const pickLocalCopyFolder = async (
   show: NonNullable<Window["showDirectoryPicker"]>,
@@ -196,7 +271,7 @@ export const pickLocalCopyFolder = async (
   }
   const empty = await isEmptyFolder(folder);
   if (empty._tag === "Err") return empty;
-  if (!empty.value) return ok({ _tag: "NotEmpty", folder: folder.name });
+  if (!empty.value) return ok({ _tag: "HasFiles", folder });
   const written = await writeBinding(folder, binding);
   return written._tag === "Err" ? written : ok({ _tag: "Ready", folder });
 };

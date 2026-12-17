@@ -24,7 +24,11 @@ import {
   parseLocalSyncState,
   localStateText,
 } from "@kushi/core/sync/local-state.ts";
-import { type MemoryServerSeed, ServerUnreachable } from "@kushi/core/sync/index.ts";
+import {
+  DEFAULT_IGNORE_TEXT,
+  type MemoryServerSeed,
+  ServerUnreachable,
+} from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
 import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
@@ -130,6 +134,7 @@ const visit = (
     readonly redirects?: string[];
     readonly picker?: DirectoryPicker;
     readonly openVault?: OpenServerVault;
+    readonly lookEvery?: number;
   } = {},
 ): VaultSource =>
   withKushiServer(fakeVaultSource({}), {
@@ -143,12 +148,17 @@ const visit = (
     picker: options.picker ?? pickerOf(device),
     localCopies: permissionAsking(device),
     syncDelay: 0,
+    lookEvery: options.lookEvery ?? 100,
   });
 
 const signIn = async (
   server: FakeKushiServer,
   device: Device,
-  options: { readonly picker?: DirectoryPicker; readonly openVault?: OpenServerVault } = {},
+  options: {
+    readonly picker?: DirectoryPicker;
+    readonly openVault?: OpenServerVault;
+    readonly lookEvery?: number;
+  } = {},
 ) => {
   const redirects: string[] = [];
   await renderApp("/", visit(server, device, { redirects, ...options }));
@@ -261,6 +271,35 @@ const writeOnServer = async (server: FakeKushiServer, path: string, text: string
   }
 };
 
+const removeAt = async (root: FileSystemDirectoryHandle, path: string) => {
+  const segments = path.split("/");
+  const name = segments.pop() ?? panic("empty path");
+  let folder = root;
+  for (const segment of segments) folder = await folder.getDirectoryHandle(segment);
+  await folder.removeEntry(name);
+};
+
+/** Every path on the server, files and folders. */
+const pathsOn = async (server: FakeKushiServer) => {
+  const listing = await server.vault("日記本").list();
+  return listing._tag === "Ok" ? listing.value.entries.map((entry) => entry.path).toSorted() : [];
+};
+
+/** The server's cursor now, to see what changes after it. */
+const cursorOn = async (server: FakeKushiServer) => {
+  const listing = await server.vault("日記本").list();
+  return listing._tag === "Ok" ? listing.value.cursor : panic("list failed");
+};
+
+/** What changed on the server since `cursor`, as `type from→to` or `type path`. */
+const changesOn = async (server: FakeKushiServer, cursor: string) => {
+  const changes = await server.vault("日記本").changesSince(cursor);
+  if (changes._tag === "Err") return panic("changesSince failed");
+  return changes.value.changes.map((change) =>
+    "from" in change ? `${change.type} ${change.from}→${change.to}` : change.type,
+  );
+};
+
 const PICTURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
@@ -271,8 +310,8 @@ const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
  * A server of its own for each test: a Local Copy syncs under a lock named
  * after its server and vault, and an app a test unmounted may still hold it.
  */
-const newServer = () =>
-  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults: diary() });
+const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) =>
+  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
 
 const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
 const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
@@ -495,6 +534,77 @@ describe("同步到電腦上的目錄", () => {
     await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
   });
 
+  test("a note another program changes in the folder goes to the server while Kushi is open", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    // As Obsidian would: straight into the folder, Kushi not told.
+    await writeAt(device.folder, "日記/散步.md", "# 散步\n在 Obsidian 寫的\n");
+    await writeAt(device.folder, "Obsidian.md", "# 新的\n");
+
+    await expect
+      .poll(() => textOn(server, "日記/散步.md"), SYNCED)
+      .toBe("# 散步\n在 Obsidian 寫的\n");
+    await expect.poll(() => textOn(server, "Obsidian.md"), SYNCED).toBe("# 新的\n");
+    await expect.element(page.getByRole("treeitem", { name: "Obsidian.md" })).toBeVisible();
+  });
+
+  test("coming back to Kushi sends a change made in the folder at once, without waiting for the next look", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    // No look comes while the test runs.
+    await signIn(server, device, { lookEvery: 3_600_000 });
+    await syncToFolder();
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    await writeAt(device.folder, "a.md", "# 甲\n在 Obsidian 寫的\n");
+    window.dispatchEvent(new FocusEvent("focus"));
+
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 甲\n在 Obsidian 寫的\n");
+  });
+
+  test("a note renamed in the folder by another program is one move on the server", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    const before = await cursorOn(server);
+
+    await writeAt(device.folder, "甲.md", "# 甲\n");
+    await removeAt(device.folder, "a.md");
+
+    await expect.poll(() => pathsOn(server), SYNCED).toContain("甲.md");
+    expect(await pathsOn(server)).not.toContain("a.md");
+    expect(await changesOn(server, before)).toEqual(["moveFile a.md→甲.md"]);
+  });
+
+  test("a note changed in the folder while Kushi has changes not saved yet keeps both, the copy on the server too", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    const { clock } = await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await typeAtStart("新");
+
+    await writeAt(device.folder, "a.md", "# 甲\n在 Obsidian 寫的\n");
+    clock.advance(1000);
+
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 甲\n在 Obsidian 寫的\n");
+    await expect
+      .poll(async () => (await pathsOn(server)).filter((path) => path.includes("衝突")), SYNCED)
+      .toHaveLength(1);
+    const copy = (await pathsOn(server)).find((path) => path.includes("衝突")) ?? "";
+    expect(await textOn(server, copy)).toBe("# 新甲\n");
+  });
+
   test("a browser without a directory picker does not offer it", async () => {
     const server = newServer();
     const device = await newDevice();
@@ -603,5 +713,248 @@ describe("停止同步電腦上的目錄", () => {
     await userEvent.click(page.getByRole("button", { name: "仍然停止同步" }));
     await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
     expect(await textAt(device.folder, "a.md")).toBe("# 新甲\n");
+  });
+});
+
+describe("renaming and moving offline, with a folder on the computer", () => {
+  /** A vault with a note that links to another in a folder, and a note to change. */
+  const linked = (): Readonly<Record<string, MemoryServerSeed>> => ({
+    日記本: {
+      files: {
+        "a.md": "見 [[散步]]\n",
+        "日記/散步.md": "# 散步\n",
+        "封存/舊.md": "# 舊\n",
+        "雜記.md": "# 雜記\n",
+      },
+    },
+  });
+
+  /** Every move the app sends the server: from, to, and what it asks done with links. */
+  const recordingMoves = (server: FakeKushiServer) => {
+    const moves: [string, string, string][] = [];
+    const openVault: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        move: async (from, to, options) => {
+          moves.push([from, to, options.links]);
+          return inner.move(from, to, options);
+        },
+      };
+    };
+    return { moves, openVault };
+  };
+
+  const filesOn = async (server: FakeKushiServer) => {
+    const listing = await server.vault("日記本").list();
+    if (listing._tag === "Err") return panic("list failed");
+    return listing.value.entries
+      .filter((entry) => entry.kind === "file")
+      .map((entry) => entry.path)
+      .toSorted();
+  };
+
+  const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+  const noticeText = () =>
+    Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
+
+  /** Synced to the folder, then offline: a change made in Kushi cannot be sent. */
+  const syncedThenOffline = async () => {
+    const server = newServer(linked());
+    const device = await newDevice();
+    const { moves, openVault } = recordingMoves(server);
+    const { clock } = await signIn(server, device, { openVault });
+    await syncToFolder();
+    await expect.poll(() => textIfThere(device.folder, "雜記.md"), SYNCED).toBe("# 雜記\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    server.setOffline(true);
+    await userEvent.click(row("雜記.md"));
+    await typeAtStart("新");
+    clock.advance(1000);
+    await expect.poll(statusText, SYNCED).toMatch(/^離線/);
+    return { server, device, moves };
+  };
+
+  const comeOnline = (server: FakeKushiServer) => {
+    server.setOffline(false);
+    window.dispatchEvent(new Event("online"));
+  };
+
+  test("a note linked to is renamed in the folder, its links rewritten there, and sent as one move", async () => {
+    const { server, device, moves } = await syncedThenOffline();
+
+    await userEvent.click(row("日記"));
+    await userEvent.click(row("散步.md"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+    await userEvent.keyboard("走路{Enter}");
+
+    await expect.poll(noticeText).toContain("更新了 1 篇筆記的連結。");
+    expect(await textAt(device.folder, "a.md")).toBe("見 [[走路]]\n");
+    expect(await textAt(device.folder, "日記/走路.md")).toBe("# 散步\n");
+    comeOnline(server);
+    await expect.poll(() => textOn(server, "日記/走路.md"), SYNCED).toBe("# 散步\n");
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("見 [[走路]]\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    expect(moves).toEqual([["日記/散步.md", "日記/走路.md", "keep"]]);
+    expect(await filesOn(server)).toEqual(["a.md", "封存/舊.md", "日記/走路.md", "雜記.md"]);
+  });
+
+  test("a folder moved offline is one folder move on the server once back online", async () => {
+    const { server, device, moves } = await syncedThenOffline();
+
+    await userEvent.click(row("日記"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "搬移到…" }));
+    await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard("封存{Enter}");
+
+    await expect.poll(() => filesIn(device.folder)).toContain("封存/日記/散步.md");
+    comeOnline(server);
+    await expect.poll(() => textOn(server, "封存/日記/散步.md"), SYNCED).toBe("# 散步\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    expect(moves).toEqual([["日記", "封存/日記", "keep"]]);
+    expect(await filesOn(server)).toEqual(["a.md", "封存/日記/散步.md", "封存/舊.md", "雜記.md"]);
+  });
+
+  test("offline, the sync status does not say renaming waits", async () => {
+    await syncedThenOffline();
+
+    await userEvent.click(page.getByRole("button", { name: /^離線/ }));
+
+    await expect.poll(detailsText).toContain("恢復連線後自動送出。");
+    expect(detailsText()).not.toContain("離線時無法改名");
+  });
+});
+
+// A folder that already holds files (#194) -------------------------------------
+
+/** Every file of the vault on the server, by path. */
+const filesOnServer = async (server: FakeKushiServer): Promise<string[]> => {
+  const listing = await server.vault("日記本").list();
+  if (listing._tag === "Err") return panic("list failed");
+  return listing.value.entries
+    .filter((entry) => entry.kind === "file")
+    .map((entry) => entry.path)
+    .toSorted();
+};
+
+/** A folder as Obsidian leaves it: notes, a picture, and its own settings. */
+const obsidianFolder = async () => {
+  const device = await newDevice("Obsidian 筆記");
+  await writeAt(device.folder, "a.md", "# 甲\n");
+  await writeAt(device.folder, "日記/散步.md", "# 散步\n");
+  await writeAt(device.folder, "圖/p.txt", "not a note");
+  await writeAt(device.folder, ".obsidian/app.json", "{}");
+  return device;
+};
+
+const emptyVault = () => newServer({ 日記本: { files: {} } });
+
+const dialogText = () => document.querySelector("dialog[open]")?.textContent ?? "";
+
+describe("同步到電腦上已經有檔案的目錄", () => {
+  test("into an empty vault, it asks first, then uploads the folder and syncs it", async () => {
+    const server = emptyVault();
+    const device = await obsidianFolder();
+    await signIn(server, device);
+
+    await syncToFolder();
+
+    await expect
+      .element(page.getByRole("dialog", { name: "把「Obsidian 筆記」目錄和「日記本」同步？" }))
+      .toBeVisible();
+    expect(dialogText()).toContain(
+      "「日記本」現在是空的。目錄裡的 2 篇筆記和 1 個其他檔案會上傳到「日記本」，之後這個目錄和「日記本」保持同步。",
+    );
+    expect(dialogText()).toContain("不上傳：.obsidian/");
+    // Nothing is written before the confirmation.
+    expect(await filesIn(device.folder)).not.toContain(".kushi/ignore");
+
+    await userEvent.click(page.getByRole("button", { name: "上傳並同步" }));
+
+    await expect
+      .poll(() => filesOnServer(server), SYNCED)
+      .toEqual([".kushi/ignore", "a.md", "圖/p.txt", "日記/散步.md"]);
+    expect(await textAt(device.folder, ".kushi/ignore")).toBe(DEFAULT_IGNORE_TEXT);
+    await expect
+      .poll(() => filesIn(device.folder), SYNCED)
+      .toEqual(expect.arrayContaining([".kushi/local/binding.json", ".kushi/local/state.json"]));
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("a folder with its own .kushi/ignore keeps it, and its rules decide what goes up", async () => {
+    const server = emptyVault();
+    const device = await newDevice("Obsidian 筆記");
+    await writeAt(device.folder, ".kushi/ignore", "草稿/\n");
+    await writeAt(device.folder, "a.md", "# 甲\n");
+    await writeAt(device.folder, "草稿/想法.md", "# 想法\n");
+    await signIn(server, device);
+    await syncToFolder();
+
+    await expect.poll(dialogText).toContain("不上傳：草稿/");
+    await userEvent.click(page.getByRole("button", { name: "上傳並同步" }));
+
+    await expect.poll(() => filesOnServer(server), SYNCED).toEqual([".kushi/ignore", "a.md"]);
+    expect(await textAt(device.folder, ".kushi/ignore")).toBe("草稿/\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("when the vault has files too, it refuses and writes nothing, and another folder can be picked", async () => {
+    const server = newServer();
+    const device = await newDevice("Obsidian 筆記");
+    await writeAt(device.folder, "筆記.md", "# 筆記\n");
+    const other = await newDevice();
+    let picks = 0;
+    const picker: DirectoryPicker = {
+      showDirectoryPicker: async () => {
+        picks += 1;
+        return picks === 1 ? device.folder : other.folder;
+      },
+    };
+    await signIn(server, device, { picker });
+
+    await syncToFolder();
+
+    await expect
+      .element(page.getByRole("dialog", { name: "不能把「Obsidian 筆記」和「日記本」同步" }))
+      .toBeVisible();
+    expect(dialogText()).toContain(
+      "「Obsidian 筆記」和「日記本」都已經有檔案。請選一個空目錄；要把「Obsidian 筆記」裡的檔案放進「日記本」，請把它拖到目錄樹上匯入。",
+    );
+    expect(await filesIn(device.folder)).toEqual(["筆記.md"]);
+    expect(await filesOnServer(server)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
+
+    await userEvent.click(page.getByRole("button", { name: "選其他目錄…" }));
+
+    await expect.poll(() => filesIn(other.folder), SYNCED).toEqual(EVERY_FILE);
+    expect(await filesIn(device.folder)).toEqual(["筆記.md"]);
+  });
+
+  test("while the folder uploads, the top bar says how far", async () => {
+    const server = emptyVault();
+    const device = await obsidianFolder();
+    // The picture goes up only once the test lets it.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        create: async (path, content) => {
+          if (path === "圖/p.txt") await held;
+          return inner.create(path, content);
+        },
+      };
+    };
+    await signIn(server, device, { openVault: holding });
+    await syncToFolder();
+    await userEvent.click(page.getByRole("button", { name: "上傳並同步" }));
+
+    await expect.poll(statusText, SYNCED).toMatch(/^上傳中 \d+%$/);
+    await userEvent.click(page.getByRole("button", { name: /^上傳中/ }));
+    await expect.poll(detailsText).toContain("正在把電腦上的「Obsidian 筆記」目錄上傳到「日記本」");
+    letThrough();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 });

@@ -46,7 +46,7 @@ export const SyncStatus = (props: {
         commandfor={detailsId}
         command="toggle-popover"
       >
-        {state._tag === "Importing" ? (
+        {state._tag === "Importing" || (state._tag === "Downloading" && state.up === true) ? (
           <ImportIcon />
         ) : state._tag === "Downloading" ? (
           <DownloadIcon />
@@ -195,7 +195,9 @@ const headingOf = (state: SyncState, vaultName: string, folder?: string): string
     case "Syncing":
       return `「${vaultName}」同步中`;
     case "Downloading":
-      return `正在把「${vaultName}」下載到電腦上的「${folder ?? vaultName}」目錄`;
+      return state.up === true
+        ? `正在把電腦上的「${folder ?? vaultName}」目錄上傳到「${vaultName}」`
+        : `正在把「${vaultName}」下載到電腦上的「${folder ?? vaultName}」目錄`;
     case "Importing":
       return `正在匯入${state.source}`;
     case "Offline":
@@ -207,13 +209,16 @@ const headingOf = (state: SyncState, vaultName: string, folder?: string): string
   }
 };
 
-const noteOf = (state: SyncState, folder?: string): ReactNode => {
+/** What the details add below the facts; `localFolder` set, the vault renames offline too. */
+const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
   switch (state._tag) {
     case "Synced":
     case "Syncing":
       return null;
     case "Downloading":
-      return (
+      return state.up === true ? (
+        <p className="sync-details-aside">關掉 Kushi 時暫停，下次打開接著上傳。</p>
+      ) : (
         <p className="sync-details-aside">
           下載完之前，還沒下載的筆記照樣從伺服器打開。關掉 Kushi 時暫停，下次打開接著下載。
         </p>
@@ -231,13 +236,13 @@ const noteOf = (state: SyncState, folder?: string): ReactNode => {
           {state.pending === 0
             ? "恢復連線後自動同步。"
             : `${state.pending} 筆修改還沒送出，恢復連線後自動送出。`}
-          {`${OFFLINE_RENAME}。`}
+          {localFolder === undefined && `${OFFLINE_RENAME}。`}
         </p>
       );
     case "NeedsPermission":
       return (
         <p className="sync-details-note">
-          要繼續同步「{folder}」，需要瀏覽器的許可。在許可之前，修改會先存在 Kushi 裡。
+          要繼續同步「{localFolder}」，需要瀏覽器的許可。在許可之前，修改會先存在 Kushi 裡。
         </p>
       );
     default:

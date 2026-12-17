@@ -3,7 +3,9 @@
 // reads and writes the folder as in local mode, and runs the CLI's sync
 // engine (`syncMirror`) between the folder and the server while it is open:
 // as it opens, to catch up on what changed while it was closed; after each
-// change made in Kushi; and as the server pushes what other devices change.
+// change made in Kushi; as the server pushes what other devices change; and
+// when another program (Obsidian, say) changes the folder, found by looking
+// at it now and then and on coming back to Kushi.
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
 // CLI's format, so `kushi sync --watch` can take over (ADR 0013).
 //
@@ -25,6 +27,7 @@ import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   followChanges,
   type ListEntry,
+  type LocalEntry,
   type LocalFolder,
   type LocalFolderFailed,
   type MirrorError,
@@ -57,8 +60,15 @@ export type LocalCopyOptions = {
   readonly offlineAccess: DeviceSetting<OfflineAccess>;
   /** Told each time a sync finishes, for the vault list's 「X 分鐘前同步」. */
   readonly synced?: (at: Date) => void;
+  /** Whether the first sync uploads the folder's files into an empty vault, as the top bar says. */
+  readonly uploading?: boolean;
   /** How long after a change made in Kushi the sync starts (ms); 500 by default. */
   readonly syncDelay?: number;
+  /**
+   * How often the folder is looked at for changes made outside Kushi, by
+   * Obsidian say (ms); 10 s by default, as `kushi sync --watch`.
+   */
+  readonly lookEvery?: number;
   /** How long to wait, the server unreachable, before syncing again (ms). */
   readonly retryEvery?: number;
   /** The time now, which names conflict copies. */
@@ -89,6 +99,29 @@ const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
       : [{ kind: "file", path: entry.path, version: "", hash: "" }],
   );
 
+/**
+ * The folder as a listing sees it, to tell whether anything changed since
+ * the last look; undefined when it cannot be listed.
+ */
+const fingerprintOf = async (local: LocalFolder): Promise<string | undefined> => {
+  const listed = await local.list();
+  if (listed._tag === "Err") return undefined;
+  return listed.value
+    .map((entry: LocalEntry) =>
+      entry.kind === "file" ? `${entry.path}\0${entry.hash}` : entry.path,
+    )
+    .toSorted()
+    .join("\n");
+};
+
+/** The paths a sync sent from the folder that Kushi did not change itself: changed outside. */
+const changedOutside = (report: MirrorReport, sent: ReadonlySet<string>): string[] =>
+  [
+    ...report.uploaded,
+    ...report.deletedOnServer,
+    ...report.movedOnServer.flatMap((moved) => [moved.from, moved.to]),
+  ].filter((path) => !sent.has(path));
+
 /** The paths a sync changed in the folder, which Kushi shows anew. */
 const changedHere = (report: MirrorReport): string[] => [
   ...report.downloaded,
@@ -110,6 +143,7 @@ export const localCopyAdapter = (
   const now = options.now ?? (() => new Date());
   const syncDelay = options.syncDelay ?? 500;
   const retryEvery = options.retryEvery ?? 15_000;
+  const lookEvery = options.lookEvery ?? 10_000;
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
   const exclusively =
     options.exclusively ??
@@ -152,8 +186,17 @@ export const localCopyAdapter = (
   let following: Unsubscribe | undefined;
   /** Whether syncing is stopped (停止同步): nothing syncs from then on. */
   let stopped = false;
+  /** The folder as the last sync left it; a look that sees it otherwise syncs. */
+  let lastLocal: string | undefined;
+  /** The folder as the last look saw it, changed and maybe still changing. */
+  let settling: string | undefined;
+  /** The look going on now; a sync waits for it, as both list the folder. */
+  let looking: Promise<void> | undefined;
 
-  const syncOnce = async (): AsyncResult<MirrorReport, MirrorError> => {
+  /** What one sync brought: the engine's report, and the paths Kushi had changed. */
+  type Synced = { readonly report: MirrorReport; readonly sent: ReadonlySet<string> };
+
+  const syncOnce = async (): AsyncResult<Synced, MirrorError> => {
     local ??= openFileSystemLocalFolder(folder);
     // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
     state = readSyncState(folder);
@@ -176,7 +219,7 @@ export const localCopyAdapter = (
       ...(first
         ? {
             onProgress: (done: number, total: number) => {
-              progress = { done, total };
+              progress = options.uploading === true ? { done, total, up: true } : { done, total };
               notify();
             },
           }
@@ -193,7 +236,9 @@ export const localCopyAdapter = (
     const saved = await writeSyncState(folder, next);
     if (saved._tag === "Err") return saved;
     for (const path of sent) dirty.delete(path);
-    return ok(report);
+    lastLocal = await fingerprintOf(opened.value);
+    settling = undefined;
+    return ok({ report, sent });
   };
 
   const follow = (cursor: string) => {
@@ -215,6 +260,7 @@ export const localCopyAdapter = (
       return running;
     }
     running = (async () => {
+      await looking;
       do {
         again = false;
         syncing = true;
@@ -228,8 +274,9 @@ export const localCopyAdapter = (
           fromServer.clear();
           lastSynced = now();
           options.synced?.(lastSynced);
-          tell(changedHere(synced.value));
-          follow(synced.value.cursor);
+          const { report, sent } = synced.value;
+          tell([...changedHere(report), ...changedOutside(report, sent)]);
+          follow(report.cursor);
         } else if (synced.error._tag === "ServerUnreachable") {
           online = false;
           schedule(retryEvery);
@@ -248,6 +295,50 @@ export const localCopyAdapter = (
   };
 
   events?.addEventListener("online", () => void sync());
+
+  /**
+   * Looks at the folder for changes made outside Kushi, and syncs when it
+   * finds some. With `settle`, as when polling, a change syncs only once two
+   * looks in a row see the same folder: a folder another program moves one
+   * file at a time is then one folder move, not one per file (as
+   * `kushi sync --watch`). Coming back to Kushi syncs at once.
+   */
+  const look = async (settle: boolean) => {
+    if (running !== undefined || looking !== undefined || lastLocal === undefined) return;
+    let seen: string | undefined;
+    looking = (async () => {
+      const opened = await local;
+      if (opened?._tag === "Ok") seen = await fingerprintOf(opened.value);
+    })();
+    await looking;
+    looking = undefined;
+    if (seen === undefined || seen === lastLocal) {
+      settling = undefined;
+      return;
+    }
+    if (settle && seen !== settling) {
+      settling = seen;
+      return;
+    }
+    void sync();
+  };
+
+  /** Looks at the folder every `lookEvery` ms, and on coming back to Kushi, while watched. */
+  const startLooking = () => {
+    const every = setInterval(() => void look(true), lookEvery);
+    const comingBack = () => void look(false);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") comingBack();
+    };
+    events?.addEventListener("focus", comingBack);
+    events?.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(every);
+      events?.removeEventListener("focus", comingBack);
+      events?.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  };
+  let stopLooking: (() => void) | undefined;
 
   /** Notes `path` as changed in Kushi, and syncs soon. */
   const changed = <T, E>(path: NotePath, result: Result<T, E>): Result<T, E> => {
@@ -406,6 +497,7 @@ export const localCopyAdapter = (
     capabilities: {
       watch: (onChange) => {
         watchers.add(onChange);
+        stopLooking ??= startLooking();
         void state?.then((loaded) => {
           if (loaded._tag === "Ok" && loaded.value.cursor !== undefined && !syncing) {
             follow(loaded.value.cursor);
@@ -416,6 +508,8 @@ export const localCopyAdapter = (
           if (watchers.size > 0) return;
           following?.();
           following = undefined;
+          stopLooking?.();
+          stopLooking = undefined;
         };
       },
     },

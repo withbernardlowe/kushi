@@ -36,6 +36,13 @@ describe("the sync status", () => {
     ]);
   });
 
+  test("while a folder's files first go up into an empty vault, is 上傳中 with how far it is", () => {
+    expect(shown(remote({ syncing: true, download: { done: 1, total: 4, up: true } }))).toEqual([
+      "上傳中 25%",
+      "quiet",
+    ]);
+  });
+
   test("while the first download into a folder on the computer goes on, is 下載中 with how far it is", () => {
     expect(shown(remote({ syncing: true, download: { done: 2, total: 5 } }))).toEqual([
       "下載中 40%",

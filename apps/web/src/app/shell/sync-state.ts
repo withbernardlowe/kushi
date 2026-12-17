@@ -8,8 +8,17 @@ import type { RemoteView } from "../vault/remote-status.ts";
 export type SyncState =
   | { readonly _tag: "Synced" }
   | { readonly _tag: "Syncing" }
-  /** The first download into a folder on this computer (the Local Copy), `done` of `total` files. */
-  | { readonly _tag: "Downloading"; readonly done: number; readonly total: number }
+  /**
+   * The first download into a folder on this computer (the Local Copy), `done`
+   * of `total` files; with `up`, the first upload of a folder's files into an
+   * empty vault (上傳中).
+   */
+  | {
+      readonly _tag: "Downloading";
+      readonly done: number;
+      readonly total: number;
+      readonly up?: boolean;
+    }
   | ({ readonly _tag: "Importing" } & ImportProgress)
   | { readonly _tag: "Offline"; readonly pending: number }
   /** The folder on this computer the vault syncs to waits for the browser's permission again. */
@@ -52,7 +61,7 @@ export const syncLabel = (state: SyncState): string => {
     case "Syncing":
       return "同步中";
     case "Downloading":
-      return `下載中 ${percentOf(state)}%`;
+      return `${state.up === true ? "上傳中" : "下載中"} ${percentOf(state)}%`;
     case "Importing":
       return `匯入中 ${percentOf(state)}%`;
     case "Offline":

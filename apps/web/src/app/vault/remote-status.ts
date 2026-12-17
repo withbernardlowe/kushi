@@ -82,8 +82,16 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
   };
 };
 
-/** Whether renaming and moving must wait: the open vault is remote and offline. */
-export const useMovingWaits = (): boolean => useRemoteStatus(useVault())?.online === false;
+/**
+ * Whether renaming and moving must wait: the open vault is remote and
+ * offline, with no folder on the computer to rename in (ADR 0011). A Local
+ * Copy renames in its folder, rewriting links there, and sends the moves
+ * once back online.
+ */
+export const useMovingWaits = (): boolean => {
+  const remote = useRemoteStatus(useVault());
+  return remote?.online === false && remote.localFolder === undefined;
+};
 
 /** Why renaming and moving are off, as the menu and the notice say it. */
 export const OFFLINE_RENAME = "離線時無法改名";

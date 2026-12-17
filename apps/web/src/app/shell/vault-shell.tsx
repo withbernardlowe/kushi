@@ -6,8 +6,10 @@ import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 import type {
   BrowserOfflineAccess,
   OfflineAccess,
-  RemoteVaultAdapter,
+  SyncedAdapter,
+  SyncToFolderFailed,
 } from "../../adapters/remote-vault.ts";
+import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
@@ -16,6 +18,7 @@ import { useRemoteStatus } from "../vault/remote-status.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
+import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { MoreMenu } from "./more-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher } from "./quick-switcher.tsx";
@@ -51,6 +54,34 @@ export const VaultShell = (props: {
   /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
   const [stopping, setStopping] = useState<BrowserOfflineAccess | undefined>(undefined);
   const { onSwitch } = props;
+  /** A folder picked that is not empty, with how to upload it when it can be; undefined when none. */
+  const [nonEmpty, setNonEmpty] = useState<
+    | {
+        readonly picked: NonEmptyFolder;
+        readonly upload?: () => AsyncResult<SyncedAdapter, SyncToFolderFailed>;
+      }
+    | undefined
+  >(undefined);
+  const folderFailed = () =>
+    notices.show({
+      key: "local-copy-failed",
+      tone: "danger",
+      text: "沒辦法使用這個電腦上的目錄。",
+    });
+  /** Asks for a folder on this computer, then reads and writes the vault there, or says why not. */
+  const pickFolder = (syncToFolder: NonNullable<NonNullable<typeof remote>["syncToFolder"]>) =>
+    void syncToFolder().then((outcome) =>
+      match(outcome, {
+        Ok: ({ value }) => {
+          if (value._tag === "Synced") onSwitch?.(value.adapter);
+          if (value._tag === "UploadExisting") {
+            setNonEmpty({ picked: value, upload: value.upload });
+          }
+          if (value._tag === "NotEmpty") setNonEmpty({ picked: value });
+        },
+        Err: folderFailed,
+      }),
+    );
   /** Applies 離線存取: 同步到電腦上的目錄 asks for the folder, then reads and writes the vault there. */
   const applyOfflineAccess = (access: OfflineAccess) => {
     if (remote === undefined) return;
@@ -64,27 +95,7 @@ export const VaultShell = (props: {
       remote.setOfflineAccess(access);
       return;
     }
-    void syncToFolder().then((outcome) =>
-      match(outcome, {
-        Ok: ({ value }) => {
-          if (value._tag === "Synced") onSwitch?.(value.adapter);
-          // A folder that is not empty is #194's to explain; for now it says so.
-          if (value._tag === "NotEmpty") {
-            notices.show({
-              key: "local-copy-not-empty",
-              tone: "warn",
-              text: `電腦上的「${value.folder}」目錄不是空的。請選一個空目錄。`,
-            });
-          }
-        },
-        Err: () =>
-          notices.show({
-            key: "local-copy-failed",
-            tone: "danger",
-            text: "沒辦法使用這個電腦上的目錄。",
-          }),
-      }),
-    );
+    pickFolder(syncToFolder);
   };
   /** Stops syncing to the folder on this computer, and opens the vault as it is kept from now on. */
   const stopSync = (access: BrowserOfflineAccess) => {
@@ -102,7 +113,7 @@ export const VaultShell = (props: {
   };
   /** 繼續使用「〈目錄〉」: asked in the click, so the browser may ask the person. */
   const allowFolder = () => {
-    void remote?.allowFolder?.().then((adapter?: RemoteVaultAdapter) => {
+    void remote?.allowFolder?.().then((adapter?: SyncedAdapter) => {
       if (adapter !== undefined) onSwitch?.(adapter);
     });
   };
@@ -165,6 +176,26 @@ export const VaultShell = (props: {
             unsent={remote.online ? 0 : remote.pending}
             onStop={() => stopSync(stopping)}
             onClose={() => setStopping(undefined)}
+          />
+        )}
+        {nonEmpty !== undefined && (
+          <LocalCopyFolderDialog
+            picked={nonEmpty.picked}
+            vaultName={props.vault.name}
+            onUpload={() => {
+              setNonEmpty(undefined);
+              void nonEmpty.upload?.().then((uploaded) =>
+                match(uploaded, {
+                  Ok: ({ value }) => onSwitch?.(value),
+                  Err: folderFailed,
+                }),
+              );
+            }}
+            onPickOther={() => {
+              setNonEmpty(undefined);
+              if (remote?.syncToFolder !== undefined) pickFolder(remote.syncToFolder);
+            }}
+            onClose={() => setNonEmpty(undefined)}
           />
         )}
       </ImportRunContext>

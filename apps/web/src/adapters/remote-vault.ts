@@ -17,21 +17,44 @@ export type Unsubscribe = () => void;
  */
 export type OfflineAccess = "opened" | "browser" | "folder";
 
-/** How far a long piece of work has gone: `done` of `total` files. */
-export type Progress = { readonly done: number; readonly total: number };
+/**
+ * How far a long piece of work has gone: `done` of `total` files; `up` when
+ * it uploads a folder's files rather than downloading the vault into it.
+ */
+export type Progress = { readonly done: number; readonly total: number; readonly up?: boolean };
+
+/** What a folder on this computer would upload into an empty vault, and what it leaves out. */
+export type FolderToUpload = {
+  /** The folder's name. */
+  readonly folder: string;
+  readonly notes: number;
+  readonly others: number;
+  /** How many files and folders the rules leave out, and the first few names. */
+  readonly leftOut: number;
+  readonly leftOutNames: readonly string[];
+  /** Whether the folder has its own `.kushi/ignore`, which is kept. */
+  readonly hasRules: boolean;
+};
+
+/** A vault read and written in a folder on this computer, synced with the server. */
+export type SyncedAdapter = VaultAdapter & { readonly vault: RemoteVault };
 
 /**
  * What came of syncing to a folder on this computer: the vault, now read
  * and written in that folder (open it in place of the one open now); the
- * picker closed; or a folder that is neither empty nor bound to this vault.
+ * picker closed; a folder holding files while the vault is empty, which
+ * `upload` binds and syncs once confirmed; or a folder that cannot be
+ * synced with the vault: both hold files, or it is bound to another vault.
  */
 export type SyncToFolderOutcome =
-  | { readonly _tag: "Synced"; readonly adapter: VaultAdapter & { readonly vault: RemoteVault } }
+  | { readonly _tag: "Synced"; readonly adapter: SyncedAdapter }
   | { readonly _tag: "Cancelled" }
+  | {
+      readonly _tag: "UploadExisting";
+      readonly survey: FolderToUpload;
+      readonly upload: () => AsyncResult<SyncedAdapter, SyncToFolderFailed>;
+    }
   | { readonly _tag: "NotEmpty"; readonly folder: string };
-
-/** A vault on a server, with its capabilities, as it opens on this device. */
-export type RemoteVaultAdapter = VaultAdapter & { readonly vault: RemoteVault };
 
 /** 離線存取 other than syncing to a folder on this computer: what a vault keeps once it stops. */
 export type BrowserOfflineAccess = Exclude<OfflineAccess, "folder">;
@@ -88,15 +111,13 @@ export interface RemoteStatus {
    * read and written in the folder (open it in place of the one open now).
    * Undefined when the person refused.
    */
-  readonly allowFolder?: () => Promise<RemoteVaultAdapter | undefined>;
+  readonly allowFolder?: () => Promise<SyncedAdapter | undefined>;
   /**
    * Stops syncing to the folder on this computer (停止同步): its files stay,
    * `.kushi/local/` goes, and the vault keeps `access` from now on; gives
    * the vault as it opens now (open it in place of the one open now).
    */
-  readonly stopSync?: (
-    access: BrowserOfflineAccess,
-  ) => AsyncResult<RemoteVaultAdapter, StopSyncFailed>;
+  readonly stopSync?: (access: BrowserOfflineAccess) => AsyncResult<SyncedAdapter, StopSyncFailed>;
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
   /**

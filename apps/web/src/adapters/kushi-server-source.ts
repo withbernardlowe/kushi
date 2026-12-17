@@ -31,7 +31,13 @@ import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import { offlineAccessSetting, readOfflineAccess, writeOfflineAccess } from "./offline-access.ts";
 import type { DirectoryPicker } from "./local-vault-source.ts";
 import { localCopyAdapter } from "./local-copy.ts";
-import { pickLocalCopyFolder, removeLocalState } from "./local-copy-folder.ts";
+import {
+  pickLocalCopyFolder,
+  removeLocalState,
+  surveyFolder,
+  writeBinding,
+  writeDefaultIgnore,
+} from "./local-copy-folder.ts";
 import {
   indexedDbLocalCopyMemory,
   type LocalCopyMemory,
@@ -41,7 +47,7 @@ import {
 import type {
   BrowserOfflineAccess,
   RemoteStatus,
-  RemoteVaultAdapter,
+  SyncedAdapter,
   SyncToFolderOutcome,
 } from "./remote-vault.ts";
 import { StopSyncFailed, SyncToFolderFailed } from "./remote-vault.ts";
@@ -103,6 +109,8 @@ export type KushiServerOptions = {
   readonly localCopies?: LocalCopyMemory;
   /** How long after a change made in Kushi a Local Copy syncs (ms); tests give 0. */
   readonly syncDelay?: number;
+  /** How often a Local Copy looks at its folder for changes made outside Kushi (ms). */
+  readonly lookEvery?: number;
 };
 
 const CONNECTION_KEY = "kushi-server";
@@ -505,8 +513,10 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     server: string,
     vault: VaultSummary,
     folder: FileSystemDirectoryHandle,
-  ): RemoteVaultAdapter =>
+    uploading = false,
+  ): SyncedAdapter =>
     localCopyAdapter({
+      ...(uploading ? { uploading } : {}),
       stopSync: async (access) => {
         const removed = await removeLocalState(folder);
         if (removed._tag === "Err") return err(new StopSyncFailed(removed.error));
@@ -525,11 +535,59 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
           syncedAt: at,
         }),
       ...(options.syncDelay === undefined ? {} : { syncDelay: options.syncDelay }),
+      ...(options.lookEvery === undefined ? {} : { lookEvery: options.lookEvery }),
     });
+
+  /** Syncs `vault` to `folder`, bound to it, on this device from now on. */
+  const startLocalCopy = async (
+    server: string,
+    vault: VaultSummary,
+    folder: FileSystemDirectoryHandle,
+    uploading = false,
+  ): Promise<SyncedAdapter> => {
+    // Not remembering only costs picking it again next time: the folder still syncs now.
+    await localCopies.remember(server, vault.id, folder);
+    offlineAccessSetting(options.settings, server, vault.id).write("folder");
+    writeLocalCopyRecord(options.settings, server, vault.id, {
+      folder: folder.name,
+      syncedAt: readLocalCopyRecord(options.settings, server, vault.id)?.syncedAt,
+    });
+    return localCopyOn(server, vault, folder, uploading);
+  };
+
+  /**
+   * `folder`, holding files, offered for upload when `vault` holds none;
+   * refused as NotEmpty when it does. Nothing is written until `upload`.
+   */
+  const offerUpload = async (
+    server: string,
+    vault: VaultSummary,
+    folder: FileSystemDirectoryHandle,
+  ): AsyncResult<SyncToFolderOutcome, SyncToFolderFailed> => {
+    const listing = await openVault({ server, vault: vault.id, accessToken }).list();
+    if (listing._tag === "Err") return err(new SyncToFolderFailed(listing.error));
+    if (listing.value.entries.some((entry) => entry.kind === "file")) {
+      return ok({ _tag: "NotEmpty", folder: folder.name });
+    }
+    const survey = await surveyFolder(folder);
+    if (survey._tag === "Err") return err(new SyncToFolderFailed(survey.error));
+    return ok({
+      _tag: "UploadExisting",
+      survey: { folder: folder.name, ...survey.value },
+      upload: async () => {
+        const rules = await writeDefaultIgnore(folder);
+        if (rules._tag === "Err") return err(new SyncToFolderFailed(rules.error));
+        const bound = await writeBinding(folder, { server, vault: vault.id });
+        if (bound._tag === "Err") return err(new SyncToFolderFailed(bound.error));
+        return ok(await startLocalCopy(server, vault, folder, true));
+      },
+    });
+  };
 
   /**
    * Asks for a folder and syncs `vault` to it: an empty one, or one already
-   * bound to this vault (by `kushi init`, or by this app before).
+   * bound to this vault (by `kushi init`, or by this app before). One holding
+   * files is offered for upload when the vault is empty.
    */
   const syncToFolder =
     (server: string, vault: VaultSummary) =>
@@ -541,19 +599,12 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       });
       if (picked._tag === "Err") return err(new SyncToFolderFailed(picked.error));
       const outcome = picked.value;
+      if (outcome._tag === "HasFiles") return offerUpload(server, vault, outcome.folder);
       if (outcome._tag !== "Ready") return ok(outcome);
-      const folder = outcome.folder;
-      // Not remembering only costs picking it again next time: the folder still syncs now.
-      await localCopies.remember(server, vault.id, folder);
-      offlineAccessSetting(options.settings, server, vault.id).write("folder");
-      writeLocalCopyRecord(options.settings, server, vault.id, {
-        folder: folder.name,
-        syncedAt: readLocalCopyRecord(options.settings, server, vault.id)?.syncedAt,
-      });
-      return ok({ _tag: "Synced", adapter: localCopyOn(server, vault, folder) });
+      return ok({ _tag: "Synced", adapter: await startLocalCopy(server, vault, outcome.folder) });
     };
 
-  const vaultOn = (server: string, vault: VaultSummary): RemoteVaultAdapter =>
+  const vaultOn = (server: string, vault: VaultSummary): SyncedAdapter =>
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
       server,
@@ -572,7 +623,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     server: string,
     vault: VaultSummary,
     folder: FileSystemDirectoryHandle,
-  ): RemoteVaultAdapter => {
+  ): SyncedAdapter => {
     const adapter = vaultOn(server, vault);
     const remote = adapter.vault.remote;
     let waiting = true;
