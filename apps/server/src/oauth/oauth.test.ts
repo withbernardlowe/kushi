@@ -113,6 +113,16 @@ describe("signing in a client", () => {
     expect(location.searchParams.get("error")).toBe("access_denied");
   });
 
+  test("an answer that is not a form is a bad request", async () => {
+    const answered = await owner.send("/authorize", {
+      method: "POST",
+      headers: { "Content-Type": "multipart/form-data" },
+      body: "not a form",
+    });
+
+    expect(answered.status).toBe(400);
+  });
+
   test("a consent form works once", async () => {
     const { challenge } = await pkce();
     const handle = handleOf(await (await owner.get(authorizeUrl(APP, { challenge }))).text());

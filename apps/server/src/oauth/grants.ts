@@ -6,6 +6,8 @@
 // hands, and the whole grant ends (spec #146, user story 19).
 import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
+import { fromPromise } from "@kushi/core/lib/result/index.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { accounts } from "../auth/session.ts";
 import { OAUTH_ROUTES } from "./provider.ts";
 
@@ -52,16 +54,26 @@ const bearer = (request: Request): string | undefined => {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
 };
 
+/** The token request's form; undefined when it is not one, and the provider says why. */
 const formOf = async (request: Request): Promise<FormData | undefined> => {
   const type = request.headers.get("Content-Type") ?? "";
   if (!type.startsWith("application/x-www-form-urlencoded")) return undefined;
-  return request.clone().formData();
+  const form = await fromPromise(
+    () => request.clone().formData(),
+    () => undefined,
+  );
+  return form._tag === "Ok" ? form.value : undefined;
 };
 
+/** The refresh token the provider's answer issued, if it issued one. */
 const issuedRefreshToken = async (response: Response): Promise<string | undefined> => {
-  const body: unknown = await response.clone().json();
-  if (typeof body !== "object" || body === null || !("refresh_token" in body)) return undefined;
-  return typeof body.refresh_token === "string" ? body.refresh_token : undefined;
+  const body = await fromPromise(
+    () => response.clone().json<unknown>(),
+    () => undefined,
+  );
+  if (body._tag === "Err" || !isRecord(body.value)) return undefined;
+  const token = body.value["refresh_token"];
+  return typeof token === "string" ? token : undefined;
 };
 
 /** What the Worker hands requests to: the OAuth provider. */
