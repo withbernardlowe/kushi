@@ -4,7 +4,8 @@ import { isWithin, movedAlong } from "../core/vault/index.ts";
 import { unreachable } from "../lib/result/index.ts";
 import type { ChangeEvent, ListEntry } from "./protocol.ts";
 
-const applyChange = (entries: Map<string, ListEntry>, change: ChangeEvent): void => {
+/** Applies one change to `entries`, the file list by path, in place. */
+export const applyChange = (entries: Map<string, ListEntry>, change: ChangeEvent): void => {
   switch (change.type) {
     case "create":
       entries.set(change.entry.path, change.entry);

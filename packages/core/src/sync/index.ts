@@ -14,6 +14,14 @@ export type {
 } from "./capabilities.ts";
 export { applyChanges } from "./file-list.ts";
 export {
+  createRelinkLog,
+  type Relink,
+  type RelinkLog,
+  redoRelinks,
+  writeRedoingRelinks,
+} from "./relinks.ts";
+export { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
+export {
   DEFAULT_IGNORE_TEXT,
   type EntryKind,
   type ExcludedPaths,
