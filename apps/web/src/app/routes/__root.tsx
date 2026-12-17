@@ -25,6 +25,7 @@ import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { EmptyVault } from "../vault/empty-vault.tsx";
+import { CapabilitiesContext } from "../vault/vault-context.ts";
 import { ChooseServerVault, ServerConnect, troubleText } from "../vault/server-sign-in.tsx";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
@@ -335,11 +336,13 @@ const Workspace = () => {
             <VaultListingContext value={state.listing}>
               <ComingBackContext value={state.comingBack}>
                 <RecentNotesContext value={state.recentNotes}>
-                  <VaultShell
-                    key={generation}
-                    vault={state.vault}
-                    onOpenOther={() => void openOther()}
-                  />
+                  <CapabilitiesContext value={state.capabilities}>
+                    <VaultShell
+                      key={generation}
+                      vault={state.vault}
+                      onOpenOther={() => void openOther()}
+                    />
+                  </CapabilitiesContext>
                 </RecentNotesContext>
               </ComingBackContext>
             </VaultListingContext>

@@ -3,6 +3,15 @@
 // not had yet. (Not to be confused with the `migrations` in wrangler.jsonc,
 // which declare the Durable Object classes.)
 import { panic } from "@kushi/core/lib/result/index.ts";
+import { linkNamesIn } from "@kushi/core/editor/core/index.ts";
+
+/** Puts the names the links of the note at `path`, whose text is `text`, point to in the link index. */
+export const indexLinks = (sql: SqlStorage, path: string, text: string): void => {
+  sql.exec("DELETE FROM links WHERE source = ?", path);
+  for (const name of linkNamesIn(text)) {
+    sql.exec("INSERT INTO links (source, name) VALUES (?, ?)", path, name);
+  }
+};
 
 /** One step of the schema. It runs once per vault, inside a transaction. */
 export type Migration = (sql: SqlStorage) => void;
@@ -61,6 +70,25 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     sql.exec(
       "INSERT INTO note_search (path, text) SELECT path, text FROM files WHERE text IS NOT NULL",
     );
+  },
+  // The link index (連結索引): for each note, the names of the files its links
+  // point to (`linkNameOf`), so a move looks only at the notes it may change.
+  // The notes already stored are indexed here.
+  (sql) => {
+    sql.exec(`
+      CREATE TABLE links (
+        source TEXT NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY (source, name)
+      ) WITHOUT ROWID
+    `);
+    sql.exec("CREATE INDEX links_by_name ON links (name)");
+    const notes = sql
+      .exec<{ path: string; text: string }>(
+        "SELECT path, text FROM files WHERE kind = 'file' AND text IS NOT NULL",
+      )
+      .toArray();
+    for (const { path, text } of notes) indexLinks(sql, path, text);
   },
 ];
 

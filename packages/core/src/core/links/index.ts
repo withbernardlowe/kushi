@@ -20,4 +20,5 @@ export {
   hasNoteNamed,
   type VaultFiles,
   vaultFilesOf,
+  vaultFilesOfPaths,
 } from "./vault-files.ts";

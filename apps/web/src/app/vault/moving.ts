@@ -24,10 +24,15 @@ import {
 } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
-import { type LinkProgress, moveRewritingLinks, type Rewritten } from "./link-rewriting.ts";
+import {
+  type LinkProgress,
+  moveOnServerRewritingLinks,
+  moveRewritingLinks,
+  type Rewritten,
+} from "./link-rewriting.ts";
 import { useRecentNotes } from "./recent-notes.ts";
 import { useSaving } from "./saving-context.ts";
-import { useVault } from "./vault-context.ts";
+import { useCapabilities, useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** A file's or folder's name as notices say it: a note's without `.md`, anything else's whole. */
@@ -175,6 +180,7 @@ export const useMoveEntry = (): ((
   onMoved?: () => void,
 ) => Promise<boolean>) => {
   const vault = useVault();
+  const { renameWithLinks } = useCapabilities();
   const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const recentNotes = useRecentNotes();
@@ -186,21 +192,30 @@ export const useMoveEntry = (): ((
     await autosaves.flush();
     const folder = folderAt(listing.tree() ?? [], from);
     const { moves, move } = folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
-    const result = await moveRewritingLinks({
-      vault,
-      // Listed before a file can be picked to move; with no listing, no link is rewritten.
-      files: listing.files() ?? vaultFilesOf([]),
-      moves,
-      move: () => move(vault),
-      editorAt: openNotes.get,
-      onProgress: (progress) => {
-        // Reads come fast and many; rewrites, fewer and slower, each show.
-        const often = progress.stage === "writing" || progress.done % PROGRESS_EVERY === 0;
-        if (often || progress.done === progress.total) {
-          showProgress(notices, progress);
-        }
-      },
-    });
+    // Listed before a file can be picked to move; with no listing, no link is rewritten.
+    const files = listing.files() ?? vaultFilesOf([]);
+    const result =
+      renameWithLinks === undefined
+        ? await moveRewritingLinks({
+            vault,
+            files,
+            moves,
+            move: () => move(vault),
+            editorAt: openNotes.get,
+            onProgress: (progress) => {
+              // Reads come fast and many; rewrites, fewer and slower, each show.
+              const often = progress.stage === "writing" || progress.done % PROGRESS_EVERY === 0;
+              if (often || progress.done === progress.total) {
+                showProgress(notices, progress);
+              }
+            },
+          })
+        : await moveOnServerRewritingLinks({
+            files,
+            moves,
+            renameWithLinks: () => renameWithLinks(from, to),
+            editorAt: openNotes.get,
+          });
     switch (result._tag) {
       case "Ok": {
         const { moved, stopped } = result.value;
