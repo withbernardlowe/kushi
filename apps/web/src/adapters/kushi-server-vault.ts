@@ -188,6 +188,8 @@ export type KushiServerAdapterOptions = {
   readonly events?: EventTarget;
   /** How long to wait, offline, before trying the server again (ms). */
   readonly retryEvery?: number;
+  /** The server's origin, which the sync status shows. */
+  readonly server?: string;
 };
 
 /** How many notes one batch read asks for. */
@@ -287,6 +289,10 @@ export const kushiServerAdapter = (
    */
   const sentAs = new Map<NotePath, { readonly token: string; readonly server: ServerVersion }>();
   let online = true;
+  /** How many requests bringing the file list up to date are on their way. */
+  let refreshing = 0;
+  /** When the file list last matched the server's with nothing waiting to be sent. */
+  let lastSynced: Date | undefined;
   let offlineAll = options.offlineAll?.read() ?? false;
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -299,11 +305,15 @@ export const kushiServerAdapter = (
     loading ??= (async () => {
       listed = await cache.readListing();
       pending = [...(await cache.readPending())];
+      notify();
     })();
     return loading;
   };
 
-  const savePending = () => cache.writePending([...pending]);
+  const savePending = () => {
+    notify();
+    return cache.writePending([...pending]);
+  };
 
   // The connection --------------------------------------------------------
 
@@ -327,8 +337,21 @@ export const kushiServerAdapter = (
 
   // The file list ---------------------------------------------------------
 
-  /** Brings the file list up to date with the server, and keeps it. */
+  /** Brings the file list up to date with the server, and keeps it; syncing meanwhile. */
   const refresh = async (): AsyncResult<void, RequestError> => {
+    refreshing += 1;
+    notify();
+    try {
+      const refreshed = await refreshList();
+      if (refreshed._tag === "Ok" && pending.length === 0) lastSynced = now();
+      return refreshed;
+    } finally {
+      refreshing -= 1;
+      notify();
+    }
+  };
+
+  const refreshList = async (): AsyncResult<void, RequestError> => {
     if (listed === undefined) {
       const listing = reached(await server.list());
       if (listing._tag === "Err") return listing;
@@ -340,7 +363,7 @@ export const kushiServerAdapter = (
         if (error._tag !== "CursorExpired") return err(error);
         // The server no longer knows the cursor: list the vault from scratch.
         listed = undefined;
-        return refresh();
+        return refreshList();
       }
       listed = {
         entries: relinks.follow(listed.entries, changes.value.changes),
@@ -555,7 +578,8 @@ export const kushiServerAdapter = (
   /** Sends the pending list in order, one change at a time; one run at once. */
   let sending: Promise<void> | undefined;
   const sendPending = (): Promise<void> => {
-    sending ??= (async () => {
+    if (sending !== undefined) return sending;
+    sending = (async () => {
       await loaded();
       let sentAny = false;
       for (;;) {
@@ -573,7 +597,9 @@ export const kushiServerAdapter = (
       }
     })().finally(() => {
       sending = undefined;
+      notify();
     });
+    notify();
     return sending;
   };
 
@@ -893,6 +919,10 @@ export const kushiServerAdapter = (
       online ? vault.moveFile(from, to, expected) : err(new VaultAccessFailed(new Offline())),
     remote: {
       online: () => online,
+      pending: () => pending.length,
+      syncing: () => sending !== undefined || refreshing > 0,
+      lastSynced: () => lastSynced,
+      server: options.server,
       offlineAll: () => offlineAll,
       setOfflineAll: (on) => {
         if (on === offlineAll) return;

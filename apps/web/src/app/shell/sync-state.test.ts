@@ -1,0 +1,47 @@
+import { describe, expect, test } from "vitest";
+import type { RemoteView } from "../vault/remote-status.ts";
+import { agoLabel, syncLabel, syncStateOf, syncTone } from "./sync-state.ts";
+
+const remote = (overrides: Partial<RemoteView>): RemoteView => ({
+  online: true,
+  pending: 0,
+  syncing: false,
+  lastSynced: undefined,
+  server: undefined,
+  offlineAll: false,
+  setOfflineAll: () => undefined,
+  ...overrides,
+});
+
+const shown = (view: RemoteView) => {
+  const state = syncStateOf(view);
+  return [syncLabel(state), syncTone(state)];
+};
+
+describe("the sync status", () => {
+  test("is 已同步 and quiet with nothing to send", () => {
+    expect(shown(remote({}))).toEqual(["已同步", "quiet"]);
+  });
+
+  test("is 同步中 while sending or receiving, or with changes about to go", () => {
+    expect(shown(remote({ syncing: true }))).toEqual(["同步中", "quiet"]);
+    expect(shown(remote({ pending: 2 }))).toEqual(["同步中", "quiet"]);
+  });
+
+  test("offline, is a warning that counts what waits", () => {
+    expect(shown(remote({ online: false }))).toEqual(["離線", "warn"]);
+    expect(shown(remote({ online: false, pending: 3, syncing: true }))).toEqual([
+      "離線 · 3 筆待送",
+      "warn",
+    ]);
+  });
+});
+
+test("the last sync reads as how long ago it was", () => {
+  const now = new Date(2026, 11, 17, 12, 0, 0);
+  const before = (ms: number) => agoLabel(new Date(now.getTime() - ms), now);
+  expect(before(59_000)).toBe("剛剛");
+  expect(before(3 * 60_000)).toBe("3 分鐘前");
+  expect(before(2 * 3_600_000 + 5 * 60_000)).toBe("2 小時前");
+  expect(before(3 * 86_400_000)).toBe("3 天前");
+});

@@ -405,6 +405,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const vaultOn = (server: string, vault: VaultSummary): VaultAdapter =>
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
+      server,
       offlineAll: {
         read: () => options.settings.read(OFFLINE_ALL_KEY) === "on",
         write: (on) => options.settings.write(OFFLINE_ALL_KEY, on ? "on" : undefined),
