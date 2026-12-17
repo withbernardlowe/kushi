@@ -209,6 +209,24 @@ const syncToFolder = async () => {
   await userEvent.click(page.getByRole("button", { name: "選擇目錄…" }));
 };
 
+/**
+ * `syncToFolder`, then waits until the vault is open from the folder and
+ * synced. The vault on the server already says 已同步 before the switch, and
+ * the switch makes the shell again, so waiting for 已同步 alone lets the next
+ * click land on the shell about to go.
+ */
+const syncToFolderAndSettle = async () => {
+  const before = document.querySelector(".app-shell");
+  await syncToFolder();
+  await expect
+    .poll(() => {
+      const shell = document.querySelector(".app-shell");
+      return shell !== null && shell !== before;
+    }, SYNCED)
+    .toBe(true);
+  await expect.poll(statusText, SYNCED).toBe("已同步");
+};
+
 // The folder on the computer -------------------------------------------------
 
 const handleAt = async (
@@ -380,8 +398,7 @@ describe("同步到電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await syncToFolderAndSettle();
 
     await userEvent.click(page.getByRole("button", { name: "已同步" }));
 
@@ -393,8 +410,7 @@ describe("同步到電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await syncToFolderAndSettle();
 
     await userEvent.click(page.getByRole("button", { name: "更多" }));
     await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
@@ -413,8 +429,7 @@ describe("同步到電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     const { clock } = await signIn(server, device);
-    await syncToFolder();
-    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await syncToFolderAndSettle();
 
     await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
     await typeAtStart("新");
@@ -428,8 +443,7 @@ describe("同步到電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await syncToFolderAndSettle();
 
     await writeOnServer(server, "日記/散步.md", "# 散步\n手機上寫的\n");
     await writeOnServer(server, "手機.md", "# 手機\n");
@@ -445,8 +459,7 @@ describe("同步到電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await syncToFolderAndSettle();
     unmountApps();
 
     await writeOnServer(server, "a.md", "# 甲\n關著時改的\n");
@@ -607,8 +620,7 @@ describe("同步到電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     const { clock } = await signIn(server, device);
-    await syncToFolder();
-    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await syncToFolderAndSettle();
     await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
     await typeAtStart("新");
 
