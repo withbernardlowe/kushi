@@ -39,6 +39,17 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --only-shell chromium
       - run: pnpm check
+      # A browser test that failed left a screenshot of the page; keep it, so a
+      # test that fails only sometimes can be diagnosed from the run that caught
+      # it (docs/agents/testing.md, 測試偶爾失敗).
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshots-chromium
+          path: .vitest/attachments/failure-screenshots/
+          if-no-files-found: ignore
+          retention-days: 30
       # pnpm check regenerates apps/web/src/app/routeTree.gen.ts; it must match what was committed.
       - name: Check the route tree is committed
         run: |
@@ -77,6 +88,17 @@ jobs:
         run: pnpm exec vitest run --project browser
         env:
           KUSHI_TEST_BROWSER: firefox
+      # A browser test that failed left a screenshot of the page; keep it, so a
+      # test that fails only sometimes can be diagnosed from the run that caught
+      # it (docs/agents/testing.md, 測試偶爾失敗).
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshots-firefox
+          path: .vitest/attachments/failure-screenshots/
+          if-no-files-found: ignore
+          retention-days: 30
 
   # Production: kushi.<subdomain>.workers.dev. See docs/deploy.md. Only in
   # this repo: a fork that self-hosts deploys with self-host-upgrade.yml.

@@ -112,7 +112,34 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 3. 在 **Main** 軌道把那段時間拉大，看 `Event: beforeinput` 等事件底下的呼叫堆疊；Bottom-Up 分頁依函式加總，最容易看出是哪個函式或是 Recalculate Style、Layout 吃掉時間。
 4. 跟一個沒有退步的版本（例如 `main`）各錄一份比較，差在哪裡通常一眼就看得出來。
 
-## 在本機重現高負載
+## 測試偶爾失敗
+
+這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。
+
+### 先用 15 分鐘重現
+
+從開始處理 issue 就起算，用實際經過的時間，讀 CI log、跑測試的時間都算在內。這 15 分鐘的目標是在本機看到 issue 描述的那個症狀：同一個斷言、同一行、同樣的錯誤訊息，至少一次。途中冒出別的失敗不算重現，另外開一個 issue 記下來。
+
+建議照這個順序試，越前面越便宜，不必每一步都做：
+
+1. **讀 CI log 與失敗時的 trace。** Vitest 會印出失敗前每個 `userEvent` 步驟的開始時間與耗時，看它分辨是「很慢」還是「根本沒發生」。例如 #174 的三個步驟在 150ms 內就做完了，之後一整秒都沒有 redirect，所以問題不是負載讓步驟變慢。CI 會把失敗截圖上傳成 artifact（`failure-screenshots-chromium`、`failure-screenshots-firefox`），也一起看。
+2. **用同一個瀏覽器單獨跑那個檔。** Firefox 的跑法見上面的「Chromium 與 Firefox」。
+3. **加 `--repeats`**，例如 `pnpm exec vitest run --project browser <檔案> --repeats 10`，每個測試重複跑十次。
+4. **加負載**，見下面的「在本機重現高負載」。
+5. **照 CI 的方式跑整個 project**：別的測試檔留下的狀態，也可能是原因。
+
+### 時間到了：讓下一次失敗留下證據
+
+15 分鐘內重現不出來，就不再試了，也不用先問，直接做這兩件事：
+
+- 開一個只加診斷、不修 bug 的小 PR，用 `Refs #N` 連到 issue（不寫 `Fixes`），issue 保持開著。診斷要永久留著：讓那個斷言失敗時，訊息就帶出分辨各個假設所需的狀態。例如把 `expect.poll(() => redirects.length).toBe(1)` 改成 poll 一個物件，裡面放 redirect 次數、表單上的值、錯誤訊息與送出過的請求，再用 `toEqual(expect.objectContaining({ redirects: 1 }))` 比對，失敗時的 diff 就會印出整個物件（`apps/web/src/app/testing.tsx` 的 `signInProgress`）。不要用 `toMatchObject`：它的 diff 會把沒比對的欄位藏起來。不要用之後要刪掉的暫時 log。
+- 在 issue 上留言，列出已經排除的可能、各自的證據，以及還剩下哪些假設、每個假設在下次失敗時會留下什麼樣的證據。
+
+### CI 又紅的時候
+
+重跑紅掉的 job 之前，先找有沒有對應的 open issue（標題通常是「測試：…」）。有的話，把那次 run 的連結、失敗訊息和截圖 artifact 貼到 issue 上，再接著查。
+
+### 在本機重現高負載
 
 好幾個 agent 同時在一台機器上跑瀏覽器測試時（load average 4 到 10），只在負載下才出現的失敗會冒出來（#139）。懷疑一個測試在負載下不穩，或要確認修好了，就自己把負載拉高再跑：同時跑三份 `pnpm check`。不用另外安裝 `stress` 之類的工具，三份 `pnpm check` 的瀏覽器測試就是平常會遇到的那種負載。
 

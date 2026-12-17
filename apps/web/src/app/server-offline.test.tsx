@@ -9,7 +9,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { renderApp, unmountApps } from "./testing.tsx";
+import { loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -51,11 +51,16 @@ const newDevice = (): Device => {
 const visit = (
   server: FakeKushiServer,
   device: Device,
-  options: { readonly callback?: string; readonly redirects?: string[] } = {},
+  options: {
+    readonly callback?: string;
+    readonly redirects?: string[];
+    readonly requests?: string[];
+  } = {},
 ): VaultSource =>
   withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
     appOrigin: APP_ORIGIN,
-    fetch: server.fetch,
+    fetch:
+      options.requests === undefined ? server.fetch : loggingFetch(server.fetch, options.requests),
     openVault: server.openVault,
     settings: device.settings,
     cache: device.cache,
@@ -74,11 +79,14 @@ const editor = () =>
 /** Signs in to `server` on `device` and opens the app at `path`. */
 const signIn = async (server: FakeKushiServer, device: Device, path = "/") => {
   const redirects: string[] = [];
-  await renderApp("/", visit(server, device, { redirects }));
+  const requests: string[] = [];
+  await renderApp("/", visit(server, device, { redirects, requests }));
   await userEvent.click(page.getByRole("button", { name: "連到 Kushi 伺服器" }));
   await userEvent.fill(page.getByRole("textbox", { name: "伺服器網址" }), server.origin);
   await userEvent.click(page.getByRole("button", { name: "登入" }));
-  await expect.poll(() => redirects.length).toBe(1);
+  await expect
+    .poll(() => signInProgress(redirects, requests))
+    .toEqual(expect.objectContaining({ redirects: 1 }));
   const callback = server.approve(redirects[0] ?? "");
   unmountApps();
   const clock = createManualClock();

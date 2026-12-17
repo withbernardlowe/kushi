@@ -9,7 +9,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { renderApp, unmountApps } from "./testing.tsx";
+import { loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 /**
  * Each device's local cache, an IndexedDB database of its own, by the
@@ -60,13 +60,15 @@ const visit = (
   options: {
     readonly callback?: string;
     readonly redirects?: string[];
+    readonly requests?: string[];
     readonly now?: () => number;
     readonly reconnectWait?: (attempt: number) => Promise<void>;
   } = {},
 ): VaultSource =>
   withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
     appOrigin: APP_ORIGIN,
-    fetch: server.fetch,
+    fetch:
+      options.requests === undefined ? server.fetch : loggingFetch(server.fetch, options.requests),
     openVault: server.openVault,
     settings,
     cache: cacheOf(settings),
@@ -102,8 +104,11 @@ const signIn = async (
   options: { readonly reconnectWait?: (attempt: number) => Promise<void> } = {},
 ) => {
   const redirects: string[] = [];
-  await askToSignIn(server.origin, visit(server, settings, { redirects }));
-  await expect.poll(() => redirects.length).toBe(1);
+  const requests: string[] = [];
+  await askToSignIn(server.origin, visit(server, settings, { redirects, requests }));
+  await expect
+    .poll(() => signInProgress(redirects, requests))
+    .toEqual(expect.objectContaining({ redirects: 1 }));
   const callback = server.approve(redirects[0] ?? "");
   unmountApps();
   const clock = createManualClock();
@@ -156,9 +161,12 @@ describe("signing in to a Kushi server", () => {
   test("starting twice at once on coming back from signing in, as StrictMode does, signs in both times", async () => {
     const server = fakeKushiServer({ vaults: diary });
     const redirects: string[] = [];
+    const requests: string[] = [];
     const settings = memorySettings();
-    await askToSignIn(server.origin, visit(server, settings, { redirects }));
-    await expect.poll(() => redirects.length).toBe(1);
+    await askToSignIn(server.origin, visit(server, settings, { redirects, requests }));
+    await expect
+      .poll(() => signInProgress(redirects, requests))
+      .toEqual(expect.objectContaining({ redirects: 1 }));
     const source = visit(server, settings, { callback: server.approve(redirects[0] ?? "") });
     const starts = await Promise.all([source.start(), source.start()]);
     expect(starts.map((start) => start._tag)).toEqual(["Ready", "Ready"]);
@@ -226,10 +234,13 @@ describe("staying signed in", () => {
     unmountApps();
     server.revokeAll();
     const redirects: string[] = [];
-    await renderApp("/", visit(server, settings, { redirects }));
+    const requests: string[] = [];
+    await renderApp("/", visit(server, settings, { redirects, requests }));
     await expect.element(page.getByText(/請重新登入/)).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "登入" }));
-    await expect.poll(() => redirects.length).toBe(1);
+    await expect
+      .poll(() => signInProgress(redirects, requests))
+      .toEqual(expect.objectContaining({ redirects: 1 }));
   });
 });
 
