@@ -4,6 +4,9 @@
   // One Worker serves both the Kushi server and the app's static files (see docs/deploy.md).
   "main": "./apps/server/src/index.ts",
   "compatibility_date": "2026-12-10",
+  // ML-DSA in Web Crypto, to verify post-quantum passkeys (ADR 0012).
+  // Experimental: if its API changes, only the ML-DSA path is affected.
+  "compatibility_flags": ["webcrypto_modern_algorithms"],
   "assets": {
     "directory": "./apps/web/dist",
     "binding": "ASSETS",
@@ -11,14 +14,21 @@
     "not_found_handling": "single-page-application",
     // Paths the server answers. Without this the SPA fallback would hand
     // index.html to a browser that opens them. Add each new server route here.
-    "run_worker_first": ["/.well-known/*"],
+    "run_worker_first": ["/.well-known/*", "/auth/*", "/setup", "/login", "/account"],
   },
-  // One SQLite-backed Durable Object per vault. These migrations declare the
-  // classes; the vault's own SQL schema migrates when the object starts.
+  // One SQLite-backed Durable Object per vault, and one for the accounts and
+  // their passkeys. These migrations declare the classes; each object's own
+  // SQL schema migrates when the object starts.
   "durable_objects": {
-    "bindings": [{ "name": "VAULT", "class_name": "VaultObject" }],
+    "bindings": [
+      { "name": "VAULT", "class_name": "VaultObject" },
+      { "name": "ACCOUNTS", "class_name": "AccountObject" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["VaultObject"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["VaultObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["AccountObject"] },
+  ],
   // PR previews (`wrangler preview` in CI) do not inherit any binding from
   // production. Each Preview gets Durable Objects of its own, deleted with the
   // Preview, but the binding must be repeated here. KV namespaces and R2
@@ -26,7 +36,10 @@
   // production ones.
   "previews": {
     "durable_objects": {
-      "bindings": [{ "name": "VAULT", "class_name": "VaultObject" }],
+      "bindings": [
+        { "name": "VAULT", "class_name": "VaultObject" },
+        { "name": "ACCOUNTS", "class_name": "AccountObject" },
+      ],
     },
   },
   // Served at kushi.<subdomain>.workers.dev until there is a custom domain.

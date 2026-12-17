@@ -46,7 +46,14 @@ export default defineConfig({
       // The server's tests run in workerd with the Worker that wrangler.jsonc
       // describes. They never reach Cloudflare's network.
       serverPlugins: [
-        cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" }, remoteBindings: false }),
+        cloudflareTest({
+          wrangler: { configPath: "./wrangler.jsonc" },
+          remoteBindings: false,
+          // Stand-ins for the registration codes production keeps as secrets.
+          miniflare: {
+            bindings: { SETUP_CODE: "test-setup-code", RECOVERY_CODE: "test-recovery-code" },
+          },
+        }),
       ],
     }),
   },
