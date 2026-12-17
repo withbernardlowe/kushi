@@ -131,7 +131,7 @@ const stringOf = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
 /** Every item `parse` makes of, or undefined when one is not what it should be. */
-const parseAll = <T,>(value: unknown, parse: (item: unknown) => T | undefined): T[] | undefined => {
+const parseAll = <T>(value: unknown, parse: (item: unknown) => T | undefined): T[] | undefined => {
   if (!Array.isArray(value)) return undefined;
   const items: T[] = [];
   for (const item of value) {

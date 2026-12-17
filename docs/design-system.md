@@ -103,7 +103,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
 
 - **頂列**高 `topbar-height`，橫跨整個畫面，底色 `paper`，文字 `ui-body`、`ink-muted`，下方一條 `line`。
   - 左邊是 ☰（開關側欄的圖示按鈕，`aria-label`「側欄」，用 `aria-expanded` 表示側欄是否打開），接著是麵包屑「目錄 / 筆記名稱.md」：目錄 `ink-meta`、筆記名稱 `ink-muted`、副檔名 `ink-faint`，都不能點；太長時用「…」截斷。還沒選筆記時，麵包屑的位置顯示筆記庫的名稱。
-  - 右邊是「⋯」選單（`aria-label`「更多」，見 Menu）。M1 只有「開啟其他目錄」：換成新的筆記庫後網址回到 `/`，主區顯示「從左邊選一篇筆記。」。搜尋等到 M3。
+  - 右邊是「⋯」選單（`aria-label`「更多」，見 Menu）。M1 只有「開啟其他目錄」：換成新的筆記庫後網址回到 `/`，主區顯示「從左邊選一篇筆記。」。搜尋等到 M3。筆記庫在 Kushi 伺服器上時，多一個開關項目「離線也能打開全部筆記」（`menuitemcheckbox`，打開時右邊一個 ✓，預設關閉，每台裝置各自記住）；選了之後過 300ms 才關閉選單，讓人看到勾的變化。
   - 頂列上的按鈕照 Button 的規則，不加外框，至少 `control-height` 見方。
 - **開關側欄**：按 ☰，或 ⌘⇧\（macOS）／Ctrl+Shift+\（其他系統），焦點在哪裡都可以，焦點不會移動。輸入法組字中按快速鍵不觸發。快速鍵的規則見 [keyboard-shortcuts.md](keyboard-shortcuts.md)。開關狀態存在 localStorage 的 `kushi-sidebar`，重新打開時維持上次的狀態；第一次是開的。
 - **側欄**寬 `sidebar-width`，是固定的一欄，不是疊在文字上的浮動層：Kushi 之後也拿它管理專案和任務。底色 `paper-sunk`，右邊一條 `line`。
@@ -302,6 +302,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 - 頂列「⋯」的選單已經照下面做出來：按鈕用 invoker command（`commandfor`、`command="toggle-popover"`）打開 `popover="auto"` 的選單，用 anchor positioning 放在按鈕下方、靠右對齊，放不下時翻到另一邊。點外面或按 Esc 關閉，焦點回到按鈕。用鍵盤（Enter、空白鍵、↓）打開時焦點移到第一項，用滑鼠打開時焦點留在按鈕上；項目之間用 ↑↓、Home、End 移動（`focusgroup="menu"`，不支援的瀏覽器由程式補上）。選了一項就關閉。項目 `ui-body`、`ink-muted`，內距 `space-1` `space-3`、圓角 `radius-item`，hover 與鍵盤焦點時 `label` 底、`ink` 字。
 - 和 LinkSuggest 同一種浮出層。快捷鍵用 `ink-muted` 靠右。
 - 刪除放最後，用分隔線隔開，用 `danger`。項目文字是動詞。
+- 暫時不能用的項目（離線時的「改名」「搬移到…」）照樣列出、照樣能聚焦，標 `aria-disabled`，字改成 `ink-faint`，沒有 hover 底色，按了沒反應。原因寫在選單最下面，用分隔線隔開，`ink-muted`，例如「離線時無法改名」，並用 `aria-describedby` 接到那些項目上。
 
 ### Dialog
 

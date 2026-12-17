@@ -27,7 +27,13 @@ import {
   type VaultEntry,
   type VaultFolder,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, ok, type Result, unreachable } from "@kushi/core/lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  ok,
+  type Result,
+  unreachable,
+} from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   applyChanges,
@@ -294,7 +300,13 @@ export const kushiServerVault = (
 
   // Sending the pending list ----------------------------------------------
 
-  const keepNote = (note: CachedNote) => cache.writeNotes([note]);
+  /** The version of each note the cache holds; read from the cache once, when first needed. */
+  let cachedVersions: Map<NotePath, ServerVersion> | undefined;
+  const keepNotes = async (notes: readonly CachedNote[]) => {
+    for (const note of notes) cachedVersions?.set(note.path, note.version);
+    await cache.writeNotes(notes);
+  };
+  const keepNote = (note: CachedNote) => keepNotes([note]);
 
   /** Every path on the server: the names a conflict copy must not take. */
   const takenPaths = (): ReadonlySet<string> => new Set<string>(localEntries().keys());
@@ -323,11 +335,14 @@ export const kushiServerVault = (
    * has one; "stop" when the server cannot be reached or refuses this
    * device, so the change stays and the list waits.
    */
-  type Sent = { readonly _tag: "sent"; readonly version?: ServerVersion } | { readonly _tag: "stop" };
+  type Sent =
+    | { readonly _tag: "sent"; readonly version?: ServerVersion }
+    | { readonly _tag: "stop" };
   const sent = (version?: ServerVersion): Sent =>
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
   const stopOn = (error: RequestError): Sent | undefined =>
-    error._tag === "ServerUnreachable" || error._tag === "Forbidden" ||
+    error._tag === "ServerUnreachable" ||
+    error._tag === "Forbidden" ||
     error._tag === "IncompatibleApiVersion"
       ? { _tag: "stop" }
       : undefined;
@@ -464,7 +479,8 @@ export const kushiServerVault = (
   /** Downloads, in batches, every note the cache lacks or holds an older version of. */
   const fetchAll = (): Promise<void> => {
     fetching ??= (async () => {
-      const have = await cache.noteVersions();
+      cachedVersions ??= new Map(await cache.noteVersions());
+      const have = cachedVersions;
       const wanted = (listed?.entries ?? []).flatMap((entry) =>
         entry.kind === "file" && isNote(entry.path) && have.get(entry.path) !== entry.version
           ? [entry.path]
@@ -473,7 +489,7 @@ export const kushiServerVault = (
       for (let start = 0; start < wanted.length; start += BATCH) {
         const read = reached(await server.readMany(wanted.slice(start, start + BATCH)));
         if (read._tag === "Err") return;
-        await cache.writeNotes(read.value);
+        await keepNotes(read.value);
       }
     })().finally(() => {
       fetching = undefined;
@@ -559,7 +575,13 @@ export const kushiServerVault = (
         await savePending();
         if (online) void sendPending();
       } else {
-        await enqueue({ type: "write", path, text, base: serverVersion(path, expected.token), token });
+        await enqueue({
+          type: "write",
+          path,
+          text,
+          base: serverVersion(path, expected.token),
+          token,
+        });
       }
       return ok(versionOf(token));
     },
@@ -587,7 +609,10 @@ export const kushiServerVault = (
     readVersion: async (path) => {
       await loaded();
       const refreshed = await refresh();
-      if (refreshed._tag === "Err" && !(unreachableServer(refreshed.error) && listed !== undefined)) {
+      if (
+        refreshed._tag === "Err" &&
+        !(unreachableServer(refreshed.error) && listed !== undefined)
+      ) {
         return err(accessFailed(refreshed.error));
       }
       const version = localVersion(path);

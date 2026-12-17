@@ -85,7 +85,13 @@ export class ApiHandler extends WorkerEntrypoint {
       return reply(404, { error: "no_such_route" });
     }
     const vaultId = decodeURIComponent(route[1]);
-    const access = await vaultAccess(this.env, auth, props, vaultId, scopeFor(request.method, route[2]));
+    const access = await vaultAccess(
+      this.env,
+      auth,
+      props,
+      vaultId,
+      scopeFor(request.method, route[2]),
+    );
     if (access._tag === "NotGranted") return refuse(403, { error: "forbidden" });
     if (access._tag === "InsufficientScope") {
       // The challenge tells an OAuth client which scope to ask for.

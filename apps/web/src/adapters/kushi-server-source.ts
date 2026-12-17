@@ -348,7 +348,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
    */
   const exclusively =
     options.exclusively ??
-    (<T,>(refresh: () => Promise<T>): Promise<T> =>
+    (<T>(refresh: () => Promise<T>): Promise<T> =>
       navigator.locks.request("kushi-server-token", refresh));
 
   /**
@@ -439,7 +439,11 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     if (trouble !== undefined) return { _tag: "ServerTrouble", server, trouble };
     // Listing the vaults also finds out whether the server still accepts this sign-in.
     const vaults = await serverAt(server, options.fetch).vaults(await accessToken());
-    if (vaults._tag === "Err" && vaults.error._tag === "BadAnswer" && connection.vault !== undefined) {
+    if (
+      vaults._tag === "Err" &&
+      vaults.error._tag === "BadAnswer" &&
+      connection.vault !== undefined
+    ) {
       return { _tag: "Ready", vault: vaultOn(server, connection.vault) };
     }
     if (vaults._tag === "Err") {
