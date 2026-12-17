@@ -84,6 +84,11 @@ export const testProjects = <Provider, Commands, ServerPlugins>(
       name: "server",
       include: SERVER_TESTS,
       exclude: [...configDefaults.exclude],
+      // The first request a test file sends to the Worker loads the Worker's
+      // whole module graph through Vite (passkey libraries included): about
+      // 3s alone, over 5s under a full `pnpm check`. Vitest's default 5s
+      // timeout would fail whichever test sends that first request.
+      testTimeout: 30_000,
     },
   },
   {
