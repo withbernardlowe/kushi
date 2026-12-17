@@ -197,7 +197,10 @@ const signedInRoute = async (
   const grant = /^DELETE \/auth\/grants\/([\w-]+)$/.exec(route);
   if (grant?.[1] !== undefined) {
     const revoked = await revokeGrant(env, oauth, account.id, grant[1]);
-    return revoked === "Revoked" ? reply(200, {}) : problem(404, "這個帳號沒有授權給這個 app。");
+    return match(revoked, {
+      Ok: () => reply(200, {}),
+      Err: () => problem(404, "這個帳號沒有授權給這個 app。"),
+    });
   }
   return problem(404, "沒有這個路徑。");
 };

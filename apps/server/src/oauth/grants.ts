@@ -6,7 +6,7 @@
 // hands, and the whole grant ends (spec #146, user story 19).
 import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
-import { fromPromise } from "@kushi/core/lib/result/index.ts";
+import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { accounts } from "../auth/session.ts";
 import { OAUTH_ROUTES } from "./provider.ts";
@@ -192,17 +192,23 @@ export const accountGrants = async (
     .toSorted((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt));
 };
 
+/** The account has no grant with this ID. */
+export class GrantNotFound {
+  readonly _tag = "GrantNotFound";
+  constructor(readonly grantId: string) {}
+}
+
 /** Revokes one of the account's grants: its tokens stop working at once. */
 export const revokeGrant = async (
   env: Env,
   oauth: OAuthHelpers,
   accountId: string,
   grantId: string,
-): Promise<"Revoked" | "NotFound"> => {
+): AsyncResult<void, GrantNotFound> => {
   const grants = await accountGrants(env, oauth, accountId);
-  if (!grants.some((grant) => grant.id === grantId)) return "NotFound";
+  if (!grants.some((grant) => grant.id === grantId)) return err(new GrantNotFound(grantId));
   await endGrant(env, oauth, { id: grantId, accountId });
-  return "Revoked";
+  return ok(undefined);
 };
 
 const SYSTEMS: readonly (readonly [RegExp, string])[] = [
