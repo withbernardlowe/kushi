@@ -34,6 +34,8 @@
       "/live/*",
     ],
   },
+  // Workers Logs, so console.error shows on the Worker's Observability tab.
+  "observability": { "enabled": true },
   // One SQLite-backed Durable Object per vault, and one for the accounts and
   // their passkeys. These migrations declare the classes; each object's own
   // SQL schema migrates when the object starts.
@@ -73,10 +75,25 @@
     // production ones. Written by scripts/setup-cloudflare.sh storage.
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "306c1a1b6ef1406a934b48009f8a8b6d" }],
     "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
+    // Previews do not inherit it from production either.
+    "observability": { "enabled": true },
   },
-  // Served at kushi.<subdomain>.workers.dev until there is a custom domain.
-  "workers_dev": true,
-  // Kept on as before for the workers.dev URLs of PR previews,
-  // pr-<n>-kushi.<subdomain>.workers.dev.
-  "preview_urls": true,
+  // Production at kushi.yurenju.me; PR previews at
+  // pr-<n>.kushi-preview.yurenju.me, a hostname that serves only Previews.
+  // `wrangler deploy` sends this whole list (replace_state), so a Custom
+  // Domain left out here is removed from the Worker. A self-hosted deploy
+  // drops these routes for its own domain (scripts/self-host/self-host.ts).
+  "routes": [
+    { "pattern": "kushi.yurenju.me", "custom_domain": true },
+    {
+      "pattern": "kushi-preview.yurenju.me",
+      "custom_domain": true,
+      "enabled": false,
+      "previews_enabled": true,
+    },
+  ],
+  // No workers.dev URLs: a passkey is bound to its domain, so production and
+  // each Preview have one address each.
+  "workers_dev": false,
+  "preview_urls": false,
 }

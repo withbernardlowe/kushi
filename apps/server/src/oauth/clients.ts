@@ -45,3 +45,25 @@ export const clientDocument = (request: Request): Response | undefined => {
   if (body === undefined) return undefined;
   return Response.json(body, { headers: { "Cache-Control": "public, max-age=300" } });
 };
+
+const urlOf = (input: RequestInfo | URL): string =>
+  input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+
+const methodOf = (input: RequestInfo | URL, init: RequestInit | undefined): string =>
+  init?.method ?? (input instanceof Request ? input.method : "GET");
+
+/**
+ * `network`, except that a request for one of the documents on an origin this
+ * server serves is answered here. The OAuth provider fetches a client's
+ * document from its URL with the global fetch, and on a Worker Preview's
+ * custom domain a fetch from the Worker to its own hostname does not reach it.
+ */
+export const answeringOwnDocuments =
+  (network: typeof fetch, served: ReadonlySet<string>): typeof fetch =>
+  async (input, init) => {
+    const url = new URL(urlOf(input));
+    const own = served.has(url.origin)
+      ? clientDocument(new Request(url, { method: methodOf(input, init) }))
+      : undefined;
+    return own ?? network(input, init);
+  };

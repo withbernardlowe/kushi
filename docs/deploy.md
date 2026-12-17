@@ -52,7 +52,8 @@ scripts/deploy-kushi.sh recover
 
 ## kushi repo 自己的部署
 
-- **正式版**：`kushi.<子網域>.workers.dev`。`main` 上的 check 通過後，`check.yml` 的 `deploy` job 執行 `wrangler deploy`。
+- **正式版**：`kushi.yurenju.me`。`main` 上的 check 通過後，`check.yml` 的 `deploy` job 執行 `wrangler deploy`。
+- **網域**：正式版的 `kushi.yurenju.me` 和只給預覽用的 `kushi-preview.yurenju.me` 都是 Custom Domain，寫在 `wrangler.jsonc` 的 `routes`。`wrangler deploy` 每次都送出整份網域清單，沒寫在 `routes` 的 Custom Domain 會從 Worker 上拿掉，所以在 dashboard 加網域之後也要寫進 `routes`。`workers_dev` 與 `preview_urls` 都關掉：passkey 綁定網域，正式版與每個預覽各只有一個網址。自架的部署精靈會丟掉這些 `routes`，換成自架者自己的網域。
 - **PR 預覽版**：PR 上的 check 通過後，`preview` job 部署一份預覽，並在 PR 上留一則留言，之後每次部署都更新這則留言。從 fork 發的 PR 拿不到 secrets，會跳過這個 job。
 - 兩個 job 部署前都會跑 `node scripts/verify-dist.ts`，確認 build 產物裡有 manifest、service worker 和 `version.json`，而且 JavaScript 裡沒有只給 dev 用的程式（`kushiDevEditor` 與編輯器的 snapshot 模組）。
 - 畫面上的 commit 短 hash 表示部署的是哪一版。PR 預覽版顯示的是 PR head 的 hash。
@@ -79,7 +80,7 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 
 ### PR 預覽：Worker Previews
 
-PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>-kushi.<子網域>.workers.dev`。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。
+PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>.kushi-preview.yurenju.me`：`kushi-preview.yurenju.me` 這個 Custom Domain 關掉正式版（`enabled: false`）、打開預覽（`previews_enabled: true`），本身不回應，每個 Preview 掛在它底下的子網域。CI 用 PR 編號組出這個網址留言在 PR 上。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。
 
 - Preview 不繼承正式版的任何 binding，要用的都寫在 `wrangler.jsonc` 的 `previews` 區塊。
 - 每個 Preview 的 Durable Object 由 Cloudflare 自動隔離，Preview 刪掉時資料一起刪掉；但 binding 本身（`VAULT`）仍要在 `previews` 區塊再寫一次，否則預覽裡的程式拿不到它。
@@ -105,7 +106,7 @@ Kushi 是 PWA，service worker 會把整個 app 存在本機，所以部署之�
 
 ## CI 的第一次設定、換帳號、輪替 token
 
-這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，建立 KV 與 R2、產生預覽的註冊碼，最後觸發一次部署並打開網址確認：
+這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，建立 KV 與 R2、產生預覽的註冊碼，最後觸發一次部署並打開網址確認。換帳號時，`yurenju.me` 這個 zone 要在新帳號裡，`wrangler deploy` 才能把 `routes` 裡的兩個網域掛上去：
 
 ```bash
 scripts/setup-cloudflare.sh
@@ -121,7 +122,7 @@ scripts/setup-cloudflare.sh storage
 
 需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。環境變數裡有 `GH_TOKEN`（或 `GITHUB_TOKEN`）時，`gh` 會用它而不是你登入的帳號；它沒有寫入 secrets 的權限時 `gh secret set` 會回 403，精靈會說明並給出 repo 的 secrets 頁面（`https://github.com/<owner>/<repo>/settings/secrets/actions/new`），可以在那裡手動新增，或用 `env -u GH_TOKEN gh auth login` 之後重跑。
 
-精靈只設定 PR 預覽的註冊碼。正式版的「建立擁有者」碼不經過 CI：PR 合進 `main`、CI 部署之後，產生一個隨機碼（例如 `node scripts/setup-cloudflare/cli.ts code`），用 `pnpm exec wrangler secret put SETUP_CODE` 寫入，再打開 `https://kushi.<子網域>.workers.dev/setup#<碼>` 註冊第一把 passkey。passkey 全部遺失時，同樣產生新碼，用 `pnpm exec wrangler secret put RECOVERY_CODE` 寫入，打開 `/setup#<碼>`。精靈結束時會把這兩件事列在「還要手動做的事」裡。
+精靈只設定 PR 預覽的註冊碼。正式版的「建立擁有者」碼不經過 CI：PR 合進 `main`、CI 部署之後，產生一個隨機碼（例如 `node scripts/setup-cloudflare/cli.ts code`），用 `pnpm exec wrangler secret put SETUP_CODE` 寫入，再打開 `https://kushi.yurenju.me/setup#<碼>` 註冊第一把 passkey。passkey 全部遺失時，同樣產生新碼，用 `pnpm exec wrangler secret put RECOVERY_CODE` 寫入，打開 `/setup#<碼>`。精靈結束時會把這兩件事列在「還要手動做的事」裡。
 
 API token 的權限：Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），Workers KV Storage: Edit、Workers R2 Storage: Edit（帳號層級），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
 

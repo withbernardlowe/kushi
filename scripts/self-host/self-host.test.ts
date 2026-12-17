@@ -181,8 +181,17 @@ const base = {
   previews: {
     kv_namespaces: [{ binding: "OAUTH_KV", id: "kushi-repo-preview-id" }],
   },
-  workers_dev: true,
-  preview_urls: true,
+  routes: [
+    { pattern: "kushi.yurenju.me", custom_domain: true },
+    {
+      pattern: "kushi-preview.yurenju.me",
+      custom_domain: true,
+      enabled: false,
+      previews_enabled: true,
+    },
+  ],
+  workers_dev: false,
+  preview_urls: false,
 };
 
 describe("resourcesFor", () => {
@@ -207,7 +216,7 @@ describe("deployConfig", () => {
     resources: { OAUTH_KV: "kv-id-1", ATTACHMENTS: "my-kushi-attachments" },
   };
 
-  test("points the bindings at the person's own resources and drops the repo's previews", () => {
+  test("points the bindings at the person's own resources and drops the repo's previews and domains", () => {
     const result = deployConfig(base, state);
     expect(result).toEqual({
       ok: true,

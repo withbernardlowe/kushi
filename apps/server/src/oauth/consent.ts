@@ -41,9 +41,14 @@ const failure = (error: AuthorizationError | CimdFetchError): Response => {
   if (error instanceof AuthorizationError && error.redirectTo !== undefined) {
     return Response.redirect(error.redirectTo, 302);
   }
-  return error instanceof AuthorizationError
-    ? problemPage("無法授權", `這個授權要求有問題：${error.description}`)
-    : problemPage("無法授權", "讀不到這個 app 的描述檔，無法確認它是誰。請稍後再試。");
+  if (error instanceof AuthorizationError) {
+    return problemPage("無法授權", `這個授權要求有問題：${error.description}`);
+  }
+  // The page cannot say why (the document's host is not the user's to fix),
+  // so the Worker's logs do: the URL and the fetch or validation failure.
+  // oxlint-disable-next-line eslint/no-console -- the only trace of this failure
+  console.error(error.message);
+  return problemPage("無法授權", "讀不到這個 app 的描述檔，無法確認它是誰。請稍後再試。");
 };
 
 const vaultChoices = (vaults: readonly VaultSummary[]): string =>

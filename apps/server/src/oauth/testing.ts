@@ -25,9 +25,10 @@ export const CLI = {
 export type Client = { readonly clientId: string; readonly redirectUri: string };
 
 /**
- * Sends the Worker's own outgoing requests to itself: the OAuth provider
- * fetches a client's metadata document from its URL, which is on this
- * server, and a test has no network.
+ * Sends requests to this server's origin to the Worker: a test has no
+ * network, and clients such as the HTTP sync client call the server with the
+ * global fetch. (The OAuth provider's fetches of the app's and the CLI's
+ * documents never leave the Worker; see answeringOwnDocuments.)
  */
 export const routeFetchToWorker = (): void => {
   const original = globalThis.fetch;
