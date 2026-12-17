@@ -26,6 +26,7 @@ import {
   type VaultAdapter,
 } from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
+import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import {
   ServerRequestFailed,
   type ServerSignIn,
@@ -70,10 +71,15 @@ export type KushiServerOptions = {
   readonly reconnectWait?: (attempt: number) => Promise<void>;
   /** Runs a token refresh alone; by default under a Web Lock shared by every tab. */
   readonly exclusively?: <T>(refresh: () => Promise<T>) => Promise<T>;
+  /** The IndexedDB database of the local cache (本機快取); tests give each device its own. */
+  readonly cache?: string;
 };
 
 const CONNECTION_KEY = "kushi-server";
 const SIGN_IN_KEY = "kushi-server-sign-in";
+/** 離線也能打開全部筆記 on this device: "on", or absent for off. */
+const OFFLINE_ALL_KEY = "kushi-server-offline-all";
+const CACHE_DATABASE = "kushi-cache";
 /** A token this close to expiring is refreshed before it is used. */
 const EXPIRY_MARGIN_MS = 60_000;
 
@@ -388,12 +394,18 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     });
   };
 
+  const cacheOf = (server: string, vault: VaultSummary): LocalCache =>
+    indexedDbCache(options.cache ?? CACHE_DATABASE, `${server} ${vault.id}`);
+
   const vaultOn = (server: string, vault: VaultSummary): VaultAdapter =>
-    kushiServerAdapter(
-      vault.name,
-      openVault({ server, vault: vault.id, accessToken }),
-      options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait },
-    );
+    kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
+      cache: cacheOf(server, vault),
+      offlineAll: {
+        read: () => options.settings.read(OFFLINE_ALL_KEY) === "on",
+        write: (on) => options.settings.write(OFFLINE_ALL_KEY, on ? "on" : undefined),
+      },
+      ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
+    });
 
   /** Exchanges the code the server sent back for tokens, and keeps them. */
   const finishSignIn = async (query: string): Promise<VaultStart | undefined> => {
@@ -434,9 +446,20 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     if (connection === undefined) return undefined;
     const server = connection.server;
     const trouble = await serverAt(server, options.fetch).compatibility();
+    // Offline, the vault chosen last time opens from the local cache.
+    if (trouble === "unreachable" && connection.vault !== undefined) {
+      return { _tag: "Ready", ...vaultOn(server, connection.vault) };
+    }
     if (trouble !== undefined) return { _tag: "ServerTrouble", server, trouble };
     // Listing the vaults also finds out whether the server still accepts this sign-in.
     const vaults = await serverAt(server, options.fetch).vaults(await accessToken());
+    if (
+      vaults._tag === "Err" &&
+      vaults.error._tag === "BadAnswer" &&
+      connection.vault !== undefined
+    ) {
+      return { _tag: "Ready", ...vaultOn(server, connection.vault) };
+    }
     if (vaults._tag === "Err") {
       const signedOut = vaults.error._tag === "Refused" && vaults.error.status === 401;
       return { _tag: "ServerTrouble", server, trouble: signedOut ? "signedOut" : "unreachable" };

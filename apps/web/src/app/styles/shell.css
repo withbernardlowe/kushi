@@ -114,6 +114,14 @@
   color: var(--ink-muted);
 }
 
+/* Why the items above are off, under them, quieter. */
+.menu-note {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) var(--space-3) 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink-muted);
+}
+
 .menu-item {
   display: block;
   inline-size: 100%;
@@ -136,6 +144,26 @@
   &:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
+  }
+
+  &[aria-disabled="true"] {
+    color: var(--ink-faint);
+    cursor: default;
+  }
+
+  /* A switch in the menu: its check mark at the end, where a shortcut would be. */
+  & .menu-check {
+    float: inline-end;
+    margin-inline-start: var(--space-5);
+    visibility: hidden;
+  }
+
+  &[aria-checked="true"] .menu-check {
+    visibility: visible;
+  }
+
+  &[aria-disabled="true"]:hover {
+    background: none;
   }
 }
 

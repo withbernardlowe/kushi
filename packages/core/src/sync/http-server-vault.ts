@@ -12,6 +12,7 @@ import {
   unreachable,
   tryCatch,
 } from "../lib/result/index.ts";
+import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import {
   AlreadyExists,
   FileNotFound,
@@ -28,6 +29,7 @@ import {
   IncompatibleApiVersion,
   type ListEntry,
   type Listing,
+  type ReadNote,
   type Moved,
   type RequestError,
   ServerUnreachable,
@@ -86,6 +88,11 @@ export const apiPaths = {
     `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}`,
   folder: (vault: string, path: string) =>
     `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
+  /**
+   * A batch read: POSTed with the body `{ "paths": [...] }`, answered with
+   * one JSON `ReadNote` per line (NDJSON), streamed as the server reads them.
+   */
+  notes: (vault: string) => `${vaultPath(vault)}/notes`,
   move: (vault: string) => `${vaultPath(vault)}/move`,
   search: (vault: string, query: string) =>
     `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
@@ -194,6 +201,9 @@ const parseEntry = (value: unknown): ListEntry | undefined => {
   return { kind: "file", path, version, hash };
 };
 
+/** An entry of the file list as JSON gives it back; undefined when it is not one. */
+export const parseListEntry = parseEntry;
+
 const parseEntries = (value: unknown): ListEntry[] | undefined => {
   if (!Array.isArray(value)) return undefined;
   const entries = value.map(parseEntry);
@@ -248,6 +258,32 @@ export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
     default:
       return undefined;
   }
+};
+
+const parseReadNote = (value: unknown): ReadNote | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const text = stringAt(value, "text");
+  const written = parseWritten(value);
+  return path === undefined || text === undefined || written === undefined
+    ? undefined
+    : { path, text, ...written };
+};
+
+/** The notes of a batch read's NDJSON body; undefined when a line is not one. */
+const parseReadNotes = (body: string): ReadNote[] | undefined => {
+  const notes: ReadNote[] = [];
+  for (const line of body.split("\n")) {
+    if (line.trim() === "") continue;
+    const value = tryCatch(
+      (): unknown => JSON.parse(line),
+      (cause) => new ServerUnreachable(cause),
+    );
+    const note = value._tag === "Ok" ? parseReadNote(value.value) : undefined;
+    if (note === undefined) return undefined;
+    notes.push(note);
+  }
+  return notes;
 };
 
 const parseMatch = (value: unknown): SearchMatch | undefined => {
@@ -541,6 +577,25 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
       );
       if (bytes._tag === "Err") return bytes;
       return ok({ content: new Uint8Array(bytes.value), version, hash });
+    },
+    readMany: async (paths) => {
+      const response = plain(
+        await request("POST", apiPaths.notes(vault), {
+          headers: { "Content-Type": "application/json" },
+          body: encodeUtf8(JSON.stringify({ paths })),
+        }),
+      );
+      if (response._tag === "Err") return response;
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      if (bytes._tag === "Err") return bytes;
+      const text = decodeUtf8(new Uint8Array(bytes.value));
+      const notes = text._tag === "Ok" ? parseReadNotes(text.value) : undefined;
+      return notes === undefined
+        ? err(new ServerUnreachable("A batch read came back as something else."))
+        : ok(notes);
     },
     write: async (path, content, expected) =>
       parsed(
