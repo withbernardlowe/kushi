@@ -342,7 +342,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
    */
   const exclusively =
     options.exclusively ??
-    (<T,>(refresh: () => Promise<T>): Promise<T> =>
+    (<T>(refresh: () => Promise<T>): Promise<T> =>
       navigator.locks.request("kushi-server-token", refresh));
 
   /**

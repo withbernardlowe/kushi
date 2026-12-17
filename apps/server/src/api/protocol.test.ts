@@ -3,6 +3,7 @@
 // Plus what only HTTP has: the protocol version each request claims, and
 // attachments stored in R2 once per content.
 import { exports as worker, env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
@@ -49,14 +50,19 @@ const must = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknow
 const bytes = (content: string | Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> =>
   typeof content === "string" ? encodeUtf8(content) : content;
 
-/** A fresh vault holding `seed`, put there through the API itself. */
+/**
+ * A fresh vault holding `seed`, put there inside its object (a contract
+ * seeds a thousand files; over HTTP that takes seconds).
+ */
 const open = async (seed: ProtocolSeed): Promise<ServerVault> => {
-  const server = client(await createVault(token, crypto.randomUUID()));
-  for (const folder of seed.folders ?? []) must(await server.createFolder(notePath(folder)));
-  for (const [path, content] of Object.entries(seed.files)) {
-    must(await server.create(notePath(path), bytes(content)));
-  }
-  return server;
+  const id = await createVault(token, crypto.randomUUID());
+  await runInDurableObject(env.VAULT.get(env.VAULT.idFromName(id)), async (vault) => {
+    for (const folder of seed.folders ?? []) must(vault.createFolder(notePath(folder)));
+    for (const [path, content] of Object.entries(seed.files)) {
+      must(await vault.create(notePath(path), bytes(content)));
+    }
+  });
+  return client(id);
 };
 
 describeProtocolContract(open);

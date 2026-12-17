@@ -87,6 +87,16 @@ export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles =>
   filesOfTargets(filesIn(tree));
 
 /**
+ * The files of a vault from the paths of its files, as a server lists
+ * them: what is in a dot folder, or is a dot file, is left out, as
+ * `vaultFilesOf` leaves it out of a tree.
+ */
+export const vaultFilesOfPaths = (paths: readonly NotePath[]): VaultFiles =>
+  filesOfTargets(
+    paths.filter((path) => !path.split("/").some(isDotEntry)).map((path) => targetAt(path)),
+  );
+
+/**
  * The files of a vault once each file `moves` names (old path → new path)
  * has moved, every other file where it was: what a link will resolve
  * against after a move, worked out before the move is made.

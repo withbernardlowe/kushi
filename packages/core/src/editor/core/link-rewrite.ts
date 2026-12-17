@@ -299,6 +299,43 @@ export const linkReplacements = (plan: MovePlan, path: NotePath, text: string): 
 };
 
 /**
+ * The name a link and the files it may point to share: the last segment of
+ * a path (after `.` and `..` are taken), without regard to case, `.md`
+ * taken off its end as often as it is there. A link points to a file only
+ * when both have the same name, so a move changes the links of a note only
+ * if the note moves or one of its links has the name of a file that moves.
+ */
+export const linkNameOf = (path: string): string => {
+  const segments: string[] = [];
+  for (const segment of path.split("/")) {
+    if (segment === "..") segments.pop();
+    else if (segment !== "." && segment !== "") segments.push(segment);
+  }
+  let name = (segments.at(-1) ?? "").toLowerCase();
+  while (name.endsWith(".md")) name = name.slice(0, -".md".length);
+  return name;
+};
+
+/**
+ * The names (`linkNameOf`) of the files the links of `text`, a note's
+ * text, are written to point to: the links drawn as links, as
+ * `rewriteLinks` reads them, whether or not a file is there.
+ */
+export const linkNamesIn = (text: string): Set<string> => {
+  const note = parseNoteText(text.startsWith(BOM) ? text.slice(BOM.length) : text);
+  const names = new Set<string>();
+  note.lines.forEach((line, index) => {
+    for (const source of linkSourcesOf(line.text, describeNoteLine(note, index))) {
+      const written = line.text.slice(source.range.from, source.range.to);
+      names.add(
+        linkNameOf(source.syntax === "markdown" ? markdownDestinationPath(written) : written),
+      );
+    }
+  });
+  return names;
+};
+
+/**
  * The notes of `notes` whose links a move changes, rewritten so every link
  * that pointed to a file still points to it (ADR 0009); every other byte
  * stays as it was. A note none of whose links change is left out.

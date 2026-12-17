@@ -278,11 +278,7 @@ const Workspace = () => {
                   登入
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => void startAgain()}
-                >
+                <button type="button" className="button" onClick={() => void startAgain()}>
                   再試一次
                 </button>
               )}

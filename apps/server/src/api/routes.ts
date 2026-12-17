@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { insufficientScope, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
-import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
+import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import {
   API_VERSION_HEADER,
   type ErrorBody,
@@ -15,7 +15,7 @@ import {
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { accounts } from "../auth/session.ts";
 import { grantedVaults, parseGrantProps, type Scope, vaultAccess } from "../oauth/grant.ts";
-import type { Outcome } from "../vault/vault-object.ts";
+import type { Outcome, VaultObject } from "../vault/vault-object.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -50,7 +50,7 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders)$/;
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders|move)$/;
 
 /** What a method needs: reading, or changing something. */
 const scopeFor = (method: string): Scope =>
@@ -116,6 +116,32 @@ export class ApiHandler extends WorkerEntrypoint {
     });
   }
 
+  /** Moves a file or folder: the body is a `MoveBody`. */
+  private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
+    const body = await fromPromise(
+      () => request.json<unknown>(),
+      () => undefined,
+    );
+    const value = body._tag === "Ok" && isRecord(body.value) ? body.value : {};
+    const path = (key: string) => {
+      const raw = value[key];
+      const parsed = parseNotePath(typeof raw === "string" ? raw : "");
+      return parsed._tag === "Ok" ? parsed.value : undefined;
+    };
+    const from = path("from");
+    const to = path("to");
+    const links = value["links"];
+    const expected = value["expected"];
+    if (from === undefined || to === undefined) return badRequest("A move needs `from` and `to`.");
+    if (links !== "rewrite" && links !== "keep") return badRequest("`links` is rewrite or keep.");
+    if (expected !== undefined && typeof expected !== "string") {
+      return badRequest("`expected` is a version.");
+    }
+    if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
+    const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
+    return answer(await vault.move(from, to, options), (moved) => reply(200, moved));
+  }
+
   private async vaultRoute(
     request: Request,
     url: URL,
@@ -132,6 +158,8 @@ export class ApiHandler extends WorkerEntrypoint {
         ? badRequest("This vault never gave that cursor.")
         : reply(200, changes);
     }
+
+    if (route === "POST move") return this.move(request, vault);
 
     const parsedPath = parseNotePath(url.searchParams.get("path") ?? "");
     if (parsedPath._tag === "Err") return badRequest("`path` is not a path in a vault.");

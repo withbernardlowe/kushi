@@ -82,6 +82,8 @@ export const createMemoryServers = (): MemoryServers => {
       deleteFile: async (path, expected) =>
         (await allowed()) ? vault.deleteFile(path, expected) : forbidden,
       deleteFolder: async (path) => ((await allowed()) ? vault.deleteFolder(path) : forbidden),
+      move: async (from, to, options) =>
+        (await allowed()) ? vault.move(from, to, options) : forbidden,
     };
     return checked;
   };

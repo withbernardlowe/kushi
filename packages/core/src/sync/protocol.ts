@@ -120,6 +120,29 @@ export class ServerUnreachable {
 /** What any request can fail with, besides what is particular to it. */
 export type RequestError = Forbidden | IncompatibleApiVersion | ServerUnreachable;
 
+/** How a move treats the links to what it moves. */
+export type MoveOptions = {
+  /**
+   * `rewrite`: every note whose links the move changes is rewritten, in the
+   * same step, to point where it pointed (ADR 0009), each logged with the
+   * reason `renameLinks`. `keep`: no note is touched, for a client that has
+   * rewritten them itself (Obsidian, through the CLI).
+   */
+  readonly links: "rewrite" | "keep";
+  /** Moves the file at `from` only if it is still this version; with it, a folder there is FileNotFound. */
+  readonly expected?: ServerVersion;
+};
+
+/** A note a move rewrote: its path after the move, its new version and hash. */
+export type RewrittenNote = {
+  readonly path: NotePath;
+  readonly version: ServerVersion;
+  readonly hash: ContentHash;
+};
+
+/** What a move gives: the notes whose links it rewrote. */
+export type Moved = { readonly rewritten: readonly RewrittenNote[] };
+
 /** The error codes as they travel over the wire. */
 export type ErrorCode =
   | "version_conflict"
@@ -170,6 +193,20 @@ export interface ServerVault {
     path: NotePath,
     expected: ServerVersion,
   ) => AsyncResult<void, VersionConflict | FileNotFound | RequestError>;
+  /**
+   * Moves the file or folder at `from`, with everything inside it, to `to`,
+   * creating the folders above `to` that are missing, in one step: the log
+   * has one `moveFile` or `moveFolder` (after those folders' `create`),
+   * then a `write` for each note whose links were rewritten. A file keeps
+   * its version. FileNotFound: nothing is at `from`, or a file stands where
+   * a folder above `to` should be; AlreadyExists: something is at `to`.
+   * Moving a folder inside itself is a defect of the client.
+   */
+  readonly move: (
+    from: NotePath,
+    to: NotePath,
+    options: MoveOptions,
+  ) => AsyncResult<Moved, VersionConflict | AlreadyExists | FileNotFound | RequestError>;
   /** Deletes the folder at `path`, only if nothing is in it. FileNotFound: no folder is there. */
   readonly deleteFolder: (
     path: NotePath,

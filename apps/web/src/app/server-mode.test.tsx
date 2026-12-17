@@ -205,7 +205,8 @@ describe("a vault on a Kushi server", () => {
     const { clock } = await signIn(server, memorySettings(), "/n/日記/散步.md");
     await expect.poll(editorText).toBe("# 散步\n");
     const read = await server.vault("日記本").read(notePath("日記/散步.md"));
-    const version = read._tag === "Ok" ? read.value.version : panic("the note is not on the server");
+    const version =
+      read._tag === "Ok" ? read.value.version : panic("the note is not on the server");
     await server
       .vault("日記本")
       .write(notePath("日記/散步.md"), encodeUtf8("# 散步\n在手機寫的\n"), version);
