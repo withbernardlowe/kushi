@@ -15,6 +15,7 @@ import type { Env } from "../env.ts";
 import { escape, page } from "../auth/pages.ts";
 import { accounts, currentAccount } from "../auth/session.ts";
 import type { GrantProps, Scope } from "./grant.ts";
+import { deviceOf, type GrantMetadata } from "./grants.ts";
 
 /** The provider's own errors are expected; anything else is a defect or an outage. */
 const expected = (cause: unknown): AuthorizationError | CimdFetchError =>
@@ -170,10 +171,17 @@ const answerConsent = async (
     oauth.approveConsent(request, handle, { scope: chosen.scope }),
   );
   if (approved._tag === "Err") return expired();
+  const described = await attempt(() => oauth.describeConsent(approved.value.request));
+  const device = deviceOf(request.headers.get("User-Agent"));
+  const metadata: GrantMetadata = {
+    clientName:
+      described._tag === "Ok" ? described.value.clientName : approved.value.request.clientId,
+    ...(device === undefined ? {} : { device }),
+  };
   const completed: { redirectTo: string } = await oauth.completeAuthorization({
     request: approved.value.request satisfies AuthRequest,
     userId: account.id,
-    metadata: {},
+    metadata,
     scope: approved.value.request.scope,
     props: chosen.props,
   });

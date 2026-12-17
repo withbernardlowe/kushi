@@ -11,6 +11,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
 import { ApiHandler } from "../api/routes.ts";
+import { MCP_ROUTE, McpHandler } from "../mcp/handler.ts";
 import { SCOPES } from "./grant.ts";
 
 /** The routes the provider answers or advertises. */
@@ -19,6 +20,7 @@ export const OAUTH_ROUTES = {
   token: "/oauth/token",
   register: "/oauth/register",
   api: "/api/",
+  mcp: MCP_ROUTE,
 } as const;
 
 /** What the server does for everything that is not the provider's own. */
@@ -26,8 +28,7 @@ export type SiteHandler = (request: Request, env: Env, oauth: OAuthHelpers) => P
 
 const optionsFor = (origin: string, site: SiteHandler): OAuthProviderOptions => {
   const options: OAuthProviderOptions = {
-    apiRoute: OAUTH_ROUTES.api,
-    apiHandler: ApiHandler,
+    apiHandlers: { [OAUTH_ROUTES.api]: ApiHandler, [OAUTH_ROUTES.mcp]: McpHandler },
     defaultHandler: {
       fetch: async (request, env) => site(request, env, getOAuthApi(options, env)),
     },
@@ -38,7 +39,7 @@ const optionsFor = (origin: string, site: SiteHandler): OAuthProviderOptions => 
     clientRegistrationEndpoint: OAUTH_ROUTES.register,
     clientIdMetadataDocumentEnabled: true,
     scopesSupported: [...SCOPES],
-    // The bare origin, so one token covers the API and, later, MCP.
+    // The bare origin, so one token covers the API and MCP.
     resourceMetadata: { resource: origin, authorization_servers: [origin] },
   };
   return options;
@@ -54,3 +55,7 @@ export const oauthProvider = (origin: string, site: SiteHandler): OAuthProvider 
   providers.set(origin, provider);
   return provider;
 };
+
+/** The provider's helpers for requests to `origin`, outside its own handlers. */
+export const oauthHelpers = (origin: string, env: Env, site: SiteHandler): OAuthHelpers =>
+  getOAuthApi(optionsFor(origin, site), env);

@@ -106,7 +106,7 @@ tester.run("layer-imports", rule("layer-imports"), {
 // package-imports reads the real package.json files, so these paths are the repo's own.
 const REPO = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const SERVER = `${REPO}/apps/server/src/index.ts`;
-const CLI = `${REPO}/apps/cli/src/index.ts`;
+const CLI = `${REPO}/apps/cli/src/main.ts`;
 const WEB = `${REPO}/apps/web/src/app/shell/shell.tsx`;
 const CORE = `${REPO}/packages/core/src/core/vault/vault.ts`;
 

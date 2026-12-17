@@ -1,0 +1,202 @@
+// The grants a user has given (one per client and device), beyond what the
+// OAuth provider keeps: when each was last used, and refresh token reuse
+// detection. The provider rotates refresh tokens and lets the previous one
+// work until the new one is used (a client that lost an answer retries), but
+// it does not notice an old token used again later: that is a copy in other
+// hands, and the whole grant ends (spec #146, user story 19).
+import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import type { Env } from "../env.ts";
+import { accounts } from "../auth/session.ts";
+import { OAUTH_ROUTES } from "./provider.ts";
+
+const sha256Hex = async (text: string): Promise<string> => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * The grant a token belongs to. The provider writes every token as
+ * `userId:grantId:secret`, and account IDs have no ':'.
+ */
+const grantOf = (token: string): { id: string; accountId: string } | undefined => {
+  const [accountId, id, secret, ...rest] = token.split(":");
+  if (accountId === undefined || id === undefined || secret === undefined) return undefined;
+  return rest.length === 0 ? { id, accountId } : undefined;
+};
+
+/** The paths that take a bearer token: the API, and MCP. */
+const isResource = (path: string): boolean =>
+  path.startsWith(OAUTH_ROUTES.api) || path === "/mcp" || path.startsWith("/mcp/");
+
+const bearer = (request: Request): string | undefined => {
+  const header = request.headers.get("Authorization") ?? "";
+  return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
+};
+
+const formOf = async (request: Request): Promise<FormData | undefined> => {
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!type.startsWith("application/x-www-form-urlencoded")) return undefined;
+  return request.clone().formData();
+};
+
+const issuedRefreshToken = async (response: Response): Promise<string | undefined> => {
+  const body: unknown = await response.clone().json();
+  if (typeof body !== "object" || body === null || !("refresh_token" in body)) return undefined;
+  return typeof body.refresh_token === "string" ? body.refresh_token : undefined;
+};
+
+/** What the Worker hands requests to: the OAuth provider. */
+export type Provider = {
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response>;
+};
+
+/** The token endpoint, with refresh token reuse detection in front. */
+const tokenEndpoint = async (
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  provider: Provider,
+  oauth: () => OAuthHelpers,
+): Promise<Response> => {
+  const form = await formOf(request);
+  const grantType = form?.get("grant_type");
+  const presented = grantType === "refresh_token" ? form?.get("refresh_token") : undefined;
+  const presentedHash = typeof presented === "string" ? await sha256Hex(presented) : null;
+  const store = accounts(env);
+
+  if (presentedHash !== null) {
+    const stolen = await store.retiredRefreshToken(presentedHash);
+    if (stolen !== undefined) {
+      await oauth().revokeGrant(stolen.id, stolen.accountId);
+      await store.forgetGrant(stolen.id);
+      // The provider now answers invalid_grant itself, with its CORS headers.
+      return provider.fetch(request, env, ctx);
+    }
+  }
+
+  const response = await provider.fetch(request, env, ctx);
+  if (!response.ok || (grantType !== "refresh_token" && grantType !== "authorization_code")) {
+    return response;
+  }
+  const issued = await issuedRefreshToken(response);
+  const grant = issued === undefined ? undefined : grantOf(issued);
+  if (issued !== undefined && grant !== undefined) {
+    await store.refreshTokenIssued(grant, presentedHash, await sha256Hex(issued));
+  }
+  return response;
+};
+
+/**
+ * Hands the request to the OAuth provider, watching the grants: the token
+ * endpoint gets reuse detection, and a request the API or MCP accepted
+ * counts as a use of its grant.
+ */
+export const trackGrants = async (
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  provider: Provider,
+  oauth: () => OAuthHelpers,
+): Promise<Response> => {
+  const url = new URL(request.url);
+  if (url.pathname === OAUTH_ROUTES.token && request.method === "POST") {
+    return tokenEndpoint(request, env, ctx, provider, oauth);
+  }
+  const response = await provider.fetch(request, env, ctx);
+  const token = isResource(url.pathname) ? bearer(request) : undefined;
+  const grant = token === undefined ? undefined : grantOf(token);
+  if (grant !== undefined && response.status !== 401) {
+    ctx.waitUntil(accounts(env).grantUsed(grant.id));
+  }
+  return response;
+};
+
+/** What the account page shows about a grant. */
+export type GrantView = {
+  readonly id: string;
+  /** The client's name, as its metadata said when the user approved it. */
+  readonly clientName: string;
+  /** Where the user approved it: the browser and system, roughly. */
+  readonly device: string | undefined;
+  readonly scope: readonly string[];
+  readonly createdAt: number;
+  /** When its client last used it, if since this server started keeping track. */
+  readonly lastUsedAt: number | undefined;
+};
+
+/** What the consent page stores with a grant, for the account page. */
+export type GrantMetadata = { readonly clientName: string; readonly device?: string };
+
+const text = (record: unknown, key: string): string | undefined => {
+  if (typeof record !== "object" || record === null || !(key in record)) return undefined;
+  const value: unknown = Reflect.get(record, key);
+  return typeof value === "string" ? value : undefined;
+};
+
+const clientNameOf = (grant: GrantSummary): string =>
+  text(grant.metadata, "clientName") ?? grant.clientId;
+
+/** The account's grants, most recently used first. */
+export const accountGrants = async (
+  env: Env,
+  oauth: OAuthHelpers,
+  accountId: string,
+): Promise<GrantView[]> => {
+  const grants: GrantSummary[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await oauth.listUserGrants(accountId, cursor === undefined ? {} : { cursor });
+    grants.push(...page.items);
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  const lastUsed = await accounts(env).grantsLastUsed(accountId);
+  return grants
+    .map((grant): GrantView => ({
+      id: grant.id,
+      clientName: clientNameOf(grant),
+      device: text(grant.metadata, "device"),
+      scope: grant.scope,
+      createdAt: grant.createdAt * 1000,
+      lastUsedAt: lastUsed[grant.id],
+    }))
+    .toSorted((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt));
+};
+
+/** Revokes one of the account's grants: its tokens stop working at once. */
+export const revokeGrant = async (
+  env: Env,
+  oauth: OAuthHelpers,
+  accountId: string,
+  grantId: string,
+): Promise<"Revoked" | "NotFound"> => {
+  const grants = await accountGrants(env, oauth, accountId);
+  if (!grants.some((grant) => grant.id === grantId)) return "NotFound";
+  await oauth.revokeGrant(grantId, accountId);
+  await accounts(env).forgetGrant(grantId);
+  return "Revoked";
+};
+
+const SYSTEMS: readonly (readonly [RegExp, string])[] = [
+  [/iPhone|iPad/, "iOS"],
+  [/Android/, "Android"],
+  [/CrOS/, "ChromeOS"],
+  [/Mac OS X|Macintosh/, "macOS"],
+  [/Windows/, "Windows"],
+  [/Linux/, "Linux"],
+];
+const BROWSERS: readonly (readonly [RegExp, string])[] = [
+  [/Edg\//, "Edge"],
+  [/Firefox\//, "Firefox"],
+  [/Chrome\//, "Chrome"],
+  [/Safari\//, "Safari"],
+];
+
+/** A short description of the browser that sent `userAgent`, such as "macOS 上的 Chrome". */
+export const deviceOf = (userAgent: string | null): string | undefined => {
+  if (userAgent === null) return undefined;
+  const system = SYSTEMS.find(([pattern]) => pattern.test(userAgent))?.[1];
+  const browser = BROWSERS.find(([pattern]) => pattern.test(userAgent))?.[1];
+  if (system === undefined && browser === undefined) return undefined;
+  if (system === undefined) return browser;
+  return browser === undefined ? system : `${system} 上的 ${browser}`;
+};

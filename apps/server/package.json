@@ -6,9 +6,13 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.4.2",
     "@kushi/core": "workspace:*",
-    "@simplewebauthn/server": "^14.2.1"
+    "@modelcontextprotocol/server": "2.4.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "agents": "0.37.0",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261214.1"
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@modelcontextprotocol/client": "2.4.0"
   }
 }
