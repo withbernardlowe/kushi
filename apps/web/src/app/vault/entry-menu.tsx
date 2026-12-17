@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import { itemsIn, moveFocus } from "../shell/menu.ts";
+import { OFFLINE_RENAME } from "./remote-status.ts";
 
 /** Where a row's menu opens: for which entry, and at which point of the viewport. */
 export type MenuAt = {
@@ -15,15 +16,20 @@ export type MenuAt = {
  * The menu of a file tree row (右鍵選單; Menu in docs/design-system.md),
  * opened at the pointer, or under the row from the keyboard: 改名 and
  * 搬移到…. Focus goes to its first item; Esc or a click outside closes it,
- * focus going back to the row.
+ * focus going back to the row. Offline on a remote vault both are off, the
+ * menu saying why (離線時無法改名).
  */
 export const EntryMenu = (props: {
   readonly at: MenuAt | undefined;
   readonly onRename: (path: NotePath) => void;
   readonly onMove: (path: NotePath) => void;
   readonly onClose: (path: NotePath) => void;
+  /** Renaming and moving wait for the connection. */
+  readonly offline?: boolean;
 }) => {
   const { at, onClose } = props;
+  const offline = props.offline === true;
+  const reasonId = useId();
   const menu = useRef<HTMLDivElement>(null);
   // Choosing an item sends focus to what it opens, not back to the row.
   const chosen = useRef(false);
@@ -40,14 +46,17 @@ export const EntryMenu = (props: {
     itemsIn(element)[0]?.focus();
   }, [at]);
 
-  /** An item that closes the menu and does `onChoose` for its entry. */
+  /** An item that closes the menu and does `onChoose` for its entry; offline it does nothing. */
   const menuItem = (onChoose: (path: NotePath) => void, content: ReactNode) => (
     <button
       type="button"
       className="menu-item"
       role="menuitem"
+      // Still focusable, so the reason is read out with it.
+      aria-disabled={offline ? true : undefined}
+      aria-describedby={offline ? reasonId : undefined}
       onClick={() => {
-        if (at === undefined) return;
+        if (at === undefined || offline) return;
         chosen.current = true;
         menu.current?.hidePopover();
         onChoose(at.path);
@@ -83,6 +92,11 @@ export const EntryMenu = (props: {
         )}
         {menuItem(props.onMove, "搬移到…")}
       </div>
+      {offline && (
+        <p id={reasonId} className="menu-note">
+          {OFFLINE_RENAME}
+        </p>
+      )}
     </div>
   );
 };

@@ -15,7 +15,7 @@ import {
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { accounts } from "../auth/session.ts";
 import { grantedVaults, parseGrantProps, type Scope, vaultAccess } from "../oauth/grant.ts";
-import type { Outcome, VaultObject } from "../vault/vault-object.ts";
+import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -50,14 +50,17 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move)$/;
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes)$/;
 
 /**
  * What a request needs: reading, or changing something. A ticket for a live
- * connection only lets the client follow the changes, which is reading.
+ * connection only lets the client follow the changes, and a batch read is
+ * POSTed but only reads: both are reading.
  */
 const scopeFor = (method: string, resource: string): Scope =>
-  method === "GET" || method === "HEAD" || resource === "live" ? "read" : "write";
+  method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
+    ? "read"
+    : "write";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -125,6 +128,46 @@ export class ApiHandler extends WorkerEntrypoint {
     });
   }
 
+  /**
+   * A batch read (批次讀取): the notes among the paths in the body, one JSON
+   * line each, streamed while the vault reads them page by page.
+   */
+  private async readNotes(
+    request: Request,
+    vault: DurableObjectStub<VaultObject>,
+  ): Promise<Response> {
+    const body = await fromPromise(
+      () => request.json<unknown>(),
+      () => undefined,
+    );
+    const raw = body._tag === "Ok" && isRecord(body.value) ? body.value["paths"] : undefined;
+    if (!Array.isArray(raw)) return badRequest("A batch read needs `paths`, an array.");
+    const paths: NotePath[] = [];
+    for (const each of raw) {
+      const parsed = parseNotePath(typeof each === "string" ? each : "");
+      if (parsed._tag === "Err") return badRequest("Every one of `paths` is a path in a vault.");
+      paths.push(parsed.value);
+    }
+    const encoder = new TextEncoder();
+    let next = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (next >= paths.length) {
+          controller.close();
+          return;
+        }
+        const page = paths.slice(next, next + READ_PAGE);
+        next += READ_PAGE;
+        const notes = await vault.readNotes(page);
+        const lines = notes.map((note) => `${JSON.stringify(note)}\n`).join("");
+        controller.enqueue(encoder.encode(lines));
+      },
+    });
+    return new Response(stream, {
+      headers: { ...NO_STORE, "Content-Type": "application/x-ndjson; charset=utf-8" },
+    });
+  }
+
   /** Moves a file or folder: the body is a `MoveBody`. */
   private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
     const body = await fromPromise(
@@ -172,6 +215,7 @@ export class ApiHandler extends WorkerEntrypoint {
       return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });
     }
 
+    if (route === "POST notes") return this.readNotes(request, vault);
     if (route === "POST move") return this.move(request, vault);
 
     const parsedPath = parseNotePath(url.searchParams.get("path") ?? "");

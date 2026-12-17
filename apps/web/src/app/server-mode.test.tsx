@@ -11,7 +11,33 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { renderApp, unmountApps } from "./testing.tsx";
 
-afterEach(unmountApps);
+/**
+ * Each device's local cache, an IndexedDB database of its own, by the
+ * device's settings: every fake server is at the same address with the
+ * same vault IDs, so devices sharing a cache would see each other's.
+ */
+const caches = new Map<SettingStore, string>();
+const cacheOf = (settings: SettingStore): string => {
+  const known = caches.get(settings);
+  if (known !== undefined) return known;
+  const name = `kushi-cache-test-${crypto.randomUUID()}`;
+  caches.set(settings, name);
+  return name;
+};
+
+afterEach(async () => {
+  unmountApps();
+  const names = [...caches.values()];
+  caches.clear();
+  await Promise.all(
+    names.map(
+      (name) =>
+        new Promise((resolve) => {
+          indexedDB.deleteDatabase(name).onsuccess = resolve;
+        }),
+    ),
+  );
+});
 
 const APP_ORIGIN = "https://app.kushi.test";
 
@@ -43,6 +69,7 @@ const visit = (
     fetch: server.fetch,
     openVault: server.openVault,
     settings,
+    cache: cacheOf(settings),
     redirect: (url) => options.redirects?.push(url),
     callback: options.callback,
     ...(options.now === undefined ? {} : { now: options.now }),

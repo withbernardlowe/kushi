@@ -78,6 +78,7 @@ export {
   type Moved,
   type MoveOptions,
   type ReadFile,
+  type ReadNote,
   type RequestError,
   type RewrittenNote,
   ServerUnreachable,

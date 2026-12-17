@@ -24,6 +24,7 @@ import {
   type ChangeListener,
   type ContentHash,
   type ListEntry,
+  type ReadNote,
   type RewrittenNote,
   type ServerVault,
   type ServerVersion,
@@ -202,6 +203,16 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       if (file === undefined) return err(new FileNotFound(path));
       return ok({ content: file.content.slice(), version: file.version, hash: file.hash });
     },
+    readMany: async (paths) =>
+      ok(
+        paths.flatMap((path): ReadNote[] => {
+          const file = files.get(path);
+          if (file === undefined || !isNote(path)) return [];
+          const text = decodeUtf8(file.content);
+          if (text._tag === "Err") return [];
+          return [{ path, text: text.value, version: file.version, hash: file.hash }];
+        }),
+      ),
     write: async (path, content, expected) => {
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
