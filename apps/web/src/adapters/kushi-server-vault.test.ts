@@ -40,6 +40,29 @@ describe("watching a vault on a Kushi server", () => {
   });
 });
 
+describe("watching a vault while this device moves", () => {
+  test("does not tell of this device's own move, nor of the links it rewrote", async () => {
+    const server = createMemoryServerVault({
+      files: { "舊/a.md": "一", "b.md": "見 [[a]]", "c.md": "見 [[舊/a]]" },
+    });
+    const { capabilities } = kushiServerAdapter("筆記", server);
+    const told: string[] = [];
+    const stop = capabilities.watch?.((path) => told.push(path)) ?? panic("no watch");
+    await vi.waitFor(() => expect(server.subscribers()).toBe(1));
+
+    const renamed = await (capabilities.renameWithLinks ?? panic("no rename"))(
+      notePath("舊/a.md"),
+      notePath("新/甲.md"),
+    );
+    await server.create(notePath("別台寫的.md"), encodeUtf8(""));
+
+    expect(renamed._tag).toBe("Ok");
+    await vi.waitFor(() => expect(told).toEqual(["別台寫的.md"]));
+    stop();
+    return undefined;
+  });
+});
+
 describe("the capabilities of a vault on a Kushi server", () => {
   test("include the server's search and history", async () => {
     const server = createMemoryServerVault({ files: { "a.md": "今天天氣很好" } });
