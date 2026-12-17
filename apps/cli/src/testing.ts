@@ -18,9 +18,9 @@ import {
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import {
   type Authenticator,
-  AuthFailed,
   type OpenServer,
   type ServerClient,
+  RevocationFailed,
   type Tokens,
   VaultNameTaken,
 } from "./server.ts";
@@ -147,7 +147,7 @@ export const createMemoryServers = (): MemoryServers => {
     },
     refresh: async (_origin, current) => ok(current),
     revoke: async (origin, current) => {
-      if (tokens.get(current.accessToken) !== origin) return err(new AuthFailed("unknown token"));
+      if (tokens.get(current.accessToken) !== origin) return err(new RevocationFailed(400));
       tokens.delete(current.accessToken);
       return ok(undefined);
     },
