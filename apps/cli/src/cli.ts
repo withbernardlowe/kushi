@@ -76,7 +76,8 @@ const USAGE = `用法：
   kushi import <目錄> --server <伺服器網址> (--vault <筆記庫> | --create <名稱>)
   kushi sync [--watch] [--interval <秒>]
   kushi status
-  kushi prune-ignored`;
+  kushi prune-ignored
+  kushi search <文字>`;
 
 /** A command failed in a way the user should hear about; the message says what to do. */
 class Failure {
@@ -200,6 +201,9 @@ const run = async (argv: readonly string[], deps: CliDeps): AsyncResult<void, Fa
       return status(deps, deps.cwd);
     case "prune-ignored":
       return prune(deps, deps.cwd);
+    case "search":
+      if (target === undefined || target === "") return err(usage("少了要搜尋的文字。"));
+      return search(deps, deps.cwd, target);
     case undefined:
       deps.stdout(USAGE);
       return ok(undefined);
@@ -494,5 +498,34 @@ const prune = async (deps: CliDeps, folder: string): AsyncResult<void, Failure> 
   if (pruned._tag === "Err") return err(describeMirrorError(binding.server, pruned.error));
   for (const path of pruned.value) deps.stdout(`已移進伺服器的垃圾桶：${path}`);
   if (pruned.value.length === 0) deps.stdout("伺服器上沒有被排除的檔案");
+  return ok(undefined);
+};
+
+// Searching ------------------------------------------------------------------
+
+/** Searches the notes of the vault `folder` is bound to, on its server. */
+const search = async (deps: CliDeps, folder: string, query: string): AsyncResult<void, Failure> => {
+  const binding = await loadBinding(folder);
+  if (binding._tag === "Err") return err(new Failure(`讀不了 ${binding.error.file}。`));
+  if (binding.value === undefined) {
+    return err(new Failure(`${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`));
+  }
+  const { server, vault } = binding.value;
+  const client = await connect(deps, server);
+  if (client._tag === "Err") return client;
+  const found = await client.value.vault(vault).search(query);
+  if (found._tag === "Err") return err(describeRequestError(server, found.error));
+  if (found.value.length === 0) {
+    deps.stdout(`找不到「${query}」`);
+    return ok(undefined);
+  }
+  deps.stdout(
+    found.value
+      .flatMap((hit) => [
+        `${hit.path}（${hit.count} 處）`,
+        ...hit.matches.map((match) => `  ${match.line}: ${match.text}`),
+      ])
+      .join("\n"),
+  );
   return ok(undefined);
 };

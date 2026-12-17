@@ -33,6 +33,7 @@ import {
   VersionConflict,
   type Written,
 } from "./protocol.ts";
+import type { SearchHit, SearchMatch } from "./search.ts";
 
 /** The request header naming the protocol version the client speaks. */
 export const API_VERSION_HEADER = "Kushi-Api-Version";
@@ -73,6 +74,8 @@ export const apiPaths = {
     `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}`,
   folder: (vault: string, path: string) =>
     `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
+  search: (vault: string, query: string) =>
+    `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
 } as const;
 
 /** The body of a ticket for a live connection. */
@@ -221,6 +224,30 @@ export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
     default:
       return undefined;
   }
+};
+
+const parseMatch = (value: unknown): SearchMatch | undefined => {
+  if (!isRecord(value)) return undefined;
+  const line = value["line"];
+  const text = stringAt(value, "text");
+  return typeof line === "number" && text !== undefined ? { line, text } : undefined;
+};
+
+const parseHit = (value: unknown): SearchHit | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const count = value["count"];
+  const raw = value["matches"];
+  if (path === undefined || typeof count !== "number" || !Array.isArray(raw)) return undefined;
+  const matches = raw.map(parseMatch);
+  return matches.every((match) => match !== undefined) ? { path, count, matches } : undefined;
+};
+
+/** A search's answer as JSON gives it back: `{ hits }`; undefined when it is not one. */
+export const parseSearchHits = (value: unknown): SearchHit[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["hits"])) return undefined;
+  const hits = value["hits"].map(parseHit);
+  return hits.every((hit) => hit !== undefined) ? hits : undefined;
 };
 
 const parseListing = (value: unknown): Listing | undefined => {
@@ -502,5 +529,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
       const response = await send("DELETE", apiPaths.folder(vault, path), path, deleteFolderError);
       return response._tag === "Err" ? response : ok(undefined);
     },
+    search: async (query) =>
+      parsed(plain(await request("GET", apiPaths.search(vault, query))), parseSearchHits),
   };
 };

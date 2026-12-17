@@ -362,5 +362,120 @@ export const describeProtocolContract = (open: OpenServerVault): void => {
         still.stop();
       });
     });
+
+    describe("search", () => {
+      test("finds a substring of three characters or more, whatever its case, with the lines it is on", async () => {
+        const server = await open({
+          files: {
+            "專案/kushi.md": "# Kushi\nSync with the Kushi Server\nnothing here",
+            "other.md": "no match",
+          },
+        });
+        expect(unwrap(await server.search("KUSHI SERVER"))).toEqual([
+          {
+            path: "專案/kushi.md",
+            count: 1,
+            matches: [{ line: 2, text: "Sync with the Kushi Server" }],
+          },
+        ]);
+      });
+
+      test.each([
+        ["a two-character Chinese word", "天氣", "今天天氣很好"],
+        ["two letters, whatever their case", "Ok", "it is OK now"],
+        ["one character", "雨", "明天下雨"],
+      ])("finds %s, below what the index covers", async (_, query, line) => {
+        const server = await open({ files: { "日記.md": `# 日記\n${line}`, "空.md": "沒有" } });
+        expect(unwrap(await server.search(query))).toEqual([
+          { path: "日記.md", count: 1, matches: [{ line: 2, text: line }] },
+        ]);
+      });
+
+      test.each([
+        ["three characters or more", "secret word"],
+        ["fewer than three", "秘密"],
+      ])("searches notes only, not attachments, for %s", async (_, query) => {
+        const server = await open({
+          files: {
+            "note.md": `the ${query}`,
+            "file.txt": `the ${query}`,
+            "image.png": bytes(`the ${query}`),
+            "latin1.md": new Uint8Array([0x63, 0x61, 0x66, 0xe9]),
+          },
+        });
+        expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["note.md"]);
+      });
+
+      test.each([
+        ["three characters or more", "藍色的", "紅色的"],
+        ["fewer than three", "藍色", "紅色"],
+      ])("follows writes, creates and deletes, for %s", async (_, before, after) => {
+        const server = await open({ files: { "a.md": before, "b.md": before } });
+        const search = async (query: string) =>
+          unwrap(await server.search(query)).map((hit) => hit.path);
+        expect(await search(before)).toEqual(["a.md", "b.md"]);
+
+        unwrap(await server.write(notePath("a.md"), bytes(after), await versionAt(server, "a.md")));
+        unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+        unwrap(await server.create(notePath("資料夾/c.md"), bytes(before)));
+
+        expect(await search(before)).toEqual(["資料夾/c.md"]);
+        expect(await search(after)).toEqual(["a.md"]);
+      });
+
+      test("puts the notes with the most hits first, then by path, each with its first five lines", async () => {
+        const server = await open({
+          files: {
+            "one.md": "cat",
+            "also-one.md": "a Cat",
+            "many.md": "cat cat\nno\ncat\ncat\ncat\ncat\ncat",
+          },
+        });
+        expect(unwrap(await server.search("cat"))).toEqual([
+          {
+            path: "many.md",
+            count: 7,
+            matches: [
+              { line: 1, text: "cat cat" },
+              { line: 3, text: "cat" },
+              { line: 4, text: "cat" },
+              { line: 5, text: "cat" },
+              { line: 6, text: "cat" },
+            ],
+          },
+          { path: "also-one.md", count: 1, matches: [{ line: 1, text: "a Cat" }] },
+          { path: "one.md", count: 1, matches: [{ line: 1, text: "cat" }] },
+        ]);
+      });
+
+      test("cuts a long line to the text around the match", async () => {
+        const before = "前".repeat(100);
+        const after = "後".repeat(100);
+        const server = await open({ files: { "long.md": `${before}關鍵字${after}` } });
+        expect(unwrap(await server.search("關鍵字"))).toEqual([
+          {
+            path: "long.md",
+            count: 1,
+            matches: [{ line: 1, text: `…${"前".repeat(40)}關鍵字${"後".repeat(40)}…` }],
+          },
+        ]);
+      });
+
+      test.each([
+        ["an empty query", ""],
+        ["a query across lines", "a\nb"],
+      ])("finds nothing for %s", async (_, query) => {
+        const server = await open({ files: { "a.md": "a\nb" } });
+        expect(unwrap(await server.search(query))).toEqual([]);
+      });
+
+      test.each([['"quoted" OR NOT'], ["a*b"], ["(x)"]])(
+        "takes %s as text to find, not as query syntax",
+        async (query) => {
+          const server = await open({ files: { "a.md": `see ${query} here`, "b.md": "x" } });
+          expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["a.md"]);
+        },
+      );
+    });
   });
 };

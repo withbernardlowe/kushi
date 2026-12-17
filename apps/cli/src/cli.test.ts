@@ -310,6 +310,50 @@ describe("kushi sync", () => {
   });
 });
 
+describe("kushi search", () => {
+  test("searches the notes of the bound vault on the server, two-character Chinese words too", async () => {
+    const h = await boundVault({
+      "日記/今天.md": "# 今天\n天氣很好\n明天也是好天氣",
+      "雜記.md": "天氣",
+      "附件.txt": "天氣",
+    });
+    // On the server only, not yet synced: the search asks the server.
+    await writeOnServer(h.vault, "新的.md", "下雨的天氣");
+
+    const found = await h.kushi(h.dir, ["search", "天氣"]);
+
+    expect(found.code).toBe(0);
+    expect(found.out).toBe(
+      [
+        "日記/今天.md（2 處）",
+        "  2: 天氣很好",
+        "  3: 明天也是好天氣",
+        "新的.md（1 處）",
+        "  1: 下雨的天氣",
+        "雜記.md（1 處）",
+        "  1: 天氣",
+      ].join("\n"),
+    );
+  });
+
+  test("says so when nothing matches", async () => {
+    const h = await boundVault({ "a.md": "Kushi Server" });
+
+    const found = await h.kushi(h.dir, ["search", "kushi cli"]);
+
+    expect(found).toEqual({ code: 0, out: "找不到「kushi cli」", err: "" });
+  });
+
+  test("needs something to search for", async () => {
+    const h = await boundVault();
+
+    const found = await h.kushi(h.dir, ["search"]);
+
+    expect(found.code).toBe(2);
+    expect(found.err).toContain("kushi search <文字>");
+  });
+});
+
 describe("excluded paths", () => {
   test("nothing excluded moves either way, and its going away deletes nothing", async () => {
     const h = await boundVault({

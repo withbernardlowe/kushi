@@ -35,6 +35,8 @@ export {
   type MemoryServerSeed,
   type MemoryServerVault,
 } from "./memory-server.ts";
+export { MAX_MATCHES_PER_NOTE, MAX_SEARCH_HITS, type SearchMatch, searchNotes } from "./search.ts";
+export { serverCapabilities } from "./server-capabilities.ts";
 export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
