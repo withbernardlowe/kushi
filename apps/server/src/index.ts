@@ -10,6 +10,7 @@ import { authRoute } from "./auth/routes.ts";
 import type { Env } from "./env.ts";
 import { clientDocument } from "./oauth/clients.ts";
 import { authorizePage } from "./oauth/consent.ts";
+import { liveRoute } from "./vault/live.ts";
 import { trackGrants } from "./oauth/grants.ts";
 import { oauthHelpers, oauthProvider, type SiteHandler } from "./oauth/provider.ts";
 
@@ -27,6 +28,7 @@ const site: SiteHandler = async (request, env, oauth) => {
   }
   return (
     clientDocument(request) ??
+    (await liveRoute(request, env)) ??
     (await authorizePage(request, env, oauth)) ??
     (await authRoute(request, env, oauth)) ??
     (await authPage(request, env, oauth)) ??

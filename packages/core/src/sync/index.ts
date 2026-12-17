@@ -29,7 +29,11 @@ export {
   LocalFolderFailed,
 } from "./local-folder.ts";
 export { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
-export { createMemoryServerVault, type MemoryServerSeed } from "./memory-server.ts";
+export {
+  createMemoryServerVault,
+  type MemoryServerSeed,
+  type MemoryServerVault,
+} from "./memory-server.ts";
 export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
@@ -46,6 +50,7 @@ export {
 export {
   API_VERSION,
   type ChangeEvent,
+  type ChangeListener,
   type ChangeReason,
   type Changes,
   checkApiVersion,

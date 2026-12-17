@@ -69,6 +69,8 @@ export const createMemoryServers = (): MemoryServers => {
       apiVersion: async () => ((await allowed()) ? vault.apiVersion() : forbidden),
       list: async () => ((await allowed()) ? vault.list() : forbidden),
       changesSince: async (cursor) => ((await allowed()) ? vault.changesSince(cursor) : forbidden),
+      subscribe: async (cursor, listener) =>
+        (await allowed()) ? vault.subscribe(cursor, listener) : forbidden,
       read: async (path) => {
         if (!(await allowed())) return forbidden;
         await readHook(path);

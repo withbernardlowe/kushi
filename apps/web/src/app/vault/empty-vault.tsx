@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 /** Which EmptyVault screen to show, and what its buttons do. */
-export type EmptyVaultProps = (
-  /** This browser cannot open a folder on the computer. */
+export type EmptyVaultProps = /** This browser cannot open a folder on the computer. */
+(
   | { readonly kind: "unsupported" }
   /** No vault yet. */
   | { readonly kind: "open"; readonly onOpen: () => void }

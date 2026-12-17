@@ -162,6 +162,7 @@ export const fakeKushiServer = (options: {
       apiVersion: guarded(inner.apiVersion),
       list: guarded(inner.list),
       changesSince: guarded(inner.changesSince),
+      subscribe: guarded(inner.subscribe),
       read: guarded(async (path: NotePath) => {
         reads.push(path);
         return inner.read(path);
