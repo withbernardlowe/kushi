@@ -33,8 +33,6 @@ import { SyncStatus } from "./sync-status.tsx";
  */
 export const VaultShell = (props: {
   readonly vault: Vault;
-  /** Asks for another folder and opens it as the vault, from 開啟其他目錄. */
-  readonly onOpenOther: () => void;
   /** Opens `adapter` in place of the vault open now: the same vault, read and written elsewhere. */
   readonly onSwitch?: (adapter: VaultAdapter) => void;
   /** Shows the vault list, from 切換筆記庫…. */
@@ -150,7 +148,6 @@ export const VaultShell = (props: {
             <Breadcrumb />
             <SyncStatus vaultName={props.vault.name} remote={remote} onAllowFolder={allowFolder} />
             <MoreMenu
-              onOpenOther={props.onOpenOther}
               onQuickSwitcher={openSwitcher}
               onSwitchVault={props.onSwitchVault}
               {...(remote === undefined

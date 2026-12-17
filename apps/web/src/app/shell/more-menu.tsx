@@ -5,12 +5,11 @@ import { itemsIn, moveFocus } from "./menu.ts";
 
 /**
  * The top bar's ⋯ menu (Menu in docs/design-system.md): 快速切換… with its
- * shortcut, 離線存取… for a vault on a server, 切換筆記庫… and 開啟其他目錄. A
- * popover the button toggles: it closes on Esc, on a click outside, and
- * once an item is chosen.
+ * shortcut, 離線存取… for a vault on a server, and 切換筆記庫…. A popover
+ * the button toggles: it closes on Esc, on a click outside, and once an
+ * item is chosen.
  */
 export const MoreMenu = (props: {
-  readonly onOpenOther: () => void;
   /** Opens the quick switcher. */
   readonly onQuickSwitcher: () => void;
   /** Opens 離線存取…, where the vault is on a server. */
@@ -95,14 +94,6 @@ export const MoreMenu = (props: {
             onClick={choose(props.onSwitchVault)}
           >
             切換筆記庫…
-          </button>
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={choose(props.onOpenOther)}
-          >
-            開啟其他目錄
           </button>
         </div>
       </div>

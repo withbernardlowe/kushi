@@ -247,19 +247,17 @@ const Workspace = () => {
     setGeneration((count) => count + 1);
   };
 
-  const open = async (beforeSwitch?: () => Promise<void>) => {
+  /** 開啟電腦上的目錄 on the vault list: the folder picked opens as the vault. */
+  const open = async () => {
     const opened = await vaultSource.open();
     await match(opened, {
       Ok: async ({ value }) => {
-        if (value._tag === "Opened") await switchTo(value.vault, undefined, beforeSwitch);
+        if (value._tag === "Opened") await switchTo(value.vault);
       },
       // The picker could not open; the screen stays as it was, to try again.
       Err: async () => undefined,
     });
   };
-
-  /** 開啟其他目錄: the new vault opens at `/`, since its notes are not the last one's. */
-  const openOther = () => open(() => navigate({ to: "/" }));
 
   /**
    * 切換筆記庫…: the list, once every change in the vault open now is
@@ -345,7 +343,6 @@ const Workspace = () => {
                     <VaultShell
                       key={generation}
                       vault={state.vault}
-                      onOpenOther={() => void openOther()}
                       onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
                       onSwitchVault={() => void switchVault()}
                       {...(state.applying === undefined ? {} : { applying: state.applying })}

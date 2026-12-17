@@ -117,59 +117,24 @@ describe("the breadcrumb", () => {
 
 describe("the ⋯ menu", () => {
   const more = () => page.getByRole("button", { name: "更多" });
-  const openOther = () => page.getByRole("menuitem", { name: "開啟其他目錄" });
-  const otherVault = () =>
-    createMemoryVault({ name: "工作", files: { "會議記錄.md": "# 會議記錄\n" } });
+  const switchVault = () => page.getByRole("menuitem", { name: "切換筆記庫…" });
 
-  test("開啟其他目錄 swaps the vault, back at / with no note picked", async () => {
-    const source = fakeVaultSource({
-      start: { _tag: "Ready", vault: createSampleVault() },
-      pick: () => ({ _tag: "Opened", vault: otherVault() }),
-    });
-    const { router } = await renderApp(`/n/${SAMPLE_NOTE_PATH}`, source);
-    await editorOnPage();
-
+  test("lists 快速切換… and 切換筆記庫… for a vault on this computer", async () => {
+    await renderApp("/", sampleReady());
     await userEvent.click(more());
-    await userEvent.click(openOther());
-
-    await expect.element(page.getByRole("treeitem", { name: "會議記錄.md" })).toBeVisible();
-    await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
-    expect(addressOf(router)).toBe("/");
-    expect(document.querySelector(".breadcrumb")?.textContent).toBe("工作");
-    expect(page.getByRole("treeitem", { name: SAMPLE_NOTE_PATH }).query()).toBeNull();
-    expect(openOther().query()).toBeNull();
+    await expect.element(switchVault()).toBeVisible();
+    const menu = switchVault().element().closest('[role="menu"]') ?? panic("no menu");
+    const items = [...menu.querySelectorAll('[role="menuitem"]')].map((item) =>
+      item.textContent?.replace(/\s+/g, " ").trim(),
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^快速切換…/);
+    expect(items[1]).toBe("切換筆記庫…");
   });
 
-  test("開啟其他目錄 writes the open note's changes before the vault changes", async () => {
+  test("切換筆記庫… stays in the vault, the change and its notice kept, when the change cannot be written", async () => {
     const first = createMemoryVault({ name: "日記本", files: { "a.md": "# 甲\n" } });
-    const source = fakeVaultSource({
-      start: { _tag: "Ready", vault: first },
-      pick: () => ({ _tag: "Opened", vault: otherVault() }),
-    });
-    // Time stands still, so only the switch can write the change.
-    await renderApp("/n/a.md", source, { clock: createManualClock() });
-    const editor = await editorOnPage();
-    await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
-    await expect.poll(() => editor.textContent).toContain("新甲");
-    expect(first.textOf("a.md")).toBe("# 甲\n");
-
-    // Typing faded the top bar out; moving the mouse brings it back.
-    await mouse.move(200, 25);
-    await mouse.move(210, 15);
-    await userEvent.click(more());
-    await userEvent.click(openOther());
-
-    await expect.element(page.getByRole("treeitem", { name: "會議記錄.md" })).toBeVisible();
-    expect(first.textOf("a.md")).toBe("# 新甲\n");
-  });
-
-  test("開啟其他目錄 stays in the vault, the change and its notice kept, when the change cannot be written", async () => {
-    const first = createMemoryVault({ name: "日記本", files: { "a.md": "# 甲\n" } });
-    const source = fakeVaultSource({
-      start: { _tag: "Ready", vault: first },
-      pick: () => ({ _tag: "Opened", vault: otherVault() }),
-    });
+    const source = fakeVaultSource({ start: { _tag: "Ready", vault: first } });
     const { router } = await renderApp("/n/a.md", source, { clock: createManualClock() });
     const editor = await editorOnPage();
     first.failWrites(true);
@@ -177,15 +142,16 @@ describe("the ⋯ menu", () => {
     await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
     await expect.poll(() => editor.textContent).toContain("新甲");
 
+    // Typing faded the top bar out; moving the mouse brings it back.
     await mouse.move(200, 25);
     await mouse.move(210, 15);
     await userEvent.click(more());
-    await userEvent.click(openOther());
+    await userEvent.click(switchVault());
 
     await expect
       .poll(() => document.querySelector(".notice")?.textContent)
       .toBe("「a」沒有存進去。再試一次");
-    expect(page.getByRole("treeitem", { name: "會議記錄.md" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "開啟電腦上的目錄" }).query()).toBeNull();
     expect(addressOf(router)).toBe("/n/a.md");
     expect(document.querySelector("[contenteditable]")?.textContent).toContain("新甲");
 
@@ -194,23 +160,13 @@ describe("the ⋯ menu", () => {
     await expect.poll(() => first.textOf("a.md")).toBe("# 新甲\n");
   });
 
-  test("cancelling the folder picker keeps the vault and the note", async () => {
-    const { router } = await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
-    await editorOnPage();
-    await userEvent.click(more());
-    await userEvent.click(openOther());
-    await expect.poll(() => openOther().query()).toBeNull();
-    expect(addressOf(router)).toBe(`/n/${SAMPLE_NOTE_PATH}`);
-    expect(document.querySelector(".breadcrumb")?.textContent).toBe(SAMPLE_NOTE_PATH);
-  });
-
   test("opens from the keyboard onto its first item, and Esc closes it", async () => {
     await renderApp("/", sampleReady());
     document.querySelector<HTMLElement>('button[aria-label="更多"]')?.focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await expect.poll(() => openOther().query()).toBeNull();
+    await expect.poll(() => switchVault().query()).toBeNull();
     await expect.element(more()).toHaveFocus();
   });
 });
