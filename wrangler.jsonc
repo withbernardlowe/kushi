@@ -48,8 +48,8 @@
   // their SHA-256. The ids are the kushi repo's own, written by
   // `scripts/setup-cloudflare.sh storage`; a self-hosted deploy swaps in its
   // own (see docs/deploy.md).
-  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
-  "r2_buckets": [{ "binding": "ATTACHMENTS" }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "322f2c2cf83e4923b69e0562cdedbf30" }],
+  "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-attachments" }],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["VaultObject"] },
     { "tag": "v2", "new_sqlite_classes": ["AccountObject"] },
@@ -66,11 +66,10 @@
         { "name": "ACCOUNTS", "class_name": "AccountObject" },
       ],
     },
-    // TODO(owner): OAUTH_KV and ATTACHMENTS for previews. `wrangler preview`
-    // does not create resources: run `scripts/setup-cloudflare.sh storage`,
-    // which creates a preview-only KV namespace and R2 bucket and writes:
-    //   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<preview namespace id>" }],
-    //   "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
+    // Preview-only resources, shared by every PR's Preview, never the
+    // production ones. Written by scripts/setup-cloudflare.sh storage.
+    "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "306c1a1b6ef1406a934b48009f8a8b6d" }],
+    "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
   },
   // Served at kushi.<subdomain>.workers.dev until there is a custom domain.
   "workers_dev": true,
