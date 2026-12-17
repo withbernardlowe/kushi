@@ -51,7 +51,7 @@ const pkce = () => {
   return { verifier, challenge };
 };
 
-const unreachable = (cause: unknown) => new ServerUnreachable(cause);
+const toServerUnreachable = (cause: unknown) => new ServerUnreachable(cause);
 
 /** The server's OAuth endpoints, from its authorization server metadata. */
 const discover = async (
@@ -60,7 +60,7 @@ const discover = async (
 ): AsyncResult<Endpoints, NotKushiServer | ServerUnreachable> => {
   const response = await fromPromise(
     deps.fetch(`${origin}/.well-known/oauth-authorization-server`, { method: "GET", headers: {} }),
-    unreachable,
+    toServerUnreachable,
   );
   if (response._tag === "Err") return response;
   if (response.value.status !== 200) {
@@ -95,10 +95,14 @@ const requestTokens = async (
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(form).toString(),
     }),
-    unreachable,
+    toServerUnreachable,
   );
   if (response._tag === "Err") return response;
-  const json = await fromPromise(response.value.json(), unreachable);
+  // The server answered, so a body that is not JSON is a refusal, not an outage.
+  const json = await fromPromise(
+    response.value.json(),
+    () => new TokenRequestFailed(response.value.status, undefined),
+  );
   if (json._tag === "Err") return json;
   const body = json.value;
   if (
@@ -237,7 +241,7 @@ export const createOAuthAuthenticator = (deps: OAuthDeps): Authenticator => ({
           client_id: `${origin}${CLI_CLIENT_PATH}`,
         }).toString(),
       }),
-      unreachable,
+      toServerUnreachable,
     );
     if (response._tag === "Err") return response;
     return response.value.status === 200

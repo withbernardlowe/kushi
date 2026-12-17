@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { err, match, panic, unreachable } from "@kushi/core/lib/result/index.ts";
+import { err, match, ok, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
-import { type ServerVault, ServerUnreachable } from "@kushi/core/sync/protocol.ts";
+import { Forbidden, type ServerVault, ServerUnreachable } from "@kushi/core/sync/protocol.ts";
 import { type CliDeps, runCli } from "./cli.ts";
-import { LoginTimedOut } from "./server.ts";
+import { LoginTimedOut, RevocationFailed } from "./server.ts";
 import { StoreFailed } from "./store.ts";
 import {
   createMemoryFolders,
@@ -698,8 +698,9 @@ describe("refreshing tokens", () => {
       ...h.servers.auth,
       refresh: async (origin, current) => {
         const fresh = await h.servers.auth.login(origin);
+        if (fresh._tag === "Err") return panic("the memory server always signs in");
         await h.servers.auth.revoke(origin, current);
-        return fresh;
+        return ok(fresh.value);
       },
     };
     return { ...h, rotating };
@@ -733,10 +734,12 @@ describe("refreshing tokens", () => {
 
 describe("exit codes", () => {
   /** A server at `origin` that cannot be reached. */
-  const offline = (servers: MemoryServers): CliDeps["openServer"] => (origin, token) => ({
-    ...servers.openServer(origin, token),
-    apiVersion: async () => err(new ServerUnreachable(new Error("ECONNREFUSED"))),
-  });
+  const offline =
+    (servers: MemoryServers): CliDeps["openServer"] =>
+    (origin, token) => ({
+      ...servers.openServer(origin, token),
+      apiVersion: async () => err(new ServerUnreachable(new Error("ECONNREFUSED"))),
+    });
 
   test("kushi with no arguments prints the usage with the table of exit codes", async () => {
     const h = await harness();
@@ -823,6 +826,38 @@ describe("exit codes", () => {
     expect(unauthenticated.err).not.toContain("勾選");
   });
 
+  test("3: a grant without the scope to list vaults says so, not which vault to tick", async () => {
+    const h = await harness();
+    h.servers.addVault(SERVER, "筆記");
+    await h.kushi(h.home, ["login", SERVER]);
+
+    const bound = await h.kushi(h.home, ["init", "dir", "--server", SERVER], {
+      openServer: (origin, token) => ({
+        ...h.servers.openServer(origin, token),
+        listVaults: async () => err(new Forbidden()),
+      }),
+    });
+
+    expect(bound.code).toBe(3);
+    expect(bound.err).toContain("權限");
+    expect(bound.err).toContain(`kushi login ${SERVER}`);
+    expect(bound.err).not.toContain("筆記庫");
+  });
+
+  test("3: sync --watch that loses its sign-in while watching", async () => {
+    const h = await boundVault({ "a.md": "v0" });
+    const watching = h.kushi(h.dir, ["sync", "--watch"], { sleep: untilStopped });
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+
+    await h.servers.auth.revoke(SERVER, h.store.tokens().get(SERVER) ?? panic("not signed in"));
+    h.vault.dropConnections();
+    reconnect();
+
+    const watched = await watching;
+    expect(watched.code).toBe(3);
+    expect(watched.err).toContain(`kushi login ${SERVER}`);
+  });
+
   test("4: kushi sync cannot reach the server", async () => {
     const h = await boundVault();
 
@@ -867,5 +902,34 @@ describe("exit codes", () => {
     expect(out.code).toBe(1);
     expect(out.err).toContain(file);
     expect(out.err).toContain("not a token file");
+  });
+
+  test("1: logout that cannot reach the server deletes the tokens and says to revoke on the account page", async () => {
+    const h = await boundVault();
+
+    const out = await h.kushi(h.home, ["logout", SERVER], {
+      auth: {
+        ...h.servers.auth,
+        revoke: async () => err(new ServerUnreachable(new Error("ECONNREFUSED"))),
+      },
+    });
+
+    expect(out.code).toBe(1);
+    expect(h.store.tokens().size).toBe(0);
+    expect(out.err).toContain(SERVER);
+    expect(out.err).toContain("ECONNREFUSED");
+    expect(out.err).toContain("帳號頁");
+  });
+
+  test("1: logout the server will not confirm names its HTTP status", async () => {
+    const h = await boundVault();
+
+    const out = await h.kushi(h.home, ["logout", SERVER], {
+      auth: { ...h.servers.auth, revoke: async () => err(new RevocationFailed(500)) },
+    });
+
+    expect(out.code).toBe(1);
+    expect(out.err).toContain("500");
+    expect(out.err).toContain("帳號頁");
   });
 });

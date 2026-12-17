@@ -91,27 +91,28 @@ export class NoRefreshToken {
   readonly _tag = "NoRefreshToken";
 }
 
-/** Why signing in, refreshing or signing out did not work. */
-export type AuthError =
+/** Why signing in did not work. */
+export type LoginError =
   | AuthorizationDenied
   | LoginTimedOut
   | LoopbackUnavailable
-  | NoRefreshToken
   | NotKushiServer
-  | RevocationFailed
   | ServerUnreachable
   | StateMismatch
   | TokenRequestFailed;
 
-/** Why signing in did not work: what `AuthError` has, less refreshing and revoking. */
-export type LoginError = Exclude<AuthError, NoRefreshToken | RevocationFailed>;
+/** Why refreshing tokens did not work. */
+export type RefreshError = NoRefreshToken | NotKushiServer | ServerUnreachable | TokenRequestFailed;
+
+/** Why revoking a grant did not work. */
+export type RevokeError = NotKushiServer | RevocationFailed | ServerUnreachable;
 
 /** Signing in to a server and out again. */
 export type Authenticator = {
   /** Signs in (in the browser, with a passkey) and gives the tokens. */
   readonly login: (origin: string) => AsyncResult<Tokens, LoginError>;
   /** New tokens for ones whose access token has run out. */
-  readonly refresh: (origin: string, tokens: Tokens) => AsyncResult<Tokens, AuthError>;
+  readonly refresh: (origin: string, tokens: Tokens) => AsyncResult<Tokens, RefreshError>;
   /** Revokes the grant the tokens belong to. */
-  readonly revoke: (origin: string, tokens: Tokens) => AsyncResult<void, AuthError>;
+  readonly revoke: (origin: string, tokens: Tokens) => AsyncResult<void, RevokeError>;
 };

@@ -229,3 +229,22 @@ test("refresh without a refresh token: NoRefreshToken", async () => {
 
   expect(result._tag === "Err" && result.error._tag).toBe("NoRefreshToken");
 });
+
+test("a token endpoint that answers with something other than JSON: TokenRequestFailed, not unreachable", async () => {
+  const server = fakeServer();
+  const auth = createOAuthAuthenticator({
+    ...quiet,
+    openBrowser: server.openBrowser,
+    fetch: async (url, init) =>
+      url === `${ORIGIN}/oauth/token`
+        ? {
+            ...json(502, {}),
+            json: async () => Promise.reject(new SyntaxError("Unexpected token <")),
+          }
+        : server.fetch(url, init),
+  });
+
+  const result = await auth.refresh(ORIGIN, { accessToken: "access", refreshToken: "refresh" });
+
+  expect(result).toEqual(err(new TokenRequestFailed(502, undefined)));
+});
