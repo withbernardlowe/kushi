@@ -207,17 +207,19 @@ const run = async (argv: readonly string[], deps: CliDeps): AsyncResult<void, Fa
 
 // Signing in -----------------------------------------------------------------
 
-const login = async (deps: CliDeps, url: string | undefined): AsyncResult<void, Failure> => {
-  const origin = originOf(url);
-  if (origin._tag === "Err") return origin;
-  const tokens = await deps.auth.login(origin.value);
-  if (tokens._tag === "Err")
-    return err(new Failure(`登入 ${origin.value} 失敗：${tokens.error.reason}`));
-  const saved = await deps.store.saveTokens(origin.value, tokens.value);
-  if (saved._tag === "Err") return err(new Failure(`存不了 token：${String(saved.error.cause)}`));
-  deps.stdout(`已登入 ${origin.value}`);
-  return ok(undefined);
-};
+const login = (deps: CliDeps, url: string | undefined): AsyncResult<void, Failure> =>
+  gen(async function* () {
+    const origin = yield* originOf(url);
+    const tokens = yield* orFail(
+      await deps.auth.login(origin),
+      (error) => new Failure(`登入 ${origin} 失敗：${error.reason}`),
+    );
+    yield* orFail(
+      await deps.store.saveTokens(origin, tokens),
+      (error) => new Failure(`存不了 token：${String(error.cause)}`),
+    );
+    deps.stdout(`已登入 ${origin}`);
+  });
 
 const logout = async (deps: CliDeps, url: string | undefined): AsyncResult<void, Failure> => {
   const origin = originOf(url);
@@ -400,15 +402,19 @@ const syncFolder = async (
   const { binding, vault, local } = opened.value;
   let state = opened.value.state;
 
-  const once = async (): AsyncResult<void, Failure> => {
-    const done = await syncMirror({ local, remote: vault, base: state.base, now: deps.now });
-    if (done._tag === "Err") return err(describeMirrorError(binding.server, done.error));
-    state = { cursor: done.value.cursor, base: done.value.base, skipped: done.value.skipped };
-    const saved = await deps.store.saveState(folder, state);
-    if (saved._tag === "Err") return err(new Failure(`寫不了 ${saved.error.file}。`));
-    report(deps, done.value);
-    return ok(undefined);
-  };
+  const once = (): AsyncResult<void, Failure> =>
+    gen(async function* () {
+      const done = yield* orFail(
+        await syncMirror({ local, remote: vault, base: state.base, now: deps.now }),
+        (error) => describeMirrorError(binding.server, error),
+      );
+      state = { cursor: done.cursor, base: done.base, skipped: done.skipped };
+      yield* orFail(
+        await deps.store.saveState(folder, state),
+        (error) => new Failure(`寫不了 ${error.file}。`),
+      );
+      report(deps, done);
+    });
 
   const first = await once();
   if (first._tag === "Err" || !watch) return first;
@@ -529,25 +535,23 @@ const prune = async (deps: CliDeps, folder: string): AsyncResult<void, Failure> 
 // Searching ------------------------------------------------------------------
 
 /** Searches the notes of the vault `folder` is bound to, on its server. */
-const search = async (deps: CliDeps, folder: string, query: string): AsyncResult<void, Failure> => {
-  const binding = await boundTo(deps, folder);
-  if (binding._tag === "Err") return binding;
-  const { server, vault } = binding.value;
-  const client = await connect(deps, server);
-  if (client._tag === "Err") return client;
-  const found = await client.value.vault(vault).search(query);
-  if (found._tag === "Err") return err(describeRequestError(server, found.error));
-  if (found.value.length === 0) {
-    deps.stdout(`找不到「${query}」`);
-    return ok(undefined);
-  }
-  deps.stdout(
-    found.value
-      .flatMap((hit) => [
-        `${hit.path}（${hit.count} 處）`,
-        ...hit.matches.map((match) => `  ${match.line}: ${match.text}`),
-      ])
-      .join("\n"),
-  );
-  return ok(undefined);
-};
+const search = (deps: CliDeps, folder: string, query: string): AsyncResult<void, Failure> =>
+  gen(async function* () {
+    const { server, vault } = yield* await boundTo(deps, folder);
+    const client = yield* await connect(deps, server);
+    const found = yield* orFail(await client.vault(vault).search(query), (error) =>
+      describeRequestError(server, error),
+    );
+    if (found.length === 0) {
+      deps.stdout(`找不到「${query}」`);
+      return;
+    }
+    deps.stdout(
+      found
+        .flatMap((hit) => [
+          `${hit.path}（${hit.count} 處）`,
+          ...hit.matches.map((match) => `  ${match.line}: ${match.text}`),
+        ])
+        .join("\n"),
+    );
+  });

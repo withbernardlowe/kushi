@@ -5,7 +5,7 @@
 // from the base changed; when both changed, the server's version stays at the
 // path and the local one goes to a conflict copy (衝突副本), so no change is
 // lost.
-import { type AsyncResult, err, ok, panic, type Result } from "../lib/result/index.ts";
+import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { decodeUtf8 } from "../lib/utf8/index.ts";
 import { conflictCopyName } from "../core/saving/index.ts";
@@ -265,31 +265,33 @@ export const syncMirror = async (
   };
 
   /** Sends the local file at `path` to the server. Ok(true) when it got there. */
-  const upload = async (
+  const upload = (
     path: NotePath,
     remoteFile: RemoteFile | undefined,
-  ): AsyncResult<boolean, MirrorError> => {
-    const read = soft(await local.read(path));
-    if (read._tag === "Err") return read;
-    if (read.value._tag === "Err") {
-      skip(path, "changedDuringSync");
-      return ok(false);
-    }
-    const content = read.value.value;
-    const response: Result<Written, AlreadyExists | VersionConflict | FileNotFound | RequestError> =
-      remoteFile === undefined
-        ? await remote.create(path, content)
-        : await remote.write(remoteFile.path, content, remoteFile.version);
-    const sent = soft(response);
-    if (sent._tag === "Err") return sent;
-    if (sent.value._tag === "Err") {
-      skip(path, "changedDuringSync");
-      return ok(false);
-    }
-    nextFiles.set(path, sent.value.value.hash);
-    uploaded.push(path);
-    return ok(true);
-  };
+  ): AsyncResult<boolean, MirrorError> =>
+    gen(async function* () {
+      const read = yield* soft(await local.read(path));
+      if (read._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return false;
+      }
+      const content = read.value;
+      const response: Result<
+        Written,
+        AlreadyExists | VersionConflict | FileNotFound | RequestError
+      > =
+        remoteFile === undefined
+          ? await remote.create(path, content)
+          : await remote.write(remoteFile.path, content, remoteFile.version);
+      const sent = yield* soft(response);
+      if (sent._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return false;
+      }
+      nextFiles.set(path, sent.value.hash);
+      uploaded.push(path);
+      return true;
+    });
 
   /** Writes the server's file over the local one, if that is still `expected`. */
   const download = async (
@@ -305,61 +307,57 @@ export const syncMirror = async (
       }
       lowerCased.add(lower);
     }
-    const read = soft(await remote.read(remoteFile.path));
-    if (read._tag === "Err") return read;
-    if (read.value._tag === "Err") {
-      skip(path, "changedDuringSync");
-      return ok("skipped");
-    }
-    const file = read.value.value;
-    const written = soft(await local.write(path, file.content, expected));
-    if (written._tag === "Err") return written;
-    if (written.value._tag === "Err") {
-      const problem = written.value.error;
-      if (problem._tag === "LocalChanged") return ok("localChanged");
-      skip(path, "cannotHold", problem.reason);
-      return ok("skipped");
-    }
-    nextFiles.set(path, file.hash);
-    downloaded.push(path);
-    return ok("done");
+    return gen(async function* () {
+      const read = yield* soft(await remote.read(remoteFile.path));
+      if (read._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return "skipped" as const;
+      }
+      const file = read.value;
+      const written = yield* soft(await local.write(path, file.content, expected));
+      if (written._tag === "Err") {
+        const problem = written.error;
+        if (problem._tag === "LocalChanged") return "localChanged" as const;
+        skip(path, "cannotHold", problem.reason);
+        return "skipped" as const;
+      }
+      nextFiles.set(path, file.hash);
+      downloaded.push(path);
+      return "done" as const;
+    });
   };
 
   /**
    * Both sides changed the file at `path`: the local version goes to a
    * conflict copy on both sides, and the server's takes the path.
    */
-  const resolveConflict = async (
+  const resolveConflict = (
     path: NotePath,
     remoteFile: RemoteFile,
-  ): AsyncResult<void, MirrorError> => {
-    const read = soft(await local.read(path));
-    if (read._tag === "Err") return read;
-    if (read.value._tag === "Err") {
-      // The local file went away meanwhile: nothing local to keep.
-      const fetched = await download(path, remoteFile, undefined);
-      return fetched._tag === "Err" ? fetched : ok(undefined);
-    }
-    const content = read.value.value;
-    const hash = sha256Hex(content);
-    const copy = conflictCopyPath(path, now(), taken);
-    taken.add(copy);
-    const keptLocally = soft(await local.write(copy, content, undefined));
-    if (keptLocally._tag === "Err") return keptLocally;
-    if (keptLocally.value._tag === "Err") {
-      skip(path, "changedDuringSync");
-      return ok(undefined);
-    }
-    const keptRemotely = soft(await remote.create(copy, content));
-    if (keptRemotely._tag === "Err") return keptRemotely;
-    // Ok or not, the copy is local; the next sync sends it if it did not get there.
-    if (keptRemotely.value._tag === "Ok") nextFiles.set(copy, keptRemotely.value.value.hash);
-    conflictCopies.push(copy);
-    const fetched = await download(path, remoteFile, hash);
-    if (fetched._tag === "Err") return fetched;
-    if (fetched.value === "localChanged") skip(path, "changedDuringSync");
-    return ok(undefined);
-  };
+  ): AsyncResult<void, MirrorError> =>
+    gen(async function* () {
+      const read = yield* soft(await local.read(path));
+      if (read._tag === "Err") {
+        // The local file went away meanwhile: nothing local to keep.
+        yield* await download(path, remoteFile, undefined);
+        return;
+      }
+      const content = read.value;
+      const hash = sha256Hex(content);
+      const copy = conflictCopyPath(path, now(), taken);
+      taken.add(copy);
+      const keptLocally = yield* soft(await local.write(copy, content, undefined));
+      if (keptLocally._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return;
+      }
+      const keptRemotely = yield* soft(await remote.create(copy, content));
+      // Ok or not, the copy is local; the next sync sends it if it did not get there.
+      if (keptRemotely._tag === "Ok") nextFiles.set(copy, keptRemotely.value.hash);
+      conflictCopies.push(copy);
+      const fetched = yield* await download(path, remoteFile, hash);
+      if (fetched === "localChanged") skip(path, "changedDuringSync");
+    });
 
   /** Records that the file at `from` is at `to` on the server now, as in the base. */
   const movedRemotely = (from: string, to: NotePath) => {
