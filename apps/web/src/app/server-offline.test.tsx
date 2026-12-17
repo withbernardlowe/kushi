@@ -229,32 +229,92 @@ describe("offline on a Kushi server", () => {
   });
 });
 
-describe("離線也能打開全部筆記", () => {
-  const toggle = () => page.getByRole("menuitemcheckbox", { name: "離線也能打開全部筆記" });
+describe("離線存取", () => {
+  const twoVaults: Readonly<Record<string, MemoryServerSeed>> = {
+    工作: { files: { "a.md": "# 甲\n", "專案/路線圖.md": "# 路線圖\n" } },
+    日常: { files: { "b.md": "# 乙\n", "散步.md": "# 散步\n" } },
+  };
+  const option = (name: string) => page.getByRole("radio", { name: new RegExp(`^${name}`) });
+  const KEEP_OPENED = "只存打開過的筆記";
+  const KEEP_ALL = "在這個瀏覽器存下全部筆記";
 
-  test("is off at first: a note never opened does not open offline", async () => {
-    const server = fakeKushiServer({ vaults: diary });
-    const device = newDevice();
-    await signIn(server, device);
+  const openOfflineAccess = async () => {
     await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await expect.element(toggle()).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+  };
+
+  /** Signs in on `device` and picks `vault` among the server's vaults. */
+  const signInTo = async (server: FakeKushiServer, device: Device, vault: string) => {
+    const app = await signIn(server, device);
+    await userEvent.click(page.getByRole("button", { name: vault }));
+    return app;
+  };
+
+  test("asks how much of the vault this device keeps, keeping only the notes opened at first", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await openOfflineAccess();
+    const dialog = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
+    await expect.element(dialog).toBeVisible();
+    await expect.element(option(KEEP_OPENED)).toBeChecked();
+    await expect.element(option(KEEP_ALL)).not.toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "取消" }));
+    await expect.element(dialog).not.toBeInTheDocument();
     expect(server.batchReads()).toEqual([]);
   });
 
-  test("turned on, every note is fetched at once, so a note never opened opens offline", async () => {
+  test("取消 leaves it as it was", async () => {
     const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await openOfflineAccess();
+    await userEvent.click(option(KEEP_ALL));
+    await userEvent.click(page.getByRole("button", { name: "取消" }));
+    await openOfflineAccess();
+    await expect.element(option(KEEP_OPENED)).toBeChecked();
+    expect(server.batchReads()).toEqual([]);
+  });
+
+  test("keeping every note in vault A opens a note of A never opened offline; vault B still keeps only the notes opened", async () => {
+    const server = fakeKushiServer({ vaults: twoVaults });
     const device = newDevice();
-    await signIn(server, device);
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(toggle());
+    await signInTo(server, device, "工作");
+    await expect.element(row("a.md")).toBeVisible();
+    await openOfflineAccess();
+    await userEvent.click(option(KEEP_ALL));
+    await userEvent.click(page.getByRole("button", { name: "套用" }));
     await expect
       .poll(() => server.batchReads().flat().toSorted())
-      .toEqual(["a.md", "日記/b.md", "日記/散步.md"]);
+      .toEqual(["a.md", "專案/路線圖.md"]);
     expect(server.reads()).toEqual([]);
+
+    // Signed in again, as the vault list (#189) will let one switch, to the other vault.
+    device.settings.write("kushi-server", undefined);
+    unmountApps();
+    await signInTo(server, device, "日常");
+    await expect.element(row("b.md")).toBeVisible();
+    await openOfflineAccess();
+    await expect.element(option(KEEP_OPENED)).toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "取消" }));
+    expect(server.batchReads().flat()).not.toContain("b.md");
+
+    device.settings.write("kushi-server", undefined);
+    unmountApps();
+    await signInTo(server, device, "工作");
+    await expect.element(row("a.md")).toBeVisible();
     server.setOffline(true);
-    await comeBack(server, device, "/n/日記/散步.md");
-    await expect.poll(editorText).toBe("# 散步\n");
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await expect.element(toggle()).toHaveAttribute("aria-checked", "true");
+    await comeBack(server, device, "/n/專案/路線圖.md");
+    await expect.poll(editorText).toBe("# 路線圖\n");
+    await openOfflineAccess();
+    await expect.element(option(KEEP_ALL)).toBeChecked();
+  });
+
+  test("離線也能打開全部筆記 turned on before is, for the vault open now, 在這個瀏覽器存下全部筆記", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const device = newDevice();
+    device.settings.write("kushi-server-offline-all", "on");
+    await signIn(server, device);
+    await openOfflineAccess();
+    await expect.element(option(KEEP_ALL)).toBeChecked();
+    expect(device.settings.read("kushi-server-offline-all")).toBeUndefined();
   });
 });

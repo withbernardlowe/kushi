@@ -27,6 +27,7 @@ import {
 } from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
+import { offlineAccessSetting } from "./offline-access.ts";
 import {
   ServerRequestFailed,
   type ServerSignIn,
@@ -78,8 +79,6 @@ export type KushiServerOptions = {
 
 const CONNECTION_KEY = "kushi-server";
 const SIGN_IN_KEY = "kushi-server-sign-in";
-/** 離線也能打開全部筆記 on this device: "on", or absent for off. */
-const OFFLINE_ALL_KEY = "kushi-server-offline-all";
 const CACHE_DATABASE = "kushi-cache";
 /** A token this close to expiring is refreshed before it is used. */
 const EXPIRY_MARGIN_MS = 60_000;
@@ -405,10 +404,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const vaultOn = (server: string, vault: VaultSummary): VaultAdapter =>
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
-      offlineAll: {
-        read: () => options.settings.read(OFFLINE_ALL_KEY) === "on",
-        write: (on) => options.settings.write(OFFLINE_ALL_KEY, on ? "on" : undefined),
-      },
+      offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
       ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
     });
 

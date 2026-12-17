@@ -151,17 +151,6 @@
     cursor: default;
   }
 
-  /* A switch in the menu: its check mark at the end, where a shortcut would be. */
-  & .menu-check {
-    float: inline-end;
-    margin-inline-start: var(--space-5);
-    visibility: hidden;
-  }
-
-  &[aria-checked="true"] .menu-check {
-    visibility: visible;
-  }
-
   &[aria-disabled="true"]:hover {
     background: none;
   }
@@ -253,4 +242,50 @@
   margin: var(--space-2) 0 0;
   font: var(--ui-section);
   color: var(--danger);
+}
+
+/* 離線存取… (Dialog in docs/design-system.md): wider than a confirmation,
+   one bordered choice per kind of keeping, the chosen one on paper. */
+.offline-access-dialog:modal {
+  inline-size: min(500px, 100% - 2 * var(--space-4));
+}
+
+.offline-access-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.offline-access-choice {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  /* line-strong, not line: line hardly shows on raised paper in the dark theme. */
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+
+  &:has(:checked) {
+    border-color: var(--line-control);
+    background: var(--paper);
+  }
+
+  & input {
+    flex: none;
+    margin: 3px 0 0;
+    accent-color: var(--ink);
+  }
+}
+
+.offline-access-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.offline-access-description {
+  color: var(--ink-quote);
 }

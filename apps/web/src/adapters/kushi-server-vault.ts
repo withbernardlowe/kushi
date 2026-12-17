@@ -2,7 +2,8 @@
 // and written through the sync protocol. The file list is kept on the
 // device, in the local cache (本機快取) with the notes downloaded so far; a
 // note's text is downloaded when it is opened, or every note's at once when
-// 離線也能打開全部筆記 is on, and an attachment's bytes when they are used.
+// the device's Offline Access (離線存取) keeps them all in the browser, and an
+// attachment's bytes when they are used.
 // Offline, notes are still written, created and folders made or removed:
 // the changes wait in the pending list (待送清單) and go once the server can
 // be reached. Renaming and moving wait for the connection (ADR 0011).
@@ -61,7 +62,7 @@ import {
   memoryCache,
   type PendingChange,
 } from "./local-cache.ts";
-import type { RemoteVault } from "./remote-vault.ts";
+import type { OfflineAccess, RemoteVault } from "./remote-vault.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
@@ -169,10 +170,10 @@ const ownMoveKeyOf = (event: ChangeEvent): string | undefined =>
 const backOff = (attempt: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 60_000)));
 
-/** A switch kept on the device, read and written as it is used. */
-export type DeviceSwitch = {
-  readonly read: () => boolean;
-  readonly write: (on: boolean) => void;
+/** A setting kept on the device, read and written as it is used. */
+export type DeviceSetting<T> = {
+  readonly read: () => T;
+  readonly write: (value: T) => void;
 };
 
 export type KushiServerAdapterOptions = {
@@ -180,8 +181,8 @@ export type KushiServerAdapterOptions = {
   readonly reconnectWait?: (attempt: number) => Promise<void>;
   /** Where the file list, the notes and the pending list are kept; in memory by default. */
   readonly cache?: LocalCache;
-  /** 離線也能打開全部筆記 on this device; off, and not remembered, by default. */
-  readonly offlineAll?: DeviceSwitch;
+  /** Offline Access (離線存取) on this device; the notes opened, and not remembered, by default. */
+  readonly offlineAccess?: DeviceSetting<OfflineAccess>;
   /** The time now, which names conflict copies. */
   readonly now?: () => Date;
   /** Where the browser says it went offline or online; `window` by default. */
@@ -287,7 +288,7 @@ export const kushiServerAdapter = (
    */
   const sentAs = new Map<NotePath, { readonly token: string; readonly server: ServerVersion }>();
   let online = true;
-  let offlineAll = options.offlineAll?.read() ?? false;
+  let offlineAccess = options.offlineAccess?.read() ?? "opened";
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
@@ -348,7 +349,7 @@ export const kushiServerAdapter = (
       };
     }
     await cache.writeListing(listed);
-    if (offlineAll) void fetchAll();
+    if (offlineAccess === "browser") void fetchAll();
     return ok(undefined);
   };
 
@@ -893,13 +894,13 @@ export const kushiServerAdapter = (
       online ? vault.moveFile(from, to, expected) : err(new VaultAccessFailed(new Offline())),
     remote: {
       online: () => online,
-      offlineAll: () => offlineAll,
-      setOfflineAll: (on) => {
-        if (on === offlineAll) return;
-        offlineAll = on;
-        options.offlineAll?.write(on);
+      offlineAccess: () => offlineAccess,
+      setOfflineAccess: (access) => {
+        if (access === offlineAccess) return;
+        offlineAccess = access;
+        options.offlineAccess?.write(access);
         notify();
-        if (on) void loaded().then(fetchAll);
+        if (access === "browser") void loaded().then(fetchAll);
       },
       subscribe: (listener) => {
         listeners.add(listener);
