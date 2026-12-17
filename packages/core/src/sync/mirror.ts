@@ -29,6 +29,7 @@ import {
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import type {
   ContentHash,
+  ListedFile,
   RequestError,
   ServerVault,
   ServerVersion,
@@ -490,4 +491,63 @@ const syncFolders = async (
     }
   }
   return ok(result.toSorted(byPath));
+};
+
+/** The rules that apply to a mirror right now, with both sides' files listed. */
+const currentRules = async (
+  local: LocalFolder,
+  remote: ServerVault,
+): AsyncResult<
+  { readonly rules: ExcludedPaths; readonly remoteFiles: readonly ListedFile[] },
+  MirrorError
+> => {
+  const listing = await remote.list();
+  if (listing._tag === "Err") return listing;
+  const localListing = await local.list();
+  if (localListing._tag === "Err") return localListing;
+  const remoteFiles = listing.value.entries.filter((entry) => entry.kind === "file");
+  const hasLocal = localListing.value.some(
+    (entry) => entry.kind === "file" && nfc(entry.path) === IGNORE_FILE_PATH,
+  );
+  const remoteIgnore = remoteFiles.find((entry) => nfc(entry.path) === IGNORE_FILE_PATH);
+  const rules = await loadRules(local, remote, hasLocal, remoteIgnore);
+  return rules._tag === "Err" ? rules : ok({ rules: rules.value, remoteFiles });
+};
+
+/**
+ * The files the rules exclude that the server still holds: excluded after
+ * they were synced, or put there by another client.
+ */
+export const excludedOnServer = async (
+  local: LocalFolder,
+  remote: ServerVault,
+): AsyncResult<readonly ListedFile[], MirrorError> => {
+  const current = await currentRules(local, remote);
+  if (current._tag === "Err") return current;
+  const { rules, remoteFiles } = current.value;
+  return ok(
+    remoteFiles
+      .filter((file) => rules.isExcluded(nfc(file.path), "file"))
+      .toSorted((a, b) => byPath(a.path, b.path)),
+  );
+};
+
+/**
+ * Deletes on the server (into its trash) the files the rules exclude,
+ * leaving the local folder alone. Gives the paths deleted.
+ */
+export const pruneExcludedOnServer = async (
+  local: LocalFolder,
+  remote: ServerVault,
+): AsyncResult<readonly string[], MirrorError> => {
+  const excluded = await excludedOnServer(local, remote);
+  if (excluded._tag === "Err") return excluded;
+  const deleted: string[] = [];
+  for (const file of excluded.value) {
+    const removed = soft(await remote.deleteFile(file.path, file.version));
+    if (removed._tag === "Err") return removed;
+    // Changed or gone meanwhile: left for another run.
+    if (removed.value._tag === "Ok") deleted.push(file.path);
+  }
+  return ok(deleted);
 };

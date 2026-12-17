@@ -1,0 +1,57 @@
+import { link, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "vitest";
+import { match, panic } from "@kushi/core/lib/result/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
+import { createNodeLocalFolder } from "./node-folder.ts";
+
+const path = (raw: string): NotePath =>
+  match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
+
+// The SHA-256 of "old" (Node's `crypto.createHash("sha256")`): what the
+// mirror last saw, before another program changed the file.
+const HASH_OF_OLD = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4";
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+const folderWith = async (files: Record<string, string>) => {
+  const root = await mkdtemp(join(tmpdir(), "kushi-folder-"));
+  roots.push(root);
+  for (const [name, text] of Object.entries(files)) await writeFile(join(root, name), text);
+  return { root, folder: createNodeLocalFolder(root, { platform: "linux", caseSensitive: true }) };
+};
+
+const hashAt = async (folder: ReturnType<typeof createNodeLocalFolder>, raw: string) => {
+  const listed = await folder.list();
+  if (listed._tag === "Err") return panic("list failed");
+  const entry = listed.value.find((e) => e.path === raw);
+  return entry?.kind === "file" ? entry.hash : undefined;
+};
+
+test("a write puts a new file in place by rename, never writing into the old one", async () => {
+  const { root, folder } = await folderWith({ "a.md": "old" });
+  // A second name for the same file: an in-place write would show through it.
+  await link(join(root, "a.md"), join(root, "same-inode"));
+
+  const written = await folder.write(path("a.md"), encodeUtf8("new"), await hashAt(folder, "a.md"));
+
+  expect(written._tag).toBe("Ok");
+  expect(await readFile(join(root, "a.md"), "utf8")).toBe("new");
+  expect(await readFile(join(root, "same-inode"), "utf8")).toBe("old");
+  expect(await readdir(join(root, ".kushi", "local", "tmp"))).toEqual([]);
+});
+
+test("a write is refused when the file is no longer what the mirror saw", async () => {
+  const { root, folder } = await folderWith({ "a.md": "changed by Obsidian" });
+
+  const written = await folder.write(path("a.md"), encodeUtf8("new"), HASH_OF_OLD);
+
+  expect(written._tag === "Err" ? written.error._tag : "Ok").toBe("LocalChanged");
+  expect(await readFile(join(root, "a.md"), "utf8")).toBe("changed by Obsidian");
+});

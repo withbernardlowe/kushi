@@ -32,10 +32,12 @@ export { createMemoryServerVault, type MemoryServerSeed } from "./memory-server.
 export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
+  excludedOnServer,
   type MirrorBase,
   type MirrorError,
   type MirrorOptions,
   type MirrorReport,
+  pruneExcludedOnServer,
   type SkippedPath,
   type SkipReason,
   syncMirror,
