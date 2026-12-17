@@ -1,5 +1,5 @@
 // Which Vitest project each test file lands in, read from the project
-// definitions vite.config.ts uses. It checks them in-process instead of
+// definitions vitest.config.ts uses. It checks them in-process instead of
 // spawning `vitest list`, which takes tens of seconds on a busy machine.
 import { glob } from "node:fs/promises";
 import { matchesGlob } from "node:path";
@@ -16,33 +16,45 @@ const projects = testProjects({
 const matchesAny = (path: string, globs: readonly string[]): boolean =>
   globs.some((pattern) => matchesGlob(path, pattern));
 
-/** The projects whose include matches the path and whose exclude does not. */
+/** The path as a project sees it: from its root, or undefined when outside it. */
+const fromRoot = (path: string, root: string | undefined): string | undefined => {
+  if (root === undefined) return path;
+  return path.startsWith(`${root}/`) ? path.slice(root.length + 1) : undefined;
+};
+
+/** The projects whose include matches the path (from the repo root) and whose exclude does not. */
 const projectsOf = (path: string): readonly string[] =>
   projects
-    .filter(
-      ({ test: options }) =>
-        matchesAny(path, options.include) && !matchesAny(path, options.exclude),
-    )
+    .filter(({ test: options }) => {
+      const local = fromRoot(path, "root" in options ? options.root : undefined);
+      return (
+        local !== undefined &&
+        matchesAny(local, options.include) &&
+        !matchesAny(local, options.exclude)
+      );
+    })
     .map(({ test: options }) => options.name);
 
 test("each kind of test file runs in exactly one project, named after its kind", () => {
-  expect(projectsOf("src/lib/result.test.ts")).toEqual(["node"]);
-  expect(projectsOf("src/core/recent-notes/recent-notes.test.ts")).toEqual(["node"]);
-  expect(projectsOf("src/editor/core/model.test.ts")).toEqual(["node"]);
+  expect(projectsOf("packages/core/src/lib/result.test.ts")).toEqual(["node"]);
+  expect(projectsOf("packages/core/src/core/recent-notes/recent-notes.test.ts")).toEqual(["node"]);
+  expect(projectsOf("packages/core/src/editor/core/model.test.ts")).toEqual(["node"]);
+  expect(projectsOf("packages/core/src/sync/sync.test.ts")).toEqual(["node"]);
+  expect(projectsOf("apps/server/src/worker.test.ts")).toEqual(["node"]);
+  expect(projectsOf("apps/cli/src/cli.test.ts")).toEqual(["node"]);
   expect(projectsOf("scripts/check.test.ts")).toEqual(["node"]);
   expect(projectsOf("lint/layer-imports.test.ts")).toEqual(["node"]);
-  expect(projectsOf("src/editor/view/editor.test.ts")).toEqual(["browser"]);
-  expect(projectsOf("src/adapters/local/local.test.ts")).toEqual(["browser"]);
-  expect(projectsOf("src/app/shell/shell.test.tsx")).toEqual(["browser"]);
-  // A timing gate goes to perf wherever it sits under src/.
-  expect(projectsOf("src/editor/view/editor.perf.test.ts")).toEqual(["perf"]);
-  expect(projectsOf("src/core/search/search.perf.test.ts")).toEqual(["perf"]);
-  expect(projectsOf("src/lib/text.perf.test.ts")).toEqual(["perf"]);
+  expect(projectsOf("apps/web/src/editor/view/editor.test.ts")).toEqual(["browser"]);
+  expect(projectsOf("apps/web/src/adapters/local/local.test.ts")).toEqual(["browser"]);
+  expect(projectsOf("apps/web/src/app/shell/shell.test.tsx")).toEqual(["browser"]);
+  // A timing gate goes to perf wherever it sits in the app.
+  expect(projectsOf("apps/web/src/editor/view/editor.perf.test.ts")).toEqual(["perf"]);
+  expect(projectsOf("apps/web/src/app/search.perf.test.ts")).toEqual(["perf"]);
 });
 
 test("every test file in the repo runs in exactly one project", async () => {
   const files = await Array.fromAsync(
-    glob("{src,scripts,lint}/**/*.test.{ts,tsx}", { exclude: ["**/node_modules/**"] }),
+    glob("{apps,packages,scripts,lint}/**/*.test.{ts,tsx}", { exclude: ["**/node_modules/**"] }),
   );
   expect(files.length).toBeGreaterThan(0);
   const misrouted = files.flatMap((file) => {
@@ -52,7 +64,7 @@ test("every test file in the repo runs in exactly one project", async () => {
   expect(misrouted).toEqual([]);
 });
 
-/** The options of a browser project, named as in vite.config.ts. */
+/** The options of a browser project, named as in vitest.config.ts. */
 const browserOptionsOf = (name: string) => {
   const found = projects.find(({ test: options }) => options.name === name)?.test;
   if (found === undefined || !("browser" in found)) throw new Error(`No browser project ${name}`);

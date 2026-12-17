@@ -11,7 +11,12 @@
     "reportUnusedDisableDirectives": "error"
   },
   "env": { "browser": true, "node": true, "es2024": true },
-  "ignorePatterns": ["dist/**", "coverage/**", ".claude/**", "src/app/routeTree.gen.ts"],
+  "ignorePatterns": [
+    "**/dist/**",
+    "coverage/**",
+    ".claude/**",
+    "apps/web/src/app/routeTree.gen.ts"
+  ],
   "rules": {
     "typescript/no-explicit-any": "error",
     "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
@@ -39,15 +44,16 @@
   },
   "overrides": [
     {
-      "files": ["src/**"],
+      "files": ["apps/*/src/**", "packages/*/src/**"],
       "rules": {
         "kushi/no-throw": "error",
         "kushi/no-try-catch": "error",
-        "kushi/layer-imports": "error"
+        "kushi/layer-imports": "error",
+        "kushi/package-imports": "error"
       }
     },
     {
-      "files": ["scripts/**", "lint/**", "*.config.ts", ".claude/**"],
+      "files": ["scripts/**", "lint/**", "*.config.ts", "apps/*/*.config.ts", ".claude/**"],
       "rules": { "eslint/no-console": "off" }
     }
   ]

@@ -1,0 +1,537 @@
+import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import {
+  type InvalidNotePath,
+  isNote,
+  nameOf,
+  type NoteFile,
+  type NotePath,
+  parseNotePath,
+  sameVersion,
+  type Vault,
+  withoutNoteExtension,
+} from "@kushi/core/core/vault/index.ts";
+import {
+  type AutosaveGroup,
+  type Clock,
+  createAutosave,
+  openForEditing,
+  restoreNote,
+  type SavedNote,
+  type SaveError,
+  saveNote,
+} from "@kushi/core/core/saving/index.ts";
+import { caret, type NoteText, type Position } from "@kushi/core/editor/core/index.ts";
+import {
+  type EditorOptions,
+  type EditorView,
+  type LinkFiles,
+  mountEditor,
+} from "../../editor/view/index.ts";
+import {
+  type AsyncResult,
+  err,
+  gen,
+  match,
+  ok,
+  type Result,
+  unreachable,
+} from "@kushi/core/lib/result/index.ts";
+import { type Notices, useNotices } from "../notice/notices.ts";
+import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
+import type { OpenNote } from "../vault/open-notes.ts";
+import { useRecentNotes } from "../vault/recent-notes.ts";
+import { useSaving } from "../vault/saving-context.ts";
+import { useVaultListing } from "../vault/vault-listing.ts";
+import { useVault } from "../vault/vault-context.ts";
+
+type DevEditorModule = typeof import("../dev-editor.ts");
+
+/**
+ * The tools dev builds give agents and developers (dev-editor.ts), loaded
+ * on the side; production builds neither load nor bundle them, which
+ * `scripts/verify-dist.ts` checks.
+ */
+const devEditorModule: Promise<DevEditorModule> | undefined = import.meta.env.DEV
+  ? import("../dev-editor.ts")
+  : undefined;
+/** The dev tools once loaded: an input handled before then goes unchecked. */
+let devEditor: DevEditorModule | undefined;
+void devEditorModule?.then((loaded) => {
+  devEditor = loaded;
+});
+
+/** Dev builds check the editor's screen against its model after each input and log what disagrees. */
+const devEditorOptions: Pick<EditorOptions, "checkAfterInput"> = import.meta.env.DEV
+  ? { checkAfterInput: (view, lines) => devEditor?.checkAfterInput(view, lines) }
+  : {};
+
+/**
+ * Gives agents `view` as `kushiDevEditor` in dev builds, once the dev tools
+ * are loaded; returns a function that takes it back, in that order.
+ */
+const showInDev = (view: EditorView): (() => void) => {
+  if (devEditorModule === undefined) return () => undefined;
+  const shown = devEditorModule.then((loaded) => loaded.showToAgents(view));
+  return () => void shown.then((hide) => hide());
+};
+
+/** A note's name as notices say it: its file name without `.md`. */
+const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
+
+/** What a note's saving uses of the open vault besides the vault itself. */
+type VaultServices = {
+  readonly autosaves: AutosaveGroup;
+  readonly clock: Clock;
+  readonly notices: Notices;
+  /** Lists the vault again, for the file tree and the link suggestions alike. */
+  readonly relistVault: () => void;
+  /** The vault's files as last listed, for the editor's link suggestions. */
+  readonly linkFiles: LinkFiles;
+  /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
+  readonly checkOnComingBack: (check: ComingBackCheck) => () => void;
+  /** Leaves the open note for the main area's 「從左邊選一篇筆記。」. */
+  readonly leave: () => void;
+  /** Adds the note's editor at `path` for edits from outside it; returns a function that removes it. */
+  readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
+};
+
+const saveFailedKey = (path: NotePath) => `save-failed:${path}`;
+
+/** Says the note was not written, until a later try (`retry`, 再試一次) writes it. */
+const showSaveFailed = (notices: Notices, path: NotePath, retry: () => void) =>
+  notices.show({
+    key: saveFailedKey(path),
+    tone: "danger",
+    text: `「${shownName(path)}」沒有存進去。`,
+    actions: [{ label: "再試一次", run: retry }],
+  });
+
+const goneKey = (path: NotePath) => `gone:${path}`;
+
+/**
+ * Says the note is no longer at its path, and asks whether to put it back
+ * there (存回原處) or let the changes go (關閉). With no changes to keep
+ * there is only 關閉: the file was most likely renamed or moved, and
+ * putting it back would leave the note twice.
+ */
+const showGone = (
+  notices: Notices,
+  path: NotePath,
+  choices: { readonly putBack: (() => void) | undefined; readonly drop: () => void },
+) =>
+  notices.show({
+    key: goneKey(path),
+    tone: "warn",
+    text: `「${shownName(path)}」已經不在原來的位置，可能被刪除或移動了。`,
+    actions: [
+      ...(choices.putBack === undefined ? [] : [{ label: "存回原處", run: choices.putBack }]),
+      { label: "關閉", run: choices.drop },
+    ],
+  });
+
+/**
+ * Where a note's file stands for its saving: `there`; `gone` (deleted or
+ * moved outside Kushi), waiting for the person to choose; `puttingBack`,
+ * chosen 存回原處; or `dropped`, chosen 關閉, so nothing is written again.
+ */
+type Whereabouts = "there" | "gone" | "puttingBack" | "dropped";
+
+/** The caret at `position`, or as near it as `note` has: on its line, or its last. */
+const caretNear = (note: NoteText, position: Position) => {
+  const line = Math.min(position.line, note.lines.length - 1);
+  const column = Math.min(position.column, note.lines[line]?.text.length ?? 0);
+  return caret(line, column);
+};
+
+/** Says the note now has the outside version and where the editor's text went. */
+const showKeptBoth = (notices: Notices, path: NotePath, copy: NotePath) =>
+  notices.show({
+    key: `kept-both:${path}`,
+    tone: "info",
+    text:
+      `「${shownName(path)}」在別的地方被改過，已載入新的版本。` +
+      `這裡的修改另存成「${shownName(copy)}」。`,
+  });
+
+/**
+ * Writes into the conflict copy `copy` what `textNow` gives, again and again
+ * until no text comes in during a write, so whoever swaps the editor right
+ * after loses nothing typed. Resolves to the copy as last written.
+ */
+const catchUpCopy = async (
+  vault: Vault,
+  copy: SavedNote,
+  textNow: () => string,
+  clock: Clock,
+): AsyncResult<SavedNote, SaveError> => {
+  let inCopy = copy;
+  while (textNow() !== inCopy.text) {
+    const updated = await saveNote(vault, inCopy, textNow(), clock.now());
+    if (updated._tag === "Err") return updated;
+    // The copy changed outside too: what was typed is in a copy of it now.
+    inCopy = match(updated.value, {
+      Saved: ({ saved }) => saved,
+      KeptBoth: ({ copy: next }) => next,
+    });
+  }
+  return ok(inCopy);
+};
+
+/**
+ * Mounts the editor on `file` inside `host` and saves what is typed back to
+ * it: about a second after typing stops, and at once when the editor goes
+ * (another note opens). Returns a function that does the latter.
+ *
+ * A file changed outside Kushi gets the editor's text saved as a conflict
+ * copy, and the editor shows the outside version. A write that fails leaves
+ * the change in the editor and a notice up until a later try (the next
+ * change, 再試一次) writes it, even once the note is closed. A file deleted
+ * or moved outside Kushi is not written again until the person chooses:
+ * put it back where it was (存回原處), or let the changes go (關閉).
+ *
+ * Coming back to Kushi reads the file again: a new version replaces the
+ * editor's text when it has no changes not yet written (with changes, the
+ * next save keeps both), and a file that is gone says so at once.
+ */
+const editAndSave = (
+  host: HTMLElement,
+  { vault, path: openedAt, file }: { vault: Vault; path: NotePath; file: NoteFile },
+  {
+    autosaves,
+    clock,
+    notices,
+    relistVault,
+    linkFiles,
+    checkOnComingBack,
+    leave,
+    addOpenNote,
+  }: VaultServices,
+): (() => void) => {
+  /** Where the note's file is: where it was opened, until Kushi moves it (`OpenNote.movedTo`). */
+  let path = openedAt;
+  const opened = openForEditing(path, file);
+  // The editor reads the images the note embeds from the vault, by path.
+  const editorOptions = {
+    linkFiles,
+    images: { files: linkFiles, notePath: path, read: vault.readBytes },
+    ...devEditorOptions,
+  };
+  let view = mountEditor(host, opened.text, editorOptions);
+  let hideInDev = showInDev(view);
+  let saved = opened.saved;
+  let whereabouts: Whereabouts = "there";
+  /** Writes wait while the file moves (`OpenNote.hold`). */
+  let holding = false;
+  /** The editor's text when it went; until then the editor has it. */
+  let closedWith: string | undefined;
+  const textNow = () => closedWith ?? view.text();
+
+  /** Shows `text` in a new editor in place of the old one, keeping focus there and the caret's line. */
+  const showInstead = (text: string) => {
+    const focused = view.element.contains(document.activeElement);
+    const { focus } = view.state().selection;
+    unsubscribe();
+    hideInDev();
+    view.destroy();
+    view = mountEditor(host, text, editorOptions);
+    hideInDev = showInDev(view);
+    unsubscribe = view.onTextChange(autosave.changed);
+    if (!focused) return;
+    view.focus();
+    view.select(caretNear(view.state().note, focus));
+  };
+
+  const failed = () => {
+    showSaveFailed(notices, path, () => void tracked.flush());
+    return false;
+  };
+
+  /** Whether the notice that the file is gone offers 存回原處. */
+  let offersPutBack = false;
+
+  /** Says the file is gone; 存回原處 only when there are changes to put back. */
+  const sayGone = (withChanges: boolean) => {
+    offersPutBack = withChanges;
+    showGone(notices, path, {
+      putBack: offersPutBack
+        ? () => {
+            notices.dismiss(goneKey(path));
+            whereabouts = "puttingBack";
+            void tracked.flush();
+          }
+        : undefined,
+      drop: () => {
+        notices.dismiss(goneKey(path));
+        whereabouts = "dropped";
+        tracked.drop();
+        if (closedWith === undefined) leave();
+      },
+    });
+  };
+
+  /** The file is not at its path any more: wait for the person to choose. */
+  const gone = (withChanges: boolean) => {
+    whereabouts = "gone";
+    notices.dismiss(saveFailedKey(path));
+    sayGone(withChanges);
+    return false;
+  };
+
+  /**
+   * Coming back to Kushi: reads the file again and decides on what is true
+   * once the read is done, not before, as a save may have ended meanwhile.
+   */
+  const checkFile = async () => {
+    if (whereabouts !== "there") return;
+    const read = await vault.readNote(path);
+    if (whereabouts !== "there" || closedWith !== undefined) return;
+    match(read, {
+      Ok: ({ value }) => {
+        if (sameVersion(value.version, saved.version)) return;
+        const now = openForEditing(path, value);
+        // Most likely what Kushi itself just wrote: nothing to show.
+        if (now.text === view.text()) {
+          saved = now.saved;
+          return;
+        }
+        // The next save finds the change and keeps both.
+        if (autosave.pending()) return;
+        saved = now.saved;
+        showInstead(now.text);
+      },
+      Err: ({ error }) =>
+        match(error, {
+          FileNotFound: () => void gone(autosave.pending()),
+          // Not readable now: the next save or coming back tries again.
+          NotUtf8: () => undefined,
+          VaultAccessFailed: () => undefined,
+        }),
+    });
+  };
+
+  /** Both versions are kept: show the outside one, and say where Kushi's went. */
+  const keptBoth = async (outside: SavedNote, copy: SavedNote): Promise<boolean> =>
+    match(await catchUpCopy(vault, copy, textNow, clock), {
+      Ok: ({ value: inCopy }) => {
+        saved = outside;
+        if (closedWith === undefined) showInstead(outside.text);
+        else closedWith = outside.text;
+        relistVault();
+        showKeptBoth(notices, path, inCopy.path);
+        return true;
+      },
+      Err: failed,
+    });
+
+  /** Writes the editor's text to the file, or puts the file back (存回原處). */
+  const write = async (puttingBack: boolean): Promise<boolean> => {
+    const save = puttingBack ? restoreNote : saveNote;
+    return match(await save(vault, saved, textNow(), clock.now()), {
+      Ok: ({ value }) => {
+        notices.dismiss(saveFailedKey(path));
+        if (puttingBack) {
+          whereabouts = "there";
+          relistVault();
+        }
+        return match(value, {
+          Saved: ({ saved: now }) => {
+            saved = now;
+            return true;
+          },
+          KeptBoth: ({ saved: outside, copy }) => keptBoth(outside, copy),
+        });
+      },
+      Err: ({ error }) =>
+        match(error, {
+          FileNotFound: () => {
+            relistVault();
+            return gone(true);
+          },
+          VaultAccessFailed: failed,
+        }),
+    });
+  };
+
+  const autosave = createAutosave({
+    clock,
+    write: async (): Promise<boolean> => {
+      // Still pending: written once the move is over, at the path it moved to.
+      if (holding) return false;
+      switch (whereabouts) {
+        case "there":
+          return write(false);
+        case "puttingBack":
+          return write(true);
+        // Not written until the person chooses; with changes now, 存回原處 is a choice.
+        case "gone":
+          if (!offersPutBack) sayGone(true);
+          return false;
+        // Nothing left to write: the changes were let go.
+        case "dropped":
+          return true;
+        default:
+          return unreachable(whereabouts);
+      }
+    },
+  });
+  const tracked = autosaves.track(autosave);
+  let unsubscribe = view.onTextChange(autosave.changed);
+  const stopChecking = checkOnComingBack(checkFile);
+  // Through the editor, an edit from outside is saved like typing, with what is not yet written.
+  const thisNote: OpenNote = {
+    text: () => view.text(),
+    replace: (replacementsFor) => view.replace(replacementsFor),
+    hold: async () => {
+      holding = true;
+      await tracked.flush();
+      return () => {
+        holding = false;
+        void tracked.flush();
+      };
+    },
+    movedTo: (to) => {
+      removeOpenNote();
+      path = to;
+      // A move keeps the file's content and version: the next save writes there as usual.
+      saved = { ...saved, path: to };
+      removeOpenNote = addOpenNote(to, thisNote);
+    },
+    focusAtStart: () => {
+      view.focus();
+      view.select(caret(0, 0));
+    },
+  };
+  let removeOpenNote = addOpenNote(path, thisNote);
+
+  return () => {
+    removeOpenNote();
+    stopChecking();
+    unsubscribe();
+    hideInDev();
+    closedWith = view.text();
+    view.destroy();
+    void tracked.close();
+  };
+};
+
+/** The editor on a note, saving as it is edited; another note needs a new key. */
+const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile }) => {
+  const host = useRef<HTMLDivElement>(null);
+  const vault = useVault();
+  const { autosaves, clock, openNotes } = useSaving();
+  const notices = useNotices();
+  const listing = useVaultListing();
+  const comingBack = useComingBack();
+  const router = useRouter();
+  const { path, file } = props;
+  useEffect(() => {
+    if (host.current === null) return undefined;
+    return editAndSave(
+      host.current,
+      { vault, path, file },
+      {
+        autosaves,
+        clock,
+        notices,
+        relistVault: () => void listing.list(),
+        linkFiles: { current: listing.files, onChange: listing.subscribe },
+        checkOnComingBack: comingBack.checkNote,
+        leave: () => void router.navigate({ to: "/" }),
+        addOpenNote: openNotes.add,
+      },
+    );
+  }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);
+  return <div ref={host} />;
+};
+
+class NotANote {
+  readonly _tag = "NotANote";
+}
+
+/** The note an address names: a valid path to a Markdown file. */
+const noteToOpen = (raw: string): Result<NotePath, InvalidNotePath | NotANote> =>
+  match(parseNotePath(raw), {
+    Ok: ({ value: path }): Result<NotePath, InvalidNotePath | NotANote> =>
+      isNote(path) ? ok(path) : err(new NotANote()),
+    Err: ({ error }) => err(error),
+  });
+
+/**
+ * Reads the note the address names, once the notes being left are written,
+ * so it reads what was just typed in them.
+ */
+const openNote = (vault: Vault, autosaves: AutosaveGroup, raw: string) =>
+  gen(async function* () {
+    const path = yield* noteToOpen(raw);
+    await autosaves.flush();
+    const file = yield* await vault.readNote(path);
+    return { path, file };
+  });
+
+type Loaded =
+  | { readonly _tag: "Loading" }
+  | { readonly _tag: "Opened"; readonly path: NotePath; readonly file: NoteFile }
+  | { readonly _tag: "NotFound" }
+  | { readonly _tag: "Unreadable" };
+
+/** The note at `/n/<note path>` (ADR 0004), in the editor. */
+const NotePage = () => {
+  const vault = useVault();
+  const { autosaves } = useSaving();
+  const recentNotes = useRecentNotes();
+  const { _splat: raw = "" } = Route.useParams();
+  const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
+    raw,
+    state: { _tag: "Loading" },
+  });
+
+  useEffect(() => {
+    let live = true;
+    void openNote(vault, autosaves, raw).then((read) => {
+      if (!live) return;
+      const state = match(read, {
+        Ok: ({ value }): Loaded => ({ _tag: "Opened", ...value }),
+        Err: ({ error }): Loaded =>
+          match(error, {
+            InvalidNotePath: () => ({ _tag: "NotFound" }),
+            NotANote: () => ({ _tag: "NotFound" }),
+            FileNotFound: () => ({ _tag: "NotFound" }),
+            NotUtf8: () => ({ _tag: "Unreadable" }),
+            VaultAccessFailed: () => ({ _tag: "Unreadable" }),
+          }),
+      });
+      // However it was opened (the tree, a link, the quick switcher, the app loaded again).
+      if (state._tag === "Opened") recentNotes.opened(state.path);
+      setLoaded({ raw, state });
+    });
+    return () => {
+      live = false;
+    };
+  }, [vault, autosaves, recentNotes, raw]);
+
+  // Until this path is read, show nothing rather than the previous note.
+  const state = loaded.raw === raw ? loaded.state : { _tag: "Loading" as const };
+  switch (state._tag) {
+    case "Loading":
+      return null;
+    case "Opened":
+      return <NoteEditor key={raw} path={state.path} file={state.file} />;
+    case "NotFound":
+      return (
+        <div className="main-hint">
+          <p>找不到筆記</p>
+        </div>
+      );
+    case "Unreadable":
+      return (
+        <div className="main-hint">
+          <p>打不開這篇筆記。</p>
+        </div>
+      );
+    default:
+      return unreachable(state);
+  }
+};
+
+export const Route = createFileRoute("/n/$")({ component: NotePage });

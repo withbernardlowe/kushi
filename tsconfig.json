@@ -1,8 +1,10 @@
 {
   "files": [],
   "references": [
-    { "path": "./tsconfig.nodom.json" },
-    { "path": "./tsconfig.dom.json" },
+    { "path": "./packages/core" },
+    { "path": "./apps/web" },
+    { "path": "./apps/server" },
+    { "path": "./apps/cli" },
     { "path": "./tsconfig.tools.json" }
   ]
 }

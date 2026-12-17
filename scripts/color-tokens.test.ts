@@ -33,13 +33,13 @@ describe("colorToken", () => {
 
 // Files that cannot use CSS variables copy the colours, so check they still match.
 describe("copies of the design tokens", () => {
-  test("public/icon.svg uses the light paper and ink", () => {
-    const svg = readFileSync("public/icon.svg", "utf8");
+  test("apps/web/public/icon.svg uses the light paper and ink", () => {
+    const svg = readFileSync("apps/web/public/icon.svg", "utf8");
     const tokens = readTokensCss();
     const colours = new Set(svg.match(/#[0-9a-f]{6}/gi));
     expect(
       colours,
-      "public/icon.svg must use only paper and ink from tokens.css; after changing it, re-export public/*.png",
+      "apps/web/public/icon.svg must use only paper and ink from tokens.css; after changing it, re-export apps/web/public/*.png",
     ).toEqual(new Set([colorToken(tokens, "light", "paper"), colorToken(tokens, "light", "ink")]));
   });
 });

@@ -1,6 +1,6 @@
 // Chromium traces of the performance tests, for finding where an input's
 // time goes when a performance gate fails. KUSHI_TRACE=1 turns them on (see
-// vite.config.ts); src/editor/view/performance-testing.ts starts and stops
+// vitest.config.ts); apps/web/src/editor/view/performance-testing.ts starts and stops
 // one around each scenario's measured samples through these commands.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";

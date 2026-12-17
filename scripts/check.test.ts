@@ -36,7 +36,7 @@ describe("pnpm check report", () => {
 describe("route tree", () => {
   test("is regenerated before the type check, so a new route file never type-checks stale", () => {
     for (const steps of [STEPS, FAST_STEPS]) {
-      expect(steps[0]).toEqual({ name: "routes", command: ["tsr", "generate"] });
+      expect(steps[0]).toEqual({ name: "routes", command: ["tsr", "generate"], cwd: "apps/web" });
       expect(steps[1]?.name).toBe("typecheck");
     }
   });

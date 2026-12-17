@@ -1,3 +1,8 @@
+# Deployed things live in apps/, shared code in packages/ (see CLAUDE.md).
+packages:
+  - apps/*
+  - packages/*
+
 # Install scripts pnpm may run. esbuild and workerd come with wrangler; we
 # only deploy static assets, which needs neither (Vite 8 does not use esbuild).
 allowBuilds:

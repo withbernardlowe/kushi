@@ -5,14 +5,24 @@
 // `pnpm check:fast` (`--fast`) skips the browser tests; the Stop hook runs it
 // and stays within a few seconds. Run the full `pnpm check` before a PR.
 import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnPlan } from "./command.ts";
 
-export type Step = { readonly name: string; readonly command: readonly string[] };
+/** A command `pnpm exec` runs, in `cwd` (from the repo root) when given. */
+export type Step = {
+  readonly name: string;
+  readonly command: readonly string[];
+  readonly cwd?: string;
+};
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 export const STEPS: readonly Step[] = [
-  // Route files under src/app/routes/ define the typed route tree; regenerate it
-  // first so the type check never sees a stale src/app/routeTree.gen.ts.
-  { name: "routes", command: ["tsr", "generate"] },
+  // Route files under apps/web/src/app/routes/ define the typed route tree;
+  // regenerate it first so the type check never sees a stale routeTree.gen.ts.
+  // tsr reads apps/web/tsr.config.json, so it runs in the app's folder.
+  { name: "routes", command: ["tsr", "generate"], cwd: "apps/web" },
   { name: "typecheck", command: ["tsc", "-b", "--pretty", "false"] },
   { name: "lint", command: ["oxlint", "--type-aware", "--format", "agent"] },
   // The timing gates (`*.perf.test.ts`, the `perf` project) depend on how
@@ -38,6 +48,7 @@ const run = (step: Step): Promise<StepResult> =>
     const [bin = "", ...args] = step.command;
     const plan = spawnPlan(process.platform, "pnpm", ["exec", bin, ...args]);
     const child = spawn(plan.command, plan.args, {
+      cwd: join(ROOT, step.cwd ?? ""),
       shell: plan.shell,
       env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
     });

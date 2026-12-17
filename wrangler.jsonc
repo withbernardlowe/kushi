@@ -4,7 +4,7 @@
   "compatibility_date": "2026-12-10",
   // Static assets only, no Worker code yet; add `main` when Kushi needs a backend.
   "assets": {
-    "directory": "./dist",
+    "directory": "./apps/web/dist",
     // Unknown paths get index.html, so client-side routes work on a fresh load.
     "not_found_handling": "single-page-application",
   },

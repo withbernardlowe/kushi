@@ -1,0 +1,12 @@
+{
+  // @kushi/server has no DOM, and no React or editor/view among its dependencies.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": [],
+    "outDir": "../../node_modules/.cache/tsc/server",
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/server.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [{ "path": "../../packages/core" }]
+}

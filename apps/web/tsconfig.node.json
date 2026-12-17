@@ -1,0 +1,13 @@
+{
+  // The app's Vite configs, which run in Node.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "outDir": "../../node_modules/.cache/tsc/web-node",
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/web-node.tsbuildinfo"
+  },
+  "include": ["*.ts"],
+  // vite.config.ts reads the colour tokens through scripts/color-tokens.ts.
+  "references": [{ "path": "../../tsconfig.tools.json" }]
+}

@@ -16,7 +16,7 @@ Start with `docs/overview.md` (goal, principles, roadmap, M1 scope), then `GLOSS
 
 `pnpm check:fast` is the same minus the browser tests, meant to stay within about five seconds. The Stop hook runs it at the end of each turn, but only when the working tree changed. It blocks you once when your change breaks it; if you are blocked once and still cannot make it pass, say plainly in your report what fails. If it already failed when the session started, the hook only reminds: mention it, and fix it only if asked.
 
-First-time setup: `pnpm install`, then `pnpm exec playwright install chromium` for the browser tests (CI also runs them in Firefox; see `docs/agents/testing.md` to run that locally). If `pnpm` is not on PATH, run `corepack enable pnpm` (it installs the version `packageManager` pins); when Node's own folder is not on PATH (fnm on Windows), add `--install-directory` with a folder that is. On Windows on ARM the browser tests run in the installed Edge, because Playwright's Chromium for Windows is x64 only (see `vite.config.ts`).
+First-time setup: `pnpm install`, then `pnpm exec playwright install chromium` for the browser tests (CI also runs them in Firefox; see `docs/agents/testing.md` to run that locally). If `pnpm` is not on PATH, run `corepack enable pnpm` (it installs the version `packageManager` pins); when Node's own folder is not on PATH (fnm on Windows), add `--install-directory` with a folder that is. On Windows on ARM the browser tests run in the installed Edge, because Playwright's Chromium for Windows is x64 only (see `vitest.config.ts`).
 
 After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints it; fix any lint errors it reports right away. `pnpm format` formats the whole repo.
 
@@ -24,7 +24,8 @@ After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints 
 
 - Features and bug fixes start with a failing test (TDD).
 - Failures are either expected errors, carried in the return type, or defects, raised with `panic`.
-- `src/` is layered and imports only point down: `lib` → `core` → `editor/core` → `editor/view` → `adapters` → `app`.
+- The repo is a pnpm workspace: `packages/core` (`@kushi/core`: `lib`, `core`, `editor/core`, `sync`; no DOM), `apps/web` (the app: `editor/view`, `adapters`, `app`, static files, Vite config), `apps/server`, `apps/cli`. A package imports only what its `package.json` lists; the server and the CLI never depend on React or `editor/view`. See `docs/agents/coding-standards.md` (套件).
+- Each package's `src/` is layered and imports only point down: `lib` → `core` → `editor/core` → `sync` → `editor/view` → `adapters` → `app`.
 - One issue, one branch, one PR. Keep PRs small; when one grows, say why in its description. The owner merges PRs.
 - A feature bigger than one small PR becomes a spec: one issue for the whole feature, its pieces as sub-issue tickets, each ticket one PR. The owner writes them with the `to-spec` and `to-tickets` skills; when a discussion ends in such a feature, propose a spec instead of a single issue.
 
