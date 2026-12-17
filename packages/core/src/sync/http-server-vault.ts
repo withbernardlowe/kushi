@@ -3,7 +3,14 @@
 // run the protocol contract through it against the real Worker. The wire
 // format (paths, headers, error bodies) is defined here, next to the client,
 // so the server answers in the shape this code reads.
-import { type AsyncResult, err, fromPromise, ok, type Result } from "../lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  ok,
+  type Result,
+  tryCatch,
+} from "../lib/result/index.ts";
 import {
   AlreadyExists,
   FileNotFound,
@@ -238,11 +245,11 @@ const parseTicket = (value: unknown): LiveTicket | undefined => {
 
 /** A pushed message: changes, or undefined when it is not the protocol. */
 const parsePushed = (data: string): Changes | undefined => {
-  try {
-    return parseChanges(JSON.parse(data));
-  } catch {
-    return undefined;
-  }
+  const json = tryCatch(
+    (): unknown => JSON.parse(data),
+    () => undefined,
+  );
+  return json._tag === "Ok" ? parseChanges(json.value) : undefined;
 };
 
 const ERROR_CODES: readonly ErrorCode[] = [

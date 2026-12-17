@@ -3,6 +3,7 @@
 // WebSocket, so the socket shows a ticket got with the token.
 import { exports as worker } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { panic } from "@kushi/core/lib/result/index.ts";
 import { apiPaths } from "@kushi/core/sync/http-server-vault.ts";
 import {
   api,
@@ -30,8 +31,12 @@ beforeEach(() => {
 const askTicket = (bearer: string, vault: string) =>
   api(bearer, "POST", apiPaths.liveTicket(vault));
 
-const ticketOf = async (response: Response): Promise<string> =>
-  ((await response.json()) as { ticket: string }).ticket;
+const ticketOf = async (response: Response): Promise<string> => {
+  const body: unknown = await response.json();
+  return typeof body === "object" && body !== null && "ticket" in body
+    ? String(body.ticket)
+    : panic("no ticket in the answer");
+};
 
 /** Opens the live socket of `vault` with `ticket`: the status the Worker answers. */
 const connect = async (vault: string, ticket: string): Promise<number> => {

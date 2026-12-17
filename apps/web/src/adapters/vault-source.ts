@@ -1,6 +1,7 @@
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { Capabilities, VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 
 /**
  * Where the app stands when it starts. The app shows only these; how a
@@ -16,8 +17,8 @@ export type VaultStart =
    * it can be read (see `resume`). Only its name is known until then.
    */
   | { readonly _tag: "NeedsPermission"; readonly name: string }
-  /** A vault ready to read. */
-  | { readonly _tag: "Ready"; readonly vault: Vault }
+  /** A vault ready to read, and what its adapter can do beyond the minimum. */
+  | { readonly _tag: "Ready"; readonly vault: Vault; readonly capabilities?: Capabilities }
   /** Signed in to a Kushi server, but no vault on it chosen yet. */
   | {
       readonly _tag: "ChooseServerVault";
@@ -59,9 +60,9 @@ export interface ServerSignIn {
    */
   readonly signIn: (address: string) => AsyncResult<void, SignInFailed>;
   /** Opens `vault` on the server signed in to, and remembers it for next time. */
-  readonly choose: (vault: VaultSummary) => Vault;
+  readonly choose: (vault: VaultSummary) => VaultAdapter;
   /** Creates a vault named `name` on the server and opens it. */
-  readonly create: (name: string) => AsyncResult<Vault, ServerRequestFailed>;
+  readonly create: (name: string) => AsyncResult<VaultAdapter, ServerRequestFailed>;
   /** Forgets the server, so the next start is in local mode: a local folder was opened. */
   readonly forget: () => void;
 }

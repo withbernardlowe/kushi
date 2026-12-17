@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { panic, tryCatch } from "@kushi/core/lib/result/index.ts";
 import {
   foldersAbove,
   isNote,
@@ -63,6 +63,15 @@ const TICKET_PREFIX = "live-ticket:";
 
 /** What a live connection keeps across hibernation: how far it has been given the log. */
 type LiveAttachment = { readonly cursor: string };
+
+/** The cursor a live connection's attachment holds; undefined when it holds none. */
+const cursorOf = (attachment: unknown): string | undefined =>
+  typeof attachment === "object" &&
+  attachment !== null &&
+  "cursor" in attachment &&
+  typeof attachment.cursor === "string"
+    ? attachment.cursor
+    : undefined;
 
 const randomTicket = (): string =>
   [...crypto.getRandomValues(new Uint8Array(32))]
@@ -127,18 +136,18 @@ export class VaultObject extends DurableObject {
   private push(): void {
     const after = new Map<string, Changes | undefined>();
     for (const socket of this.ctx.getWebSockets()) {
-      const attachment = socket.deserializeAttachment() as LiveAttachment | null;
-      if (attachment === null) continue;
-      if (!after.has(attachment.cursor)) {
-        after.set(attachment.cursor, this.changesSince(attachment.cursor));
-      }
-      const changes = after.get(attachment.cursor);
+      const cursor = cursorOf(socket.deserializeAttachment());
+      if (cursor === undefined) continue;
+      if (!after.has(cursor)) after.set(cursor, this.changesSince(cursor));
+      const changes = after.get(cursor);
       if (changes === undefined || changes.changes.length === 0) continue;
-      try {
-        socket.send(JSON.stringify(changes));
+      // A socket closing already fails to send: its client connects again and catches up.
+      const sent = tryCatch(
+        () => socket.send(JSON.stringify(changes)),
+        () => undefined,
+      );
+      if (sent._tag === "Ok") {
         socket.serializeAttachment({ cursor: changes.cursor } satisfies LiveAttachment);
-      } catch {
-        // Closing already: the client connects again and catches up from its cursor.
       }
     }
   }
@@ -183,11 +192,11 @@ export class VaultObject extends DurableObject {
   override webSocketMessage(): void {}
 
   override webSocketClose(socket: WebSocket, code: number, reason: string): void {
-    try {
-      socket.close(code, reason);
-    } catch {
-      // Closed already.
-    }
+    // Closing in turn; a socket closed already throws, and there is nothing left to do.
+    tryCatch(
+      () => socket.close(code, reason),
+      () => undefined,
+    );
   }
 
   /**

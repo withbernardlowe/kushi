@@ -88,8 +88,8 @@ describe("following a vault's changes", () => {
   test("a refusal that trying again would not change stops following, and says why", async () => {
     const server = createMemoryServerVault({ files: {} });
     const refused: ServerVault = { ...server, subscribe: async () => err(new Forbidden()) };
-    const failed = vi.fn();
-    const wait = vi.fn(async () => undefined);
+    const failed = vi.fn<(error: unknown) => void>();
+    const wait = vi.fn<() => Promise<void>>(async () => undefined);
 
     followChanges(refused, "0", () => undefined, { wait, failed });
 

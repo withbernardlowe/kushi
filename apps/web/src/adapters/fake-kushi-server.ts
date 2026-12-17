@@ -9,7 +9,7 @@ import {
   createMemoryServerVault,
   Forbidden,
   type MemoryServerSeed,
-  type ServerVault,
+  type MemoryServerVault,
 } from "@kushi/core/sync/index.ts";
 import type { OpenServerVault } from "./kushi-server-source.ts";
 
@@ -50,7 +50,7 @@ export const fakeKushiServer = (options: {
   readonly vaults: Readonly<Record<string, MemoryServerSeed>>;
 }) => {
   const origin = options.origin ?? "https://kushi.test";
-  const vaults = new Map<string, { name: string; vault: ServerVault }>();
+  const vaults = new Map<string, { name: string; vault: MemoryServerVault }>();
   const addVault = (name: string, seed: MemoryServerSeed) => {
     const id = `vault-${vaults.size + 1}`;
     vaults.set(id, { name, vault: createMemoryServerVault(seed) });
@@ -140,7 +140,7 @@ export const fakeKushiServer = (options: {
   };
 
   /** The vault named `name`, to change it as another device would. */
-  const vault = (name: string): ServerVault =>
+  const vault = (name: string): MemoryServerVault =>
     [...vaults.values()].find((entry) => entry.name === name)?.vault ??
     panic(`The fake server has no vault named ${name}`);
 
