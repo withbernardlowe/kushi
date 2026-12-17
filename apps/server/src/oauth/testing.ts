@@ -59,6 +59,7 @@ export const browser = () => {
     return response;
   };
   return {
+    send,
     get: (path: string) => send(path),
     postJson: (path: string, body: unknown = {}) =>
       send(path, {
@@ -178,6 +179,11 @@ export const exchange = (client: Client, code: string, verifier: string): Promis
 
 export type Tokens = { access_token: string; refresh_token: string; scope: string };
 
+/** The ID of the grant tokens belong to: the provider writes `userId:grantId:secret`. */
+export const grantIdOf = (tokens: Tokens): string =>
+  tokens.refresh_token.split(":")[1] ??
+  panic(`Not a token of the provider: ${tokens.refresh_token}`);
+
 /** The whole flow: `user` grants `client` what `consent` says; returns the tokens. */
 export const authorize = async (
   user: Browser,
@@ -210,3 +216,20 @@ export const api = (
 export const createVault = async (token: string, name: string): Promise<string> =>
   (await jsonOf<{ id: string }>(await api(token, "POST", "/api/vaults", { name }), "create vault"))
     .id;
+
+/** Trades a refresh token for new tokens at the token endpoint, as the client would. */
+export const refresh = (client: Client, refreshToken: string): Promise<Response> =>
+  worker.default.fetch(`${ORIGIN}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+      client_id: client.clientId,
+      resource: ORIGIN,
+    }).toString(),
+  });
+
+/** Like `refresh`, for a refresh the test expects to work: the new tokens. */
+export const refreshed = async (client: Client, refreshToken: string): Promise<Tokens> =>
+  jsonOf<Tokens>(await refresh(client, refreshToken), "refresh");

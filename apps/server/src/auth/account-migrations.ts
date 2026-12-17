@@ -64,4 +64,28 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
       )
     `);
   },
+  (sql) => {
+    // What the OAuth provider does not keep about a grant: when its client
+    // last used it, and its refresh token chain by SHA-256 (the token now
+    // current, the one before it), to catch a refresh token used again.
+    sql.exec(`
+      CREATE TABLE grants (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id),
+        current_refresh_hash TEXT NOT NULL,
+        previous_refresh_hash TEXT,
+        last_used_at INTEGER NOT NULL
+      )
+    `);
+    sql.exec("CREATE INDEX grants_by_account ON grants (account_id)");
+    // Refresh tokens whose successor has been used: presenting one again
+    // means someone else holds a copy.
+    sql.exec(`
+      CREATE TABLE retired_refresh_tokens (
+        hash TEXT PRIMARY KEY,
+        grant_id TEXT NOT NULL,
+        account_id TEXT NOT NULL
+      )
+    `);
+  },
 ];

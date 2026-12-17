@@ -1,8 +1,10 @@
 // The HTTP routes of passkeys and the account: what the setup, sign-in and
 // account pages call. They answer JSON, only to the server's own origin.
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import type { Env } from "../env.ts";
+import { revokeGrant } from "../oauth/grants.ts";
 import { accounts, currentAccount, endSession, relyingParty, sessionCookie } from "./session.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -86,7 +88,10 @@ const options = (json: string): unknown => JSON.parse(json);
 const problem = (status: number, error: string): Response => reply(status, { error });
 
 const body = async (request: Request): Promise<Record<string, unknown>> => {
-  const parsed = await fromPromise(() => request.json<unknown>(), () => undefined);
+  const parsed = await fromPromise(
+    () => request.json<unknown>(),
+    () => undefined,
+  );
   return parsed._tag === "Ok" && isRecord(parsed.value) ? parsed.value : {};
 };
 
@@ -95,7 +100,11 @@ const body = async (request: Request): Promise<Record<string, unknown>> => {
  * requests that change something are let through: the session cookie is
  * SameSite=Lax, and the Origin check closes the rest.
  */
-export const authRoute = async (request: Request, env: Env): Promise<Response | undefined> => {
+export const authRoute = async (
+  request: Request,
+  env: Env,
+  oauth: OAuthHelpers,
+): Promise<Response | undefined> => {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/auth/")) return undefined;
   if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) {
@@ -140,12 +149,17 @@ export const authRoute = async (request: Request, env: Env): Promise<Response | 
     case "POST /auth/logout":
       return reply(200, {}, { "Set-Cookie": await endSession(request, env) });
     default:
-      return signedInRoute(request, env, route);
+      return signedInRoute(request, env, oauth, route);
   }
 };
 
 /** The routes that need a signed-in account. */
-const signedInRoute = async (request: Request, env: Env, route: string): Promise<Response> => {
+const signedInRoute = async (
+  request: Request,
+  env: Env,
+  oauth: OAuthHelpers,
+  route: string,
+): Promise<Response> => {
   const account = await currentAccount(request, env);
   if (account === undefined) return problem(401, "請先登入。");
   const rp = relyingParty(request);
@@ -181,6 +195,11 @@ const signedInRoute = async (request: Request, env: Env, route: string): Promise
       NotFound: () => problem(404, "這個帳號沒有這把 passkey。"),
       LastPasskey: () => problem(409, "最後一把 passkey 不能撤銷。"),
     });
+  }
+  const grant = /^DELETE \/auth\/grants\/([\w-]+)$/.exec(route);
+  if (grant?.[1] !== undefined) {
+    const revoked = await revokeGrant(env, oauth, account.id, grant[1]);
+    return revoked === "Revoked" ? reply(200, {}) : problem(404, "這個帳號沒有授權給這個 app。");
   }
   return problem(404, "沒有這個路徑。");
 };
