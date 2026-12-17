@@ -47,7 +47,9 @@ const KEY_SHAPES: Record<PasskeyAlgorithm, { kty: cose.COSEKTY; crv?: cose.COSEC
  * and the hash from `alg` independently, so a key that says ES256 but sits
  * on P-384 would otherwise pass.
  */
-export const acceptedAlgorithm = (publicKey: Uint8Array<ArrayBuffer>): PasskeyAlgorithm | undefined => {
+export const acceptedAlgorithm = (
+  publicKey: Uint8Array<ArrayBuffer>,
+): PasskeyAlgorithm | undefined => {
   const key = decodeCredentialPublicKey(publicKey);
   const alg = key.get(COSEKEYS.alg);
   if (typeof alg !== "number" || !isSupported(alg)) return undefined;

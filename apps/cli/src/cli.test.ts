@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
@@ -74,6 +74,19 @@ const deleteOnServer = async (vault: ServerVault, raw: string) => {
   if (entry?.kind === "file") await vault.deleteFile(path(raw), entry.version);
   return undefined;
 };
+
+/** Waits that end only when told to: the watch's own timing stays out of the way. */
+let waiting: (() => void)[] = [];
+afterEach(() => {
+  waiting = [];
+});
+const untilStopped = (_ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    waiting.push(resolve);
+    signal?.addEventListener("abort", () => resolve());
+  });
+/** Ends the waits under way, such as the one before connecting again. */
+const reconnect = () => waiting.splice(0).forEach((resolve) => resolve());
 
 type Harness = {
   readonly servers: MemoryServers;
@@ -237,20 +250,63 @@ describe("kushi sync", () => {
     expect(synced.err).toContain("99");
   });
 
-  test("--watch polls the server and brings its changes", async () => {
+  test("--watch brings a change on the server as it is pushed, without waiting to look", async () => {
+    const h = await boundVault({ "a.md": "v0" });
+    const stop = new AbortController();
+    const watching = h.kushi(h.dir, ["sync", "--watch"], {
+      sleep: untilStopped,
+      signal: stop.signal,
+    });
+
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+    await writeOnServer(h.vault, "b.md", "later");
+    await vi.waitFor(async () =>
+      expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "later" }),
+    );
+    stop.abort();
+
+    expect((await watching).code).toBe(0);
+  });
+
+  test("--watch, when the connection drops, catches up on what changed meanwhile", async () => {
+    const h = await boundVault({ "a.md": "v0" });
+    const stop = new AbortController();
+    const watching = h.kushi(h.dir, ["sync", "--watch"], {
+      sleep: untilStopped,
+      signal: stop.signal,
+    });
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+
+    h.vault.dropConnections();
+    await writeOnServer(h.vault, "b.md", "while offline");
+    reconnect();
+
+    await vi.waitFor(async () =>
+      expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "while offline" }),
+    );
+    stop.abort();
+    expect((await watching).code).toBe(0);
+  });
+
+  test("--watch looks at the local folder every --interval seconds, and sends what changed", async () => {
     const h = await boundVault({ "a.md": "v0" });
     const stop = new AbortController();
     let ticks = 0;
-    const sleep = async () => {
+    const sleep = async (ms: number, signal?: AbortSignal) => {
+      if (ms !== 5000) return untilStopped(ms, signal);
       ticks += 1;
-      if (ticks === 1) await writeOnServer(h.vault, "b.md", "later");
+      if (ticks === 1) await writeTree(h.dir, { "b.md": "written here" });
       if (ticks === 2) stop.abort();
+      return undefined;
     };
 
-    const watched = await h.kushi(h.dir, ["sync", "--watch"], { sleep, signal: stop.signal });
+    const watched = await h.kushi(h.dir, ["sync", "--watch", "--interval", "5"], {
+      sleep,
+      signal: stop.signal,
+    });
 
     expect(watched.code).toBe(0);
-    expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "later" });
+    expect(await serverTree(h.vault)).toEqual({ "a.md": "v0", "b.md": "written here" });
   });
 });
 

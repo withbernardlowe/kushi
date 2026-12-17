@@ -4,12 +4,7 @@
 import { exports as worker, env } from "cloudflare:workers";
 import { reset } from "cloudflare:test";
 import { beforeEach, describe, expect, test } from "vitest";
-import {
-  softwarePasskey,
-  type Claim,
-  type KeyAlgorithm,
-  type SoftwarePasskey,
-} from "./testing.ts";
+import { softwarePasskey, type Claim, type KeyAlgorithm, type SoftwarePasskey } from "./testing.ts";
 
 const ORIGIN = "https://kushi.test";
 
