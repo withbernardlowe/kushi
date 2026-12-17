@@ -213,7 +213,7 @@ export class VaultObject extends DurableObject {
   /** A ticket for one live connection of the grant `grant`, good for a minute. */
   async issueTicket(grant: string): Promise<string> {
     const now = Date.now();
-    const tickets = await this.ctx.storage.list<unknown>({ prefix: TICKET_PREFIX });
+    const tickets = await this.ctx.storage.list({ prefix: TICKET_PREFIX });
     const expired = [...tickets]
       .filter(([, stored]) => (ticketOf(stored)?.expires ?? 0) <= now)
       .map(([key]) => key);
@@ -229,7 +229,7 @@ export class VaultObject extends DurableObject {
    * tickets no longer open one.
    */
   async endGrant(grant: string): Promise<void> {
-    const tickets = await this.ctx.storage.list<unknown>({ prefix: TICKET_PREFIX });
+    const tickets = await this.ctx.storage.list({ prefix: TICKET_PREFIX });
     const its = [...tickets].filter(([, stored]) => ticketOf(stored)?.grant === grant);
     if (its.length > 0) await this.ctx.storage.delete(its.map(([key]) => key));
     for (const socket of this.ctx.getWebSockets(grantTag(grant))) {
@@ -249,7 +249,7 @@ export class VaultObject extends DurableObject {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const key = `${TICKET_PREFIX}${url.searchParams.get("ticket") ?? ""}`;
-    const ticket = ticketOf(await this.ctx.storage.get<unknown>(key));
+    const ticket = ticketOf(await this.ctx.storage.get(key));
     if (ticket === undefined) return new Response("No such ticket.", { status: 403 });
     await this.ctx.storage.delete(key);
     if (ticket.expires <= Date.now()) {
