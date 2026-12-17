@@ -74,8 +74,8 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 與 CLI 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`、`/oauth/clients/cli.json`。這些路徑都列在 `run_worker_first`。
 - token 綁定的 resource 是請求的 origin，所以同一個 Worker 在正式網址和每個 PR 的預覽網址各自發自己的 token。
 - client ID metadata document 要 `global_fetch_strictly_public` 這個 compatibility flag：元件用它從公開網路抓描述檔。
-- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡這兩個 binding 沒有寫 id。自架時部署精靈建立它們，把 id 寫進 `wrangler.self-host.json`；kushi repo 自己的 `deploy` job 直接用 `wrangler.jsonc`，由 `wrangler deploy` 在第一次部署時自動建立 KV namespace 和 R2 bucket，之後沿用同一組，所以 CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
-- `wrangler preview` 不會自動建立資源，PR 預覽要的 KV 和 R2 得先手動建好，把 id 和 bucket 名稱寫進 `wrangler.jsonc` 的 `previews` 區塊（那裡有 TODO）。在那之前，預覽上的 OAuth 和 API 用不了。
+- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡寫的是 kushi repo 自己的資源：KV namespace `kushi-oauth` 的 id 和 R2 bucket `kushi-attachments`，由 CI 設定精靈（`scripts/setup-cloudflare.sh storage`，見下面「CI 的第一次設定」）建立並寫入，不靠 `wrangler deploy` 自動建立。自架時部署精靈建立你自己的，把 id 寫進 `wrangler.self-host.json`，蓋掉 repo 的。CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
+- `wrangler preview` 不會自動建立資源，PR 預覽要的 KV（`kushi-preview-oauth`）和 R2（`kushi-preview-attachments`）由同一個精靈建立，寫進 `wrangler.jsonc` 的 `previews` 區塊。在那之前，預覽上的 OAuth 和 API 用不了。
 
 ### PR 預覽：Worker Previews
 
@@ -83,9 +83,9 @@ PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編�
 
 - Preview 不繼承正式版的任何 binding，要用的都寫在 `wrangler.jsonc` 的 `previews` 區塊。
 - 每個 Preview 的 Durable Object 由 Cloudflare 自動隔離，Preview 刪掉時資料一起刪掉；但 binding 本身（`VAULT`）仍要在 `previews` 區塊再寫一次，否則預覽裡的程式拿不到它。
-- KV 和 R2 在 `previews` 區塊綁一組預覽專用的資源（加入 KV、R2 的 ticket 一起建立）。這組資源和正式版分開，但所有 PR 的預覽共用同一組。
+- KV 和 R2 在 `previews` 區塊綁一組預覽專用的資源（`scripts/setup-cloudflare.sh storage` 建立）。這組資源和正式版分開，但所有 PR 的預覽共用同一組。
 - Preview 數量有上限（Workers Paid 每個 Worker 500 個），超過時 Cloudflare 自動刪掉最舊的；PR 關閉時不另外清。
-- 預覽用的註冊碼由 CI 的 secret 設定：GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE` 經 `wrangler preview --secrets-file` 成為 Preview 的 `SETUP_CODE`、`RECOVERY_CODE`。agent 可以在預覽網址上打開 `/setup#<碼>`，用 Playwright 的軟體 authenticator（`context.credentials`）註冊 passkey、登入、操作。同一個 PR 的 Preview 共用 Durable Object，所以「建立擁有者」碼在一個 PR 上只能用一次，之後用「救回」碼（也只能用一次）。
+- 預覽用的註冊碼由 CI 的 secret 設定（`scripts/setup-cloudflare.sh storage` 產生兩個隨機碼、寫成 secret，並請你存進密碼管理器）：GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE` 經 `wrangler preview --secrets-file` 成為 Preview 的 `SETUP_CODE`、`RECOVERY_CODE`。agent 可以在預覽網址上打開 `/setup#<碼>`，用 Playwright 的軟體 authenticator（`context.credentials`）註冊 passkey、登入、操作。同一個 PR 的 Preview 共用 Durable Object，所以「建立擁有者」碼在一個 PR 上只能用一次，之後用「救回」碼（也只能用一次）。
 
 預覽環境是 kushi repo 自己的 CI 設定，自架的人不需要。
 
@@ -105,15 +105,23 @@ Kushi 是 PWA，service worker 會把整個 app 存在本機，所以部署之�
 
 ## CI 的第一次設定、換帳號、輪替 token
 
-這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，最後觸發一次部署並打開網址確認：
+這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，建立 KV 與 R2、產生預覽的註冊碼，最後觸發一次部署並打開網址確認：
 
 ```bash
 scripts/setup-cloudflare.sh
 ```
 
-需要先安裝並登入 `gh`（`gh auth login`）。
+CI 的 token 和帳號已經設定好、只缺伺服器要的儲存空間時，只跑新的部分：
 
-API token 的權限在 Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
+```bash
+scripts/setup-cloudflare.sh storage
+```
+
+它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
+
+需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。
+
+API token 的權限：Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），Workers KV Storage: Edit、Workers R2 Storage: Edit（帳號層級），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
 
 - **第一次部署用 Admin**：Cloudflare 規定建立新 Worker 要 Workers Admin，Editor 會在上傳資源時被擋（`No access to the specified resource`）。帳號裡還沒有 `kushi` 這個 Worker 時，PR 預覽也會失敗（`You cannot upload a new version of a Worker that does not yet exist`），要先等 `main` 部署過一次。
 - **之後降回 Editor**：Worker 建好後，把 token 改成 Editor，範圍只限 `kushi` 這個 Worker。`wrangler deploy` 已用 Editor 實測過；`wrangler preview` 還沒，改用 Worker Previews 之後要重新確認 Editor 夠不夠。
