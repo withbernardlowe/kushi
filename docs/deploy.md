@@ -2,7 +2,7 @@
 
 Kushi 部署在 Cloudflare Workers。主流程是**完整的一套**：一個 Worker 同時提供 Kushi 伺服器（Kushi Server：API、MCP、登入頁、授權頁、帳號頁、`/setup`）和 Kushi app 的靜態檔（Workers Static Assets），在同一個網域，版本永遠一致。伺服器的設計見 [ADR 0011](adr/0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md) 與 [ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)；選 Workers 的理由見[前端架構研究](research/2026-12-frontend-architecture-on-cloudflare.md)第 4 節。
 
-> Kushi 伺服器還在 [#146](https://github.com/yurenju/kushi/issues/146) 實作中。下面「自架 Kushi 伺服器」與 PR 預覽的部分描述的是目標的做法，做到之前，部署出去的仍然只有 app 的靜態檔。
+> Kushi 伺服器還在 [#146](https://github.com/yurenju/kushi/issues/146) 實作中。Worker（`apps/server`）、筆記庫的 Durable Object 與 PR 預覽已經就位；下面「自架 Kushi 伺服器」描述的部署精靈、登入與 API 還是目標的做法。
 
 ## 自架 Kushi 伺服器
 
@@ -37,12 +37,21 @@ passkey 全部遺失時，重跑部署精靈的「救回」步驟，拿到新的
 - 兩個 job 部署前都會跑 `node scripts/verify-dist.ts`，確認 build 產物裡有 manifest、service worker 和 `version.json`，而且 JavaScript 裡沒有只給 dev 用的程式（`kushiDevEditor` 與編輯器的 snapshot 模組）。
 - 畫面上的 commit 短 hash 表示部署的是哪一版。PR 預覽版顯示的是 PR head 的 hash。
 
-### PR 預覽改用 Worker Previews
+### Worker 的設定
 
-現在的預覽用 `wrangler versions upload --preview-alias pr-<編號>`（Version URLs），網址是 `pr-<編號>-kushi.<子網域>.workers.dev`。加上伺服器之後改用 Cloudflare 的 Worker Previews（`wrangler preview`），原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。
+Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src/`（入口是 `index.ts`）。
 
-- 每個 Preview 的 Durable Object 由 Cloudflare 自動隔離，Preview 刪掉時資料一起刪掉。
-- KV 和 R2 在設定檔的 `previews` 區塊綁一組預覽專用的資源。
+- 伺服器自己回應的路徑要列在 `assets.run_worker_first`。沒列的路徑先找靜態檔，找不到時瀏覽器會拿到 `index.html`（單頁 app 的 fallback），請求根本到不了 Worker。
+- 每個筆記庫一個 SQLite 的 Durable Object（`VaultObject`）。`wrangler.jsonc` 的 `migrations` 只宣告 Durable Object 的類別；資料表的 migration 在 `apps/server/src/vault/migrations.ts`，物件啟動時自動執行，只能往後加，不能改已經部署過的那幾步。
+
+### PR 預覽：Worker Previews
+
+PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>-kushi.<子網域>.workers.dev`。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。
+
+- Preview 不繼承正式版的任何 binding，要用的都寫在 `wrangler.jsonc` 的 `previews` 區塊。
+- 每個 Preview 的 Durable Object 由 Cloudflare 自動隔離，Preview 刪掉時資料一起刪掉；但 binding 本身（`VAULT`）仍要在 `previews` 區塊再寫一次，否則預覽裡的程式拿不到它。
+- KV 和 R2 在 `previews` 區塊綁一組預覽專用的資源（加入 KV、R2 的 ticket 一起建立）。這組資源和正式版分開，但所有 PR 的預覽共用同一組。
+- Preview 數量有上限（Workers Paid 每個 Worker 500 個），超過時 Cloudflare 自動刪掉最舊的；PR 關閉時不另外清。
 - 預覽用的註冊碼由 CI 的 secret 設定，agent 可以在預覽網址上打開 `/setup#<碼>`，用 Playwright 的軟體 authenticator 註冊 passkey、登入、操作。
 
 預覽環境是 kushi repo 自己的 CI 設定，自架的人不需要。
@@ -74,7 +83,7 @@ scripts/setup-cloudflare.sh
 API token 的權限在 Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
 
 - **第一次部署用 Admin**：Cloudflare 規定建立新 Worker 要 Workers Admin，Editor 會在上傳資源時被擋（`No access to the specified resource`）。帳號裡還沒有 `kushi` 這個 Worker 時，PR 預覽也會失敗（`You cannot upload a new version of a Worker that does not yet exist`），要先等 `main` 部署過一次。
-- **之後降回 Editor**：Worker 建好後，把 token 改成 Editor，範圍只限 `kushi` 這個 Worker。`wrangler deploy` 和 `wrangler versions upload --preview-alias` 都已用 Editor 實測過；改用 Worker Previews 之後要重新確認權限。
+- **之後降回 Editor**：Worker 建好後，把 token 改成 Editor，範圍只限 `kushi` 這個 Worker。`wrangler deploy` 已用 Editor 實測過；`wrangler preview` 還沒，改用 Worker Previews 之後要重新確認 Editor 夠不夠。
 
 wizard 會先問 Worker 存不存在：換 token 時直接給 Editor；新帳號先給 Admin，部署完再提醒你降回。
 

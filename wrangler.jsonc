@@ -1,15 +1,37 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kushi",
+  // One Worker serves both the Kushi server and the app's static files (see docs/deploy.md).
+  "main": "./apps/server/src/index.ts",
   "compatibility_date": "2026-12-10",
-  // Static assets only, no Worker code yet; add `main` when Kushi needs a backend.
   "assets": {
     "directory": "./apps/web/dist",
+    "binding": "ASSETS",
     // Unknown paths get index.html, so client-side routes work on a fresh load.
     "not_found_handling": "single-page-application",
+    // Paths the server answers. Without this the SPA fallback would hand
+    // index.html to a browser that opens them. Add each new server route here.
+    "run_worker_first": ["/.well-known/*"],
+  },
+  // One SQLite-backed Durable Object per vault. These migrations declare the
+  // classes; the vault's own SQL schema migrates when the object starts.
+  "durable_objects": {
+    "bindings": [{ "name": "VAULT", "class_name": "VaultObject" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["VaultObject"] }],
+  // PR previews (`wrangler preview` in CI) do not inherit any binding from
+  // production. Each Preview gets Durable Objects of its own, deleted with the
+  // Preview, but the binding must be repeated here. KV namespaces and R2
+  // buckets go here too, pointing at preview-only resources, never the
+  // production ones.
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "VAULT", "class_name": "VaultObject" }],
+    },
   },
   // Served at kushi.<subdomain>.workers.dev until there is a custom domain.
   "workers_dev": true,
-  // PR previews: `wrangler versions upload --preview-alias pr-<n>` in CI.
+  // Kept on as before for the workers.dev URLs of PR previews,
+  // pr-<n>-kushi.<subdomain>.workers.dev.
   "preview_urls": true,
 }

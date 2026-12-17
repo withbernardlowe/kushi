@@ -11,6 +11,7 @@ const projects = testProjects({
   tracing: false,
   provider: { name: "fake provider" },
   commands: {},
+  serverPlugins: [],
 });
 
 const matchesAny = (path: string, globs: readonly string[]): boolean =>
@@ -40,7 +41,9 @@ test("each kind of test file runs in exactly one project, named after its kind",
   expect(projectsOf("packages/core/src/core/recent-notes/recent-notes.test.ts")).toEqual(["node"]);
   expect(projectsOf("packages/core/src/editor/core/model.test.ts")).toEqual(["node"]);
   expect(projectsOf("packages/core/src/sync/sync.test.ts")).toEqual(["node"]);
-  expect(projectsOf("apps/server/src/worker.test.ts")).toEqual(["node"]);
+  // The server runs in workerd, the runtime it is deployed on.
+  expect(projectsOf("apps/server/src/worker.test.ts")).toEqual(["server"]);
+  expect(projectsOf("apps/server/src/vault/migrations.test.ts")).toEqual(["server"]);
   expect(projectsOf("apps/cli/src/cli.test.ts")).toEqual(["node"]);
   expect(projectsOf("scripts/check.test.ts")).toEqual(["node"]);
   expect(projectsOf("lint/layer-imports.test.ts")).toEqual(["node"]);

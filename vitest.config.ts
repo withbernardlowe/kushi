@@ -2,6 +2,7 @@
 // them from here in one go. Which files go to which project, and the browser
 // options, live in scripts/test-projects.ts. The browser projects build with
 // the app's own Vite config (apps/web/vite.config.ts).
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import { browserCommands } from "./scripts/browser-commands.ts";
@@ -42,6 +43,11 @@ export default defineConfig({
       tracing,
       provider: browserProvider,
       commands: { ...browserCommands, ...traceCommands },
+      // The server's tests run in workerd with the Worker that wrangler.jsonc
+      // describes. They never reach Cloudflare's network.
+      serverPlugins: [
+        cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" }, remoteBindings: false }),
+      ],
     }),
   },
 });

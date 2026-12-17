@@ -4,11 +4,10 @@
 // whole Vite config or spawning Vitest.
 import { configDefaults } from "vitest/config";
 
-// Plain Node, globs from the repo root: every package without a DOM
-// (@kushi/core, the server, the CLI), and tooling.
+// Plain Node, globs from the repo root: the packages without a DOM that do
+// not run in workerd (@kushi/core, the CLI), and tooling.
 export const NODE_TESTS = [
   "packages/*/src/**/*.test.ts",
-  "apps/server/src/**/*.test.ts",
   "apps/cli/src/**/*.test.ts",
   "scripts/**/*.test.ts",
   "lint/**/*.test.ts",
@@ -26,12 +25,20 @@ export const WEB_VITE_CONFIG = `./${WEB_ROOT}/vite.config.ts`;
 export const BROWSER_TESTS = ["src/**/*.test.{ts,tsx}"];
 export const PERF_TESTS = "src/**/*.perf.test.ts";
 
-/** What the browser projects run in, decided by vitest.config.ts from the environment. */
-export type BrowserSetup<Provider, Commands> = {
+// The server's tests run in workerd, the runtime the Worker is deployed on,
+// through @cloudflare/vitest-plugin (its plugin comes from vitest.config.ts).
+export const SERVER_TESTS = ["apps/server/src/**/*.test.ts"];
+
+/**
+ * What the browser projects run in, decided by vitest.config.ts from the
+ * environment, and the plugins that run the server's tests in workerd.
+ */
+export type BrowserSetup<Provider, Commands, ServerPlugins> = {
   readonly browserName: "chromium" | "firefox";
   readonly tracing: boolean;
   readonly provider: Provider;
   readonly commands: Commands;
+  readonly serverPlugins: ServerPlugins;
 };
 
 /**
@@ -40,7 +47,9 @@ export type BrowserSetup<Provider, Commands> = {
  * into the browser instance; one shared object would label every browser
  * file with the last project's name.
  */
-const browserTestOptions = <Provider, Commands>(setup: BrowserSetup<Provider, Commands>) => ({
+const browserTestOptions = <Provider, Commands>(
+  setup: BrowserSetup<Provider, Commands, unknown>,
+) => ({
   // With several test files at once, Firefox now and then drops a
   // mouse drag (seen in editor.selection and editor.headings); one
   // file at a time it does not. Chromium keeps running them at once.
@@ -56,7 +65,9 @@ const browserTestOptions = <Provider, Commands>(setup: BrowserSetup<Provider, Co
 });
 
 /** The `test.projects` of vitest.config.ts. */
-export const testProjects = <Provider, Commands>(setup: BrowserSetup<Provider, Commands>) => [
+export const testProjects = <Provider, Commands, ServerPlugins>(
+  setup: BrowserSetup<Provider, Commands, ServerPlugins>,
+) => [
   {
     // Packages without a DOM, and tooling: plain Node.
     test: {
@@ -64,6 +75,15 @@ export const testProjects = <Provider, Commands>(setup: BrowserSetup<Provider, C
       environment: "node",
       include: NODE_TESTS,
       exclude: [...configDefaults.exclude, `**/${PERF_TESTS}`],
+    },
+  },
+  {
+    // The server: the Worker and its Durable Objects, in workerd.
+    plugins: setup.serverPlugins,
+    test: {
+      name: "server",
+      include: SERVER_TESTS,
+      exclude: [...configDefaults.exclude],
     },
   },
   {

@@ -1,0 +1,68 @@
+// The SQL schema of a vault's Durable Object, and how an existing vault gets
+// there: when the object starts, it runs every migration its database has
+// not had yet. (Not to be confused with the `migrations` in wrangler.jsonc,
+// which declare the Durable Object classes.)
+import { panic } from "@kushi/core/lib/result/index.ts";
+
+/** One step of the schema. It runs once per vault, inside a transaction. */
+export type Migration = (sql: SqlStorage) => void;
+
+/**
+ * The vault's schema, oldest step first. Append only: a vault that has had a
+ * step never runs it again, so editing one that has shipped changes nothing
+ * for existing vaults.
+ */
+export const VAULT_MIGRATIONS: readonly Migration[] = [
+  // The file list: every file and directory (so empty directories survive),
+  // with the version the protocol compares and the content hash.
+  (sql) => {
+    sql.exec(`
+      CREATE TABLE files (
+        path TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('file', 'directory')),
+        version TEXT NOT NULL,
+        hash TEXT
+      )
+    `);
+  },
+];
+
+// Workers do not allow `PRAGMA user_version`, so the version has a table.
+const createVersionTable = (sql: SqlStorage): void => {
+  sql.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
+};
+
+/** How many migrations the database has had; 0 for one no migration has touched. */
+export const schemaVersion = (storage: DurableObjectStorage): number => {
+  const table = storage.sql
+    .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'")
+    .toArray();
+  if (table.length === 0) return 0;
+  const rows = storage.sql
+    .exec<{ version: number }>("SELECT version FROM schema_version")
+    .toArray();
+  return rows[0]?.version ?? 0;
+};
+
+/**
+ * Brings the database up to the end of `migrations`: runs, in order, each one
+ * it has not had. Each runs in a transaction with the version it reaches, so
+ * one that throws leaves the database at the step before it.
+ */
+export const migrate = (storage: DurableObjectStorage, migrations: readonly Migration[]): void => {
+  const current = schemaVersion(storage);
+  if (current > migrations.length) {
+    panic(
+      `The vault's schema is at version ${current}, newer than this server's ${migrations.length}. ` +
+        "An older server version must not run against a vault a newer one has migrated.",
+    );
+  }
+  migrations.slice(current).forEach((migration, index) => {
+    storage.transactionSync(() => {
+      createVersionTable(storage.sql);
+      migration(storage.sql);
+      storage.sql.exec("DELETE FROM schema_version");
+      storage.sql.exec("INSERT INTO schema_version (version) VALUES (?)", current + index + 1);
+    });
+  });
+};

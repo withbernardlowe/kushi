@@ -5,5 +5,8 @@
   "type": "module",
   "dependencies": {
     "@kushi/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1"
   }
 }
