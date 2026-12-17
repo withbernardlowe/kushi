@@ -23,7 +23,9 @@ const site: SiteHandler = async (request, env, oauth) => {
     (await authorizePage(request, env, oauth)) ??
     (await authRoute(request, env)) ??
     (await authPage(request, env)) ??
-    env.ASSETS.fetch(request)
+    (env.ASSETS === undefined
+      ? new Response("Not found", { status: 404 })
+      : env.ASSETS.fetch(request))
   );
 };
 

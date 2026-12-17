@@ -10,25 +10,45 @@ Kushi 部署在 Cloudflare Workers。主流程是**完整的一套**：一個 Wo
 
 ### 第一次部署
 
-部署精靈一步步帶你完成：
+先 fork（或 clone）kushi repo，裝好 Node 24 與 pnpm（`corepack enable pnpm`），在 repo 根目錄執行部署精靈（deploy wizard）：
 
-1. 登入 Cloudflare，確認帳號是 Workers Paid；不是的話說明原因並給升級連結。
-2. **問網域**：`workers.dev` 或自己的網域。passkey 綁定網域，之後換網域要重新註冊 passkey，所以要在註冊第一把之前決定。
-3. 建立 KV 和 R2。
-4. 部署。精靈會問「要不要同時附上 Kushi app？」，預設要。選不要時只部署伺服器，登入頁那幾頁仍然在，用官方或其他任何 Kushi app 連進來，登入流程完全相同。
-5. 寫入「建立擁有者」註冊碼，印出設定網址 `/setup#<碼>`。碼放在 `#` 後面，所以不會進伺服器的 log。
+```bash
+scripts/deploy-kushi.sh
+```
+
+它一步步帶你完成：
+
+1. **登入 Cloudflare，確認方案**：沒登入時執行 `wrangler login`；有多個帳號時問要用哪一個。接著確認帳號是 Workers Paid，不是的話說明原因並打開升級頁面。wrangler 的登入不一定有讀取帳單的權限，讀不到方案時精靈會請你自己確認。
+2. **問網域**：直接按 Enter 用 `<Worker 名稱>.<子網域>.workers.dev`，或輸入自己的網域（要已經加進同一個 Cloudflare 帳號）。passkey 綁定網域（RP ID），精靈會提醒之後換網域要重新註冊 passkey。用自己的網域時，Worker 只掛在那個網域上（以 Custom Domain 的方式），不開 workers.dev 網址，passkey 只有一個網域。
+3. **問「要不要同時附上 Kushi app？」**，預設要。選不要時只部署伺服器，登入頁那幾頁仍然在，用官方或其他任何 Kushi app 連進來，登入流程完全相同；app 的路徑則回 404。
+4. **建立 KV 和 R2**：精靈讀 `wrangler.jsonc` 裡的 `kv_namespaces` 與 `r2_buckets`，每個 binding 在你的帳號建立一個以 Worker 名稱開頭的 KV namespace 或 R2 bucket（例如 `kushi-oauth-kv`）。已經存在的就直接沿用，所以重跑不會重複建立。
+5. **部署**：附上 app 時先 build app，再用 `wrangler deploy` 部署。
+6. **寫入「建立擁有者」註冊碼**（`SETUP_CODE`），印出設定網址 `/setup#<碼>`。碼放在 `#` 後面，所以不會進伺服器的 log。
 
 打開設定網址，取帳號名稱（預設是「owner」，之後可以在帳號頁改），註冊第一把 passkey。註冊碼用過就失效，之後伺服器上沒有任何公開的註冊入口。建議接著再註冊一把 passkey，然後建立第一個筆記庫，或用 CLI 匯入既有的筆記庫。
 
+精靈把你的回答存在 repo 根目錄的 `kushi.deploy.json`：帳號 ID、Worker 名稱、網域、要不要附上 app、建立的 KV 與 R2，以及伺服器的網址。裡面沒有任何秘密。每次部署時，精靈用 `wrangler.jsonc` 加上這份檔案產生 `wrangler.self-host.json`（不進 git）再部署，所以升級時 `wrangler.jsonc` 新增的 binding 和 migration 會自動帶上，不必改 `wrangler.jsonc`，sync fork 時也不會衝突。精靈的判斷寫在 `scripts/self-host/self-host.ts`，有自己的測試；`scripts/deploy-kushi.sh` 只負責發問和執行 wrangler。
+
 ### 救回與換網域
 
-passkey 全部遺失時，重跑部署精靈的「救回」步驟，拿到新的一次性碼，在原本的帳號上註冊新的 passkey。能操作 Cloudflare 帳號的人永遠拿得回伺服器。
+passkey 全部遺失時，在當初部署的那份 repo 裡執行：
 
-換網域也走救回流程：在新網域上註冊 passkey。token 的 issuer 跟著網域改變，所以 Kushi app、CLI、MCP client 都要重新授權。
+```bash
+scripts/deploy-kushi.sh recover
+```
+
+它寫入新的「救回」碼（`RECOVERY_CODE`），印出 `/setup#<碼>`，在原本的帳號上註冊新的 passkey。救回碼用一次就失效，每次救回都要重跑一次拿新的碼。能操作 Cloudflare 帳號的人永遠拿得回伺服器。
+
+換網域：重跑 `scripts/deploy-kushi.sh`，在網域那一步輸入新網域。精靈會警告舊網域上的 passkey 在新網域不能用，部署後直接寫入救回碼，讓你在新網域上註冊 passkey。token 的 issuer 跟著網域改變，所以 Kushi app、CLI、MCP client 都要重新授權。
 
 ### 升級
 
-重跑部署精靈，或用 fork 裡的 GitHub Action 自動升級。伺服器啟動時自動執行資料庫的 migration，不必手動處理資料。伺服器在 `/.well-known` 回報 API 版本，app 和 CLI 支援目前版和前一版；伺服器太舊時，它們會明確提示「請更新你的 Kushi 伺服器」。
+兩種方式，都會在伺服器啟動時自動執行資料庫的 migration，不必手動處理資料：
+
+- **重跑部署精靈**：先把 repo 更新到新版（`git pull`），再執行 `scripts/deploy-kushi.sh`，每一步按 Enter 沿用上次的回答。最後一步問「已經註冊過擁有者的 passkey 了嗎？」，答是就不會寫入新的註冊碼。
+- **fork 裡的 GitHub Action**（`.github/workflows/self-host-upgrade.yml`）：把 `kushi.deploy.json` commit 進 fork，在 fork 的 Settings → Secrets and variables → Actions 設定 `CLOUDFLARE_API_TOKEN` 與 `CLOUDFLARE_ACCOUNT_ID`（token 要有 Workers 的 Edit 權限，範圍只限你的帳號），並在 fork 的 Actions 頁面啟用 workflow。之後在 GitHub 上按「Sync fork」，fork 的 `main` 一更新就會自動部署；也可以在 Actions 頁面手動執行「Upgrade my Kushi」。新版如果多了 KV 或 R2 的 binding，Action 會失敗並列出缺的 binding，這時在本機重跑一次部署精靈建立資源，再 commit 更新後的 `kushi.deploy.json`。這個 workflow 在 kushi repo 本身不會執行；反過來，`check.yml` 的 `deploy` 與 `preview` job 也只在 kushi repo 執行，不會在 fork 裡把 repo 原本的設定部署到你的帳號。
+
+伺服器在 `/.well-known` 回報 API 版本，app 和 CLI 支援目前版和前一版；伺服器太舊時，它們會明確提示「請更新你的 Kushi 伺服器」。
 
 ## kushi repo 自己的部署
 
@@ -54,7 +74,7 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 與 CLI 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`、`/oauth/clients/cli.json`。這些路徑都列在 `run_worker_first`。
 - token 綁定的 resource 是請求的 origin，所以同一個 Worker 在正式網址和每個 PR 的預覽網址各自發自己的 token。
 - client ID metadata document 要 `global_fetch_strictly_public` 這個 compatibility flag：元件用它從公開網路抓描述檔。
-- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡這兩個 binding 沒有寫 id：`wrangler deploy` 第一次部署時自動建立 KV namespace 和 R2 bucket，之後沿用同一組。所以部署用的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
+- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡這兩個 binding 沒有寫 id。自架時部署精靈建立它們，把 id 寫進 `wrangler.self-host.json`；kushi repo 自己的 `deploy` job 直接用 `wrangler.jsonc`，由 `wrangler deploy` 在第一次部署時自動建立 KV namespace 和 R2 bucket，之後沿用同一組，所以 CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
 - `wrangler preview` 不會自動建立資源，PR 預覽要的 KV 和 R2 得先手動建好，把 id 和 bucket 名稱寫進 `wrangler.jsonc` 的 `previews` 區塊（那裡有 TODO）。在那之前，預覽上的 OAuth 和 API 用不了。
 
 ### PR 預覽：Worker Previews

@@ -6,8 +6,11 @@ import type { VaultObject } from "./vault/vault-object.ts";
 declare global {
   namespace Cloudflare {
     interface Env {
-      /** The app's static files (apps/web/dist). */
-      readonly ASSETS: Fetcher;
+      /**
+       * The app's static files (apps/web/dist). Missing when the deploy
+       * wizard's "server only" choice deployed the server without the app.
+       */
+      readonly ASSETS?: Fetcher;
       /** One Durable Object per vault. */
       readonly VAULT: DurableObjectNamespace<VaultObject>;
       /** The server's accounts and their passkeys, in one Durable Object. */
