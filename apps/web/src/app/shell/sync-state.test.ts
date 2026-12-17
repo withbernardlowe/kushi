@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { RemoteView } from "../vault/remote-status.ts";
-import { agoLabel, syncLabel, syncStateOf, syncTone } from "./sync-state.ts";
+import { agoLabel, type ImportProgress, syncLabel, syncStateOf, syncTone } from "./sync-state.ts";
 
 const remote = (overrides: Partial<RemoteView>): RemoteView => ({
   online: true,
@@ -13,8 +13,8 @@ const remote = (overrides: Partial<RemoteView>): RemoteView => ({
   ...overrides,
 });
 
-const shown = (view: RemoteView) => {
-  const state = syncStateOf(view);
+const shown = (view: RemoteView, importing?: ImportProgress) => {
+  const state = syncStateOf(view, importing);
   return [syncLabel(state), syncTone(state)];
 };
 
@@ -34,6 +34,13 @@ describe("the sync status", () => {
       "離線 · 3 筆待送",
       "warn",
     ]);
+  });
+
+  test("while importing, is 匯入中 with how far it has come, over syncing but not over offline", () => {
+    const importing = { source: "「筆記」", done: 1206, total: 4826 };
+    expect(shown(remote({ syncing: true }), importing)).toEqual(["匯入中 24%", "quiet"]);
+    expect(shown(remote({}), { ...importing, done: 0, total: 0 })).toEqual(["匯入中 0%", "quiet"]);
+    expect(shown(remote({ online: false }), importing)).toEqual(["離線", "warn"]);
   });
 });
 

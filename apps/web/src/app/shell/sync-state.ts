@@ -3,20 +3,35 @@ import type { RemoteView } from "../vault/remote-status.ts";
 
 /**
  * Where a remote vault's sync stands, as the top bar's sync status shows it
- * (SyncStatus in docs/design-system.md). Importing, downloading and a
- * folder waiting for permission join this list as they come.
+ * (SyncStatus in docs/design-system.md). Downloading and a folder waiting
+ * for permission join this list as they come.
  */
 export type SyncState =
   | { readonly _tag: "Synced" }
   | { readonly _tag: "Syncing" }
+  | ({ readonly _tag: "Importing" } & ImportProgress)
   | { readonly _tag: "Offline"; readonly pending: number };
+
+/** How far an import into the vault has come (匯入中). */
+export type ImportProgress = {
+  /** What was dropped, as the details name it: `「aaa」`, or `「aaa」等 3 項`. */
+  readonly source: string;
+  /** How many files are written or given up on, of `total`. */
+  readonly done: number;
+  readonly total: number;
+};
+
+/** How far `progress` has come, in whole percent, 100 only once every file is done. */
+export const percentOf = (progress: ImportProgress): number =>
+  progress.total === 0 ? 0 : Math.floor((progress.done / progress.total) * 100);
 
 /** How a state shows: quiet ones fade with the top bar, `warn` ones stay while immersed. */
 export type SyncTone = "quiet" | "warn";
 
-/** The state `remote` is in; offline wins over everything else. */
-export const syncStateOf = (remote: RemoteView): SyncState => {
+/** The state `remote` is in, `importing` into it or not; offline wins over everything else. */
+export const syncStateOf = (remote: RemoteView, importing?: ImportProgress): SyncState => {
   if (!remote.online) return { _tag: "Offline", pending: remote.pending };
+  if (importing !== undefined) return { _tag: "Importing", ...importing };
   if (remote.syncing || remote.pending > 0) return { _tag: "Syncing" };
   return { _tag: "Synced" };
 };
@@ -28,6 +43,8 @@ export const syncLabel = (state: SyncState): string => {
       return "已同步";
     case "Syncing":
       return "同步中";
+    case "Importing":
+      return `匯入中 ${percentOf(state)}%`;
     case "Offline":
       return state.pending === 0 ? "離線" : `離線 · ${state.pending} 筆待送`;
     default:
@@ -39,6 +56,7 @@ export const syncTone = (state: SyncState): SyncTone => {
   switch (state._tag) {
     case "Synced":
     case "Syncing":
+    case "Importing":
       return "quiet";
     case "Offline":
       return "warn";
