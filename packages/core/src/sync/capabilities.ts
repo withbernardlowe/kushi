@@ -24,17 +24,6 @@ export type ServerMoveError = AlreadyExists | ChangedOutside | FileNotFound | Va
 /** What a rename with links did: the notes whose links it rewrote, at their paths after it. */
 export type Relinked = { readonly rewritten: readonly NotePath[] };
 
-/** One change of an atomic commit. */
-export type CommitChange =
-  | {
-      readonly type: "write";
-      readonly path: NotePath;
-      readonly text: string;
-      readonly expected: FileVersion;
-    }
-  | { readonly type: "create"; readonly path: NotePath; readonly text: string }
-  | { readonly type: "delete"; readonly path: NotePath; readonly expected: FileVersion };
-
 /** A note as read in a batch. */
 export type BatchNote = {
   readonly path: NotePath;
@@ -63,10 +52,6 @@ export type ExtendedCapabilities = {
     from: NotePath,
     to: NotePath,
   ) => AsyncResult<Relinked, ServerMoveError>;
-  /** Applies every change or none (原子的多檔提交). */
-  readonly commit: (
-    changes: readonly CommitChange[],
-  ) => AsyncResult<void, ChangedOutside | AlreadyExists | FileNotFound | VaultAccessFailed>;
   /** Reads many notes in one request (批次讀取). */
   readonly readMany: (
     paths: readonly NotePath[],

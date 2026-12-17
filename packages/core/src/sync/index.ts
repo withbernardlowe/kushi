@@ -4,7 +4,6 @@
 export type {
   BatchNote,
   Capabilities,
-  CommitChange,
   ExtendedCapabilities,
   HistoryEntry,
   Relinked,
