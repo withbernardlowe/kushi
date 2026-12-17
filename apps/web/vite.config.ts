@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { colorToken, readTokensCss } from "../../scripts/color-tokens.ts";
+import { serverRoutePatterns, serverRoutes } from "../../scripts/server-routes.ts";
 
 // The commit the build shows, to tell which version is deployed. CI passes
 // it in KUSHI_COMMIT_SHA: on a pull request that is the PR head, because
@@ -89,6 +91,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,svg,png}"],
+        // Navigations to the server's own pages (sign-in, consent, setup,
+        // account) go to the Worker, not to the cached app shell.
+        navigateFallbackDenylist: serverRoutePatterns(
+          serverRoutes(readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8")),
+        ),
         // Fonts come in hundreds of unicode-range slices, tens of MB in all,
         // so they are not precached. Each slice a page uses is kept once
         // fetched (file names carry a hash), so text seen before reads offline.
