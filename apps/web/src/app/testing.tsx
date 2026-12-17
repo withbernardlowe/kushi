@@ -84,3 +84,10 @@ export const signInProgress = (redirects: readonly string[], requests: readonly 
     requests: [...requests],
   };
 };
+
+/** Fires beforeunload; says whether the page asked the browser to confirm leaving. */
+export const asksToConfirmLeaving = (): boolean => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};

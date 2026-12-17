@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import type { ImportProgress } from "../shell/sync-state.ts";
 
@@ -39,4 +39,19 @@ export const useImportRun = (): ImportRun =>
 export const useImportProgress = (): ImportProgress | undefined => {
   const run = useImportRun();
   return useSyncExternalStore(run.subscribe, run.current);
+};
+
+/**
+ * Has the browser confirm leaving (reloading, closing the tab) while `run`
+ * is importing: what was dropped lives only in this page, so leaving stops
+ * the import halfway, to be dropped again.
+ */
+export const useConfirmLeavingWhileImporting = (run: ImportRun): void => {
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (run.current() !== undefined) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [run]);
 };

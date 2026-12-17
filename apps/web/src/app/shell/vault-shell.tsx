@@ -13,7 +13,11 @@ import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
-import { createImportRun, ImportRunContext } from "../vault/import-progress.ts";
+import {
+  createImportRun,
+  ImportRunContext,
+  useConfirmLeavingWhileImporting,
+} from "../vault/import-progress.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
@@ -131,6 +135,7 @@ export const VaultShell = (props: {
   }, [props.applying, ready]);
   // The shell is made again for each vault, so an import belongs to the vault it runs in.
   const [importRun] = useState(createImportRun);
+  useConfirmLeavingWhileImporting(importRun);
   return (
     <VaultContext value={props.vault}>
       <ImportRunContext value={importRun}>

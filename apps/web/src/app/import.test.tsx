@@ -12,7 +12,7 @@ import {
   droppedFolder,
   rowElement,
 } from "./drop-testing.ts";
-import { renderApp, unmountApps } from "./testing.tsx";
+import { asksToConfirmLeaving, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -175,7 +175,7 @@ describe("importing by dropping files on the file tree", () => {
     expect(await paths(vault)).toEqual(before);
   });
 
-  test("shows 匯入中 in the top bar while it runs, and no sync status once it is over", async () => {
+  test("shows 匯入中 in the top bar and asks to confirm leaving while it runs, neither once it is over", async () => {
     const vault = work();
     let release = () => {};
     const held = new Promise<void>((resolve) => {
@@ -198,6 +198,8 @@ describe("importing by dropping files on the file tree", () => {
     await userEvent.click(dialog().getByRole("button", { name: "匯入" }));
 
     await expect.poll(statusText).toBe("匯入中 50%");
+    // Leaving now would stop the import halfway, so the browser asks first.
+    expect(asksToConfirmLeaving()).toBe(true);
     await userEvent.click(page.getByRole("button", { name: /^匯入中/ }));
     await expect.poll(detailsText).toContain("正在匯入「a.md」等 2 項");
     await expect.poll(detailsText).toMatch(/1 \/ 2 個檔案/);
@@ -205,6 +207,7 @@ describe("importing by dropping files on the file tree", () => {
     release();
     await expect.poll(noticeText).toBe("已把 2 篇筆記匯入「工作」。");
     await expect.poll(statusText).toBeUndefined();
+    expect(asksToConfirmLeaving()).toBe(false);
   });
 
   test("a drag that carries no files (a link, text) is not taken for an import", async () => {

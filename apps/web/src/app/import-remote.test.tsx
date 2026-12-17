@@ -8,7 +8,7 @@ import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { blankOfTree, drop, droppedFile, droppedFolder } from "./drop-testing.ts";
-import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import { asksToConfirmLeaving, renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -135,6 +135,7 @@ describe("importing into a vault on a Kushi server", () => {
     await importObsidian();
 
     await expect.poll(statusText).toMatch(/^匯入中 \d+%$/);
+    expect(asksToConfirmLeaving()).toBe(true);
     await userEvent.click(page.getByRole("button", { name: /^匯入中/ }));
     await expect.poll(detailsText).toContain("正在匯入「Obsidian 筆記」");
     await expect.poll(detailsText).toMatch(/1 \/ 3 個檔案/);
@@ -152,6 +153,7 @@ describe("importing into a vault on a Kushi server", () => {
     );
     expect(await textOn(server, "Obsidian 筆記/日記/b.md")).toBe("# b\n");
     await expect.poll(statusText).toBe("已同步");
+    expect(asksToConfirmLeaving()).toBe(false);
   });
 
   test("keeps a file on the server with other content and saves the import beside it; skips the same content", async () => {
