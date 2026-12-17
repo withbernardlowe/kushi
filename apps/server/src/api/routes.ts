@@ -23,14 +23,7 @@ import {
 } from "../oauth/grant.ts";
 import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
-
-const NO_STORE = { "Cache-Control": "no-store" };
-
-const reply = (status: number, body: unknown, headers: HeadersInit = {}): Response => {
-  const response = Response.json(body, { status, headers });
-  response.headers.set("Cache-Control", "no-store");
-  return response;
-};
+import { NO_STORE, reply } from "../reply.ts";
 
 const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
   reply(status, body, headers);

@@ -7,6 +7,7 @@ import type { Env } from "../env.ts";
 import { revokeGrant } from "../oauth/grants.ts";
 import { accounts, currentAccount, endSession, relyingParty, sessionCookie } from "./session.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
+import { reply } from "../reply.ts";
 
 const string = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
@@ -74,11 +75,6 @@ const authenticationResponse = (value: unknown): AuthenticationResponseJSON | un
     clientExtensionResults: {},
   };
 };
-
-const NO_STORE = { "Cache-Control": "no-store" };
-
-const reply = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
-  Response.json(body, { status, headers: { ...NO_STORE, ...headers } });
 
 /** WebAuthn options from the accounts object, already JSON. */
 const options = (json: string): unknown => JSON.parse(json);
