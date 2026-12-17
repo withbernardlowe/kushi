@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { type SettingStore, withKushiServer } from "../adapters/kushi-server-source.ts";
+import type { VaultSource } from "../adapters/vault-source.ts";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
+import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { renderApp, unmountApps } from "./testing.tsx";
+
+afterEach(unmountApps);
+
+const APP_ORIGIN = "https://app.kushi.test";
+
+/** Settings kept in memory, as localStorage would keep them across visits. */
+const memorySettings = (): SettingStore => {
+  const stored = new Map<string, string>();
+  return {
+    read: (key) => stored.get(key),
+    write: (key, value) => {
+      if (value === undefined) stored.delete(key);
+      else stored.set(key, value);
+    },
+  };
+};
+
+/** One visit to the app: a fresh source over the same server and the same settings. */
+const visit = (
+  server: FakeKushiServer,
+  settings: SettingStore,
+  options: {
+    readonly callback?: string;
+    readonly redirects?: string[];
+    readonly now?: () => number;
+  } = {},
+): VaultSource =>
+  withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
+    appOrigin: APP_ORIGIN,
+    fetch: server.fetch,
+    openVault: server.openVault,
+    settings,
+    redirect: (url) => options.redirects?.push(url),
+    callback: options.callback,
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
+
+const tree = () => page.getByRole("navigation", { name: "目錄樹" });
+const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+const editorText = () =>
+  Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
+const editor = () =>
+  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+
+/** Fills in the server's address on the empty screen and signs in; returns where the browser was sent. */
+const askToSignIn = async (address: string, source: VaultSource) => {
+  await renderApp("/", source);
+  await userEvent.click(page.getByRole("button", { name: "連到 Kushi 伺服器" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "伺服器網址" }), address);
+  await userEvent.click(page.getByRole("button", { name: "登入" }));
+};
+
+/**
+ * Signs in to `server` as a person would: the empty screen, the server's
+ * address, the server's sign-in page approved, back to the app.
+ */
+const signIn = async (server: FakeKushiServer, settings = memorySettings(), path = "/") => {
+  const redirects: string[] = [];
+  await askToSignIn(server.origin, visit(server, settings, { redirects }));
+  await expect.poll(() => redirects.length).toBe(1);
+  const callback = server.approve(redirects[0] ?? "");
+  unmountApps();
+  const clock = createManualClock();
+  const app = await renderApp(path, visit(server, settings, { callback }), { clock });
+  return { ...app, clock, settings };
+};
+
+const diary: Readonly<Record<string, MemoryServerSeed>> = {
+  日記本: {
+    files: { "a.md": "# 甲\n", "日記/散步.md": "# 散步\n", "日記/b.md": "# 乙\n" },
+  },
+};
+
+const textOn = async (server: FakeKushiServer, vault: string, path: string) => {
+  const read = await server.vault(vault).read(notePath(path));
+  if (read._tag === "Err") return undefined;
+  const text = decodeUtf8(read.value.content);
+  return text._tag === "Ok" ? text.value : undefined;
+};
+
+describe("signing in to a Kushi server", () => {
+  test("after signing in, the vault's file tree shows, with no note downloaded", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server);
+    await expect.element(tree()).toBeVisible();
+    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("日記")).toBeVisible();
+    expect(server.reads()).toEqual([]);
+  });
+
+  test("starting twice at once on coming back from signing in, as StrictMode does, signs in both times", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const redirects: string[] = [];
+    const settings = memorySettings();
+    await askToSignIn(server.origin, visit(server, settings, { redirects }));
+    await expect.poll(() => redirects.length).toBe(1);
+    const source = visit(server, settings, { callback: server.approve(redirects[0] ?? "") });
+    const starts = await Promise.all([source.start(), source.start()]);
+    expect(starts.map((start) => start._tag)).toEqual(["Ready", "Ready"]);
+  });
+
+  test("the next visit comes back to the same vault without signing in again", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { settings } = await signIn(server);
+    unmountApps();
+    await renderApp("/", visit(server, settings));
+    await expect.element(row("a.md")).toBeVisible();
+  });
+
+  test("with several vaults on the server, the person picks one", async () => {
+    const server = fakeKushiServer({
+      vaults: { 日記本: { files: { "a.md": "" } }, 工作: { files: { "會議.md": "" } } },
+    });
+    await signIn(server);
+    await userEvent.click(page.getByRole("button", { name: "工作" }));
+    await expect.element(row("會議.md")).toBeVisible();
+  });
+
+  test("with no vault on the server yet, the person creates one", async () => {
+    const server = fakeKushiServer({ vaults: {} });
+    await signIn(server);
+    await userEvent.fill(page.getByRole("textbox", { name: "筆記庫名稱" }), "我的筆記");
+    await userEvent.click(page.getByRole("button", { name: "建立筆記庫" }));
+    // An empty vault: its name stands where a note's would.
+    await expect.poll(() => document.querySelector(".breadcrumb")?.textContent).toBe("我的筆記");
+    expect((await server.vault("我的筆記").list())._tag).toBe("Ok");
+  });
+
+  test("a server that is too old says to update it, before sending the browser anywhere", async () => {
+    const server = fakeKushiServer({ vaults: diary, apiVersion: -1 });
+    const redirects: string[] = [];
+    await askToSignIn(server.origin, visit(server, memorySettings(), { redirects }));
+    await expect.element(page.getByText(/^請更新你的 Kushi 伺服器/)).toBeVisible();
+    expect(redirects).toEqual([]);
+  });
+
+  test("a server that became too old since the last visit says to update it", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { settings } = await signIn(server);
+    unmountApps();
+    const older = { ...server, fetch: fakeKushiServer({ vaults: {}, apiVersion: -1 }).fetch };
+    await renderApp("/", visit(older, settings));
+    await expect.element(page.getByText(/^請更新你的 Kushi 伺服器/)).toBeVisible();
+  });
+});
+
+describe("staying signed in", () => {
+  test("an access token that has expired is refreshed before the next request", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { settings } = await signIn(server);
+    unmountApps();
+    const twoHoursOn = Date.now() + 2 * 60 * 60 * 1000;
+    server.expireAccessTokens();
+    await renderApp("/n/a.md", visit(server, settings, { now: () => twoHoursOn }));
+    await expect.poll(editorText).toBe("# 甲\n");
+  });
+
+  test("access taken back on the server asks to sign in again", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { settings } = await signIn(server);
+    unmountApps();
+    server.revokeAll();
+    const redirects: string[] = [];
+    await renderApp("/", visit(server, settings, { redirects }));
+    await expect.element(page.getByText(/請重新登入/)).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "登入" }));
+    await expect.poll(() => redirects.length).toBe(1);
+  });
+});
+
+describe("a vault on a Kushi server", () => {
+  test("downloads a note only when it is opened", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server);
+    await userEvent.click(row("a.md"));
+    await expect.poll(editorText).toBe("# 甲\n");
+    expect(server.reads()).toEqual(["a.md"]);
+  });
+
+  test("writes an edit back to the server after typing stops", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { clock } = await signIn(server, memorySettings(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    await expect.poll(editorText).toBe("# 新甲\n");
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "日記本", "a.md")).toBe("# 新甲\n");
+  });
+
+  test("a note changed on another device keeps both: a conflict copy gets this one's edit", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { clock } = await signIn(server, memorySettings(), "/n/日記/散步.md");
+    await expect.poll(editorText).toBe("# 散步\n");
+    const read = await server.vault("日記本").read(notePath("日記/散步.md"));
+    const version = read._tag === "Ok" ? read.value.version : panic("the note is not on the server");
+    await server
+      .vault("日記本")
+      .write(notePath("日記/散步.md"), encodeUtf8("# 散步\n在手機寫的\n"), version);
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    clock.advance(1000);
+    const copy = "日記/散步（Kushi 衝突 12-10 09.05）.md";
+    await expect.poll(() => textOn(server, "日記本", copy)).toBe("# 新散步\n");
+    expect(await textOn(server, "日記本", "日記/散步.md")).toBe("# 散步\n在手機寫的\n");
+    await expect.poll(editorText).toBe("# 散步\n在手機寫的\n");
+  });
+});

@@ -12,6 +12,7 @@ export type {
   Unsubscribe,
   VaultAdapter,
 } from "./capabilities.ts";
+export { applyChanges } from "./file-list.ts";
 export { createMemoryServerVault, type MemoryServerSeed } from "./memory-server.ts";
 export {
   API_VERSION,

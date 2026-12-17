@@ -24,6 +24,7 @@ import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { EmptyVault } from "../vault/empty-vault.tsx";
+import { ChooseServerVault, ServerConnect, troubleText } from "../vault/server-sign-in.tsx";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
   createRecentNotes,
@@ -168,6 +169,13 @@ const Workspace = () => {
       live = false;
     };
   }, [vaultSource, clock]);
+  const server = vaultSource.server;
+
+  /** Starts over: a Kushi server that could not be used is tried again. */
+  const startAgain = async () => {
+    const start = await vaultSource.start();
+    setState(start._tag === "Ready" ? openVault(start.vault, clock) : start);
+  };
 
   /**
    * Switches to `vault`, once every change in the vault open now is written;
@@ -214,13 +222,15 @@ const Workspace = () => {
     }
   };
 
+  const connect = server === undefined ? undefined : <ServerConnect server={server} />;
+
   switch (state._tag) {
     case "Starting":
       return null;
     case "Unsupported":
-      return <EmptyVault kind="unsupported" />;
+      return <EmptyVault kind="unsupported" connect={connect} />;
     case "NoVault":
-      return <EmptyVault kind="open" onOpen={() => void open()} />;
+      return <EmptyVault kind="open" onOpen={() => void open()} connect={connect} />;
     case "NeedsPermission":
       return (
         <EmptyVault
@@ -228,6 +238,59 @@ const Workspace = () => {
           name={state.name}
           onResume={() => void resume()}
           onOpen={() => void open()}
+          connect={connect}
+        />
+      );
+    case "ChooseServerVault":
+      return (
+        <EmptyVault
+          kind="other"
+          content={
+            server !== undefined && (
+              <ChooseServerVault
+                server={state.server}
+                vaults={state.vaults}
+                onChoose={(vault) => setState(openVault(server.choose(vault), clock))}
+                onCreate={async (name) => {
+                  const created = await server.create(name);
+                  if (created._tag === "Err") return false;
+                  setState(openVault(created.value, clock));
+                  return true;
+                }}
+              />
+            )
+          }
+        />
+      );
+    case "ServerTrouble":
+      return (
+        <EmptyVault
+          kind="other"
+          content={
+            <>
+              <p>{troubleText(state.server, state.trouble)}</p>
+              {state.trouble === "signedOut" ? (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => void server?.signIn(state.server)}
+                >
+                  登入
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => void startAgain()}
+                >
+                  再試一次
+                </button>
+              )}
+              <button type="button" className="empty-vault-other" onClick={() => void open()}>
+                開啟目錄
+              </button>
+            </>
+          }
         />
       );
     case "Ready":

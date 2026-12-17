@@ -16,7 +16,11 @@ export { VaultObject } from "./vault/vault-object.ts";
 const site: SiteHandler = async (request, env, oauth) => {
   const url = new URL(request.url);
   if (url.pathname === "/.well-known/kushi") {
-    return Response.json({ apiVersion: API_VERSION });
+    // Any Kushi app checks the version before signing in, from any origin.
+    return Response.json(
+      { apiVersion: API_VERSION },
+      { headers: { "Access-Control-Allow-Origin": "*" } },
+    );
   }
   return (
     clientDocument(request) ??

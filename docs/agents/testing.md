@@ -59,6 +59,8 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 用到路由的畫面，測試時用 `apps/web/src/app/testing.tsx` 的 `renderApp(路徑, 筆記庫來源)` render 整個 app：它用 `createMemoryHistory` 建一個新的 router，不碰真的 `window.location`，每個測試也不共用同一個 router。筆記庫來源用 `apps/web/src/adapters/fake-vault-source.ts` 的 `fakeVaultSource`，從「沒開過」「可以用」「要重新許可」「瀏覽器不支援」之中選一種狀態開始，「開啟目錄」打開的是記憶體筆記庫（`packages/core/src/core/vault/` 的 `createMemoryVault`，或內含範例筆記的 `createSampleVault`），不碰真的目錄選擇器；「要重新許可」時按「繼續使用」得到什麼（許可、拒絕、目錄已經不在）也由測試決定。要模擬在 Kushi 外面（Obsidian、git）新增、修改或刪除檔案，用記憶體筆記庫的 `writeOutside(路徑, 內容)`、`deleteOutside(路徑)`；要讓 app 重讀目錄樹和打開的筆記（回到 Kushi），再發一個視窗的 `focus` 事件。寫法見 `apps/web/src/app/vault.test.tsx`、`apps/web/src/app/coming-back.test.tsx`。
 
+遠端模式（Kushi 伺服器）的畫面用 `apps/web/src/adapters/fake-kushi-server.ts` 的 `fakeKushiServer({ vaults })` 測：它是記憶體版的伺服器，有 OAuth 端點（會檢查 PKCE、client ID、redirect URI）、筆記庫清單和記憶體版的筆記庫（`createMemoryServerVault`），並記下 app 讀過哪些檔案（`reads()`）。`withKushiServer(本機來源, { fetch: server.fetch, openVault: server.openVault, … })` 接上它；登入時 app 把瀏覽器送去的網址交給 `server.approve(網址)`，拿回伺服器導回 app 時帶的 query，再當成 `callback` 開下一次 app。要模擬另一台裝置的修改，直接寫 `server.vault(名稱)`。寫法見 `apps/web/src/app/server-mode.test.tsx`。
+
 筆記庫轉接器的共同規格寫在 `packages/core/src/core/vault/vault-contract.ts`，每個轉接器的測試都呼叫 `describeVaultContract` 跑一次。File System Access 轉接器用 OPFS（`navigator.storage.getDirectory()`）的 handle 測，Chromium 和 Firefox 都能跑。
 
 中文輸入法的測試方法另外寫在 [editor-input.md](editor-input.md)。
