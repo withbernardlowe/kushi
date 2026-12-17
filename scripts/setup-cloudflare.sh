@@ -221,6 +221,8 @@ esac
 
 decide() { node scripts/setup-cloudflare/cli.ts "$@"; }
 wrangler() { pnpm exec wrangler "$@"; }
+# kv_namespace and r2_bucket, shared with scripts/deploy-kushi.sh.
+source scripts/cloudflare-resources.sh
 
 # Production and preview-only resources. Previews never touch production data.
 # Named <worker>-<binding>, as the self-host wizard (scripts/self-host
@@ -279,23 +281,6 @@ stage_secrets() {
     SKIPPED+=("GitHub secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID")
   fi
   pause "按 Enter 繼續"
-}
-
-# kv_namespace TITLE: the id of the KV namespace TITLE, created if missing.
-kv_namespace() {
-  local title="$1" id
-  id=$(wrangler kv namespace list 2>/dev/null </dev/null | decide kv-id "$title" || true)
-  if [[ -z "$id" ]]; then
-    wrangler kv namespace create "$title" </dev/null >/dev/null
-    id=$(wrangler kv namespace list 2>/dev/null </dev/null | decide kv-id "$title" || true)
-  fi
-  printf '%s' "$id"
-}
-
-# r2_bucket NAME: makes sure the R2 bucket NAME exists.
-r2_bucket() {
-  wrangler r2 bucket info "$1" </dev/null >/dev/null 2>&1 \
-    || wrangler r2 bucket create "$1" </dev/null >/dev/null
 }
 
 stage_storage() {
