@@ -4,7 +4,7 @@
 import { glob } from "node:fs/promises";
 import { matchesGlob } from "node:path";
 import { expect, test } from "vitest";
-import { testProjects } from "./test-projects.ts";
+import { browserLaunchOptions, testProjects } from "./test-projects.ts";
 
 const projects = testProjects({
   browserName: "chromium",
@@ -84,4 +84,19 @@ test("the browser projects do not share their browser options", () => {
   expect(browser.browser.instances[0]).not.toBe(perf.browser.instances[0]);
   expect(browser.browser.commands).not.toBe(perf.browser.commands);
   expect(browser.provide).not.toBe(perf.provide);
+});
+
+test("Firefox starts without form history, so no history dropdown eats a click (#174)", () => {
+  // Firefox records every address the sign-in form sends, under the field's
+  // useId id, which repeats across test files. A history dropdown that opens
+  // under the field swallows the mousedown of the next click outside it.
+  expect(browserLaunchOptions("firefox", "linux", "x64")).toEqual({
+    firefoxUserPrefs: { "browser.formfill.enable": false },
+  });
+});
+
+test("Chromium on Windows on ARM runs in the installed Edge, elsewhere in Playwright's own", () => {
+  expect(browserLaunchOptions("chromium", "win32", "arm64")).toEqual({ channel: "msedge" });
+  expect(browserLaunchOptions("chromium", "win32", "x64")).toEqual({});
+  expect(browserLaunchOptions("chromium", "linux", "x64")).toEqual({});
 });
