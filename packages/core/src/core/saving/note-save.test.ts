@@ -18,7 +18,7 @@ describe("opening a note for editing", () => {
   test("gives the editor the text without a BOM", () => {
     const opened = openForEditing(notePath("a.md"), {
       text: "﻿# 標題\n",
-      version: { modifiedAt: 1, size: 12 },
+      version: { token: "1" },
     });
     expect(opened.text).toBe("# 標題\n");
   });
@@ -29,7 +29,7 @@ describe("the save decision", () => {
     path: notePath("a.md"),
     bom: false,
     text: "一\r\n二",
-    version: { modifiedAt: 1, size: 8 },
+    version: { token: "1" },
   };
 
   test("writes nothing when the text is what the file holds", () => {

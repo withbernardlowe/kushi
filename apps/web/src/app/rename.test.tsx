@@ -100,7 +100,7 @@ describe("renaming a file in the file tree", () => {
     ]);
     await userEvent.keyboard("咖啡杯{Enter}");
     await expect.element(row("咖啡杯.png")).toBeVisible();
-    expect(vault.versionOf("附件/咖啡杯.png")?.size).toBe(4);
+    expect(vault.sizeOf("附件/咖啡杯.png")).toBe(4);
     expect(vault.versionOf("附件/咖啡豆.png")).toBeUndefined();
   });
 

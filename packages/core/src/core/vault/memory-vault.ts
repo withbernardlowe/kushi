@@ -59,6 +59,8 @@ export type MemoryVaultSeed = {
 export type MemoryVault = Vault & {
   /** The text of the file at `path` now, or undefined when there is none or it is not UTF-8. */
   readonly textOf: (path: string) => string | undefined;
+  /** The size in bytes of the file at `path` now, or undefined when there is none. */
+  readonly sizeOf: (path: string) => number | undefined;
   /** The version of the file at `path` now, or undefined when there is none. */
   readonly versionOf: (path: string) => FileVersion | undefined;
   /** Creates or overwrites the file at `path`, with its folders, as if from outside, giving it a new version. */
@@ -84,8 +86,7 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
     clock += 1;
     // Bytes are copied, so a caller changing its array later does not change the file.
     const kept = typeof content === "string" ? content : content.slice();
-    const size = typeof kept === "string" ? encodeUtf8(kept).length : kept.length;
-    const version = { modifiedAt: clock, size };
+    const version = { token: String(clock) };
     files.set(path, { content: kept, version });
     return version;
   };
@@ -202,6 +203,10 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       const file = files.get(path);
       if (file === undefined) return undefined;
       return match(textIn(file.content), { Ok: ({ value }) => value, Err: () => undefined });
+    },
+    sizeOf: (path) => {
+      const file = files.get(path);
+      return file === undefined ? undefined : bytesOf(file.content).length;
     },
     versionOf: (path) => files.get(path)?.version,
     writeOutside: (path, content) => {

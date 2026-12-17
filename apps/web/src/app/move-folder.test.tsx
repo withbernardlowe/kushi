@@ -91,7 +91,7 @@ describe("renaming a folder", () => {
     await userEvent.keyboard("工作{Enter}");
     await expect.poll(() => paths(vault)).toEqual(movedProject("工作"));
     expect(vault.textOf("工作/草稿/第一版.md")).toBe("# 第一版\n");
-    expect(vault.versionOf("工作/附件/咖啡豆.png")?.size).toBe(4);
+    expect(vault.sizeOf("工作/附件/咖啡豆.png")).toBe(4);
     await expect.poll(focusedRow).toBe("工作");
   });
 

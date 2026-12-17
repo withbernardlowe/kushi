@@ -72,7 +72,7 @@ describe("moving a file to another folder", () => {
     await userEvent.click(row("附件"));
     await moveFromMenu("咖啡豆.png");
     await userEvent.keyboard("封存{Enter}");
-    await expect.poll(() => vault.versionOf("封存/咖啡豆.png")?.size).toBe(4);
+    await expect.poll(() => vault.sizeOf("封存/咖啡豆.png")).toBe(4);
     expect(vault.versionOf("附件/咖啡豆.png")).toBeUndefined();
   });
 
