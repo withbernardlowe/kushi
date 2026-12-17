@@ -9,7 +9,6 @@ import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/i
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { ServerUnreachable } from "@kushi/core/sync/protocol.ts";
 import {
-  type AuthError,
   type Authenticator,
   AuthorizationDenied,
   LoginTimedOut,
@@ -55,7 +54,10 @@ const pkce = () => {
 const unreachable = (cause: unknown) => new ServerUnreachable(cause);
 
 /** The server's OAuth endpoints, from its authorization server metadata. */
-const discover = async (deps: OAuthDeps, origin: string): AsyncResult<Endpoints, AuthError> => {
+const discover = async (
+  deps: OAuthDeps,
+  origin: string,
+): AsyncResult<Endpoints, NotKushiServer | ServerUnreachable> => {
   const response = await fromPromise(
     deps.fetch(`${origin}/.well-known/oauth-authorization-server`, { method: "GET", headers: {} }),
     unreachable,
@@ -86,7 +88,7 @@ const requestTokens = async (
   deps: OAuthDeps,
   url: string,
   form: Record<string, string>,
-): AsyncResult<Tokens, AuthError> => {
+): AsyncResult<Tokens, TokenRequestFailed | ServerUnreachable> => {
   const response = await fromPromise(
     deps.fetch(url, {
       method: "POST",

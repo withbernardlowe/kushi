@@ -103,10 +103,13 @@ export type AuthError =
   | StateMismatch
   | TokenRequestFailed;
 
+/** Why signing in did not work: what `AuthError` has, less refreshing and revoking. */
+export type LoginError = Exclude<AuthError, NoRefreshToken | RevocationFailed>;
+
 /** Signing in to a server and out again. */
 export type Authenticator = {
   /** Signs in (in the browser, with a passkey) and gives the tokens. */
-  readonly login: (origin: string) => AsyncResult<Tokens, AuthError>;
+  readonly login: (origin: string) => AsyncResult<Tokens, LoginError>;
   /** New tokens for ones whose access token has run out. */
   readonly refresh: (origin: string, tokens: Tokens) => AsyncResult<Tokens, AuthError>;
   /** Revokes the grant the tokens belong to. */

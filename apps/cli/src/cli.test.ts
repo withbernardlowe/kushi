@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { err, match, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
-import type { ServerVault } from "@kushi/core/sync/protocol.ts";
+import { type ServerVault, ServerUnreachable } from "@kushi/core/sync/protocol.ts";
 import { type CliDeps, runCli } from "./cli.ts";
+import { LoginTimedOut } from "./server.ts";
 import { StoreFailed } from "./store.ts";
 import {
   createMemoryFolders,
@@ -256,8 +257,9 @@ describe("kushi sync", () => {
 
     const synced = await h.kushi(h.dir, ["sync"]);
 
-    expect(synced.code).not.toBe(0);
+    expect(synced.code).toBe(5);
     expect(synced.err).toContain("99");
+    expect(synced.err).toContain("更新 kushi");
   });
 
   test("--watch brings a change on the server as it is pushed, without waiting to look", async () => {
@@ -678,8 +680,8 @@ describe("signing in to servers", () => {
     expect(h.servers.accepts(SERVER, token)).toBe(false);
     expect(h.store.tokens().size).toBe(0);
     const synced = await h.kushi(h.dir, ["sync"]);
-    expect(synced.code).not.toBe(0);
-    expect(synced.err).toContain("kushi login");
+    expect(synced.code).toBe(3);
+    expect(synced.err).toContain(`kushi login ${SERVER}`);
   });
 });
 
@@ -726,5 +728,144 @@ describe("refreshing tokens", () => {
     expect(synced.code).toBe(0);
     expect(synced.err).toBe("");
     expect(h.store.tokens().get(SERVER)?.accessToken).not.toBe(before);
+  });
+});
+
+describe("exit codes", () => {
+  /** A server at `origin` that cannot be reached. */
+  const offline = (servers: MemoryServers): CliDeps["openServer"] => (origin, token) => ({
+    ...servers.openServer(origin, token),
+    apiVersion: async () => err(new ServerUnreachable(new Error("ECONNREFUSED"))),
+  });
+
+  test("kushi with no arguments prints the usage with the table of exit codes", async () => {
+    const h = await harness();
+
+    const shown = await h.kushi(h.home, []);
+
+    expect(shown.code).toBe(0);
+    expect(shown.out).toContain("kushi login <伺服器網址>");
+    for (const code of ["0", "1", "2", "3", "4", "5"]) expect(shown.out).toMatch(`  ${code}  `);
+    expect(shown.out).toContain("要重新登入或重新授權");
+  });
+
+  test("1: a vault the server does not have", async () => {
+    const h = await harness();
+    await h.kushi(h.home, ["login", SERVER]);
+
+    const bound = await h.kushi(h.home, ["init", "dir", "--server", SERVER, "--vault", "沒有"]);
+
+    expect(bound.code).toBe(1);
+    expect(bound.err).toContain("沒有");
+  });
+
+  test("1: signing in timed out", async () => {
+    const h = await harness();
+
+    const login = await h.kushi(h.home, ["login", SERVER], {
+      auth: { ...h.servers.auth, login: async () => err(new LoginTimedOut()) },
+    });
+
+    expect(login.code).toBe(1);
+    expect(login.err).toContain(`kushi login ${SERVER}`);
+  });
+
+  test("2: a missing URL, a URL that is not one, a command there is not", async () => {
+    const h = await harness();
+
+    for (const argv of [["login"], ["login", "kushi.example.com"], ["frobnicate"]]) {
+      const ran = await h.kushi(h.home, argv);
+      expect(ran.code).toBe(2);
+      expect(ran.err).toContain("用法：");
+    }
+  });
+
+  test("3: not signed in to the folder's server", async () => {
+    const h = await boundVault();
+    await h.store.deleteTokens(SERVER);
+
+    const synced = await h.kushi(h.dir, ["sync"]);
+
+    expect(synced.code).toBe(3);
+    expect(synced.err).toContain(`kushi login ${SERVER}`);
+  });
+
+  test("3: a token file that cannot be read", async () => {
+    const h = await boundVault();
+    const file = "/home/someone/.config/kushi/servers/x.json";
+
+    const synced = await h.kushi(h.dir, ["sync"], {
+      store: { ...h.store, loadTokens: async () => err(new StoreFailed(file, "not a token file")) },
+    });
+
+    expect(synced.code).toBe(3);
+    expect(synced.err).toContain(file);
+    expect(synced.err).toContain(`kushi login ${SERVER}`);
+  });
+
+  test("3: Unauthenticated and Forbidden say different things", async () => {
+    const revoked = await boundVault();
+    await revoked.servers.auth.revoke(
+      SERVER,
+      revoked.store.tokens().get(SERVER) ?? panic("not signed in"),
+    );
+    const forbidden = await boundVault();
+    await forbidden.store.saveBinding(forbidden.dir, { server: SERVER, vault: "vault-99" });
+
+    const unauthenticated = await revoked.kushi(revoked.dir, ["sync"]);
+    const refused = await forbidden.kushi(forbidden.dir, ["sync"]);
+
+    expect(unauthenticated.code).toBe(3);
+    expect(refused.code).toBe(3);
+    expect(unauthenticated.err).toContain(`kushi login ${SERVER}`);
+    expect(refused.err).toContain(`kushi login ${SERVER}`);
+    expect(refused.err).toContain("勾選");
+    expect(unauthenticated.err).not.toContain("勾選");
+  });
+
+  test("4: kushi sync cannot reach the server", async () => {
+    const h = await boundVault();
+
+    const synced = await h.kushi(h.dir, ["sync"], { openServer: offline(h.servers) });
+
+    expect(synced.code).toBe(4);
+    expect(synced.err).toContain(SERVER);
+  });
+
+  test("4: kushi login cannot reach the server, as sync cannot", async () => {
+    const h = await harness();
+
+    const login = await h.kushi(h.home, ["login", SERVER], {
+      auth: {
+        ...h.servers.auth,
+        login: async () => err(new ServerUnreachable(new Error("ECONNREFUSED"))),
+      },
+    });
+
+    expect(login.code).toBe(4);
+    expect(login.err).toContain(SERVER);
+  });
+
+  test("5: a server too new for this kushi", async () => {
+    const h = await boundVault();
+    h.servers.setApiVersion(SERVER, 99);
+
+    const searched = await h.kushi(h.dir, ["search", "x"]);
+
+    expect(searched.code).toBe(5);
+    expect(searched.err).toContain("更新 kushi");
+  });
+
+  test("logout with a token file it cannot read names the file and why", async () => {
+    const h = await boundVault();
+    const file = "/home/someone/.config/kushi/servers/x.json";
+
+    const out = await h.kushi(h.home, ["logout", SERVER], {
+      store: { ...h.store, loadTokens: async () => err(new StoreFailed(file, "not a token file")) },
+    });
+
+    expect(out.code).toBe(1);
+    expect(out.err).toContain(file);
+    expect(out.err).toContain("not a token file");
   });
 });
