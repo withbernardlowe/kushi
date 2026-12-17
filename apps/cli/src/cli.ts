@@ -97,6 +97,7 @@ const originOf = (url: string | undefined): Result<string, Failure> => {
 
 const describeRequestError = (origin: string, error: RequestError): Failure => {
   switch (error._tag) {
+    case "Unauthenticated":
     case "Forbidden":
       return new Failure(
         `${origin} 拒絕了這個授權（可能已撤銷，或沒有這個筆記庫的權限）。請重新執行 kushi login ${origin}`,

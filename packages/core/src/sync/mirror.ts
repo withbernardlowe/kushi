@@ -97,6 +97,7 @@ export type MirrorOptions = {
 export type MirrorError = RequestError | LocalFolderFailed;
 
 const FATAL: ReadonlySet<string> = new Set([
+  "Unauthenticated",
   "Forbidden",
   "IncompatibleApiVersion",
   "ServerUnreachable",

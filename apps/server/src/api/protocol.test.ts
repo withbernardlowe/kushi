@@ -12,25 +12,31 @@ import { createHttpServerVault } from "@kushi/core/sync/http-server-vault.ts";
 import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
 import {
   API_VERSION,
+  Forbidden,
   IncompatibleApiVersion,
   type ServerVault,
+  Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
 import {
   authorize,
+  type Browser,
+  CLI,
   createVault,
   grantDirectly,
+  grantIdOf,
   ORIGIN,
   routeFetchToWorker,
   signedInOwner,
 } from "../oauth/testing.ts";
 import { workerSockets } from "../vault/testing.ts";
 
+let owner: Browser;
 let token = "";
 let accountId = "";
 
 beforeAll(async () => {
   routeFetchToWorker();
-  const owner = await signedInOwner();
+  owner = await signedInOwner();
   token = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
   accountId = token.split(":")[0] ?? panic("Not a token of the provider");
 });
@@ -118,6 +124,34 @@ describe("over HTTP", () => {
     expect(listed._tag === "Err" ? listed.error : undefined).toEqual(
       new IncompatibleApiVersion(API_VERSION, API_VERSION + 1),
     );
+  });
+
+  test("a request without a token is unauthenticated (401)", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const listed = await client(vault, undefined, async () => "").list();
+
+    expect(listed._tag === "Err" ? listed.error : undefined).toEqual(new Unauthenticated());
+  });
+
+  test("a request with a revoked token is unauthenticated (401)", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const tokens = await authorize(owner, { access: "read", vaults: "all" }, CLI);
+    await owner.send(`/auth/grants/${grantIdOf(tokens)}`, { method: "DELETE" });
+
+    const listed = await client(vault, undefined, async () => tokens.access_token).list();
+
+    expect(listed._tag === "Err" ? listed.error : undefined).toEqual(new Unauthenticated());
+  });
+
+  test("a vault the token was not given is forbidden (403)", async () => {
+    const given = await createVault(token, crypto.randomUUID());
+    const other = await createVault(token, crypto.randomUUID());
+    const { access_token: one } = await authorize(owner, { access: "write", vaults: [given] });
+
+    const listed = await client(other, undefined, async () => one).list();
+
+    expect(listed._tag === "Err" ? listed.error : undefined).toEqual(new Forbidden());
   });
 
   test("a cursor this vault never gave is gone (410, cursor_expired)", async () => {

@@ -7,10 +7,10 @@ import { err, panic, type Result } from "@kushi/core/lib/result/index.ts";
 import type { Fetch, HttpResponse } from "@kushi/core/sync/http-server-vault.ts";
 import {
   createMemoryServerVault,
-  Forbidden,
   type MemoryServerSeed,
   type MemoryServerVault,
   ServerUnreachable,
+  Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import type { OpenServerVault } from "./kushi-server-source.ts";
 
@@ -162,11 +162,11 @@ export const fakeKushiServer = (options: {
     const guarded =
       <A extends unknown[], T>(
         call: (...args: A) => Promise<T>,
-      ): ((...args: A) => Promise<T | Result<never, Forbidden | ServerUnreachable>>) =>
+      ): ((...args: A) => Promise<T | Result<never, Unauthenticated | ServerUnreachable>>) =>
       async (...args) => {
         const given = await accessToken();
         if (offline) return err(new ServerUnreachable("offline"));
-        return accessTokens.has(given) ? call(...args) : err(new Forbidden());
+        return accessTokens.has(given) ? call(...args) : err(new Unauthenticated());
       };
     return {
       apiVersion: guarded(inner.apiVersion),
