@@ -19,18 +19,17 @@ export type VaultFolder = {
 export type VaultEntry = VaultFile | VaultFolder;
 
 /**
- * Which version of a file was read: its modification time and size in
- * bytes. A later write compares it with the file's current version to tell
- * whether the file was changed outside Kushi.
+ * Which version of a file was read. What the token holds is up to the
+ * adapter (a modification time and size, a server's version number); Kushi
+ * only compares two versions, so a later write can tell whether the file
+ * was changed outside Kushi since.
  */
 export type FileVersion = {
-  readonly modifiedAt: number;
-  readonly size: number;
+  readonly token: string;
 };
 
 /** Whether two versions are the same version of a file. */
-export const sameVersion = (a: FileVersion, b: FileVersion): boolean =>
-  a.modifiedAt === b.modifiedAt && a.size === b.size;
+export const sameVersion = (a: FileVersion, b: FileVersion): boolean => a.token === b.token;
 
 /** A note as read: its text, byte for byte (a BOM stays as U+FEFF), and its version. */
 export type NoteFile = {
