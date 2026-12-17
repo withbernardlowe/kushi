@@ -24,7 +24,11 @@ import {
   parseLocalSyncState,
   localStateText,
 } from "@kushi/core/sync/local-state.ts";
-import { type MemoryServerSeed, ServerUnreachable } from "@kushi/core/sync/index.ts";
+import {
+  DEFAULT_IGNORE_TEXT,
+  type MemoryServerSeed,
+  ServerUnreachable,
+} from "@kushi/core/sync/index.ts";
 import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
@@ -690,5 +694,139 @@ describe("renaming and moving offline, with a folder on the computer", () => {
 
     await expect.poll(detailsText).toContain("恢復連線後自動送出。");
     expect(detailsText()).not.toContain("離線時無法改名");
+  });
+});
+
+// A folder that already holds files (#194) -------------------------------------
+
+/** Every file of the vault on the server, by path. */
+const filesOnServer = async (server: FakeKushiServer): Promise<string[]> => {
+  const listing = await server.vault("日記本").list();
+  if (listing._tag === "Err") return panic("list failed");
+  return listing.value.entries
+    .filter((entry) => entry.kind === "file")
+    .map((entry) => entry.path)
+    .toSorted();
+};
+
+/** A folder as Obsidian leaves it: notes, a picture, and its own settings. */
+const obsidianFolder = async () => {
+  const device = await newDevice("Obsidian 筆記");
+  await writeAt(device.folder, "a.md", "# 甲\n");
+  await writeAt(device.folder, "日記/散步.md", "# 散步\n");
+  await writeAt(device.folder, "圖/p.txt", "not a note");
+  await writeAt(device.folder, ".obsidian/app.json", "{}");
+  return device;
+};
+
+const emptyVault = () => newServer({ 日記本: { files: {} } });
+
+const dialogText = () => document.querySelector("dialog[open]")?.textContent ?? "";
+
+describe("同步到電腦上已經有檔案的目錄", () => {
+  test("into an empty vault, it asks first, then uploads the folder and syncs it", async () => {
+    const server = emptyVault();
+    const device = await obsidianFolder();
+    await signIn(server, device);
+
+    await syncToFolder();
+
+    await expect
+      .element(page.getByRole("dialog", { name: "把「Obsidian 筆記」目錄和「日記本」同步？" }))
+      .toBeVisible();
+    expect(dialogText()).toContain(
+      "「日記本」現在是空的。目錄裡的 2 篇筆記和 1 個其他檔案會上傳到「日記本」，之後這個目錄和「日記本」保持同步。",
+    );
+    expect(dialogText()).toContain("不上傳：.obsidian/");
+    // Nothing is written before the confirmation.
+    expect(await filesIn(device.folder)).not.toContain(".kushi/ignore");
+
+    await userEvent.click(page.getByRole("button", { name: "上傳並同步" }));
+
+    await expect
+      .poll(() => filesOnServer(server), SYNCED)
+      .toEqual([".kushi/ignore", "a.md", "圖/p.txt", "日記/散步.md"]);
+    expect(await textAt(device.folder, ".kushi/ignore")).toBe(DEFAULT_IGNORE_TEXT);
+    await expect
+      .poll(() => filesIn(device.folder), SYNCED)
+      .toEqual(expect.arrayContaining([".kushi/local/binding.json", ".kushi/local/state.json"]));
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("a folder with its own .kushi/ignore keeps it, and its rules decide what goes up", async () => {
+    const server = emptyVault();
+    const device = await newDevice("Obsidian 筆記");
+    await writeAt(device.folder, ".kushi/ignore", "草稿/\n");
+    await writeAt(device.folder, "a.md", "# 甲\n");
+    await writeAt(device.folder, "草稿/想法.md", "# 想法\n");
+    await signIn(server, device);
+    await syncToFolder();
+
+    await expect.poll(dialogText).toContain("不上傳：草稿/");
+    await userEvent.click(page.getByRole("button", { name: "上傳並同步" }));
+
+    await expect.poll(() => filesOnServer(server), SYNCED).toEqual([".kushi/ignore", "a.md"]);
+    expect(await textAt(device.folder, ".kushi/ignore")).toBe("草稿/\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("when the vault has files too, it refuses and writes nothing, and another folder can be picked", async () => {
+    const server = newServer();
+    const device = await newDevice("Obsidian 筆記");
+    await writeAt(device.folder, "筆記.md", "# 筆記\n");
+    const other = await newDevice();
+    let picks = 0;
+    const picker: DirectoryPicker = {
+      showDirectoryPicker: async () => {
+        picks += 1;
+        return picks === 1 ? device.folder : other.folder;
+      },
+    };
+    await signIn(server, device, { picker });
+
+    await syncToFolder();
+
+    await expect
+      .element(page.getByRole("dialog", { name: "不能把「Obsidian 筆記」和「日記本」同步" }))
+      .toBeVisible();
+    expect(dialogText()).toContain(
+      "「Obsidian 筆記」和「日記本」都已經有檔案。請選一個空目錄；要把「Obsidian 筆記」裡的檔案放進「日記本」，請把它拖到目錄樹上匯入。",
+    );
+    expect(await filesIn(device.folder)).toEqual(["筆記.md"]);
+    expect(await filesOnServer(server)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
+
+    await userEvent.click(page.getByRole("button", { name: "選其他目錄…" }));
+
+    await expect.poll(() => filesIn(other.folder), SYNCED).toEqual(EVERY_FILE);
+    expect(await filesIn(device.folder)).toEqual(["筆記.md"]);
+  });
+
+  test("while the folder uploads, the top bar says how far", async () => {
+    const server = emptyVault();
+    const device = await obsidianFolder();
+    // The picture goes up only once the test lets it.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        create: async (path, content) => {
+          if (path === "圖/p.txt") await held;
+          return inner.create(path, content);
+        },
+      };
+    };
+    await signIn(server, device, { openVault: holding });
+    await syncToFolder();
+    await userEvent.click(page.getByRole("button", { name: "上傳並同步" }));
+
+    await expect.poll(statusText, SYNCED).toMatch(/^上傳中 \d+%$/);
+    await userEvent.click(page.getByRole("button", { name: /^上傳中/ }));
+    await expect.poll(detailsText).toContain("正在把電腦上的「Obsidian 筆記」目錄上傳到「日記本」");
+    letThrough();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 });

@@ -60,6 +60,8 @@ export type LocalCopyOptions = {
   readonly offlineAccess: DeviceSetting<OfflineAccess>;
   /** Told each time a sync finishes, for the vault list's 「X 分鐘前同步」. */
   readonly synced?: (at: Date) => void;
+  /** Whether the first sync uploads the folder's files into an empty vault, as the top bar says. */
+  readonly uploading?: boolean;
   /** How long after a change made in Kushi the sync starts (ms); 500 by default. */
   readonly syncDelay?: number;
   /**
@@ -210,7 +212,7 @@ export const localCopyAdapter = (
       ...(first
         ? {
             onProgress: (done: number, total: number) => {
-              progress = { done, total };
+              progress = options.uploading === true ? { done, total, up: true } : { done, total };
               notify();
             },
           }

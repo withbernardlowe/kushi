@@ -17,17 +17,43 @@ export type Unsubscribe = () => void;
  */
 export type OfflineAccess = "opened" | "browser" | "folder";
 
-/** How far a long piece of work has gone: `done` of `total` files. */
-export type Progress = { readonly done: number; readonly total: number };
+/**
+ * How far a long piece of work has gone: `done` of `total` files; `up` when
+ * it uploads a folder's files rather than downloading the vault into it.
+ */
+export type Progress = { readonly done: number; readonly total: number; readonly up?: boolean };
+
+/** What a folder on this computer would upload into an empty vault, and what it leaves out. */
+export type FolderToUpload = {
+  /** The folder's name. */
+  readonly folder: string;
+  readonly notes: number;
+  readonly others: number;
+  /** How many files and folders the rules leave out, and the first few names. */
+  readonly leftOut: number;
+  readonly leftOutNames: readonly string[];
+  /** Whether the folder has its own `.kushi/ignore`, which is kept. */
+  readonly hasRules: boolean;
+};
+
+/** A vault read and written in a folder on this computer, synced with the server. */
+export type SyncedAdapter = VaultAdapter & { readonly vault: RemoteVault };
 
 /**
  * What came of syncing to a folder on this computer: the vault, now read
  * and written in that folder (open it in place of the one open now); the
- * picker closed; or a folder that is neither empty nor bound to this vault.
+ * picker closed; a folder holding files while the vault is empty, which
+ * `upload` binds and syncs once confirmed; or a folder that cannot be
+ * synced with the vault: both hold files, or it is bound to another vault.
  */
 export type SyncToFolderOutcome =
-  | { readonly _tag: "Synced"; readonly adapter: VaultAdapter & { readonly vault: RemoteVault } }
+  | { readonly _tag: "Synced"; readonly adapter: SyncedAdapter }
   | { readonly _tag: "Cancelled" }
+  | {
+      readonly _tag: "UploadExisting";
+      readonly survey: FolderToUpload;
+      readonly upload: () => AsyncResult<SyncedAdapter, SyncToFolderFailed>;
+    }
   | { readonly _tag: "NotEmpty"; readonly folder: string };
 
 /** The folder picker or the folder failed. */

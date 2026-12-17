@@ -455,3 +455,25 @@
   font: var(--ui-section);
   color: var(--ink-meta);
 }
+
+/* 同步到電腦上的目錄 refused (Dialog in docs/design-system.md): why, in a
+   warn box with its icon, as a warn notice shows it. */
+.local-copy-warning {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+
+.local-copy-warning-icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  /* Centred on the first 20px line of ui-body. */
+  margin-block-start: 2px;
+  color: var(--warn);
+}
