@@ -35,6 +35,22 @@
   }
 }
 
+/* Immersed with the sync status in a warn state (offline): the status stays,
+   and can be clicked; the rest of the top bar fades, its paper and line too. */
+.top-bar[data-immersed="true"]:has(> .sync-status[data-tone="warn"]) {
+  opacity: 1;
+  background: transparent;
+  border-block-end-color: transparent;
+
+  & > :not(.sync-status, [popover]) {
+    opacity: 0;
+  }
+
+  & > .sync-status {
+    pointer-events: auto;
+  }
+}
+
 /* Buttons on the top bar have no outline (Button in docs/design-system.md). */
 .top-bar-button {
   display: grid;
@@ -81,6 +97,110 @@
 
 .breadcrumb-extension {
   color: var(--ink-faint);
+}
+
+/* SyncStatus (docs/design-system.md): a dot and a word left of ⋯, always
+   with text. Quiet when synced (an ok dot, ink-muted words); warn states
+   colour both. */
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--control-height);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  font: inherit;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--label);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  &[data-tone="warn"] {
+    color: var(--warn);
+  }
+}
+
+.sync-status-dot {
+  box-sizing: border-box;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--ok);
+
+  /* Sending or receiving: a ring, not yet the ok dot. */
+  [data-state="Syncing"] > & {
+    border: 1.5px solid var(--ink-muted);
+    background: none;
+  }
+
+  [data-tone="warn"] > & {
+    background: var(--warn);
+  }
+}
+
+/* The details the status opens: a floating layer below it, like Menu. */
+.sync-details {
+  inset: auto;
+  inline-size: 280px;
+  margin: var(--space-1) 0 0;
+  position-area: block-end span-inline-start;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-popover);
+  font: var(--ui-body);
+  color: var(--ink-muted);
+
+  &:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  & p,
+  & dl {
+    margin: 0;
+  }
+}
+
+.sync-details-heading {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sync-details-note {
+  color: var(--ink-quote);
+}
+
+.sync-details-facts {
+  display: grid;
+  gap: var(--space-1);
+
+  & div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  & dd {
+    margin: 0;
+    color: var(--ink-quote);
+  }
 }
 
 /* Menu (docs/design-system.md): a floating layer below its button, flipping

@@ -13,6 +13,7 @@ import { OfflineAccessDialog } from "./offline-access-dialog.tsx";
 import { QuickSwitcher } from "./quick-switcher.tsx";
 import { useGlobalShortcut } from "./shortcuts.ts";
 import { useSidebarOpen } from "./sidebar-open.ts";
+import { SyncStatus } from "./sync-status.tsx";
 
 /**
  * The writing screen with a vault open (AppShell in docs/design-system.md):
@@ -48,6 +49,7 @@ export const VaultShell = (props: {
             <SidebarIcon />
           </button>
           <Breadcrumb />
+          {remote !== undefined && <SyncStatus vaultName={props.vault.name} remote={remote} />}
           <MoreMenu
             onOpenOther={props.onOpenOther}
             onQuickSwitcher={openSwitcher}

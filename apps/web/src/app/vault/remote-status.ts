@@ -3,9 +3,18 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { type OfflineAccess, remoteOf, type RemoteStatus } from "../../adapters/remote-vault.ts";
 import { useVault } from "./vault-context.ts";
 
-/** What the screen shows of a remote vault: the connection, and 離線存取 on this device. */
+/**
+ * What the screen shows of a remote vault: the connection, how its sync
+ * stands, and 離線存取 on this device.
+ */
 export type RemoteView = {
   readonly online: boolean;
+  /** How many changes wait to be sent. */
+  readonly pending: number;
+  readonly syncing: boolean;
+  readonly lastSynced: Date | undefined;
+  /** The server's origin, where it is known. */
+  readonly server: string | undefined;
   readonly offlineAccess: OfflineAccess;
   readonly setOfflineAccess: (access: OfflineAccess) => void;
 };
@@ -24,11 +33,23 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
   );
   // One string, so the snapshot compares equal while nothing changed.
   const snapshot = useSyncExternalStore(subscribe, () =>
-    remote === undefined ? "" : `${remote.online()} ${remote.offlineAccess()}`,
+    remote === undefined
+      ? ""
+      : [
+          remote.online(),
+          remote.pending(),
+          remote.syncing(),
+          remote.lastSynced()?.getTime(),
+          remote.offlineAccess(),
+        ].join(" "),
   );
   if (remote === undefined || snapshot === "") return undefined;
   return {
     online: remote.online(),
+    pending: remote.pending(),
+    syncing: remote.syncing(),
+    lastSynced: remote.lastSynced(),
+    server: remote.server,
     offlineAccess: remote.offlineAccess(),
     setOfflineAccess: remote.setOfflineAccess,
   };
