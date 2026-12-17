@@ -163,6 +163,12 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
       return ok(store(path, text));
     },
+    createFile: async (path, bytes) => {
+      if (writesFail) return writesFailNow();
+      if (files.has(path) || folders().has(path)) return err(new AlreadyExists(path));
+      if (parentsOf(path).some((folder) => files.has(folder))) return err(new FileNotFound(path));
+      return ok(store(path, bytes));
+    },
     readVersion: async (path) => {
       const file = files.get(path);
       return file === undefined ? err(new FileNotFound(path)) : ok(file.version);
