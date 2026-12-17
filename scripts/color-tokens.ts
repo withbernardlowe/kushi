@@ -1,12 +1,12 @@
-// Reads colours from src/app/styles/tokens.css for the places that cannot use
+// Reads colours from apps/web/src/app/styles/tokens.css for the places that cannot use
 // CSS variables: the web app manifest and the theme-color meta tags
-// (vite.config.ts), and the icon (checked by color-tokens.test.ts).
+// (apps/web/vite.config.ts), and the icon (checked by color-tokens.test.ts).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export type Theme = "light" | "dark";
 
-const TOKENS_CSS = fileURLToPath(new URL("../src/app/styles/tokens.css", import.meta.url));
+const TOKENS_CSS = fileURLToPath(new URL("../apps/web/src/app/styles/tokens.css", import.meta.url));
 
 export const readTokensCss = (): string => readFileSync(TOKENS_CSS, "utf8");
 

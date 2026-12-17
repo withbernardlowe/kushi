@@ -1,0 +1,716 @@
+// The full mirror (鏡像): keeps a local folder holding every file of a vault
+// on a Kushi server, in both directions. The CLI uses it; a Dropbox adapter
+// will too. Each sync compares three lists: the local folder, the server, and
+// the base, what both sides held after the last sync. A side that differs
+// from the base changed; when both changed, the server's version stays at the
+// path and the local one goes to a conflict copy (衝突副本), so no change is
+// lost.
+import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
+import { sha256Hex } from "../lib/sha256/index.ts";
+import { decodeUtf8 } from "../lib/utf8/index.ts";
+import { conflictCopyName } from "../core/saving/index.ts";
+import {
+  type AlreadyExists,
+  childPath,
+  type FileNotFound,
+  folderOf,
+  isNote,
+  nameOf,
+  type NotePath,
+  parseNotePath,
+  splitExtension,
+} from "../core/vault/index.ts";
+import {
+  DEFAULT_IGNORE_TEXT,
+  type ExcludedPaths,
+  IGNORE_FILE_PATH,
+  parseExcludedPaths,
+} from "./excluded-paths.ts";
+import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
+import type {
+  ContentHash,
+  ListedFile,
+  RequestError,
+  ServerVault,
+  ServerVersion,
+  VersionConflict,
+  Written,
+} from "./protocol.ts";
+
+/** What both sides held after the last sync: each file's hash, and the folders. */
+export type MirrorBase = {
+  readonly files: Readonly<Record<string, ContentHash>>;
+  readonly folders: readonly string[];
+};
+
+/** The base before the first sync: nothing in common yet. */
+export const EMPTY_MIRROR_BASE: MirrorBase = { files: {}, folders: [] };
+
+/** Why a path was left as it was this time; nothing is deleted because of it. */
+export type SkipReason =
+  /** This device cannot hold a file by that name. */
+  | "cannotHold"
+  /** On a case-insensitive file system, another file has the same name but for case. */
+  | "caseClash"
+  /** A file on one side and a folder on the other. */
+  | "kindClash"
+  /** The file changed again while syncing; the next sync picks it up. */
+  | "changedDuringSync";
+
+export type SkippedPath = {
+  readonly path: string;
+  readonly reason: SkipReason;
+  readonly detail?: string;
+};
+
+/** A file or folder that moved from one path to another. */
+export type MovedPath = { readonly from: string; readonly to: string };
+
+/** What a sync did, and the base to give the next one. */
+export type MirrorReport = {
+  readonly base: MirrorBase;
+  /** Where the server's change log was when the sync looked; for polling. */
+  readonly cursor: string;
+  readonly uploaded: readonly string[];
+  readonly downloaded: readonly string[];
+  readonly deletedOnServer: readonly string[];
+  readonly deletedLocally: readonly string[];
+  /** Renames made here, sent to the server as moves so the files keep their history. */
+  readonly movedOnServer: readonly MovedPath[];
+  /** Folders renamed on the server, renamed here in one step. */
+  readonly movedLocally: readonly MovedPath[];
+  readonly conflictCopies: readonly string[];
+  readonly skipped: readonly SkippedPath[];
+  /** Files the rules exclude that the server still holds (`kushi prune-ignored` removes them). */
+  readonly excludedOnServer: readonly string[];
+};
+
+export type MirrorOptions = {
+  readonly local: LocalFolder;
+  readonly remote: ServerVault;
+  readonly base: MirrorBase;
+  /** The time a conflict copy is named after. */
+  readonly now: () => Date;
+};
+
+/** What stops a sync: the server or the local folder cannot be used at all. */
+export type MirrorError = RequestError | LocalFolderFailed;
+
+const FATAL: ReadonlySet<string> = new Set([
+  "Forbidden",
+  "IncompatibleApiVersion",
+  "ServerUnreachable",
+  "LocalFolderFailed",
+]);
+
+type Tagged = { readonly _tag: string };
+
+const isFatal = <E extends Tagged>(error: E): error is Extract<E, MirrorError> =>
+  FATAL.has(error._tag);
+
+const isSoft = <E extends Tagged>(error: E): error is Exclude<E, MirrorError> =>
+  !FATAL.has(error._tag);
+
+/**
+ * Splits a result's errors: Err with what stops the sync, Ok with the result
+ * where only what skips one path is left.
+ */
+const soft = <T, E extends Tagged>(
+  result: Result<T, E>,
+): Result<Result<T, Exclude<E, MirrorError>>, Extract<E, MirrorError>> => {
+  if (result._tag === "Ok") return ok(result);
+  const error = result.error;
+  if (isFatal(error)) return err(error);
+  if (isSoft(error)) return ok(err(error));
+  return panic(`${error._tag} is neither fatal nor soft`);
+};
+
+/** Compares paths by code point, so the order is the same everywhere. */
+const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Unicode NFC, so the same name in NFD (as macOS may give it) is the same path. */
+const nfc = (path: string): string => path.normalize("NFC");
+
+const toPath = (raw: string): NotePath | undefined => {
+  const parsed = parseNotePath(raw);
+  return parsed._tag === "Ok" ? parsed.value : undefined;
+};
+
+/** The path of a conflict copy of the file at `path`, beside it, at a path not in `taken`. */
+export const conflictCopyPath = (
+  path: NotePath,
+  at: Date,
+  taken: ReadonlySet<string>,
+): NotePath => {
+  const folder = folderOf(path);
+  const name = nameOf(path);
+  const prefix = folder === undefined ? "" : `${folder}/`;
+  const namesBeside = new Set(
+    [...taken]
+      .filter((other) => other.startsWith(prefix) && !other.slice(prefix.length).includes("/"))
+      .map((other) => other.slice(prefix.length)),
+  );
+  if (isNote(name)) return childPath(folder, conflictCopyName(name, at, namesBeside));
+  // An attachment keeps its own extension: name it as a note, then swap.
+  const [stem, extension] = splitExtension(name);
+  const asNote = new Set(
+    [...namesBeside]
+      .filter((n) => n.endsWith(extension))
+      .map((n) => `${n.slice(0, n.length - extension.length)}.md`),
+  );
+  const copy = conflictCopyName(`${stem}.md`, at, asNote);
+  return childPath(folder, `${copy.slice(0, -".md".length)}${extension}`);
+};
+
+/** One side's files and folders, as the rename detection looks at them. */
+type Side = {
+  readonly hash: (raw: string) => ContentHash | undefined;
+  readonly hasFolder: (raw: string) => boolean;
+  readonly files: () => [string, ContentHash][];
+  readonly folders: () => string[];
+};
+
+type RemoteFile = {
+  readonly path: NotePath;
+  readonly version: ServerVersion;
+  readonly hash: ContentHash;
+};
+
+/** Which rules apply: the local `.kushi/ignore`, else the server's, else the defaults. */
+const loadRules = async (
+  local: LocalFolder,
+  remote: ServerVault,
+  hasLocal: boolean,
+  remoteFile: RemoteFile | undefined,
+): AsyncResult<ExcludedPaths, MirrorError> => {
+  const path = toPath(IGNORE_FILE_PATH);
+  if (path === undefined) return ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  const bytes = hasLocal
+    ? await local.read(path)
+    : remoteFile === undefined
+      ? undefined
+      : await remote
+          .read(remoteFile.path)
+          .then((read) => (read._tag === "Ok" ? ok(read.value.content) : read));
+  if (bytes === undefined) return ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  if (bytes._tag === "Err") {
+    return isFatal(bytes.error) ? err(bytes.error) : ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  }
+  const text = decodeUtf8(bytes.value);
+  return ok(parseExcludedPaths(text._tag === "Ok" ? text.value : DEFAULT_IGNORE_TEXT));
+};
+
+/** Syncs the local folder and the vault on the server once. */
+export const syncMirror = async (
+  options: MirrorOptions,
+): AsyncResult<MirrorReport, MirrorError> => {
+  const { local, remote, now } = options;
+
+  const listing = await remote.list();
+  if (listing._tag === "Err") return listing;
+  const localListing = await local.list();
+  if (localListing._tag === "Err") return localListing;
+
+  // Every remote path in NFC, keeping the server's own spelling to send back.
+  const remoteFiles = new Map<string, RemoteFile>();
+  const remoteFolders = new Map<string, NotePath>();
+  for (const entry of listing.value.entries) {
+    if (entry.kind === "file") remoteFiles.set(nfc(entry.path), entry);
+    else remoteFolders.set(nfc(entry.path), entry.path);
+  }
+  const localFiles = new Map<string, ContentHash>();
+  const localFolders = new Set<string>();
+  for (const entry of localListing.value) {
+    if (entry.kind === "file") localFiles.set(nfc(entry.path), entry.hash);
+    else localFolders.add(nfc(entry.path));
+  }
+
+  const rules = await loadRules(
+    local,
+    remote,
+    localFiles.has(IGNORE_FILE_PATH),
+    remoteFiles.get(IGNORE_FILE_PATH),
+  );
+  if (rules._tag === "Err") return rules;
+  const excluded = (path: string, kind: "file" | "folder") => rules.value.isExcluded(path, kind);
+
+  const baseFiles = new Map(Object.entries(options.base.files));
+  const nextFiles = new Map<string, ContentHash>();
+  const uploaded: string[] = [];
+  const downloaded: string[] = [];
+  const deletedOnServer: string[] = [];
+  const deletedLocally: string[] = [];
+  const conflictCopies: string[] = [];
+  const movedOnServer: MovedPath[] = [];
+  const movedLocally: MovedPath[] = [];
+  const skipped: SkippedPath[] = [];
+  const excludedOnServer = [...remoteFiles.keys()]
+    .filter((path) => excluded(path, "file"))
+    .toSorted(byPath);
+
+  /** Names in use, by folder, for picking conflict copy names. */
+  const taken = new Set<string>([...localFiles.keys(), ...remoteFiles.keys()]);
+  /** Local paths by lower case, to see case clashes on a case-insensitive file system. */
+  const lowerCased = new Set<string>(
+    [...localFiles.keys(), ...localFolders].map((path) => path.toLowerCase()),
+  );
+
+  const keepBase = (path: string) => {
+    const hash = baseFiles.get(path);
+    if (hash !== undefined) nextFiles.set(path, hash);
+  };
+  const skip = (path: string, reason: SkipReason, detail?: string) => {
+    skipped.push(detail === undefined ? { path, reason } : { path, reason, detail });
+    keepBase(path);
+  };
+
+  /** Sends the local file at `path` to the server. Ok(true) when it got there. */
+  const upload = (
+    path: NotePath,
+    remoteFile: RemoteFile | undefined,
+  ): AsyncResult<boolean, MirrorError> =>
+    gen(async function* () {
+      const read = yield* soft(await local.read(path));
+      if (read._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return false;
+      }
+      const content = read.value;
+      const response: Result<
+        Written,
+        AlreadyExists | VersionConflict | FileNotFound | RequestError
+      > =
+        remoteFile === undefined
+          ? await remote.create(path, content)
+          : await remote.write(remoteFile.path, content, remoteFile.version);
+      const sent = yield* soft(response);
+      if (sent._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return false;
+      }
+      nextFiles.set(path, sent.value.hash);
+      uploaded.push(path);
+      return true;
+    });
+
+  /** Writes the server's file over the local one, if that is still `expected`. */
+  const download = async (
+    path: NotePath,
+    remoteFile: RemoteFile,
+    expected: ContentHash | undefined,
+  ): AsyncResult<"done" | "localChanged" | "skipped", MirrorError> => {
+    if (expected === undefined && !local.caseSensitive) {
+      const lower = path.toLowerCase();
+      if (lowerCased.has(lower)) {
+        skip(path, "caseClash");
+        return ok("skipped");
+      }
+      lowerCased.add(lower);
+    }
+    return gen(async function* () {
+      const read = yield* soft(await remote.read(remoteFile.path));
+      if (read._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return "skipped" as const;
+      }
+      const file = read.value;
+      const written = yield* soft(await local.write(path, file.content, expected));
+      if (written._tag === "Err") {
+        const problem = written.error;
+        if (problem._tag === "LocalChanged") return "localChanged" as const;
+        skip(path, "cannotHold", problem.reason);
+        return "skipped" as const;
+      }
+      nextFiles.set(path, file.hash);
+      downloaded.push(path);
+      return "done" as const;
+    });
+  };
+
+  /**
+   * Both sides changed the file at `path`: the local version goes to a
+   * conflict copy on both sides, and the server's takes the path.
+   */
+  const resolveConflict = (
+    path: NotePath,
+    remoteFile: RemoteFile,
+  ): AsyncResult<void, MirrorError> =>
+    gen(async function* () {
+      const read = yield* soft(await local.read(path));
+      if (read._tag === "Err") {
+        // The local file went away meanwhile: nothing local to keep.
+        yield* await download(path, remoteFile, undefined);
+        return;
+      }
+      const content = read.value;
+      const hash = sha256Hex(content);
+      const copy = conflictCopyPath(path, now(), taken);
+      taken.add(copy);
+      const keptLocally = yield* soft(await local.write(copy, content, undefined));
+      if (keptLocally._tag === "Err") {
+        skip(path, "changedDuringSync");
+        return;
+      }
+      const keptRemotely = yield* soft(await remote.create(copy, content));
+      // Ok or not, the copy is local; the next sync sends it if it did not get there.
+      if (keptRemotely._tag === "Ok") nextFiles.set(copy, keptRemotely.value.hash);
+      conflictCopies.push(copy);
+      const fetched = yield* await download(path, remoteFile, hash);
+      if (fetched === "localChanged") skip(path, "changedDuringSync");
+    });
+
+  /** Records that the file at `from` is at `to` on the server now, as in the base. */
+  const movedRemotely = (from: string, to: NotePath) => {
+    const file = remoteFiles.get(from);
+    const hash = baseFiles.get(from);
+    if (file === undefined || hash === undefined) return;
+    remoteFiles.delete(from);
+    remoteFiles.set(to, { ...file, path: to });
+    baseFiles.delete(from);
+    baseFiles.set(to, hash);
+  };
+
+  // Folders renamed on one side: every file the folder held is in another
+  // folder there, at the same place and with the same content, and nothing
+  // in it changed on the other side. The other side renames the folder in
+  // one step, rather than file by file.
+  const baseFolders = new Set(options.base.folders);
+  const inside = (folder: string, raw: string) => raw.startsWith(`${folder}/`);
+  const along = (raw: string, from: string, to: string) => `${to}${raw.slice(from.length)}`;
+  const localSide: Side = {
+    hash: (raw) => localFiles.get(raw),
+    hasFolder: (raw) => localFolders.has(raw),
+    files: () => [...localFiles],
+    folders: () => [...localFolders],
+  };
+  const remoteSide: Side = {
+    hash: (raw) => remoteFiles.get(raw)?.hash,
+    hasFolder: (raw) => remoteFolders.has(raw),
+    files: () => [...remoteFiles].map(([raw, file]) => [raw, file.hash]),
+    folders: () => [...remoteFolders.keys()],
+  };
+  /** Where the folder `from` was renamed to on `moved`, if it was, with nothing in it changed on `other`. */
+  const folderRenamedTo = (from: string, moved: Side, other: Side): string | undefined => {
+    if (moved.hasFolder(from) || !other.hasFolder(from) || excluded(from, "folder"))
+      return undefined;
+    const held = [...baseFiles].filter(([raw]) => inside(from, raw));
+    const [first] = held;
+    if (first === undefined) return undefined;
+    const nothingNewOnOther =
+      other
+        .files()
+        .every(([raw]) => !inside(from, raw) || baseFiles.has(raw) || excluded(raw, "file")) &&
+      other
+        .folders()
+        .every((raw) => !inside(from, raw) || baseFolders.has(raw) || excluded(raw, "folder"));
+    if (!nothingNewOnOther) return undefined;
+    const renamedTo = (to: string) =>
+      moved.hasFolder(to) &&
+      !other.hasFolder(to) &&
+      other.hash(to) === undefined &&
+      !baseFolders.has(to) &&
+      !baseFiles.has(to) &&
+      !excluded(to, "folder") &&
+      !inside(from, to) &&
+      !inside(to, from) &&
+      held.every(([raw, hash]) => {
+        const at = along(raw, from, to);
+        return other.hash(raw) === hash && moved.hash(at) === hash && !baseFiles.has(at);
+      });
+    const rest = first[0].slice(from.length);
+    return moved
+      .files()
+      .filter(([raw, hash]) => hash === first[1] && raw.endsWith(rest) && raw.length > rest.length)
+      .map(([raw]) => raw.slice(0, -rest.length))
+      .toSorted(byPath)
+      .find(renamedTo);
+  };
+  const byDepth = (a: string, b: string) =>
+    a.split("/").length - b.split("/").length || byPath(a, b);
+
+  for (const from of [...baseFolders].toSorted(byDepth)) {
+    const to = folderRenamedTo(from, localSide, remoteSide);
+    const remoteFolder = remoteFolders.get(from);
+    const toAt = to === undefined ? undefined : toPath(to);
+    if (to === undefined || toAt === undefined || remoteFolder === undefined) continue;
+    const sent = soft(await remote.move(remoteFolder, toAt, { links: "keep" }));
+    if (sent._tag === "Err") return sent;
+    // Changed there meanwhile: left to the file by file sync below.
+    if (sent.value._tag === "Err") continue;
+    for (const raw of [...baseFiles.keys()]) {
+      const at = toPath(along(raw, from, to));
+      if (inside(from, raw) && at !== undefined) movedRemotely(raw, at);
+    }
+    for (const [raw, folder] of [...remoteFolders]) {
+      if (raw !== from && !inside(from, raw)) continue;
+      remoteFolders.delete(raw);
+      remoteFolders.set(along(raw, from, to), toPath(along(raw, from, to)) ?? folder);
+    }
+    movedOnServer.push({ from, to });
+  }
+
+  for (const from of [...baseFolders].toSorted(byDepth)) {
+    const to = folderRenamedTo(from, remoteSide, localSide);
+    const fromAt = toPath(from);
+    const toAt = to === undefined ? undefined : toPath(to);
+    if (to === undefined || toAt === undefined || fromAt === undefined) continue;
+    const renamed = soft(await local.rename(fromAt, toAt, undefined));
+    if (renamed._tag === "Err") return renamed;
+    if (renamed.value._tag === "Err") continue;
+    for (const [raw, hash] of [...localFiles]) {
+      if (!inside(from, raw)) continue;
+      localFiles.delete(raw);
+      localFiles.set(along(raw, from, to), hash);
+      const inBase = baseFiles.get(raw);
+      if (inBase === undefined) continue;
+      baseFiles.delete(raw);
+      baseFiles.set(along(raw, from, to), inBase);
+    }
+    for (const raw of [...localFolders]) {
+      if (raw !== from && !inside(from, raw)) continue;
+      localFolders.delete(raw);
+      localFolders.add(along(raw, from, to));
+    }
+    movedLocally.push({ from, to });
+  }
+
+  // Renames made here: a file gone from its path, unchanged on the server,
+  // and a new file with the same content. Sent as a move, the file keeps
+  // its history; the links Obsidian rewrote go up as edits below. A file
+  // whose content is now at an excluded path was moved there: to the sync,
+  // a delete, never a rename.
+  const inExcluded = new Set(
+    [...localFiles].filter(([raw]) => excluded(raw, "file")).map(([, hash]) => hash),
+  );
+  const newHere = new Map<ContentHash, string[]>();
+  for (const [raw, hash] of [...localFiles].toSorted(([a], [b]) => byPath(a, b))) {
+    if (baseFiles.has(raw) || remoteFiles.has(raw) || remoteFolders.has(raw)) continue;
+    if (excluded(raw, "file")) continue;
+    newHere.set(hash, [...(newHere.get(hash) ?? []), raw]);
+  }
+  for (const [from, hash] of [...baseFiles].toSorted(([a], [b]) => byPath(a, b))) {
+    if (localFiles.has(from) || localFolders.has(from) || excluded(from, "file")) continue;
+    const remoteFile = remoteFiles.get(from);
+    if (remoteFile?.hash !== hash || inExcluded.has(hash)) continue;
+    const to = newHere.get(hash)?.shift();
+    const toAt = to === undefined ? undefined : toPath(to);
+    if (to === undefined || toAt === undefined) continue;
+    const sent = soft(
+      await remote.move(remoteFile.path, toAt, { links: "keep", expected: remoteFile.version }),
+    );
+    if (sent._tag === "Err") return sent;
+    // Changed there meanwhile: left to the file by file sync below.
+    if (sent.value._tag === "Err") continue;
+    movedRemotely(from, toAt);
+    movedOnServer.push({ from, to });
+  }
+
+  const allFiles = new Set([...localFiles.keys(), ...remoteFiles.keys(), ...baseFiles.keys()]);
+  for (const raw of [...allFiles].toSorted(byPath)) {
+    const path = toPath(raw);
+    if (path === undefined || excluded(raw, "file")) continue;
+    const localHash = localFiles.get(raw);
+    const remoteFile = remoteFiles.get(raw);
+    const baseHash = baseFiles.get(raw);
+
+    if (localHash === remoteFile?.hash) {
+      if (localHash !== undefined) nextFiles.set(raw, localHash);
+      continue;
+    }
+    if (
+      (localHash === undefined && localFolders.has(raw)) ||
+      (remoteFile === undefined && remoteFolders.has(raw))
+    ) {
+      skip(raw, "kindClash");
+      continue;
+    }
+
+    if (remoteFile?.hash === baseHash) {
+      // Only this device changed the file.
+      if (localHash === undefined) {
+        if (remoteFile === undefined) continue;
+        const deleted = soft(await remote.deleteFile(remoteFile.path, remoteFile.version));
+        if (deleted._tag === "Err") return deleted;
+        if (deleted.value._tag === "Err") skip(raw, "changedDuringSync");
+        else deletedOnServer.push(raw);
+        continue;
+      }
+      const sent = await upload(path, remoteFile);
+      if (sent._tag === "Err") return sent;
+      continue;
+    }
+
+    if (localHash === baseHash && localHash !== undefined && remoteFile === undefined) {
+      // Only the server changed the file: it deleted it.
+      const deleted = soft(await local.deleteFile(path, localHash));
+      if (deleted._tag === "Err") return deleted;
+      // Changed here meanwhile: the next sync sends it back.
+      if (deleted.value._tag === "Err") skip(raw, "changedDuringSync");
+      else deletedLocally.push(raw);
+      continue;
+    }
+
+    if (remoteFile === undefined) {
+      // The server deleted a file changed here: the change wins.
+      const sent = await upload(path, undefined);
+      if (sent._tag === "Err") return sent;
+      continue;
+    }
+
+    if (localHash === baseHash || localHash === undefined) {
+      // Only the server changed the file, or this device deleted one changed there.
+      const fetched = await download(path, remoteFile, localHash);
+      if (fetched._tag === "Err") return fetched;
+      // Another program wrote the file while this sync ran: keep both.
+      if (fetched.value === "localChanged") {
+        const resolved = await resolveConflict(path, remoteFile);
+        if (resolved._tag === "Err") return resolved;
+      }
+      continue;
+    }
+
+    const resolved = await resolveConflict(path, remoteFile);
+    if (resolved._tag === "Err") return resolved;
+  }
+
+  const folders = await syncFolders(options, excluded, skipped);
+  if (folders._tag === "Err") return folders;
+
+  return ok({
+    base: {
+      files: Object.fromEntries([...nextFiles].toSorted(([a], [b]) => byPath(a, b))),
+      folders: folders.value,
+    },
+    cursor: listing.value.cursor,
+    uploaded,
+    downloaded,
+    deletedOnServer,
+    deletedLocally,
+    movedOnServer,
+    movedLocally,
+    conflictCopies,
+    skipped,
+    excludedOnServer,
+  });
+};
+
+/**
+ * Brings the folders in line once the files are: a folder new on one side
+ * is made on the other, one gone from a side is removed from the other if
+ * it is empty there. Returns the folders both sides now hold.
+ */
+const syncFolders = async (
+  options: MirrorOptions,
+  excluded: (path: string, kind: "file" | "folder") => boolean,
+  skipped: SkippedPath[],
+): AsyncResult<string[], MirrorError> => {
+  const { local, remote } = options;
+  const listing = await remote.list();
+  if (listing._tag === "Err") return listing;
+  const localListing = await local.list();
+  if (localListing._tag === "Err") return localListing;
+  const remoteFolders = new Map<string, NotePath>();
+  for (const entry of listing.value.entries) {
+    if (entry.kind === "folder") remoteFolders.set(nfc(entry.path), entry.path);
+  }
+  const localFolders = new Set<string>();
+  for (const entry of localListing.value)
+    if (entry.kind === "folder") localFolders.add(nfc(entry.path));
+  const base = new Set(options.base.folders);
+  const result: string[] = [];
+
+  // Deepest first, so a folder is empty by the time it is its turn.
+  const all = [...new Set([...localFolders, ...remoteFolders.keys(), ...base])].toSorted(
+    (a, b) => b.split("/").length - a.split("/").length || byPath(a, b),
+  );
+  for (const raw of all) {
+    const path = toPath(raw);
+    if (path === undefined || excluded(raw, "folder")) continue;
+    const here = localFolders.has(raw);
+    const there = remoteFolders.get(raw);
+    if (here && there !== undefined) {
+      result.push(raw);
+    } else if (here) {
+      if (base.has(raw)) {
+        const removed = soft(await local.deleteFolder(path));
+        if (removed._tag === "Err") return removed;
+        if (removed.value._tag === "Err") result.push(raw);
+      } else {
+        const made = soft(await remote.createFolder(path));
+        if (made._tag === "Err") return made;
+        result.push(raw);
+      }
+    } else if (there !== undefined) {
+      if (base.has(raw)) {
+        const removed = soft(await remote.deleteFolder(there));
+        if (removed._tag === "Err") return removed;
+      } else {
+        const made = soft(await local.createFolder(path));
+        if (made._tag === "Err") return made;
+        if (made.value._tag === "Err")
+          skipped.push({ path: raw, reason: "cannotHold", detail: made.value.error.reason });
+        else result.push(raw);
+      }
+    }
+  }
+  return ok(result.toSorted(byPath));
+};
+
+/** The rules that apply to a mirror right now, with both sides' files listed. */
+const currentRules = async (
+  local: LocalFolder,
+  remote: ServerVault,
+): AsyncResult<
+  { readonly rules: ExcludedPaths; readonly remoteFiles: readonly ListedFile[] },
+  MirrorError
+> => {
+  const listing = await remote.list();
+  if (listing._tag === "Err") return listing;
+  const localListing = await local.list();
+  if (localListing._tag === "Err") return localListing;
+  const remoteFiles = listing.value.entries.filter((entry) => entry.kind === "file");
+  const hasLocal = localListing.value.some(
+    (entry) => entry.kind === "file" && nfc(entry.path) === IGNORE_FILE_PATH,
+  );
+  const remoteIgnore = remoteFiles.find((entry) => nfc(entry.path) === IGNORE_FILE_PATH);
+  const rules = await loadRules(local, remote, hasLocal, remoteIgnore);
+  return rules._tag === "Err" ? rules : ok({ rules: rules.value, remoteFiles });
+};
+
+/**
+ * The files the rules exclude that the server still holds: excluded after
+ * they were synced, or put there by another client.
+ */
+export const excludedOnServer = async (
+  local: LocalFolder,
+  remote: ServerVault,
+): AsyncResult<readonly ListedFile[], MirrorError> => {
+  const current = await currentRules(local, remote);
+  if (current._tag === "Err") return current;
+  const { rules, remoteFiles } = current.value;
+  return ok(
+    remoteFiles
+      .filter((file) => rules.isExcluded(nfc(file.path), "file"))
+      .toSorted((a, b) => byPath(a.path, b.path)),
+  );
+};
+
+/**
+ * Deletes on the server (into its trash) the files the rules exclude,
+ * leaving the local folder alone. Gives the paths deleted.
+ */
+export const pruneExcludedOnServer = async (
+  local: LocalFolder,
+  remote: ServerVault,
+): AsyncResult<readonly string[], MirrorError> => {
+  const excluded = await excludedOnServer(local, remote);
+  if (excluded._tag === "Err") return excluded;
+  const deleted: string[] = [];
+  for (const file of excluded.value) {
+    const removed = soft(await remote.deleteFile(file.path, file.version));
+    if (removed._tag === "Err") return removed;
+    // Changed or gone meanwhile: left for another run.
+    if (removed.value._tag === "Ok") deleted.push(file.path);
+  }
+  return ok(deleted);
+};

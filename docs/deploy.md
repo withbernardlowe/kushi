@@ -1,11 +1,93 @@
 # 部署
 
-Kushi 部署在 Cloudflare Workers，只用靜態資源（Workers Static Assets），沒有 Worker 程式碼。設定在 [`wrangler.jsonc`](../wrangler.jsonc)，選擇的理由見[前端架構研究](research/2026-12-frontend-architecture-on-cloudflare.md)第 4 節。
+Kushi 部署在 Cloudflare Workers。主流程是**完整的一套**：一個 Worker 同時提供 Kushi 伺服器（Kushi Server：API、MCP、登入頁、授權頁、帳號頁、`/setup`）和 Kushi app 的靜態檔（Workers Static Assets），在同一個網域，版本永遠一致。伺服器的設計見 [ADR 0011](adr/0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md) 與 [ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)；選 Workers 的理由見[前端架構研究](research/2026-12-frontend-architecture-on-cloudflare.md)第 4 節。
+
+> Kushi 伺服器（[#146](https://github.com/yurenju/kushi/issues/146)）的伺服器、部署精靈、passkey 登入、OAuth 與 API、MCP 都已經實作，下面描述的就是現在的做法。還沒完成的是 kushi repo 自己的那一套：PR 預覽用的 KV 與 R2 還沒建立（見下面「PR 預覽：Worker Previews」），也還沒在真的 Cloudflare 帳號上從頭跑過一次部署精靈驗證。
+
+## 自架 Kushi 伺服器
+
+每個人把自己的一套架在自己的 Cloudflare 帳號上，筆記庫放在自己的儲存空間。官方的 Kushi 部署也只是擁有者自己的一套，伺服器上只有擁有者一個帳號。目標方案是 Workers Paid，不為免費方案的額度做任何保護。
+
+### 第一次部署
+
+先 fork（或 clone）kushi repo，裝好 Node 24 與 pnpm（`corepack enable pnpm`），在 repo 根目錄執行部署精靈（deploy wizard）：
+
+```bash
+scripts/deploy-kushi.sh
+```
+
+它一步步帶你完成：
+
+1. **登入 Cloudflare，確認方案**：沒登入時執行 `wrangler login`；有多個帳號時問要用哪一個。接著確認帳號是 Workers Paid，不是的話說明原因並打開升級頁面。wrangler 的登入不一定有讀取帳單的權限，讀不到方案時精靈會請你自己確認。
+2. **問網域**：直接按 Enter 用 `<Worker 名稱>.<子網域>.workers.dev`，或輸入自己的網域（要已經加進同一個 Cloudflare 帳號）。passkey 綁定網域（RP ID），精靈會提醒之後換網域要重新註冊 passkey。用自己的網域時，Worker 只掛在那個網域上（以 Custom Domain 的方式），不開 workers.dev 網址，passkey 只有一個網域。
+3. **問「要不要同時附上 Kushi app？」**，預設要。選不要時只部署伺服器，登入頁那幾頁仍然在，用官方或其他任何 Kushi app 連進來，登入流程完全相同；app 的路徑則回 404。
+4. **建立 KV 和 R2**：精靈讀 `wrangler.jsonc` 裡的 `kv_namespaces` 與 `r2_buckets`，每個 binding 在你的帳號建立一個 `<Worker 名稱>-<binding 名稱>` 的 KV namespace 或 R2 bucket（例如 `kushi-oauth-kv`、`kushi-attachments`，和 wrangler 自動建立資源時取的名字一樣）。已經存在的就直接沿用，所以重跑不會重複建立。
+5. **部署**：附上 app 時先 build app，再用 `wrangler deploy` 部署。
+6. **寫入「建立擁有者」註冊碼**（`SETUP_CODE`），印出設定網址 `/setup#<碼>`。碼放在 `#` 後面，所以不會進伺服器的 log。
+
+打開設定網址，取帳號名稱（預設是「owner」，之後可以在帳號頁改），註冊第一把 passkey。註冊碼用過就失效，之後伺服器上沒有任何公開的註冊入口。建議接著再註冊一把 passkey，然後建立第一個筆記庫，或用 CLI 匯入既有的筆記庫。
+
+精靈把你的回答存在 repo 根目錄的 `kushi.deploy.json`：帳號 ID、Worker 名稱、網域、要不要附上 app、建立的 KV 與 R2，以及伺服器的網址。裡面沒有任何秘密。每次部署時，精靈用 `wrangler.jsonc` 加上這份檔案產生 `wrangler.self-host.json`（不進 git）再部署，所以升級時 `wrangler.jsonc` 新增的 binding 和 migration 會自動帶上，不必改 `wrangler.jsonc`，sync fork 時也不會衝突。精靈的判斷寫在 `scripts/self-host/self-host.ts`，有自己的測試；`scripts/deploy-kushi.sh` 只負責發問和執行 wrangler。
+
+### 救回與換網域
+
+passkey 全部遺失時，在當初部署的那份 repo 裡執行：
+
+```bash
+scripts/deploy-kushi.sh recover
+```
+
+它寫入新的「救回」碼（`RECOVERY_CODE`），印出 `/setup#<碼>`，在原本的帳號上註冊新的 passkey。救回碼用一次就失效，每次救回都要重跑一次拿新的碼。能操作 Cloudflare 帳號的人永遠拿得回伺服器。
+
+換網域：重跑 `scripts/deploy-kushi.sh`，在網域那一步輸入新網域。精靈會警告舊網域上的 passkey 在新網域不能用，部署後直接寫入救回碼，讓你在新網域上註冊 passkey。token 的 issuer 跟著網域改變，所以 Kushi app、CLI、MCP client 都要重新授權。
+
+### 升級
+
+兩種方式，都會在伺服器啟動時自動執行資料庫的 migration，不必手動處理資料：
+
+- **重跑部署精靈**：先把 repo 更新到新版（`git pull`），再執行 `scripts/deploy-kushi.sh`，每一步按 Enter 沿用上次的回答。最後一步問「已經註冊過擁有者的 passkey 了嗎？」，答是就不會寫入新的註冊碼。
+- **fork 裡的 GitHub Action**（`.github/workflows/self-host-upgrade.yml`）：把 `kushi.deploy.json` commit 進 fork，在 fork 的 Settings → Secrets and variables → Actions 設定 `CLOUDFLARE_API_TOKEN` 與 `CLOUDFLARE_ACCOUNT_ID`（token 要有 Workers 的 Edit 權限，範圍只限你的帳號），並在 fork 的 Actions 頁面啟用 workflow。之後在 GitHub 上按「Sync fork」，fork 的 `main` 一更新就會自動部署；也可以在 Actions 頁面手動執行「Upgrade my Kushi」。新版如果多了 KV 或 R2 的 binding，Action 會失敗並列出缺的 binding，這時在本機重跑一次部署精靈建立資源，再 commit 更新後的 `kushi.deploy.json`。這個 workflow 在 kushi repo 本身不會執行；反過來，`check.yml` 的 `deploy` 與 `preview` job 也只在 kushi repo 執行，不會在 fork 裡把 repo 原本的設定部署到你的帳號。
+
+伺服器在 `/.well-known` 回報 API 版本，app 和 CLI 支援目前版和前一版；伺服器太舊時，它們會明確提示「請更新你的 Kushi 伺服器」。
+
+## kushi repo 自己的部署
 
 - **正式版**：`kushi.<子網域>.workers.dev`。`main` 上的 check 通過後，`check.yml` 的 `deploy` job 執行 `wrangler deploy`。
-- **PR 預覽版**：`pr-<編號>-kushi.<子網域>.workers.dev`。PR 上的 check 通過後，`preview` job 執行 `wrangler versions upload --preview-alias pr-<編號>`，並在 PR 上留一則留言，之後每次部署都更新這則留言。從 fork 發的 PR 拿不到 secrets，會跳過這個 job。
+- **PR 預覽版**：PR 上的 check 通過後，`preview` job 部署一份預覽，並在 PR 上留一則留言，之後每次部署都更新這則留言。從 fork 發的 PR 拿不到 secrets，會跳過這個 job。
 - 兩個 job 部署前都會跑 `node scripts/verify-dist.ts`，確認 build 產物裡有 manifest、service worker 和 `version.json`，而且 JavaScript 裡沒有只給 dev 用的程式（`kushiDevEditor` 與編輯器的 snapshot 模組）。
 - 畫面上的 commit 短 hash 表示部署的是哪一版。PR 預覽版顯示的是 PR head 的 hash。
+
+### Worker 的設定
+
+Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src/`（入口是 `index.ts`）。
+
+- 伺服器自己回應的路徑要列在 `assets.run_worker_first`。沒列的路徑先找靜態檔，找不到時瀏覽器會拿到 `index.html`（單頁 app 的 fallback），請求根本到不了 Worker。
+- 每個筆記庫一個 SQLite 的 Durable Object（`VaultObject`）。`wrangler.jsonc` 的 `migrations` 只宣告 Durable Object 的類別；資料表的 migration 在 `apps/server/src/vault/migrations.ts`，物件啟動時自動執行，只能往後加，不能改已經部署過的那幾步。
+- 帳號、passkey 與登入的 session 放在另一個 SQLite 的 Durable Object（`AccountObject`，整台伺服器一個），資料表的 migration 在 `apps/server/src/auth/account-migrations.ts`。
+- 註冊碼（registration code）是 Worker 的 secret：`SETUP_CODE` 是「建立擁有者」碼（`/setup#<碼>`，伺服器還沒有擁有者時能用一次），`RECOVERY_CODE` 是「救回」碼（在擁有者的帳號上加一把 passkey，用一次就失效，每次救回都寫入新的）。用 `wrangler secret put` 寫入；在本機用 `wrangler dev --env-file <檔案>` 給。
+- ML-DSA 的 passkey 要 `webcrypto_modern_algorithms` 這個 compatibility flag（見 [ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)）。
+
+### OAuth、API 與它們的 KV、R2
+
+伺服器自己是 OAuth 2.1 authorization server（`@cloudflare/workers-oauth-provider`），API 在 `/api/`，只收 bearer token。
+
+- 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 與 CLI 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`、`/oauth/clients/cli.json`。這些路徑都列在 `run_worker_first`。
+- token 綁定的 resource 是請求的 origin，所以同一個 Worker 在正式網址和每個 PR 的預覽網址各自發自己的 token。
+- client ID metadata document 要 `global_fetch_strictly_public` 這個 compatibility flag：元件用它從公開網路抓描述檔。
+- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡寫的是 kushi repo 自己的資源：KV namespace `kushi-oauth-kv` 的 id 和 R2 bucket `kushi-attachments`，由 CI 設定精靈（`scripts/setup-cloudflare.sh storage`，見下面「CI 的第一次設定」）建立並寫入；擁有者在合進 `main` 之前執行它。wrangler 4.172 起，binding 沒寫 id 時 `wrangler deploy` 預設會自己建立資源（auto provisioning），我們不依賴這個行為：資源由精靈建立，名稱固定、正式版與預覽分開。自架時部署精靈建立你自己的，把 id 寫進 `wrangler.self-host.json`，蓋掉 repo 的。CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
+- `wrangler preview` 不會自動建立資源，PR 預覽要的 KV（`kushi-preview-oauth-kv`）和 R2（`kushi-preview-attachments`）由同一個精靈建立，寫進 `wrangler.jsonc` 的 `previews` 區塊。在那之前，預覽上的 OAuth 和 API 用不了。
+
+### PR 預覽：Worker Previews
+
+PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>-kushi.<子網域>.workers.dev`。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。
+
+- Preview 不繼承正式版的任何 binding，要用的都寫在 `wrangler.jsonc` 的 `previews` 區塊。
+- 每個 Preview 的 Durable Object 由 Cloudflare 自動隔離，Preview 刪掉時資料一起刪掉；但 binding 本身（`VAULT`）仍要在 `previews` 區塊再寫一次，否則預覽裡的程式拿不到它。
+- KV 和 R2 在 `previews` 區塊綁一組預覽專用的資源（`scripts/setup-cloudflare.sh storage` 建立）。這組資源和正式版分開，但所有 PR 的預覽共用同一組。
+- Preview 數量有上限（Workers Paid 每個 Worker 500 個），超過時 Cloudflare 自動刪掉最舊的；PR 關閉時不另外清。
+- 預覽用的註冊碼由 CI 的 secret 設定（`scripts/setup-cloudflare.sh storage` 產生兩個隨機碼、寫成 secret，並請你存進密碼管理器）：GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE` 經 `wrangler preview --secrets-file` 成為 Preview 的 `SETUP_CODE`、`RECOVERY_CODE`。agent 可以在預覽網址上打開 `/setup#<碼>`，用 Playwright 的軟體 authenticator（`context.credentials`）註冊 passkey、登入、操作。同一個 PR 的 Preview 共用 Durable Object，所以「建立擁有者」碼在一個 PR 上只能用一次，之後用「救回」碼（也只能用一次）。
+
+預覽環境是 kushi repo 自己的 CI 設定，自架的人不需要。
 
 ## 新版本怎麼送到使用者手上
 
@@ -21,25 +103,34 @@ Kushi 是 PWA，service worker 會把整個 app 存在本機，所以部署之�
 2. 如果一直卡在舊版，按「強制重設」再按「清除並重新載入」。這會解除 service worker、清掉 Kushi 的快取再重新載入；localStorage 和 IndexedDB 裡的資料（例如深淺色設定）不受影響。
 3. 連強制重設都失敗時，才到瀏覽器設定裡刪除這個網站的資料（iOS：設定 → App → Safari → 進階 → 網站資料；Android Chrome：網址列左邊的圖示 → 網站設定 → 刪除資料）。這會連本機資料一起刪掉。
 
-## 第一次設定、換帳號、輪替 token
+## CI 的第一次設定、換帳號、輪替 token
 
-執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，最後觸發一次部署並打開網址確認：
+這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，建立 KV 與 R2、產生預覽的註冊碼，最後觸發一次部署並打開網址確認：
 
 ```bash
 scripts/setup-cloudflare.sh
 ```
 
-需要先安裝並登入 `gh`（`gh auth login`）。
+CI 的 token 和帳號已經設定好、只缺伺服器要的儲存空間時，只跑新的部分：
 
-API token 的權限在 Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
+```bash
+scripts/setup-cloudflare.sh storage
+```
+
+它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth-kv`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth-kv`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
+
+需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。環境變數裡有 `GH_TOKEN`（或 `GITHUB_TOKEN`）時，`gh` 會用它而不是你登入的帳號；它沒有寫入 secrets 的權限時 `gh secret set` 會回 403，精靈會說明並給出 repo 的 secrets 頁面（`https://github.com/<owner>/<repo>/settings/secrets/actions/new`），可以在那裡手動新增，或用 `env -u GH_TOKEN gh auth login` 之後重跑。
+
+精靈只設定 PR 預覽的註冊碼。正式版的「建立擁有者」碼不經過 CI：PR 合進 `main`、CI 部署之後，產生一個隨機碼（例如 `node scripts/setup-cloudflare/cli.ts code`），用 `pnpm exec wrangler secret put SETUP_CODE` 寫入，再打開 `https://kushi.<子網域>.workers.dev/setup#<碼>` 註冊第一把 passkey。passkey 全部遺失時，同樣產生新碼，用 `pnpm exec wrangler secret put RECOVERY_CODE` 寫入，打開 `/setup#<碼>`。精靈結束時會把這兩件事列在「還要手動做的事」裡。
+
+API token 的權限：Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），Workers KV Storage: Edit、Workers R2 Storage: Edit（帳號層級），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
 
 - **第一次部署用 Admin**：Cloudflare 規定建立新 Worker 要 Workers Admin，Editor 會在上傳資源時被擋（`No access to the specified resource`）。帳號裡還沒有 `kushi` 這個 Worker 時，PR 預覽也會失敗（`You cannot upload a new version of a Worker that does not yet exist`），要先等 `main` 部署過一次。
-- **之後降回 Editor**：Worker 建好後，把 token 改成 Editor，範圍只限 `kushi` 這個 Worker。`wrangler deploy` 和 `wrangler versions upload --preview-alias` 都已用 Editor 實測過。
+- **之後降回 Editor**：Worker 建好後，把 token 改成 Editor，範圍只限 `kushi` 這個 Worker。`wrangler deploy` 已用 Editor 實測過；`wrangler preview` 還沒，改用 Worker Previews 之後要重新確認 Editor 夠不夠。
 
 wizard 會先問 Worker 存不存在：換 token 時直接給 Editor；新帳號先給 Admin，部署完再提醒你降回。
 
 ## 不做的事
 
-- 自訂網域。
-- Cloudflare Access：網址是公開的，但 app 完全跑在瀏覽器裡，伺服器上沒有私人資料。
-- PR 關閉後清掉預覽網址。
+- Cloudflare Access：登入只用 passkey，伺服器自己當 OAuth authorization server（[ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)）。
+- 免費方案的額度保護。

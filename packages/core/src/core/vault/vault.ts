@@ -1,0 +1,162 @@
+import type { AsyncResult } from "../../lib/result/index.ts";
+import type { NotePath } from "./note-path.ts";
+
+/** A file in the vault, a note or not. */
+export type VaultFile = {
+  readonly kind: "file";
+  readonly name: string;
+  readonly path: NotePath;
+};
+
+/** A folder in the vault, with everything inside it. */
+export type VaultFolder = {
+  readonly kind: "folder";
+  readonly name: string;
+  readonly path: NotePath;
+  readonly children: readonly VaultEntry[];
+};
+
+export type VaultEntry = VaultFile | VaultFolder;
+
+/**
+ * Which version of a file was read. What the token holds is up to the
+ * adapter (a modification time and size, a server's version number); Kushi
+ * only compares two versions, so a later write can tell whether the file
+ * was changed outside Kushi since.
+ */
+export type FileVersion = {
+  readonly token: string;
+};
+
+/** Whether two versions are the same version of a file. */
+export const sameVersion = (a: FileVersion, b: FileVersion): boolean => a.token === b.token;
+
+/** A note as read: its text, byte for byte (a BOM stays as U+FEFF), and its version. */
+export type NoteFile = {
+  readonly text: string;
+  readonly version: FileVersion;
+};
+
+/** Nothing at that path, or a folder where a file was expected. */
+export class FileNotFound {
+  readonly _tag = "FileNotFound";
+  constructor(readonly path: NotePath) {}
+}
+
+/** The file is not valid UTF-8, so it cannot be opened as text. */
+export class NotUtf8 {
+  readonly _tag = "NotUtf8";
+  constructor(readonly path: NotePath) {}
+}
+
+/** The storage refused or failed: permission taken back, an I/O error. */
+export class VaultAccessFailed {
+  readonly _tag = "VaultAccessFailed";
+  constructor(readonly cause: unknown) {}
+}
+
+/**
+ * The file is not the version a write was based on: something outside
+ * Kushi changed it since Kushi last read or wrote it.
+ */
+export class ChangedOutside {
+  readonly _tag = "ChangedOutside";
+  constructor(readonly path: NotePath) {}
+}
+
+/** Something is already at the path a new note or a moved file was to go to. */
+export class AlreadyExists {
+  readonly _tag = "AlreadyExists";
+  constructor(readonly path: NotePath) {}
+}
+
+/** A folder was to be removed only if empty, and something is in it. */
+export class FolderNotEmpty {
+  readonly _tag = "FolderNotEmpty";
+  constructor(readonly path: NotePath) {}
+}
+
+export type ListTreeError = VaultAccessFailed;
+export type ReadNoteError = FileNotFound | NotUtf8 | VaultAccessFailed;
+export type ReadBytesError = FileNotFound | VaultAccessFailed;
+export type WriteNoteError = ChangedOutside | FileNotFound | VaultAccessFailed;
+/** FileNotFound: a file stands where one of the folders above the note should be. */
+export type CreateNoteError = AlreadyExists | FileNotFound | VaultAccessFailed;
+export type ReadVersionError = FileNotFound | VaultAccessFailed;
+/**
+ * AlreadyExists: something is at the destination. FileNotFound: nothing is
+ * at the source, or a file stands where a folder above the destination
+ * should be. ChangedOutside: the source is not the version expected.
+ */
+export type MoveFileError = AlreadyExists | ChangedOutside | FileNotFound | VaultAccessFailed;
+/** FileNotFound: a file stands where one of the folders above should be. */
+export type CreateFolderError = AlreadyExists | FileNotFound | VaultAccessFailed;
+/** FileNotFound: no folder is at the path, nothing or a file. */
+export type RemoveEmptyFolderError = FolderNotEmpty | FileNotFound | VaultAccessFailed;
+
+/**
+ * Whether a folder or file named `name` is a dot entry (`.git`, `.obsidian`,
+ * `.DS_Store`): kept by other apps and tools, not part of the vault's notes.
+ */
+export const isDotEntry = (name: string): boolean => name.startsWith(".");
+
+/**
+ * A vault as an adapter (轉接器) offers it. `listTree` leaves out dot entries
+ * and never walks into them, so a vault under git is not listed through
+ * `.git`; it reports the rest as it is, in any order, and `visibleTree`
+ * sorts it for the file tree. Reading `.obsidian/` or `.kushi/` will need
+ * methods of their own.
+ */
+export interface Vault {
+  /** The vault's folder name. */
+  readonly name: string;
+  /** Every folder and file in the vault, nested, dot entries and what is inside them left out. */
+  readonly listTree: () => AsyncResult<readonly VaultEntry[], ListTreeError>;
+  /** The text and version of the file at `path`. */
+  readonly readNote: (path: NotePath) => AsyncResult<NoteFile, ReadNoteError>;
+  /** The bytes of the file at `path` as they are, any kind of file (an image), never decoded. */
+  readonly readBytes: (path: NotePath) => AsyncResult<Uint8Array<ArrayBuffer>, ReadBytesError>;
+  /**
+   * Replaces the text of the existing file at `path`, stored as UTF-8 (a
+   * leading U+FEFF becomes a BOM), only if the file is still at `expected`,
+   * the version Kushi last read or wrote. Gives the file's new version.
+   */
+  readonly writeNote: (
+    path: NotePath,
+    text: string,
+    expected: FileVersion,
+  ) => AsyncResult<FileVersion, WriteNoteError>;
+  /**
+   * Creates a file at `path` holding `text`, stored like `writeNote` does,
+   * along with the folders above it that are missing. Never writes over
+   * anything already there. Gives the new file's version.
+   */
+  readonly createNote: (path: NotePath, text: string) => AsyncResult<FileVersion, CreateNoteError>;
+  /** The version of the file at `path`, any kind of file, without reading its content. */
+  readonly readVersion: (path: NotePath) => AsyncResult<FileVersion, ReadVersionError>;
+  /**
+   * Moves the file at `from` (any kind of file) to `to`, its bytes as they
+   * are, along with the folders above `to` that are missing, only if it is
+   * still at `expected`. Never writes over anything already at `to`. A move
+   * changes no content, so on ChangedOutside the caller reads the version
+   * again and moves with that.
+   */
+  readonly moveFile: (
+    from: NotePath,
+    to: NotePath,
+    expected: FileVersion,
+  ) => AsyncResult<void, MoveFileError>;
+  /**
+   * Creates a folder at `path`, empty, along with the folders above it that
+   * are missing. Never stands in for anything already there, a folder
+   * either. A folder move uses it so empty folders move too.
+   */
+  readonly createFolder: (path: NotePath) => AsyncResult<void, CreateFolderError>;
+  /**
+   * Removes the folder at `path` only if nothing is in it. The vault offers
+   * no folder move (Chromium's `move()` moves files only, and a remote
+   * drive may have no folders): a folder moves file by file, and the
+   * folders left behind are removed with this, deepest first.
+   */
+  readonly removeEmptyFolder: (path: NotePath) => AsyncResult<void, RemoveEmptyFolderError>;
+}

@@ -1,7 +1,7 @@
-// Custom commands for the browser tests (vite.config.ts registers them).
+// Custom commands for the browser tests (vitest.config.ts registers them).
 // They run in Node, on Playwright's side, where `page` is reachable, so they
 // work the same in every browser Playwright drives, unlike CDP. The tests
-// call them through the helpers in src/editor/view/testing.ts.
+// call them through the helpers in apps/web/src/editor/view/testing.ts.
 import type { BrowserCommand } from "vitest/node";
 import { createLock } from "./lock.ts";
 
@@ -10,7 +10,7 @@ export type MouseModifier = "Alt" | "Control" | "Meta" | "Shift";
 
 /**
  * One mouse action at a point in the test frame's coordinates, the ones
- * `getBoundingClientRect` gives inside the test. src/editor/view/testing.ts
+ * `getBoundingClientRect` gives inside the test. apps/web/src/editor/view/testing.ts
  * declares the same type for the tests' side (a DOM file cannot import this
  * one); change both together.
  */
@@ -43,7 +43,7 @@ const mouse: BrowserCommand<[action: MouseAction]> = async (context, action) => 
  * once, so a test that writes it and reads it back takes this lock for the
  * whole of it. Every test file talks to this one Node process, which is why
  * the lock lives here. Tests take it through `withClipboard` in
- * src/editor/view/testing.ts.
+ * apps/web/src/editor/view/testing.ts.
  */
 const clipboard = createLock();
 

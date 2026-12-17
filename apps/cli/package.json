@@ -1,0 +1,27 @@
+{
+  "name": "@kushi/cli",
+  "version": "0.0.0",
+  "description": "Mirror a vault on a Kushi server into a local folder that Obsidian and git can open.",
+  "license": "MIT",
+  "bin": {
+    "kushi": "dist/kushi.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/kushi.js --banner:js=\"#!/usr/bin/env node\"",
+    "prepublishOnly": "pnpm run build"
+  },
+  "devDependencies": {
+    "@kushi/core": "workspace:*",
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

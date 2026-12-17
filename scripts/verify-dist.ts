@@ -1,22 +1,21 @@
-// `node scripts/verify-dist.ts [dir]`: checks that `vite build` produced an
-// installable PWA, with a web app manifest and a service worker, plus the
-// version.json the app reads to tell whether it is out of date, and that no
+// `node scripts/verify-dist.ts [dir]` (apps/web/dist by default): checks that
+// `vite build` produced an installable PWA, with a web app manifest and a
+// service worker, plus the version.json the app reads to tell whether it is
+// out of date, and that no
 // dev-only code made it into the JavaScript (the agents' kushiDevEditor and
 // the editor's snapshot module, see docs/agents/testing.md). CI runs it
 // after `pnpm build`, before deploying. Installing and going offline are
 // checked by hand (see issue #7).
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { isRecord } from "../packages/core/src/lib/record/index.ts";
 
-/** Files in the build output: path relative to `dist/` → contents as text. */
+/** Files in the build output: path relative to `apps/web/dist/` → contents as text. */
 export type DistFiles = ReadonlyMap<string, string>;
 
 const MANIFEST = "manifest.webmanifest";
 const VERSION = "version.json";
 const REQUIRED_ICON_SIZES = ["192x192", "512x512"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const parseJson = (text: string): unknown => {
   try {
@@ -68,7 +67,7 @@ const versionProblems = (files: DistFiles): readonly string[] => {
 /**
  * Text only dev-only code holds, with what it is: the global the app gives
  * agents under `pnpm dev`, and the message `formatMismatches` in
- * src/editor/view/snapshot.ts writes, which minifying leaves as it is.
+ * apps/web/src/editor/view/snapshot.ts writes, which minifying leaves as it is.
  */
 const DEV_ONLY_MARKERS: readonly (readonly [string, string])[] = [
   ["kushiDevEditor", "kushiDevEditor"],
@@ -115,7 +114,7 @@ const readDist = async (dir: string): Promise<DistFiles> => {
 };
 
 const main = async (): Promise<void> => {
-  const dir = process.argv[2] ?? "dist";
+  const dir = process.argv[2] ?? "apps/web/dist";
   const problems = findProblems(await readDist(dir));
   if (problems.length === 0) {
     process.stdout.write(`${dir} is an installable PWA without dev-only code\n`);

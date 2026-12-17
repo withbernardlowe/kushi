@@ -199,98 +199,236 @@ finish() {
 # ──────────────────────────────────────────────────────────────────────────
 
 
-# Sets up Cloudflare deploys for Kushi (see docs/deploy.md). Re-run it to
-# switch Cloudflare accounts or rotate the API token. Nothing is written to
-# .env: the token and account ID are only needed by CI, as GitHub secrets.
+# Sets up Cloudflare deploys for Kushi (see docs/deploy.md):
+#
+#   scripts/setup-cloudflare.sh           first setup, switching accounts, or
+#                                         rotating the API token
+#   scripts/setup-cloudflare.sh storage   only the KV namespaces, R2 buckets
+#                                         and preview registration codes, when
+#                                         the CI token and account already exist
+#
+# Nothing is written to .env: the token, account ID and preview registration
+# codes are only needed by CI, as GitHub secrets. The KV ids and bucket names
+# go into wrangler.jsonc, for the owner to commit.
 
 run_wizard() {
 
-TOTAL_STAGES=4
+cd "$(dirname "$0")/.."
+local mode="${1:-all}"
+case "$mode" in all|storage) ;; *)
+  printf 'usage: scripts/setup-cloudflare.sh [storage]\n' >&2; exit 2 ;;
+esac
 
-banner "Kushi：設定 Cloudflare 部署"
+decide() { node scripts/setup-cloudflare/cli.ts "$@"; }
+wrangler() { pnpm exec wrangler "$@"; }
+# kv_namespace and r2_bucket, shared with scripts/deploy-kushi.sh.
+source scripts/cloudflare-resources.sh
+# repo_secret: like the library's set_secret, but says why gh failed and where to set it by hand.
+source scripts/github-secrets.sh
 
-stage "Cloudflare 帳號與 account ID"
-say "Kushi 部署在 Cloudflare Workers，先登入，取得 account ID。"
-open_url "https://dash.cloudflare.com/?to=/:account/workers-and-pages"
-step "登入 Cloudflare（沒有帳號就註冊一個免費帳號），有多個帳號時選要放 Kushi 的那個。"
-step "第一次進 Workers & Pages 時，會請你選一個 workers.dev 子網域，選好並記下來。"
-step "在 Workers & Pages 頁面的 Account Details 區塊，複製 Account ID。"
-ask CLOUDFLARE_ACCOUNT_ID "貼上 Account ID："
-ask WORKERS_SUBDOMAIN "workers.dev 子網域（xxx.workers.dev 的 xxx，只用來最後開網址）："
-# Accept a pasted full domain or URL as well: keep only the subdomain.
-WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN#*://}"
-WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%/}"
-WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%.workers.dev}"
+# Production and preview-only resources. Previews never touch production data.
+# Named <worker>-<binding>, as the self-host wizard (scripts/self-host
+# resourcesFor) and wrangler's own auto provisioning name them; previews put
+# "preview" after the Worker's name.
+KV_TITLE=kushi-oauth-kv
+BUCKET=kushi-attachments
+PREVIEW_KV_TITLE=kushi-preview-oauth-kv
+PREVIEW_BUCKET=kushi-preview-attachments
+WORKER_EXISTS=1
 
-stage "建立 API token"
-say "CI 用這個 token 執行 wrangler deploy 和 wrangler versions upload。"
-open_url "https://dash.cloudflare.com/?to=/:account/api-tokens"
-step "在 Account API tokens 頁面選 Create Token，再選 Custom token 的 Get started。"
-step "Token name 填「kushi GitHub Actions」。"
-note "Cloudflare 規定建立新 Worker 要 Workers Admin；部署已存在的 Worker 只要 Editor。"
-if confirm "這個帳號已經有 kushi 這個 Worker 了嗎（只是換 token）？"; then
-  WORKER_EXISTS=1
-  step "Permissions 在 Developer Platform 底下找 Workers，勾 Editor；能選範圍的話只限 kushi 這個 Worker。"
-else
-  WORKER_EXISTS=0
-  step "Permissions 在 Developer Platform 底下找 Workers，勾 Admin。第一次部署會建立 Worker，之後第 4 步會請你降回 Editor。"
-fi
-note "舊版介面叫 Workers Scripts → Edit，現在標成 Legacy，不要選它。"
-step "如果找得到 Account Settings，再加一列 Read。"
-step "Account Resources 選 Include → 剛剛那個帳號，不要選 All accounts。"
-step "Continue to summary → Create Token，複製 token（只會顯示這一次）。"
-ask_secret CLOUDFLARE_API_TOKEN "貼上 API token（輸入不會顯示）："
+stage_account() {
+  stage "Cloudflare 帳號與 account ID"
+  say "Kushi 部署在 Cloudflare Workers，先登入，取得 account ID。"
+  open_url "https://dash.cloudflare.com/?to=/:account/workers-and-pages"
+  step "登入 Cloudflare（沒有帳號就註冊一個免費帳號），有多個帳號時選要放 Kushi 的那個。"
+  step "第一次進 Workers & Pages 時，會請你選一個 workers.dev 子網域，選好並記下來。"
+  step "在 Workers & Pages 頁面的 Account Details 區塊，複製 Account ID。"
+  ask CLOUDFLARE_ACCOUNT_ID "貼上 Account ID："
+  ask WORKERS_SUBDOMAIN "workers.dev 子網域（xxx.workers.dev 的 xxx，只用來最後開網址）："
+  # Accept a pasted full domain or URL as well: keep only the subdomain.
+  WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN#*://}"
+  WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%/}"
+  WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%.workers.dev}"
+}
 
-stage "寫入 GitHub secrets"
-say "把 token 和 account ID 存成 GitHub Actions 的 secrets，check.yml 的 deploy 和 preview job 會讀它們。"
-if confirm "要寫入（或覆蓋）CLOUDFLARE_API_TOKEN 和 CLOUDFLARE_ACCOUNT_ID 嗎？"; then
-  set_secret CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
-  set_secret CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
-else
-  SKIPPED+=("GitHub secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID")
-fi
-pause "按 Enter 繼續"
-
-stage "部署到 main 並確認網址"
-say "在 main 上重跑 check workflow：check 通過後，deploy job 會部署到正式網址。"
-if confirm "現在觸發 main 的部署嗎？"; then
-  latest_run() {
-    gh run list --workflow check.yml --branch main --event workflow_dispatch --limit 1 \
-      --json databaseId --jq '.[0].databaseId // empty'
-  }
-  previous_run=$(latest_run)
-  if gh workflow run check.yml --ref main; then
-    note "已觸發，等它出現在 Actions 上……"
-    run_id=""
-    for _ in $(seq 1 30); do
-      sleep 2
-      run_id=$(latest_run)
-      [[ -n "$run_id" && "$run_id" != "$previous_run" ]] && break
-      run_id=""
-    done
-    if [[ -n "$run_id" ]]; then
-      gh run watch "$run_id" --exit-status || warn "這次執行失敗了，用 gh run view $run_id --log-failed 看原因。"
-    else
-      warn "一分鐘內沒看到新的執行，到 GitHub 的 Actions 頁面查看。"
-    fi
-  else
-    warn "觸發失敗，用 gh 確認你有這個 repo 的 Actions 寫入權限，或到 GitHub 的 Actions 頁面手動執行 check。"
-    SKIPPED+=("第一次部署：gh workflow run check.yml --ref main")
-  fi
-fi
-open_url "https://kushi.${WORKERS_SUBDOMAIN}.workers.dev"
-step "確認畫面顯示 Kushi 和 main 最新的 commit 短 hash。"
-note "PR 的預覽網址是 https://pr-<編號>-kushi.${WORKERS_SUBDOMAIN}.workers.dev，CI 會留言在 PR 上。"
-pause "確認好了就按 Enter"
-
-if (( ! WORKER_EXISTS )); then
-  say "部署成功、Worker 建立之後，把 token 降回最小權限："
+stage_token() {
+  stage "建立 API token"
+  say "CI 用這個 token 執行 wrangler deploy 和 wrangler preview。"
   open_url "https://dash.cloudflare.com/?to=/:account/api-tokens"
-  step "編輯「kushi GitHub Actions」，把 Workers 從 Admin 改成 Editor；能選範圍的話只限 kushi 這個 Worker。"
-  note "只改權限的話 token 的值不變，GitHub secret 不用重設。"
-  if ! confirm "已經降回 Editor 了嗎？"; then
-    SKIPPED+=("把 Cloudflare token 的 Workers 從 Admin 降回 Editor（只限 kushi）")
+  step "在 Account API tokens 頁面選 Create Token，再選 Custom token 的 Get started。"
+  step "Token name 填「kushi GitHub Actions」。"
+  note "Cloudflare 規定建立新 Worker 要 Workers Admin；部署已存在的 Worker 只要 Editor。"
+  if confirm "這個帳號已經有 kushi 這個 Worker 了嗎（只是換 token）？"; then
+    WORKER_EXISTS=1
+    step "Permissions 在 Developer Platform 底下找 Workers，勾 Editor；能選範圍的話只限 kushi 這個 Worker。"
+  else
+    WORKER_EXISTS=0
+    step "Permissions 在 Developer Platform 底下找 Workers，勾 Admin。第一次部署會建立 Worker，之後最後一步會請你降回 Editor。"
   fi
+  note "舊版介面叫 Workers Scripts → Edit，現在標成 Legacy，不要選它。"
+  step "再加兩列：Workers KV Storage 選 Edit、Workers R2 Storage 選 Edit（OAuth 的 KV 與附件的 R2）。"
+  step "如果找得到 Account Settings，再加一列 Read。"
+  step "Account Resources 選 Include → 剛剛那個帳號，不要選 All accounts。"
+  step "Continue to summary → Create Token，複製 token（只會顯示這一次）。"
+  ask_secret CLOUDFLARE_API_TOKEN "貼上 API token（輸入不會顯示）："
+}
+
+stage_secrets() {
+  stage "寫入 GitHub secrets"
+  say "把 token 和 account ID 存成 GitHub Actions 的 secrets，check.yml 的 deploy 和 preview job 會讀它們。"
+  if confirm "要寫入（或覆蓋）CLOUDFLARE_API_TOKEN 和 CLOUDFLARE_ACCOUNT_ID 嗎？"; then
+    repo_secret CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
+    repo_secret CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+  else
+    SKIPPED+=("GitHub secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID")
+  fi
+  pause "按 Enter 繼續"
+}
+
+stage_storage() {
+  stage "建立 KV namespace 與 R2 bucket"
+  say "伺服器的 OAuth 狀態放 KV、附件放 R2；PR 預覽用另一組，碰不到正式資料。"
+  say "這一步用你本機的 wrangler 登入建立，已經存在的就直接沿用，不會刪掉任何東西。"
+  # `wrangler whoami` exits 0 even when logged out; only its output tells.
+  if wrangler whoami </dev/null 2>&1 | grep -q "not authenticated"; then
+    say "接下來會打開瀏覽器，請登入 Cloudflare 並允許 wrangler 存取。"
+    wrangler login
+  fi
+  if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+    open_url "https://dash.cloudflare.com/?to=/:account/workers-and-pages"
+    step "在 Workers & Pages 頁面的 Account Details 區塊，複製 kushi 所在帳號的 Account ID。"
+    ask CLOUDFLARE_ACCOUNT_ID "貼上 Account ID："
+  fi
+  export CLOUDFLARE_ACCOUNT_ID
+  local kv_id preview_kv_id
+  kv_id=$(kv_namespace "$KV_TITLE")
+  [[ -n "$kv_id" ]] || { warn "建立 KV namespace $KV_TITLE 失敗，看上面 wrangler 的訊息。"; exit 1; }
+  printf '  %s✓%s KV %s → %s\n' "$GREEN" "$RESET" "$KV_TITLE" "$kv_id"
+  preview_kv_id=$(kv_namespace "$PREVIEW_KV_TITLE")
+  [[ -n "$preview_kv_id" ]] || { warn "建立 KV namespace $PREVIEW_KV_TITLE 失敗，看上面 wrangler 的訊息。"; exit 1; }
+  printf '  %s✓%s KV %s → %s\n' "$GREEN" "$RESET" "$PREVIEW_KV_TITLE" "$preview_kv_id"
+  local bucket
+  for bucket in "$BUCKET" "$PREVIEW_BUCKET"; do
+    r2_bucket "$bucket" || { warn "建立 R2 bucket $bucket 失敗，看上面 wrangler 的訊息（帳號要先在 dashboard 啟用 R2）。"; exit 1; }
+    printf '  %s✓%s R2 %s\n' "$GREEN" "$RESET" "$bucket"
+  done
+
+  decide write-config "$kv_id" "$BUCKET" "$preview_kv_id" "$PREVIEW_BUCKET"
+  printf '  %s✓ wrote%s wrangler.jsonc（正式版與 previews 的 OAUTH_KV、ATTACHMENTS）\n' "$GREEN" "$RESET"
+  git --no-pager diff --stat -- wrangler.jsonc || true
+  say "請把 wrangler.jsonc 的變更 commit 進 main（直接或開 PR），deploy 與 preview job 才會用到這些資源："
+  note "  git add wrangler.jsonc && git commit -m 'Bind the KV namespace and R2 buckets'"
+  note "不想自己 commit 的話，把這幾個值交給要改 wrangler.jsonc 的人（不是秘密）："
+  note "  $KV_TITLE=$kv_id  $PREVIEW_KV_TITLE=$preview_kv_id  R2: $BUCKET, $PREVIEW_BUCKET"
+  pause "記下來了就按 Enter"
+}
+
+stage_token_storage() {
+  stage "讓 CI 的 API token 能用 KV 與 R2"
+  say "GitHub secret CLOUDFLARE_API_TOKEN 背後的 token，要多兩個權限 deploy 才能綁 KV 和 R2。"
+  open_url "https://dash.cloudflare.com/?to=/:account/api-tokens"
+  step "在 Account API tokens 頁面找到「kushi GitHub Actions」，按右邊的 ⋯ → Edit。"
+  step "Permissions 按 + Add more，加 Workers KV Storage → Edit。"
+  step "再按 + Add more，加 Workers R2 Storage → Edit。"
+  note "找不到的話用權限下拉選單的搜尋框打 KV、R2；它們是帳號層級（Account）的權限。"
+  step "Continue to summary → Update token。"
+  note "只改權限的話 token 的值不變，GitHub secret 不用重設。"
+  if ! confirm "兩個權限都加好了嗎？"; then
+    SKIPPED+=("CI token 加上 Workers KV Storage: Edit 與 Workers R2 Storage: Edit")
+  fi
+}
+
+stage_preview_codes() {
+  stage "PR 預覽的註冊碼"
+  say "預覽網址上打開 /setup#<碼> 才能註冊 passkey。這裡產生兩個新碼，存成 GitHub secrets："
+  say "PREVIEW_SETUP_CODE（建立擁有者）與 PREVIEW_RECOVERY_CODE（救回）。"
+  note "重新產生會讓之前存的碼失效，之後的預覽改用新碼。"
+  if ! confirm "要產生並寫入（或覆蓋）這兩個 GitHub secrets 嗎？"; then
+    SKIPPED+=("GitHub secrets PREVIEW_SETUP_CODE / PREVIEW_RECOVERY_CODE")
+    return
+  fi
+  local setup_code recovery_code
+  setup_code=$(decide code)
+  recovery_code=$(decide code)
+  repo_secret PREVIEW_SETUP_CODE "$setup_code"
+  repo_secret PREVIEW_RECOVERY_CODE "$recovery_code"
+  printf '\n'
+  say "把這兩個值存進密碼管理器（GitHub secret 之後讀不回來，這裡也不會寫進任何檔案）："
+  printf '  %sPREVIEW_SETUP_CODE%s     %s\n' "$BOLD" "$RESET" "$setup_code"
+  printf '  %sPREVIEW_RECOVERY_CODE%s  %s\n' "$BOLD" "$RESET" "$recovery_code"
+  note "用法：https://pr-<編號>-kushi.<子網域>.workers.dev/setup#<碼>"
+  pause "存好了就按 Enter（下一步會清掉畫面）"
+}
+
+stage_deploy() {
+  stage "部署到 main 並確認網址"
+  say "先確定上一步的 wrangler.jsonc 已經 commit 進 main。"
+  say "在 main 上重跑 check workflow：check 通過後，deploy job 會部署到正式網址。"
+  if confirm "現在觸發 main 的部署嗎？"; then
+    latest_run() {
+      gh run list --workflow check.yml --branch main --event workflow_dispatch --limit 1 \
+        --json databaseId --jq '.[0].databaseId // empty'
+    }
+    previous_run=$(latest_run)
+    if gh workflow run check.yml --ref main; then
+      note "已觸發，等它出現在 Actions 上……"
+      run_id=""
+      for _ in $(seq 1 30); do
+        sleep 2
+        run_id=$(latest_run)
+        [[ -n "$run_id" && "$run_id" != "$previous_run" ]] && break
+        run_id=""
+      done
+      if [[ -n "$run_id" ]]; then
+        gh run watch "$run_id" --exit-status || warn "這次執行失敗了，用 gh run view $run_id --log-failed 看原因。"
+      else
+        warn "一分鐘內沒看到新的執行，到 GitHub 的 Actions 頁面查看。"
+      fi
+    else
+      warn "觸發失敗，用 gh 確認你有這個 repo 的 Actions 寫入權限，或到 GitHub 的 Actions 頁面手動執行 check。"
+      SKIPPED+=("第一次部署：gh workflow run check.yml --ref main")
+    fi
+  fi
+  open_url "https://kushi.${WORKERS_SUBDOMAIN}.workers.dev"
+  step "確認畫面顯示 Kushi 和 main 最新的 commit 短 hash。"
+  note "PR 的預覽網址是 https://pr-<編號>-kushi.${WORKERS_SUBDOMAIN}.workers.dev，CI 會留言在 PR 上。"
+  pause "確認好了就按 Enter"
+
+  if (( ! WORKER_EXISTS )); then
+    say "部署成功、Worker 建立之後，把 token 降回最小權限："
+    open_url "https://dash.cloudflare.com/?to=/:account/api-tokens"
+    step "編輯「kushi GitHub Actions」，把 Workers 從 Admin 改成 Editor；能選範圍的話只限 kushi 這個 Worker。"
+    note "KV Storage 與 R2 Storage 的 Edit 留著。只改權限的話 token 的值不變，GitHub secret 不用重設。"
+    if ! confirm "已經降回 Editor 了嗎？"; then
+      SKIPPED+=("把 Cloudflare token 的 Workers 從 Admin 降回 Editor（只限 kushi）")
+    fi
+  fi
+}
+
+# The production server's owner registration code is not a CI secret: the
+# owner writes it once the Worker is deployed. Listed among what is left to do.
+remind_production_code() {
+  SKIPPED+=("正式版的擁有者：PR 合進 main、CI 部署之後，產生一個隨機碼（例如 node scripts/setup-cloudflare/cli.ts code），用 pnpm exec wrangler secret put SETUP_CODE 寫入，再打開 https://kushi.<子網域>.workers.dev/setup#<碼> 註冊 passkey")
+  SKIPPED+=("正式版要救回時：同樣產生新碼，用 pnpm exec wrangler secret put RECOVERY_CODE 寫入，打開 /setup#<碼>")
+}
+
+if [[ "$mode" == storage ]]; then
+  TOTAL_STAGES=3
+  banner "Kushi：建立 CI 用的 KV、R2 與預覽註冊碼"
+  stage_storage
+  stage_token_storage
+  stage_preview_codes
+  remind_production_code
+else
+  TOTAL_STAGES=6
+  banner "Kushi：設定 Cloudflare 部署"
+  stage_account
+  stage_token
+  stage_secrets
+  stage_storage
+  stage_preview_codes
+  stage_deploy
+  remind_production_code
 fi
 
 finish

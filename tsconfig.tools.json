@@ -2,12 +2,14 @@
   // Config files, scripts, and lint plugins that run in Node.
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2024"],
+    // Node 24 has Array.fromAsync (scripts/test-projects.test.ts uses it).
+    // Before the workspace split, Vite's plugins pulled in ESNext by accident.
+    "lib": ["ES2024", "ESNext.Array"],
     "types": ["node"],
     "outDir": "node_modules/.cache/tsc/tools",
     "tsBuildInfoFile": "node_modules/.cache/tsc/tools.tsbuildinfo"
   },
   "include": ["*.ts", "scripts", "lint"],
   // scripts/perf/compare.ts loads the performance tests' notes from editor/core.
-  "references": [{ "path": "./tsconfig.nodom.json" }]
+  "references": [{ "path": "./packages/core" }]
 }

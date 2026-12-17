@@ -1,0 +1,42 @@
+import type { AccountObject } from "./auth/account-object.ts";
+import type { VaultObject } from "./vault/vault-object.ts";
+
+// What wrangler.jsonc gives the Worker, declared where the Workers types look
+// for it, so `env` and `exports` from `cloudflare:workers` are typed too.
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      /**
+       * The app's static files (apps/web/dist). Missing when the deploy
+       * wizard's "server only" choice deployed the server without the app.
+       */
+      readonly ASSETS?: Fetcher;
+      /** One Durable Object per vault. */
+      readonly VAULT: DurableObjectNamespace<VaultObject>;
+      /** The server's accounts and their passkeys, in one Durable Object. */
+      readonly ACCOUNTS: DurableObjectNamespace<AccountObject>;
+      /** OAuth clients, grants and tokens, kept by @cloudflare/workers-oauth-provider. */
+      readonly OAUTH_KV: KVNamespace;
+      /** Attachments, one object per content, keyed by its SHA-256. */
+      readonly ATTACHMENTS: R2Bucket;
+      /**
+       * The "set up the owner" registration code (`wrangler secret put
+       * SETUP_CODE`), from /setup#<code>. Works once, while no owner exists.
+       */
+      readonly SETUP_CODE?: string;
+      /**
+       * The "recovery" registration code (`wrangler secret put
+       * RECOVERY_CODE`): adds a passkey to the owner's account. Works once;
+       * the deploy wizard writes a new one for each recovery.
+       */
+      readonly RECOVERY_CODE?: string;
+    }
+    interface GlobalProps {
+      mainModule: typeof import("./index.ts");
+      durableNamespaces: "VaultObject" | "AccountObject";
+    }
+  }
+}
+
+/** The bindings wrangler.jsonc gives the Worker. */
+export type Env = Cloudflare.Env;

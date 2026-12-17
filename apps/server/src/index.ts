@@ -1,0 +1,48 @@
+// @kushi/server: the Worker. It answers the server's own routes and hands
+// everything else to the app's static files, so one URL is a whole Kushi.
+// The OAuth provider stands in front: it answers its own endpoints and the
+// API (with a valid bearer token), and passes the rest to `site`. In front
+// of it, `trackGrants` catches refresh tokens used again and notes when
+// each grant was last used.
+import { API_VERSION } from "@kushi/core/sync/protocol.ts";
+import { authPage } from "./auth/pages.ts";
+import { authRoute } from "./auth/routes.ts";
+import type { Env } from "./env.ts";
+import { clientDocument } from "./oauth/clients.ts";
+import { authorizePage } from "./oauth/consent.ts";
+import { liveRoute } from "./vault/live.ts";
+import { trackGrants } from "./oauth/grants.ts";
+import { oauthHelpers, oauthProvider, type SiteHandler } from "./oauth/provider.ts";
+
+export { AccountObject } from "./auth/account-object.ts";
+export { VaultObject } from "./vault/vault-object.ts";
+
+const site: SiteHandler = async (request, env, oauth) => {
+  const url = new URL(request.url);
+  if (url.pathname === "/.well-known/kushi") {
+    // Any Kushi app checks the version before signing in, from any origin.
+    return Response.json(
+      { apiVersion: API_VERSION },
+      { headers: { "Access-Control-Allow-Origin": "*" } },
+    );
+  }
+  return (
+    clientDocument(request) ??
+    (await liveRoute(request, env)) ??
+    (await authorizePage(request, env, oauth)) ??
+    (await authRoute(request, env, oauth)) ??
+    (await authPage(request, env, oauth)) ??
+    (env.ASSETS === undefined
+      ? new Response("Not found", { status: 404 })
+      : env.ASSETS.fetch(request))
+  );
+};
+
+export default {
+  fetch: async (request, env, ctx) => {
+    const origin = new URL(request.url).origin;
+    return trackGrants(request, env, ctx, oauthProvider(origin, site), () =>
+      oauthHelpers(origin, env, site),
+    );
+  },
+} satisfies ExportedHandler<Env>;

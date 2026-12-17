@@ -1,0 +1,54 @@
+# Upgrades a self-hosted Kushi from a fork (see docs/deploy.md, 升級). After
+# "Sync fork" on GitHub brings in the new version, this deploys it with the
+# answers the deploy wizard saved in kushi.deploy.json; the server migrates its
+# data when it starts. It does nothing in the kushi repo itself, nor in a fork
+# without kushi.deploy.json.
+name: Upgrade my Kushi
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-host-upgrade
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    if: github.repository != 'yurenju/kushi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KUSHI_COMMIT_SHA: ${{ github.sha }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check for kushi.deploy.json
+        id: state
+        run: |
+          if [ -f kushi.deploy.json ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No kushi.deploy.json: run scripts/deploy-kushi.sh once and commit it to deploy from this fork."
+          fi
+      - if: steps.state.outputs.found == 'true'
+        uses: ./.github/actions/setup
+      - name: Build the app
+        if: steps.state.outputs.found == 'true'
+        run: |
+          if [ "$(node scripts/self-host/cli.ts state withApp)" = "true" ]; then
+            pnpm build
+            node scripts/verify-dist.ts
+          else
+            pnpm typecheck
+          fi
+      - name: Deploy
+        if: steps.state.outputs.found == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler deploy --config "$(node scripts/self-host/cli.ts config)"

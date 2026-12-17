@@ -1,0 +1,756 @@
+// The sync protocol over HTTP: a `ServerVault` that talks to a Kushi server's
+// API with a bearer token. The app and the CLI use it, and the server's tests
+// run the protocol contract through it against the real Worker. The wire
+// format (paths, headers, error bodies) is defined here, next to the client,
+// so the server answers in the shape this code reads.
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  ok,
+  type Result,
+  unreachable,
+  tryCatch,
+} from "../lib/result/index.ts";
+import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import {
+  AlreadyExists,
+  FileNotFound,
+  FolderNotEmpty,
+  type NotePath,
+  parseNotePath,
+} from "../core/vault/index.ts";
+import {
+  API_VERSION,
+  type ChangeEvent,
+  type Changes,
+  CursorExpired,
+  type ErrorCode,
+  Forbidden,
+  IncompatibleApiVersion,
+  type ListEntry,
+  type Listing,
+  type HistoryVersion,
+  type ReadNote,
+  type Moved,
+  NotInTrash,
+  type RequestError,
+  ServerUnreachable,
+  type ServerVault,
+  type TrashedFile,
+  type Untrashed,
+  VersionConflict,
+  type Written,
+} from "./protocol.ts";
+import type { SearchHit, SearchMatch } from "./search.ts";
+import { isRecord } from "../lib/record/index.ts";
+
+/** The request header naming the protocol version the client speaks. */
+export const API_VERSION_HEADER = "Kushi-Api-Version";
+/** The response headers of a read: the file's version and content hash. */
+export const VERSION_HEADER = "Kushi-Version";
+export const HASH_HEADER = "Kushi-Hash";
+
+/** The body of an error response. */
+export type ErrorBody = {
+  readonly error: ErrorCode;
+  /** version_conflict: the version the file is at now. */
+  readonly current?: string;
+  /** incompatible_api_version: the version the server speaks. */
+  readonly server?: number;
+  /** not_found and already_exists of a move: the path, `from` or `to`, the error is about. */
+  readonly path?: string;
+};
+
+/** The body of a move: `POST` to `apiPaths.move`. */
+export type MoveBody = {
+  readonly from: string;
+  readonly to: string;
+  readonly links: "rewrite" | "keep";
+  readonly expected?: string;
+};
+
+/** A vault on a server, as `GET /api/vaults` lists it. */
+export type VaultSummary = { readonly id: string; readonly name: string };
+
+const vaultPath = (vault: string) => `/api/vaults/${encodeURIComponent(vault)}`;
+
+/** The URLs of the API, relative to the server's origin. */
+export const apiPaths = {
+  /**
+   * POST: a ticket for one live connection (`live`), as `LiveTicket`. With
+   * the cursor the connection will follow from, refused with
+   * cursor_expired when the vault does not know it.
+   */
+  liveTicket: (vault: string, cursor?: string) =>
+    `${vaultPath(vault)}/live${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
+  /**
+   * The WebSocket that pushes the vault's changes. A browser cannot send a
+   * bearer token with a WebSocket, so the socket shows a ticket instead:
+   * short-lived, good for one connection, got with the token.
+   */
+  live: (vault: string, ticket: string, cursor: string) =>
+    `/live/vaults/${encodeURIComponent(vault)}?ticket=${encodeURIComponent(ticket)}&cursor=${encodeURIComponent(cursor)}`,
+  vaults: "/api/vaults",
+  list: (vault: string) => `${vaultPath(vault)}/list`,
+  changes: (vault: string, cursor: string) =>
+    `${vaultPath(vault)}/changes?cursor=${encodeURIComponent(cursor)}`,
+  file: (vault: string, path: string) =>
+    `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}`,
+  folder: (vault: string, path: string) =>
+    `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
+  /**
+   * A batch read: POSTed with the body `{ "paths": [...] }`, answered with
+   * one JSON `ReadNote` per line (NDJSON), streamed as the server reads them.
+   */
+  notes: (vault: string) => `${vaultPath(vault)}/notes`,
+  move: (vault: string) => `${vaultPath(vault)}/move`,
+  search: (vault: string, query: string) =>
+    `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
+  /** GET: the file's history, as `{ versions }`. */
+  history: (vault: string, path: string) =>
+    `${vaultPath(vault)}/history?path=${encodeURIComponent(path)}`,
+  /** GET: a version's bytes, with its hash in `HASH_HEADER`. POST with If-Match: restores it. */
+  version: (vault: string, path: string, id: string) =>
+    `${vaultPath(vault)}/version?path=${encodeURIComponent(path)}&id=${encodeURIComponent(id)}`,
+  /** GET: the files in the trash, as `{ files }`. */
+  trash: (vault: string) => `${vaultPath(vault)}/trash`,
+  /** POST: puts a file back from the trash, answering an `Untrashed`. */
+  untrash: (vault: string, id: string) => `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
+} as const;
+
+/** The body of a ticket for a live connection. */
+export type LiveTicket = { readonly ticket: string };
+
+/** What an open WebSocket calls: each text message, and its closing. */
+export type SocketHandlers = {
+  readonly message: (data: string) => void;
+  readonly closed: () => void;
+};
+
+/** An open WebSocket. */
+export type LiveSocket = { readonly close: () => void };
+
+/**
+ * Opens a WebSocket to `url`: resolves once it is open, or with undefined
+ * when it could not be opened.
+ */
+export type OpenSocket = (url: string, handlers: SocketHandlers) => Promise<LiveSocket | undefined>;
+
+/** The parts of the standard `WebSocket` (browsers, Node, Workers) `standardSockets` uses. */
+type StandardWebSocket = {
+  addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void;
+  close(): void;
+};
+
+/** Opens sockets with the standard `WebSocket` class, such as `globalThis.WebSocket`. */
+export const standardSockets =
+  (WebSocketClass: new (url: string) => StandardWebSocket): OpenSocket =>
+  (url, handlers) =>
+    new Promise((resolve) => {
+      const socket = new WebSocketClass(url);
+      let open = false;
+      socket.addEventListener("open", () => {
+        open = true;
+        resolve({ close: () => socket.close() });
+      });
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string") handlers.message(event.data);
+      });
+      socket.addEventListener("close", () => {
+        if (open) handlers.closed();
+        else resolve(undefined);
+      });
+    });
+
+// `fetch` as this client uses it. @kushi/core has no DOM or Workers types, so
+// the shape is spelled out; the global `fetch` of a browser, Node or a Worker
+// fits it.
+export type HttpInit = {
+  readonly method: string;
+  readonly headers: Record<string, string>;
+  readonly body?: Uint8Array<ArrayBuffer> | string;
+};
+export type HttpResponse = {
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  arrayBuffer(): Promise<ArrayBuffer>;
+  json(): Promise<unknown>;
+};
+export type Fetch = (url: string, init: HttpInit) => Promise<HttpResponse>;
+
+export type HttpServerVaultOptions = {
+  /** The server's origin, such as `https://kushi.example.com`. */
+  readonly server: string;
+  /** The vault's ID on that server. */
+  readonly vault: string;
+  /** The access token to send; called before each request, so it may refresh. */
+  readonly accessToken: () => Promise<string>;
+  readonly fetch: Fetch;
+  /** The protocol version to claim; tests set another to see the server refuse it. */
+  readonly apiVersion?: number;
+  /** Opens the WebSocket of `subscribe`; without it, subscribing fails with ServerUnreachable. */
+  readonly openSocket?: OpenSocket;
+};
+
+// Parsing what the server sends --------------------------------------------
+
+const stringAt = (record: Record<string, unknown>, key: string): string | undefined => {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+};
+
+const pathAt = (record: Record<string, unknown>, key: string): NotePath | undefined => {
+  const raw = stringAt(record, key);
+  if (raw === undefined) return undefined;
+  const parsed = parseNotePath(raw);
+  return parsed._tag === "Ok" ? parsed.value : undefined;
+};
+
+const parseEntry = (value: unknown): ListEntry | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  if (path === undefined) return undefined;
+  if (value["kind"] === "folder") return { kind: "folder", path };
+  const version = stringAt(value, "version");
+  const hash = stringAt(value, "hash");
+  if (value["kind"] !== "file" || version === undefined || hash === undefined) return undefined;
+  return { kind: "file", path, version, hash };
+};
+
+/** An entry of the file list as JSON gives it back; undefined when it is not one. */
+export const parseListEntry = parseEntry;
+
+const parseEntries = (value: unknown): ListEntry[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.map(parseEntry);
+  return entries.every((entry) => entry !== undefined) ? entries : undefined;
+};
+
+const parseWritten = (value: unknown): Written | undefined => {
+  if (!isRecord(value)) return undefined;
+  const version = stringAt(value, "version");
+  const hash = stringAt(value, "hash");
+  return version === undefined || hash === undefined ? undefined : { version, hash };
+};
+
+const parseMoved = (value: unknown): Moved | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["rewritten"])) return undefined;
+  const rewritten = value["rewritten"].map((note: unknown) => {
+    if (!isRecord(note)) return undefined;
+    const path = pathAt(note, "path");
+    const written = parseWritten(note);
+    return path === undefined || written === undefined ? undefined : { path, ...written };
+  });
+  return rewritten.every((note) => note !== undefined) ? { rewritten } : undefined;
+};
+
+const parseVersions = (value: unknown): HistoryVersion[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["versions"])) return undefined;
+  const versions = value["versions"].map((each: unknown) => {
+    if (!isRecord(each)) return undefined;
+    const id = stringAt(each, "id");
+    const hash = stringAt(each, "hash");
+    const savedAt = each["savedAt"];
+    if (id === undefined || hash === undefined || typeof savedAt !== "number") return undefined;
+    return { id, savedAt, hash };
+  });
+  return versions.every((version) => version !== undefined) ? versions : undefined;
+};
+
+const parseTrash = (value: unknown): TrashedFile[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["files"])) return undefined;
+  const files = value["files"].map((each: unknown) => {
+    if (!isRecord(each)) return undefined;
+    const id = stringAt(each, "id");
+    const path = pathAt(each, "path");
+    const hash = stringAt(each, "hash");
+    const deletedAt = each["deletedAt"];
+    if (id === undefined || path === undefined || hash === undefined) return undefined;
+    return typeof deletedAt === "number" ? { id, path, deletedAt, hash } : undefined;
+  });
+  return files.every((file) => file !== undefined) ? files : undefined;
+};
+
+const parseUntrashed = (value: unknown): Untrashed | undefined => {
+  const written = parseWritten(value);
+  const path = isRecord(value) ? pathAt(value, "path") : undefined;
+  return written === undefined || path === undefined ? undefined : { path, ...written };
+};
+
+/** A change event as JSON gives it back; undefined when it is not one. */
+export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["type"]) {
+    case "write": {
+      const path = pathAt(value, "path");
+      const written = parseWritten(value);
+      const reason = value["reason"];
+      if (path === undefined || written === undefined) return undefined;
+      if (reason !== "edit" && reason !== "renameLinks") return undefined;
+      return { type: "write", path, ...written, reason };
+    }
+    case "create": {
+      const entry = parseEntry(value["entry"]);
+      return entry === undefined ? undefined : { type: "create", entry };
+    }
+    case "delete": {
+      const path = pathAt(value, "path");
+      return path === undefined ? undefined : { type: "delete", path };
+    }
+    case "moveFile":
+    case "moveFolder": {
+      const from = pathAt(value, "from");
+      const to = pathAt(value, "to");
+      if (from === undefined || to === undefined) return undefined;
+      return { type: value["type"], from, to };
+    }
+    default:
+      return undefined;
+  }
+};
+
+const parseReadNote = (value: unknown): ReadNote | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const text = stringAt(value, "text");
+  const written = parseWritten(value);
+  return path === undefined || text === undefined || written === undefined
+    ? undefined
+    : { path, text, ...written };
+};
+
+/** The notes of a batch read's NDJSON body; undefined when a line is not one. */
+const parseReadNotes = (body: string): ReadNote[] | undefined => {
+  const notes: ReadNote[] = [];
+  for (const line of body.split("\n")) {
+    if (line.trim() === "") continue;
+    const value = tryCatch(
+      (): unknown => JSON.parse(line),
+      (cause) => new ServerUnreachable(cause),
+    );
+    const note = value._tag === "Ok" ? parseReadNote(value.value) : undefined;
+    if (note === undefined) return undefined;
+    notes.push(note);
+  }
+  return notes;
+};
+
+const parseMatch = (value: unknown): SearchMatch | undefined => {
+  if (!isRecord(value)) return undefined;
+  const line = value["line"];
+  const text = stringAt(value, "text");
+  return typeof line === "number" && text !== undefined ? { line, text } : undefined;
+};
+
+const parseHit = (value: unknown): SearchHit | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const count = value["count"];
+  const raw = value["matches"];
+  if (path === undefined || typeof count !== "number" || !Array.isArray(raw)) return undefined;
+  const matches = raw.map(parseMatch);
+  return matches.every((match) => match !== undefined) ? { path, count, matches } : undefined;
+};
+
+/** A search's answer as JSON gives it back: `{ hits }`; undefined when it is not one. */
+export const parseSearchHits = (value: unknown): SearchHit[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["hits"])) return undefined;
+  const hits = value["hits"].map(parseHit);
+  return hits.every((hit) => hit !== undefined) ? hits : undefined;
+};
+
+const parseListing = (value: unknown): Listing | undefined => {
+  if (!isRecord(value)) return undefined;
+  const entries = parseEntries(value["entries"]);
+  const cursor = stringAt(value, "cursor");
+  return entries === undefined || cursor === undefined ? undefined : { entries, cursor };
+};
+
+const parseChanges = (value: unknown): Changes | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["changes"])) return undefined;
+  const changes = value["changes"].map(parseChangeEvent);
+  const cursor = stringAt(value, "cursor");
+  if (cursor === undefined || !changes.every((event) => event !== undefined)) return undefined;
+  return { changes, cursor };
+};
+
+const parseTicket = (value: unknown): LiveTicket | undefined => {
+  const ticket = isRecord(value) ? stringAt(value, "ticket") : undefined;
+  return ticket === undefined ? undefined : { ticket };
+};
+
+/** A pushed message: changes, or undefined when it is not the protocol. */
+const parsePushed = (data: string): Changes | undefined => {
+  const json = tryCatch(
+    (): unknown => JSON.parse(data),
+    () => undefined,
+  );
+  return json._tag === "Ok" ? parseChanges(json.value) : undefined;
+};
+
+const ERROR_CODES: readonly ErrorCode[] = [
+  "version_conflict",
+  "already_exists",
+  "not_found",
+  "not_in_trash",
+  "folder_not_empty",
+  "forbidden",
+  "incompatible_api_version",
+  "cursor_expired",
+];
+const isErrorCode = (value: unknown): value is ErrorCode =>
+  ERROR_CODES.some((code) => code === value);
+
+const parseErrorBody = (value: unknown): ErrorBody | undefined => {
+  if (!isRecord(value) || !isErrorCode(value["error"])) return undefined;
+  const current = stringAt(value, "current");
+  const server = value["server"];
+  const path = stringAt(value, "path");
+  return {
+    error: value["error"],
+    ...(current === undefined ? {} : { current }),
+    ...(typeof server === "number" ? { server } : {}),
+    ...(path === undefined ? {} : { path }),
+  };
+};
+
+/** The JSON body of a response, parsed by `parse`; ServerUnreachable when it is not that. */
+const bodyOf = async <T>(
+  response: HttpResponse,
+  parse: (value: unknown) => T | undefined,
+): AsyncResult<T, ServerUnreachable> => {
+  const json = await fromPromise(
+    () => response.json(),
+    (cause) => new ServerUnreachable(cause),
+  );
+  if (json._tag === "Err") return json;
+  const parsed = parse(json.value);
+  return parsed === undefined
+    ? err(new ServerUnreachable(`Not the protocol: ${JSON.stringify(json.value)}`))
+    : ok(parsed);
+};
+
+// The client ---------------------------------------------------------------
+
+/** An error response whose code is particular to the request. */
+type Refusal = { readonly _tag: "Refusal"; readonly body: ErrorBody };
+
+/** An error code the request at hand cannot have: the server broke the protocol. */
+const unexpected = (body: ErrorBody) => new ServerUnreachable(`Unexpected error: ${body.error}`);
+
+// What an error body stands for, request by request, for the file or folder at `path`.
+const readError = (path: NotePath, body: ErrorBody) =>
+  body.error === "not_found" ? new FileNotFound(path) : unexpected(body);
+const writeError = (path: NotePath, body: ErrorBody) =>
+  body.error === "version_conflict"
+    ? new VersionConflict(path, body.current ?? "")
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+const createError = (path: NotePath, body: ErrorBody) =>
+  body.error === "already_exists"
+    ? new AlreadyExists(path)
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+/** A move's error: about `from` unless the body names the path. */
+const moveError = (from: NotePath, body: ErrorBody) => {
+  const path = body.path === undefined ? from : pathAt(body, "path");
+  if (path === undefined) return unexpected(body);
+  switch (body.error) {
+    case "version_conflict":
+      return new VersionConflict(path, body.current ?? "");
+    case "not_found":
+      return new FileNotFound(path);
+    case "already_exists":
+      return new AlreadyExists(path);
+    case "not_in_trash":
+    case "folder_not_empty":
+    case "forbidden":
+    case "incompatible_api_version":
+    case "cursor_expired":
+      return unexpected(body);
+    default:
+      return unreachable(body.error);
+  }
+};
+/** Putting back from the trash: not in it, or about the path it goes back to, which the body names. */
+const untrashError = (id: string, body: ErrorBody) => {
+  if (body.error === "not_in_trash") return new NotInTrash(id);
+  const path = pathAt(body, "path");
+  if (path === undefined) return unexpected(body);
+  return body.error === "already_exists"
+    ? new AlreadyExists(path)
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+};
+const deleteFolderError = (path: NotePath, body: ErrorBody) =>
+  body.error === "folder_not_empty"
+    ? new FolderNotEmpty(path)
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+
+/**
+ * A vault on a Kushi server, over its HTTP API. Every request carries the
+ * bearer token and the protocol version; a failure to reach the server, or
+ * an answer that is not the protocol, is ServerUnreachable.
+ */
+export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVault => {
+  const client = options.apiVersion ?? API_VERSION;
+  const vault = options.vault;
+
+  /**
+   * Sends a request. Ok with the response when it succeeded; the errors any
+   * request can have as RequestError; any other error response as a Refusal.
+   */
+  const request = async (
+    method: string,
+    url: string,
+    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> | string } = {},
+  ): AsyncResult<HttpResponse, RequestError | Refusal> => {
+    const token = await options.accessToken();
+    const sent = await fromPromise(
+      () =>
+        options.fetch(`${options.server}${url}`, {
+          method,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            [API_VERSION_HEADER]: String(client),
+            ...extra.headers,
+          },
+          ...(extra.body === undefined ? {} : { body: extra.body }),
+        }),
+      (cause) => new ServerUnreachable(cause),
+    );
+    if (sent._tag === "Err") return sent;
+    const response = sent.value;
+    if (response.status >= 200 && response.status < 300) return ok(response);
+    // A token that is missing, expired or revoked.
+    if (response.status === 401) return err(new Forbidden());
+    const body = await bodyOf(response, parseErrorBody);
+    if (body._tag === "Err") return body;
+    const code = body.value.error;
+    if (code === "forbidden") return err(new Forbidden());
+    if (code === "incompatible_api_version") {
+      return err(new IncompatibleApiVersion(body.value.server ?? 0, client));
+    }
+    return err({ _tag: "Refusal", body: body.value });
+  };
+
+  /** A request's own errors, as `map` reads them for `path`. */
+  const about = <T, E>(
+    path: NotePath,
+    result: Result<T, RequestError | Refusal>,
+    map: (path: NotePath, body: ErrorBody) => E,
+  ): Result<T, RequestError | E> => {
+    if (result._tag === "Ok") return result;
+    const error = result.error;
+    return error._tag === "Refusal" ? err(map(path, error.body)) : err(error);
+  };
+
+  /** A request that has no errors of its own: a Refusal is not the protocol. */
+  const plain = <T>(result: Result<T, RequestError | Refusal>): Result<T, RequestError> => {
+    if (result._tag === "Ok") return result;
+    const error = result.error;
+    return error._tag === "Refusal" ? err(unexpected(error.body)) : err(error);
+  };
+
+  /** A request that follows the change log from `cursor`: its one error is CursorExpired. */
+  const followingFrom = <T>(
+    cursor: string,
+    result: Result<T, RequestError | Refusal>,
+  ): Result<T, CursorExpired | RequestError> => {
+    if (result._tag === "Ok") return result;
+    const error = result.error;
+    if (error._tag !== "Refusal") return err(error);
+    return error.body.error === "cursor_expired"
+      ? err(new CursorExpired(cursor))
+      : err(unexpected(error.body));
+  };
+
+  /** The body of a successful response, parsed. */
+  const parsed = async <T, E>(
+    result: Result<HttpResponse, E>,
+    parse: (value: unknown) => T | undefined,
+  ): AsyncResult<T, E | ServerUnreachable> =>
+    result._tag === "Err" ? result : bodyOf(result.value, parse);
+
+  /** Sends a request about the file or folder at `path`. */
+  const send = async <E>(
+    method: string,
+    url: string,
+    path: NotePath,
+    map: (path: NotePath, body: ErrorBody) => E,
+    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> | string } = {},
+  ) => about(path, await request(method, url, extra), map);
+
+  return {
+    apiVersion: async () => {
+      const sent = await fromPromise(
+        () => options.fetch(`${options.server}/.well-known/kushi`, { method: "GET", headers: {} }),
+        (cause) => new ServerUnreachable(cause),
+      );
+      if (sent._tag === "Err") return sent;
+      return bodyOf(sent.value, (value) => {
+        const version = isRecord(value) ? value["apiVersion"] : undefined;
+        return typeof version === "number" ? version : undefined;
+      });
+    },
+    list: async () => parsed(plain(await request("GET", apiPaths.list(vault))), parseListing),
+    changesSince: async (cursor) =>
+      parsed(
+        followingFrom(cursor, await request("GET", apiPaths.changes(vault, cursor))),
+        parseChanges,
+      ),
+    subscribe: async (cursor, listener) => {
+      const openSocket = options.openSocket;
+      if (openSocket === undefined) {
+        return err(new ServerUnreachable("This client cannot open a WebSocket."));
+      }
+      const ticket = await parsed(
+        followingFrom(cursor, await request("POST", apiPaths.liveTicket(vault, cursor))),
+        parseTicket,
+      );
+      if (ticket._tag === "Err") return ticket;
+      const url = `${options.server.replace(/^http/, "ws")}${apiPaths.live(vault, ticket.value.ticket, cursor)}`;
+      // Lost once, and never after being stopped.
+      let ended = false;
+      let socket: LiveSocket | undefined;
+      const lose = () => {
+        if (ended) return;
+        ended = true;
+        socket?.close();
+        listener.lost();
+      };
+      const handlers: SocketHandlers = {
+        message: (data) => {
+          if (ended) return;
+          const changes = parsePushed(data);
+          // Something that is not the protocol: what comes next cannot be trusted either.
+          if (changes === undefined) lose();
+          else listener.changes(changes);
+        },
+        closed: lose,
+      };
+      socket = await openSocket(url, handlers);
+      if (socket === undefined) return err(new ServerUnreachable(`Could not open ${url}`));
+      if (ended) socket.close();
+      const stop = () => {
+        ended = true;
+        socket?.close();
+      };
+      return ok(stop);
+    },
+    read: async (path) => {
+      const response = await send("GET", apiPaths.file(vault, path), path, readError);
+      if (response._tag === "Err") return response;
+      const version = response.value.headers.get(VERSION_HEADER);
+      const hash = response.value.headers.get(HASH_HEADER);
+      if (version === null || hash === null) {
+        return err(new ServerUnreachable("A read came without its version and hash."));
+      }
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      if (bytes._tag === "Err") return bytes;
+      return ok({ content: new Uint8Array(bytes.value), version, hash });
+    },
+    readMany: async (paths) => {
+      const response = plain(
+        await request("POST", apiPaths.notes(vault), {
+          headers: { "Content-Type": "application/json" },
+          body: encodeUtf8(JSON.stringify({ paths })),
+        }),
+      );
+      if (response._tag === "Err") return response;
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      if (bytes._tag === "Err") return bytes;
+      const text = decodeUtf8(new Uint8Array(bytes.value));
+      const notes = text._tag === "Ok" ? parseReadNotes(text.value) : undefined;
+      return notes === undefined
+        ? err(new ServerUnreachable("A batch read came back as something else."))
+        : ok(notes);
+    },
+    write: async (path, content, expected) =>
+      parsed(
+        await send("PUT", apiPaths.file(vault, path), path, writeError, {
+          headers: { "If-Match": expected },
+          body: content,
+        }),
+        parseWritten,
+      ),
+    create: async (path, content) =>
+      parsed(
+        await send("PUT", apiPaths.file(vault, path), path, createError, {
+          headers: { "If-None-Match": "*" },
+          body: content,
+        }),
+        parseWritten,
+      ),
+    createFolder: async (path) => {
+      const response = await send("PUT", apiPaths.folder(vault, path), path, createError, {
+        headers: { "If-None-Match": "*" },
+      });
+      return response._tag === "Err" ? response : ok(undefined);
+    },
+    deleteFile: async (path, expected) => {
+      const response = await send("DELETE", apiPaths.file(vault, path), path, writeError, {
+        headers: { "If-Match": expected },
+      });
+      return response._tag === "Err" ? response : ok(undefined);
+    },
+    deleteFolder: async (path) => {
+      const response = await send("DELETE", apiPaths.folder(vault, path), path, deleteFolderError);
+      return response._tag === "Err" ? response : ok(undefined);
+    },
+    move: async (from, to, how) => {
+      const body: MoveBody = { from, to, ...how };
+      return parsed(
+        await send("POST", apiPaths.move(vault), from, moveError, {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        parseMoved,
+      );
+    },
+    search: async (query) =>
+      parsed(plain(await request("GET", apiPaths.search(vault, query))), parseSearchHits),
+    history: async (path) =>
+      parsed(await send("GET", apiPaths.history(vault, path), path, readError), parseVersions),
+    readVersion: async (path, id) => {
+      const response = await send("GET", apiPaths.version(vault, path, id), path, readError);
+      if (response._tag === "Err") return response;
+      const hash = response.value.headers.get(HASH_HEADER);
+      if (hash === null) return err(new ServerUnreachable("A version came without its hash."));
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      return bytes._tag === "Err" ? bytes : ok({ content: new Uint8Array(bytes.value), hash });
+    },
+    restoreVersion: async (path, id, expected) =>
+      parsed(
+        await send("POST", apiPaths.version(vault, path, id), path, writeError, {
+          headers: { "If-Match": expected },
+        }),
+        parseWritten,
+      ),
+    trash: async () => parsed(plain(await request("GET", apiPaths.trash(vault))), parseTrash),
+    restoreTrashed: async (id) => {
+      const response = await request("POST", apiPaths.untrash(vault, id));
+      if (response._tag === "Err") {
+        const error = response.error;
+        return err(error._tag === "Refusal" ? untrashError(id, error.body) : error);
+      }
+      return bodyOf(response.value, parseUntrashed);
+    },
+  };
+};

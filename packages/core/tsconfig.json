@@ -1,0 +1,12 @@
+{
+  // @kushi/core must not touch the DOM: lib/, core/, editor/core/, sync/.
+  // `lib` has no "DOM" entry, so using `document` or `window` here fails to compile.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": [],
+    "outDir": "../../node_modules/.cache/tsc/core",
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/core.tsbuildinfo"
+  },
+  "include": ["src"]
+}

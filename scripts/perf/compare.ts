@@ -1,6 +1,6 @@
 // `pnpm perf:compare`: is the editor in the working tree slower than the
 // anchor, the version in scripts/perf/anchor.txt? Builds the measurement
-// page (src/app/measurement/) from both, opens each in its own tab of one
+// page (apps/web/src/app/measurement/) from both, opens each in its own tab of one
 // headless Chromium, and measures the core scenarios on both, interleaved,
 // so the machine's speed and load cancel out of the ratio. Fails when a
 // scenario's median is more than 1.2 times the anchor's. CI runs the same
@@ -11,7 +11,7 @@
 // commit (a shallow checkout) fetches it from origin.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ import {
   SAMPLES,
   type Trigger,
   WARM_UP,
-} from "../../src/editor/core/performance-notes.ts";
+} from "../../packages/core/src/editor/core/performance-notes.ts";
 import {
   ANCHOR_FILE,
   anchorOf,
@@ -38,7 +38,9 @@ import {
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CACHE = join(ROOT, "node_modules", ".cache", "perf-compare");
-const VITE = join(ROOT, "node_modules", "vite", "bin", "vite.js");
+const WEB = join("apps", "web");
+const WEB_NODE_MODULES = join(ROOT, WEB, "node_modules");
+const VITE = join(WEB_NODE_MODULES, "vite", "bin", "vite.js");
 
 const git = (...args: string[]): string =>
   execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -52,13 +54,39 @@ const hasCommit = (hash: string): boolean => {
   }
 };
 
+/**
+ * Whether the checkout in `dir` is a pnpm workspace with the app in apps/web/;
+ * anchors from before that split keep the app's source and config at the root.
+ */
+const isWorkspace = (dir: string): boolean =>
+  existsSync(join(dir, WEB, "vite.measurement.config.ts"));
+
 /** Builds the measurement page from the source in `dir` into `outDir`. */
 const buildPage = (dir: string, outDir: string): void => {
   execFileSync(
     process.execPath,
     [VITE, "build", "--config", "vite.measurement.config.ts", "--outDir", outDir],
-    { cwd: dir, stdio: ["ignore", "ignore", "inherit"] },
+    { cwd: isWorkspace(dir) ? join(dir, WEB) : dir, stdio: ["ignore", "ignore", "inherit"] },
   );
+};
+
+/**
+ * Gives the anchor's source in `source` this checkout's packages for the
+ * app: the app's node_modules, except @kushi/core, which must be the
+ * anchor's own (in its packages/core/).
+ */
+const linkNodeModules = async (source: string): Promise<void> => {
+  if (!isWorkspace(source)) {
+    await symlink(WEB_NODE_MODULES, join(source, "node_modules"), "junction");
+    return;
+  }
+  const target = join(source, WEB, "node_modules");
+  await mkdir(join(target, "@kushi"), { recursive: true });
+  for (const entry of await readdir(WEB_NODE_MODULES)) {
+    if (entry === "@kushi") continue;
+    await symlink(join(WEB_NODE_MODULES, entry), join(target, entry), "junction");
+  }
+  await symlink(join(source, "packages", "core"), join(target, "@kushi", "core"), "junction");
 };
 
 /** The anchor's measurement page, built once and cached by commit. */
@@ -71,7 +99,7 @@ const buildAnchor = async (hash: string): Promise<string> => {
     const archive = join(source, "anchor.tar");
     git("archive", "--format=tar", "-o", archive, hash);
     execFileSync("tar", ["-xf", archive, "-C", source]);
-    await symlink(join(ROOT, "node_modules"), join(source, "node_modules"), "junction");
+    await linkNodeModules(source);
     buildPage(source, outDir);
   } finally {
     await rm(source, { recursive: true, force: true });
@@ -92,7 +120,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 /**
  * Drives one tab the same way whichever version it shows, through the
  * page's `kushiMeasurement` interface. What it measures is what
- * src/editor/view/performance-testing.ts measures: from the start event's
+ * apps/web/src/editor/view/performance-testing.ts measures: from the start event's
  * timeStamp until the editor has handled it and layout is forced, plus the
  * editor's work on the selectionchange events that follow.
  */
@@ -317,7 +345,7 @@ const main = async (): Promise<void> => {
   const currentDir = join(CACHE, "current");
   buildPage(ROOT, currentDir);
 
-  // Playwright's Chromium for Windows is x64 only; on Windows on ARM use the native Edge (see vite.config.ts).
+  // Playwright's Chromium for Windows is x64 only; on Windows on ARM use the native Edge (see vitest.config.ts).
   const browser = await chromium.launch(
     process.platform === "win32" && process.arch === "arm64" ? { channel: "msedge" } : {},
   );

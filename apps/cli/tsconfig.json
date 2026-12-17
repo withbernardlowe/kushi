@@ -1,0 +1,12 @@
+{
+  // @kushi/cli runs in Node; it has no DOM, and no React or editor/view among its dependencies.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "outDir": "../../node_modules/.cache/tsc/cli",
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/cli.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [{ "path": "../../packages/core" }]
+}

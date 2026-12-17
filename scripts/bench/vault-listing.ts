@@ -20,6 +20,7 @@ import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 
 const OPERATIONS = [
   "treeAll",
@@ -39,9 +40,6 @@ type ColdWarm = { readonly cold: Timing; readonly warm: Timing };
 
 const isDot = (name: string): boolean => name.startsWith(".");
 const isNote = (name: string): boolean => name.toLowerCase().endsWith(".md");
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const asTiming = (value: unknown): Timing => {
   if (isRecord(value) && typeof value["ms"] === "number" && typeof value["count"] === "number") {
@@ -269,7 +267,7 @@ const ORIGIN = "https://kushi.test";
 
 // Runs in the page. Plain JavaScript, so it needs no DOM types here.
 // `listFolder` copies the File System Access adapter's walk
-// (src/adapters/file-system-vault.ts), with dot entries kept or skipped.
+// (apps/web/src/adapters/file-system-vault.ts), with dot entries kept or skipped.
 const PAGE_SCRIPT = `
 const vaultRoot = async () =>
   (await navigator.storage.getDirectory()).getDirectoryHandle("vault", { create: true });

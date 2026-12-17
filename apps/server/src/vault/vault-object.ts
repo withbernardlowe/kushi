@@ -1,0 +1,742 @@
+import { DurableObject } from "cloudflare:workers";
+import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { panic, tryCatch } from "@kushi/core/lib/result/index.ts";
+import { sha256Hex as sha256HexNow } from "@kushi/core/lib/sha256/index.ts";
+import {
+  foldersAbove,
+  isNote,
+  type NotePath,
+  parseNotePath,
+} from "@kushi/core/core/vault/index.ts";
+import { type MovePlan, type NoteToCheck, rewriteLinks } from "@kushi/core/editor/core/index.ts";
+import { namesAMoveChanges, notesMovedBy, planServerMove } from "@kushi/core/sync/server-move.ts";
+import { type ErrorBody, parseChangeEvent } from "@kushi/core/sync/http-server-vault.ts";
+import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
+import type {
+  ChangeEvent,
+  Changes,
+  ContentHash,
+  HistoryVersion,
+  ListEntry,
+  Listing,
+  ReadNote,
+  Moved,
+  MoveOptions,
+  RewrittenNote,
+  ServerVersion,
+  TrashedFile,
+  Untrashed,
+  VersionContent,
+  Written,
+} from "@kushi/core/sync/protocol.ts";
+import {
+  characterCount,
+  type SearchHit,
+  searchNotes,
+  TRIGRAM_LENGTH,
+} from "@kushi/core/sync/search.ts";
+import { indexLinks, migrate, VAULT_MIGRATIONS } from "./migrations.ts";
+import { sha256Hex } from "../sha256.ts";
+
+/**
+ * What a vault operation gives. Plain objects, as outcomes cross the RPC
+ * boundary: the error is already the body the API answers with.
+ */
+export type Outcome<T> =
+  | { readonly _tag: "Ok"; readonly value: T }
+  | { readonly _tag: "Err"; readonly error: ErrorBody };
+
+/** A file as read: its bytes, version and hash. */
+export type StoredRead = {
+  readonly content: Uint8Array<ArrayBuffer>;
+  readonly version: ServerVersion;
+  readonly hash: ContentHash;
+};
+
+type FileRow = {
+  path: string;
+  kind: "file" | "directory";
+  version: string;
+  hash: string | null;
+  text: string | null;
+};
+
+type HistoryRow = {
+  seq: number;
+  path: string;
+  started_at: number;
+  saved_at: number;
+  device: string;
+  hash: string;
+  text: string | null;
+};
+
+type TrashRow = {
+  seq: number;
+  path: string;
+  deleted_at: number;
+  hash: string;
+  text: string | null;
+};
+
+/** A path as the database holds it: only ever one a request brought in, parsed. */
+const storedPath = (raw: string): NotePath => {
+  const parsed = parseNotePath(raw);
+  return parsed._tag === "Ok"
+    ? parsed.value
+    : panic(`The vault holds "${raw}", which is not a note path.`);
+};
+
+/** How many paths one page of a batch read (`readNotes`) covers. */
+export const READ_PAGE = 50;
+
+const done = <T>(value: T): Outcome<T> => ({ _tag: "Ok", value });
+const refused = (error: ErrorBody["error"], extra: Partial<ErrorBody> = {}): Outcome<never> => ({
+  _tag: "Err",
+  error: { error, ...extra },
+});
+
+/** How long a ticket for a live connection can be used. */
+const TICKET_LIFETIME_MS = 60_000;
+/** Where the tickets are kept in the object's key-value storage, by ticket. */
+const TICKET_PREFIX = "live-ticket:";
+
+/** A ticket as stored: until when it opens a connection, and for which grant. */
+type Ticket = { readonly expires: number; readonly grant: string };
+
+const ticketOf = (stored: unknown): Ticket | undefined =>
+  typeof stored === "object" &&
+  stored !== null &&
+  "expires" in stored &&
+  typeof stored.expires === "number" &&
+  "grant" in stored &&
+  typeof stored.grant === "string"
+    ? { expires: stored.expires, grant: stored.grant }
+    : undefined;
+
+/** The tag a live connection is accepted with: the grant whose ticket opened it. */
+const grantTag = (grant: string): string => `grant:${grant}`;
+
+/** The WebSocket close code for a connection whose grant ended. */
+const POLICY_VIOLATION = 1008;
+
+/** What a live connection keeps across hibernation: how far it has been given the log. */
+type LiveAttachment = { readonly cursor: string };
+
+/** The cursor a live connection's attachment holds; undefined when it holds none. */
+const cursorOf = (attachment: unknown): string | undefined =>
+  typeof attachment === "object" &&
+  attachment !== null &&
+  "cursor" in attachment &&
+  typeof attachment.cursor === "string"
+    ? attachment.cursor
+    : undefined;
+
+const randomTicket = (): string =>
+  [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+
+/**
+ * One vault: its file list, the notes' text, and the change log, in the
+ * object's SQLite. Notes (`.md` in UTF-8) keep their text here; every other
+ * file is an attachment in R2 under its SHA-256, so the same content is
+ * stored once. Live connections are WebSockets the object accepts with
+ * hibernation; each new change is pushed to them.
+ */
+export class VaultObject extends DurableObject {
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    // Nothing reaches the object before its schema is current. If a
+    // migration throws, the object resets and the next request tries again.
+    void ctx.blockConcurrencyWhile(async () => migrate(ctx.storage, VAULT_MIGRATIONS));
+  }
+
+  private get sql(): SqlStorage {
+    return this.ctx.storage.sql;
+  }
+
+  private row(path: string): FileRow | undefined {
+    return this.sql.exec<FileRow>("SELECT * FROM files WHERE path = ?", path).toArray()[0];
+  }
+
+  private cursor(): string {
+    const row = this.sql.exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM changes").one();
+    return String(row.seq ?? 0);
+  }
+
+  private log(event: ChangeEvent): void {
+    this.sql.exec("INSERT INTO changes (event) VALUES (?)", JSON.stringify(event));
+    this.pushSoon();
+  }
+
+  private pushScheduled = false;
+
+  /**
+   * Pushes the new changes once the transaction that logged them is done.
+   * What is pushed is read back from the log, so a change rolled back is
+   * never pushed.
+   */
+  private pushSoon(): void {
+    if (this.pushScheduled) return;
+    this.pushScheduled = true;
+    queueMicrotask(() => {
+      this.pushScheduled = false;
+      this.push();
+    });
+  }
+
+  /** Gives each live connection the changes it has not had yet. */
+  private push(): void {
+    const after = new Map<string, Changes | undefined>();
+    for (const socket of this.ctx.getWebSockets()) {
+      const cursor = cursorOf(socket.deserializeAttachment());
+      if (cursor === undefined) continue;
+      if (!after.has(cursor)) after.set(cursor, this.changesSince(cursor));
+      const changes = after.get(cursor);
+      if (changes === undefined || changes.changes.length === 0) continue;
+      // A socket closing already fails to send: its client connects again and catches up.
+      const sent = tryCatch(
+        () => socket.send(JSON.stringify(changes)),
+        () => undefined,
+      );
+      if (sent._tag === "Ok") {
+        socket.serializeAttachment({ cursor: changes.cursor } satisfies LiveAttachment);
+      }
+    }
+  }
+
+  /** A ticket for one live connection of the grant `grant`, good for a minute. */
+  async issueTicket(grant: string): Promise<string> {
+    const now = Date.now();
+    const tickets = await this.ctx.storage.list({ prefix: TICKET_PREFIX });
+    const expired = [...tickets]
+      .filter(([, stored]) => (ticketOf(stored)?.expires ?? 0) <= now)
+      .map(([key]) => key);
+    if (expired.length > 0) await this.ctx.storage.delete(expired);
+    const ticket = randomTicket();
+    const stored: Ticket = { expires: now + TICKET_LIFETIME_MS, grant };
+    await this.ctx.storage.put(`${TICKET_PREFIX}${ticket}`, stored);
+    return ticket;
+  }
+
+  /**
+   * Ends what a revoked grant has here: its live connections close and its
+   * tickets no longer open one.
+   */
+  async endGrant(grant: string): Promise<void> {
+    const tickets = await this.ctx.storage.list({ prefix: TICKET_PREFIX });
+    const its = [...tickets].filter(([, stored]) => ticketOf(stored)?.grant === grant);
+    if (its.length > 0) await this.ctx.storage.delete(its.map(([key]) => key));
+    for (const socket of this.ctx.getWebSockets(grantTag(grant))) {
+      // A socket closed already throws, and there is nothing left to do.
+      tryCatch(
+        () => socket.close(POLICY_VIOLATION, "The grant was revoked."),
+        () => undefined,
+      );
+    }
+  }
+
+  /**
+   * Opens a live connection: a WebSocket, let in by a ticket this vault gave
+   * and not used yet. It first gets the changes after the cursor it asked
+   * from, then each new one.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const key = `${TICKET_PREFIX}${url.searchParams.get("ticket") ?? ""}`;
+    const ticket = ticketOf(await this.ctx.storage.get(key));
+    if (ticket === undefined) return new Response("No such ticket.", { status: 403 });
+    await this.ctx.storage.delete(key);
+    if (ticket.expires <= Date.now()) {
+      return new Response("The ticket has expired.", { status: 403 });
+    }
+    // From here on nothing waits, so no change slips in between the catching up and the pushing.
+    const changes = this.changesSince(url.searchParams.get("cursor") ?? "");
+    if (changes === undefined) {
+      return new Response("This vault never gave that cursor.", { status: 400 });
+    }
+    const [client, server] = Object.values(new WebSocketPair());
+    if (client === undefined || server === undefined) return panic("A WebSocketPair has two ends.");
+    this.ctx.acceptWebSocket(server, [grantTag(ticket.grant)]);
+    server.serializeAttachment({ cursor: changes.cursor } satisfies LiveAttachment);
+    if (changes.changes.length > 0) server.send(JSON.stringify(changes));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** A client says nothing on a live connection; whatever it sends is ignored. */
+  override webSocketMessage(): void {}
+
+  override webSocketClose(socket: WebSocket, code: number, reason: string): void {
+    // Closing in turn; a socket closed already throws, and there is nothing left to do.
+    tryCatch(
+      () => socket.close(code, reason),
+      () => undefined,
+    );
+  }
+
+  /**
+   * Gets the content ready to store, before any check: a note's text, or an
+   * attachment put into R2 (content addressed, so putting it twice is the
+   * same object). The check and the write that follow run without a gap.
+   */
+  private async prepare(
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+  ): Promise<{ hash: ContentHash; text: string | null }> {
+    const hash = await sha256Hex(content);
+    if (isNote(path)) {
+      const text = decodeUtf8(content);
+      if (text._tag === "Ok") return { hash, text: text.value };
+    }
+    const bucket = this.env.ATTACHMENTS;
+    if ((await bucket.head(hash)) === null) await bucket.put(hash, content);
+    return { hash, text: null };
+  }
+
+  /**
+   * The folders above `path` that are missing, when nothing is at `path` and
+   * no file stands where one of those folders should be.
+   */
+  private placeFor(path: NotePath): Outcome<NotePath[]> {
+    if (this.row(path) !== undefined) return refused("already_exists");
+    const above = foldersAbove(path);
+    const rows = above.map((folder) => this.row(folder));
+    if (rows.some((row) => row?.kind === "file")) return refused("not_found");
+    return done(above.filter((_, index) => rows[index] === undefined));
+  }
+
+  private addFolders(missing: readonly NotePath[]): void {
+    for (const path of missing) {
+      this.sql.exec(
+        "INSERT INTO files (path, kind, version, hash, text) VALUES (?, 'directory', '', NULL, NULL)",
+        path,
+      );
+      this.log({ type: "create", entry: { kind: "folder", path } });
+    }
+  }
+
+  /**
+   * Stores the content at `path` as written by `device`, and keeps it in the
+   * file's history (see `startsNewVersion`); `fresh` starts a new history
+   * version whatever the rule says.
+   */
+  private storeFile(
+    path: NotePath,
+    hash: ContentHash,
+    text: string | null,
+    device: string,
+    fresh = false,
+  ): ServerVersion {
+    const version = crypto.randomUUID();
+    this.sql.exec(
+      "INSERT OR REPLACE INTO files (path, kind, version, hash, text) VALUES (?, 'file', ?, ?, ?)",
+      path,
+      version,
+      hash,
+      text,
+    );
+    indexLinks(this.sql, path, text ?? "");
+    this.remember(path, hash, text, device, fresh);
+    return version;
+  }
+
+  private remember(
+    path: NotePath,
+    hash: ContentHash,
+    text: string | null,
+    device: string,
+    fresh: boolean,
+  ): void {
+    const now = Date.now();
+    const newest = this.sql
+      .exec<HistoryRow>("SELECT * FROM history WHERE path = ? ORDER BY seq DESC LIMIT 1", path)
+      .toArray()[0];
+    if (
+      fresh ||
+      newest === undefined ||
+      startsNewVersion({ startedAt: newest.started_at, device: newest.device }, device, now)
+    ) {
+      this.sql.exec(
+        "INSERT INTO history (path, started_at, saved_at, device, hash, text) VALUES (?, ?, ?, ?, ?, ?)",
+        path,
+        now,
+        now,
+        device,
+        hash,
+        text,
+      );
+    } else {
+      this.sql.exec(
+        "UPDATE history SET saved_at = ?, hash = ?, text = ? WHERE seq = ?",
+        now,
+        hash,
+        text,
+        newest.seq,
+      );
+    }
+  }
+
+  /**
+   * Forgets what is kept no longer: files in the trash for 30 days, and an
+   * attachment's versions saved 30 days ago, except its newest. A note's
+   * versions stay for good. Attachments themselves stay in R2, which every
+   * vault shares by content.
+   */
+  private purge(): void {
+    const since = keptSince(Date.now());
+    this.sql.exec("DELETE FROM trash WHERE deleted_at < ?", since);
+    this.sql.exec(
+      `DELETE FROM history WHERE text IS NULL AND saved_at < ?
+       AND seq NOT IN (SELECT MAX(seq) FROM history GROUP BY path)`,
+      since,
+    );
+  }
+
+  /** The version `id` of the file at `path`, when there is such a file and version. */
+  private versionRow(path: NotePath, id: string): HistoryRow | undefined {
+    if (this.row(path)?.kind !== "file" || !/^\d+$/.test(id)) return undefined;
+    return this.sql
+      .exec<HistoryRow>("SELECT * FROM history WHERE seq = ? AND path = ?", Number(id), path)
+      .toArray()[0];
+  }
+
+  /** The bytes of a note's text, or of an attachment in R2. */
+  private async contentOf(path: string, hash: string, text: string | null) {
+    if (text !== null) return encodeUtf8(text);
+    const object = await this.env.ATTACHMENTS.get(hash);
+    if (object === null) return panic(`The attachment ${hash} of ${path} is missing.`);
+    return new Uint8Array(await object.arrayBuffer());
+  }
+
+  /** Every file's path. */
+  private filePaths(): NotePath[] {
+    return this.sql
+      .exec<{ path: string }>("SELECT path FROM files WHERE kind = 'file'")
+      .toArray()
+      .map((row) => storedPath(row.path));
+  }
+
+  /**
+   * The notes whose links `plan` may change, at their paths before it:
+   * those that move, and those the link index has a link of named as a
+   * file that moves. Notes not in UTF-8 have no text here and are left out.
+   */
+  private notesToCheck(plan: MovePlan): NoteToCheck[] {
+    const names = [...namesAMoveChanges(plan)];
+    const paths = new Set<string>(notesMovedBy(plan));
+    // A query binds at most 100 values.
+    for (let start = 0; start < names.length; start += 90) {
+      const some = names.slice(start, start + 90);
+      const rows = this.sql
+        .exec<{ source: string }>(
+          `SELECT DISTINCT source FROM links WHERE name IN (${some.map(() => "?").join(", ")})`,
+          ...some,
+        )
+        .toArray();
+      for (const row of rows) paths.add(row.source);
+    }
+    return [...paths].flatMap((path) => {
+      const text = this.row(path)?.text;
+      return text === null || text === undefined ? [] : [{ path: storedPath(path), text }];
+    });
+  }
+
+  /** Renames everything at or inside `from` to sit at or inside `to`: one range, no LIKE. */
+  private moveRows(from: NotePath, to: NotePath): void {
+    // Everything inside sorts between "<from>/" and "<from>0" ('0' follows '/').
+    for (const [table, column] of [
+      ["files", "path"],
+      ["links", "source"],
+      ["history", "path"],
+    ] as const) {
+      this.sql.exec(
+        `UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1)
+         WHERE ${column} = ? OR (${column} > ? AND ${column} < ?)`,
+        to,
+        from,
+        from,
+        `${from}/`,
+        `${from}0`,
+      );
+    }
+  }
+
+  list(): Listing {
+    const entries = this.sql
+      .exec<FileRow>("SELECT path, kind, version, hash FROM files ORDER BY path")
+      .toArray()
+      .map((row): ListEntry =>
+        row.kind === "directory"
+          ? { kind: "folder", path: storedPath(row.path) }
+          : {
+              kind: "file",
+              path: storedPath(row.path),
+              version: row.version,
+              hash: row.hash ?? "",
+            },
+      );
+    return { entries, cursor: this.cursor() };
+  }
+
+  /** The changes after `cursor`; undefined when this vault never gave that cursor. */
+  changesSince(cursor: string): Changes | undefined {
+    const seen = Number(cursor);
+    const last = Number(this.cursor());
+    if (!/^\d+$/.test(cursor) || seen > last) return undefined;
+    const changes = this.sql
+      .exec<{ event: string }>("SELECT event FROM changes WHERE seq > ? ORDER BY seq", seen)
+      .toArray()
+      .map(
+        (row): ChangeEvent =>
+          parseChangeEvent(JSON.parse(row.event)) ??
+          panic(`A logged change is broken: ${row.event}`),
+      );
+    return { changes, cursor: String(last) };
+  }
+
+  /**
+   * The notes holding `query`, ignoring case. Three characters or more go
+   * through the trigram index; shorter ones (a two-character Chinese word)
+   * scan every note's text with `lower` and `instr`, as LIKE caps its
+   * pattern at 50 bytes. Either way `searchNotes` confirms each candidate
+   * and cuts the snippets.
+   */
+  search(query: string): SearchHit[] {
+    if (query === "") return [];
+    const candidates =
+      characterCount(query) >= TRIGRAM_LENGTH
+        ? this.sql
+            .exec<{ path: string; text: string }>(
+              "SELECT path, text FROM note_search WHERE note_search MATCH ?",
+              `"${query.replaceAll('"', '""')}"`,
+            )
+            .toArray()
+        : // SQLite's lower() folds ASCII only: a short query scans every note
+          // and `searchNotes` folds case as JavaScript does.
+          this.sql
+            .exec<{ path: string; text: string }>(
+              "SELECT path, text FROM files WHERE text IS NOT NULL",
+            )
+            .toArray();
+    return searchNotes(
+      candidates.map((row) => ({ path: storedPath(row.path), text: row.text })),
+      query,
+    );
+  }
+
+  async read(path: NotePath): Promise<Outcome<StoredRead>> {
+    const row = this.row(path);
+    if (row?.kind !== "file" || row.hash === null) return refused("not_found");
+    const content = await this.contentOf(path, row.hash, row.text);
+    return done({ content, version: row.version, hash: row.hash });
+  }
+
+  /** The history of the file at `path`, newest first. */
+  history(path: NotePath): Outcome<HistoryVersion[]> {
+    if (this.row(path)?.kind !== "file") return refused("not_found");
+    this.purge();
+    const versions = this.sql
+      .exec<HistoryRow>(
+        "SELECT seq, saved_at, hash FROM history WHERE path = ? ORDER BY seq DESC",
+        path,
+      )
+      .toArray()
+      .map((row) => ({ id: String(row.seq), savedAt: row.saved_at, hash: row.hash }));
+    return done(versions);
+  }
+
+  /** The bytes of the version `id` of the file at `path`. */
+  async readVersion(path: NotePath, id: string): Promise<Outcome<VersionContent>> {
+    this.purge();
+    const row = this.versionRow(path, id);
+    if (row === undefined) return refused("not_found");
+    return done({ content: await this.contentOf(path, row.hash, row.text), hash: row.hash });
+  }
+
+  /** Puts the version `id` back as the content of the file at `path`, if it is still at `expected`. */
+  restoreVersion(
+    path: NotePath,
+    id: string,
+    expected: ServerVersion,
+    device = "",
+  ): Outcome<Written> {
+    return this.ctx.storage.transactionSync(() => {
+      this.purge();
+      const restored = this.versionRow(path, id);
+      const row = this.row(path);
+      if (restored === undefined || row === undefined) return refused("not_found");
+      if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      const version = this.storeFile(path, restored.hash, restored.text, device, true);
+      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" });
+      return done({ version, hash: restored.hash });
+    });
+  }
+
+  /** The files in the trash, the most recently deleted first. */
+  trash(): TrashedFile[] {
+    this.purge();
+    return this.sql
+      .exec<TrashRow>("SELECT seq, path, deleted_at, hash FROM trash ORDER BY seq DESC")
+      .toArray()
+      .map((row) => ({
+        id: String(row.seq),
+        path: storedPath(row.path),
+        deletedAt: row.deleted_at,
+        hash: row.hash,
+      }));
+  }
+
+  /** Puts the file `id` back from the trash where it was. */
+  restoreTrashed(id: string, device = ""): Outcome<Untrashed> {
+    return this.ctx.storage.transactionSync(() => {
+      this.purge();
+      const trashed = /^\d+$/.test(id)
+        ? this.sql.exec<TrashRow>("SELECT * FROM trash WHERE seq = ?", Number(id)).toArray()[0]
+        : undefined;
+      if (trashed === undefined) return refused("not_in_trash");
+      const path = storedPath(trashed.path);
+      const place = this.placeFor(path);
+      if (place._tag === "Err") return refused(place.error.error, { path });
+      this.addFolders(place.value);
+      this.sql.exec("DELETE FROM trash WHERE seq = ?", trashed.seq);
+      const version = this.storeFile(path, trashed.hash, trashed.text, device, true);
+      this.log({ type: "create", entry: { kind: "file", path, version, hash: trashed.hash } });
+      return done({ path, version, hash: trashed.hash });
+    });
+  }
+
+  /**
+   * The notes among `paths` with their text, read in one query: a page of a
+   * batch read, which the API streams page by page. Keep `paths` within
+   * READ_PAGE, as SQLite binds at most 100 values a statement here.
+   */
+  readNotes(paths: readonly NotePath[]): ReadNote[] {
+    if (paths.length === 0) return [];
+    if (paths.length > READ_PAGE) return panic(`A page of a batch read holds ${READ_PAGE} paths.`);
+    return this.sql
+      .exec<FileRow>(
+        `SELECT path, version, hash, text FROM files
+         WHERE kind = 'file' AND text IS NOT NULL AND path IN (${paths.map(() => "?").join(", ")})`,
+        ...paths,
+      )
+      .toArray()
+      .map((row) => ({
+        path: storedPath(row.path),
+        text: row.text ?? "",
+        version: row.version,
+        hash: row.hash ?? "",
+      }));
+  }
+
+  async write(
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+    expected: ServerVersion,
+    device = "",
+  ): Promise<Outcome<Written>> {
+    const { hash, text } = await this.prepare(path, content);
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(path);
+      if (row?.kind !== "file") return refused("not_found");
+      if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      const version = this.storeFile(path, hash, text, device);
+      this.log({ type: "write", path, version, hash, reason: "edit" });
+      return done({ version, hash });
+    });
+  }
+
+  async create(
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+    device = "",
+  ): Promise<Outcome<Written>> {
+    const { hash, text } = await this.prepare(path, content);
+    return this.ctx.storage.transactionSync(() => {
+      const place = this.placeFor(path);
+      if (place._tag === "Err") return place;
+      this.addFolders(place.value);
+      const version = this.storeFile(path, hash, text, device, true);
+      this.log({ type: "create", entry: { kind: "file", path, version, hash } });
+      return done({ version, hash });
+    });
+  }
+
+  createFolder(path: NotePath): Outcome<null> {
+    return this.ctx.storage.transactionSync(() => {
+      const place = this.placeFor(path);
+      if (place._tag === "Err") return place;
+      this.addFolders([...place.value, path]);
+      return done(null);
+    });
+  }
+
+  /** Deletes the file at `path`, if it is still at `expected`, into the trash. */
+  deleteFile(path: NotePath, expected: ServerVersion): Outcome<null> {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(path);
+      if (row?.kind !== "file" || row.hash === null) return refused("not_found");
+      if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      this.purge();
+      this.sql.exec(
+        "INSERT INTO trash (path, deleted_at, hash, text) VALUES (?, ?, ?, ?)",
+        path,
+        Date.now(),
+        row.hash,
+        row.text,
+      );
+      this.sql.exec("DELETE FROM files WHERE path = ?", path);
+      this.sql.exec("DELETE FROM links WHERE source = ?", path);
+      this.log({ type: "delete", path });
+      return done(null);
+    });
+  }
+
+  /**
+   * Moves the file or folder at `from` to `to`, and with `links: "rewrite"`
+   * rewrites the links the move changes, all in one transaction.
+   */
+  move(from: NotePath, to: NotePath, options: MoveOptions, device = ""): Outcome<Moved> {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(from);
+      if (row === undefined) return refused("not_found", { path: from });
+      if (options.expected !== undefined) {
+        if (row.kind !== "file") return refused("not_found", { path: from });
+        if (row.version !== options.expected) {
+          return refused("version_conflict", { current: row.version, path: from });
+        }
+      }
+      const place = this.placeFor(to);
+      if (place._tag === "Err") return refused(place.error.error, { path: to });
+      const plan = planServerMove(this.filePaths(), from, to);
+      const rewrites =
+        options.links === "rewrite" ? rewriteLinks(plan, this.notesToCheck(plan)) : [];
+      this.addFolders(place.value);
+      this.moveRows(from, to);
+      this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to });
+      const rewritten = rewrites.map((rewrite): RewrittenNote => {
+        const path = plan.moves.get(rewrite.path) ?? rewrite.path;
+        const hash = sha256HexNow(encodeUtf8(rewrite.text));
+        const version = this.storeFile(path, hash, rewrite.text, device);
+        this.log({ type: "write", path, version, hash, reason: "renameLinks" });
+        return { path, version, hash };
+      });
+      return done({ rewritten });
+    });
+  }
+
+  deleteFolder(path: NotePath): Outcome<null> {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(path);
+      if (row?.kind !== "directory") return refused("not_found");
+      // Everything inside sorts between "<path>/" and "<path>0" ('0' follows '/').
+      const inside = this.sql
+        .exec("SELECT 1 FROM files WHERE path > ? AND path < ? LIMIT 1", `${path}/`, `${path}0`)
+        .toArray();
+      if (inside.length > 0) return refused("folder_not_empty");
+      this.sql.exec("DELETE FROM files WHERE path = ?", path);
+      this.log({ type: "delete", path });
+      return done(null);
+    });
+  }
+}

@@ -1,5 +1,16 @@
-# Install scripts pnpm may run. esbuild and workerd come with wrangler; we
-# only deploy static assets, which needs neither (Vite 8 does not use esbuild).
+# Deployed things live in apps/, shared code in packages/ (see CLAUDE.md).
+packages:
+  - apps/*
+  - packages/*
+
+# Install scripts pnpm may run. esbuild and workerd come with wrangler and
+# @cloudflare/vitest-plugin. Neither needs its install script: both binaries
+# come from platform packages pnpm installs anyway (Vite 8 does not use esbuild;
+# wrangler bundles the Worker with it, @kushi/cli bundles the CLI with it, and the
+# server's tests run in workerd).
+# core-js-pure (agents → mimetext → @babel/runtime-corejs3) only prints a
+# message from its install script.
 allowBuilds:
+  core-js-pure: false
   esbuild: false
   workerd: false

@@ -1,34 +1,44 @@
-// The Vitest projects vite.config.ts runs: which test files go to which
+// The Vitest projects vitest.config.ts runs: which test files go to which
 // project, and the browser options of the two browser projects. They live
 // here so scripts/test-projects.test.ts can check them without loading the
 // whole Vite config or spawning Vitest.
 import { configDefaults } from "vitest/config";
 
-// Plain Node: lib/, core/, editor/core/, and tooling.
+// Plain Node, globs from the repo root: the packages without a DOM that do
+// not run in workerd (@kushi/core, the CLI), and tooling.
 export const NODE_TESTS = [
-  "src/lib/**/*.test.ts",
-  "src/core/**/*.test.ts",
-  "src/editor/core/**/*.test.ts",
+  "packages/*/src/**/*.test.ts",
+  "apps/cli/src/**/*.test.ts",
   "scripts/**/*.test.ts",
   "lint/**/*.test.ts",
 ];
 
-// Tests that run in a real browser. A file named `*.perf.test.ts` anywhere
-// under src/ is a timing gate: it goes to the `perf` project, which runs in a
-// browser, and neither `node` nor `browser` picks it up.
-export const BROWSER_TESTS = [
-  "src/editor/view/**/*.test.{ts,tsx}",
-  "src/adapters/**/*.test.{ts,tsx}",
-  "src/app/**/*.test.{ts,tsx}",
-];
+// The browser projects run from the app's folder, with its Vite config, so
+// their globs start there.
+export const WEB_ROOT = "apps/web";
+export const WEB_VITE_CONFIG = `./${WEB_ROOT}/vite.config.ts`;
+
+// Tests that run in a real browser: the whole app (editor/view/, adapters/,
+// app/). A file named `*.perf.test.ts` is a timing gate: it goes to the
+// `perf` project, which runs in a browser, and neither `node` nor `browser`
+// picks it up.
+export const BROWSER_TESTS = ["src/**/*.test.{ts,tsx}"];
 export const PERF_TESTS = "src/**/*.perf.test.ts";
 
-/** What the browser projects run in, decided by vite.config.ts from the environment. */
-export type BrowserSetup<Provider, Commands> = {
+// The server's tests run in workerd, the runtime the Worker is deployed on,
+// through @cloudflare/vitest-plugin (its plugin comes from vitest.config.ts).
+export const SERVER_TESTS = ["apps/server/src/**/*.test.ts"];
+
+/**
+ * What the browser projects run in, decided by vitest.config.ts from the
+ * environment, and the plugins that run the server's tests in workerd.
+ */
+export type BrowserSetup<Provider, Commands, ServerPlugins> = {
   readonly browserName: "chromium" | "firefox";
   readonly tracing: boolean;
   readonly provider: Provider;
   readonly commands: Commands;
+  readonly serverPlugins: ServerPlugins;
 };
 
 /**
@@ -37,7 +47,9 @@ export type BrowserSetup<Provider, Commands> = {
  * into the browser instance; one shared object would label every browser
  * file with the last project's name.
  */
-const browserTestOptions = <Provider, Commands>(setup: BrowserSetup<Provider, Commands>) => ({
+const browserTestOptions = <Provider, Commands>(
+  setup: BrowserSetup<Provider, Commands, unknown>,
+) => ({
   // With several test files at once, Firefox now and then drops a
   // mouse drag (seen in editor.selection and editor.headings); one
   // file at a time it does not. Chromium keeps running them at once.
@@ -52,22 +64,39 @@ const browserTestOptions = <Provider, Commands>(setup: BrowserSetup<Provider, Co
   },
 });
 
-/** The `test.projects` of vite.config.ts. */
-export const testProjects = <Provider, Commands>(setup: BrowserSetup<Provider, Commands>) => [
+/** The `test.projects` of vitest.config.ts. */
+export const testProjects = <Provider, Commands, ServerPlugins>(
+  setup: BrowserSetup<Provider, Commands, ServerPlugins>,
+) => [
   {
-    // lib/, core/, editor/core/, and tooling: no DOM, plain Node.
+    // Packages without a DOM, and tooling: plain Node.
     test: {
       name: "node",
       environment: "node",
       include: NODE_TESTS,
-      exclude: [...configDefaults.exclude, PERF_TESTS],
+      exclude: [...configDefaults.exclude, `**/${PERF_TESTS}`],
     },
   },
   {
-    // editor/view/, adapters/, app/: a real browser, never jsdom (see docs/agents/testing.md).
-    extends: true,
+    // The server: the Worker and its Durable Objects, in workerd.
+    plugins: setup.serverPlugins,
+    test: {
+      name: "server",
+      include: SERVER_TESTS,
+      exclude: [...configDefaults.exclude],
+      // The first request a test file sends to the Worker loads the Worker's
+      // whole module graph through Vite (passkey libraries included): about
+      // 3s alone, over 5s under a full `pnpm check`. Vitest's default 5s
+      // timeout would fail whichever test sends that first request.
+      testTimeout: 30_000,
+    },
+  },
+  {
+    // The app: a real browser, never jsdom (see docs/agents/testing.md).
+    extends: WEB_VITE_CONFIG,
     test: {
       name: "browser",
+      root: WEB_ROOT,
       include: BROWSER_TESTS,
       exclude: [...configDefaults.exclude, PERF_TESTS],
       ...browserTestOptions(setup),
@@ -77,9 +106,10 @@ export const testProjects = <Provider, Commands>(setup: BrowserSetup<Provider, C
     // The timing gates: how long an input takes depends on how busy the
     // machine is, so they stay out of `pnpm check` and run in
     // `pnpm test:perf` (see docs/agents/testing.md, 編輯器的效能關卡).
-    extends: true,
+    extends: WEB_VITE_CONFIG,
     test: {
       name: "perf",
+      root: WEB_ROOT,
       include: [PERF_TESTS],
       exclude: [...configDefaults.exclude],
       ...browserTestOptions(setup),

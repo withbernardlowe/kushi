@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { RuleTester } from "oxlint/plugins-dev";
 import { describe, expect, it, test } from "vitest";
 import plugin from "./kushi-plugin.ts";
@@ -98,6 +99,86 @@ tester.run("layer-imports", rule("layer-imports"), {
       code: "const view = await import('../editor/view/view.ts');",
       filename: `${SRC}/core/lazy.ts`,
       errors: [{ messageId: "upward" }],
+    },
+  ],
+});
+
+// package-imports reads the real package.json files, so these paths are the repo's own.
+const REPO = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
+const SERVER = `${REPO}/apps/server/src/index.ts`;
+const CLI = `${REPO}/apps/cli/src/main.ts`;
+const WEB = `${REPO}/apps/web/src/app/shell/shell.tsx`;
+const CORE = `${REPO}/packages/core/src/core/vault/vault.ts`;
+
+tester.run("package-imports", rule("package-imports"), {
+  valid: [
+    { code: "import { ok } from '@kushi/core/lib/result/index.ts';", filename: SERVER },
+    { code: "import { ok } from '@kushi/core/lib/result/index.ts';", filename: CLI },
+    { code: "import path from 'node:path';", filename: CLI },
+    // Shared tooling in the root package.json is there for every package's tests.
+    { code: "import { test } from 'vitest';", filename: SERVER },
+    // The Workers runtime's own modules, for packages that declare its types.
+    { code: "import { DurableObject } from 'cloudflare:workers';", filename: SERVER },
+    { code: "import React from 'react';", filename: WEB },
+    { code: "import { createRoot } from 'react-dom/client';", filename: WEB },
+    { code: "import { ok } from '@kushi/core/lib/result/index.ts';", filename: WEB },
+    { code: "import { panic } from './defect.ts';", filename: CORE },
+    { code: "import { ok } from '../../lib/result/index.ts';", filename: CORE },
+    // Files outside apps/ and packages/ are not inside any package.
+    { code: "import React from 'react';", filename: `${REPO}/scripts/tool.ts` },
+  ],
+  invalid: [
+    {
+      code: "import React from 'react';",
+      filename: SERVER,
+      errors: [{ messageId: "undeclared", data: { dependency: "react", pkg: "@kushi/server" } }],
+    },
+    {
+      code: "import { useState } from 'react';",
+      filename: CLI,
+      errors: [{ messageId: "undeclared", data: { dependency: "react", pkg: "@kushi/cli" } }],
+    },
+    {
+      code: "import { createRoot } from 'react-dom/client';",
+      filename: SERVER,
+      errors: [{ messageId: "undeclared" }],
+    },
+    {
+      code: "import { mountEditor } from '@kushi/web/editor/view/index.ts';",
+      filename: SERVER,
+      errors: [
+        { messageId: "undeclared", data: { dependency: "@kushi/web", pkg: "@kushi/server" } },
+      ],
+    },
+    {
+      code: "import { mountEditor } from '../../web/src/editor/view/index.ts';",
+      filename: SERVER,
+      errors: [{ messageId: "outside" }],
+    },
+    {
+      code: "const view = await import('../../web/src/editor/view/index.ts');",
+      filename: CLI,
+      errors: [{ messageId: "outside" }],
+    },
+    {
+      code: "import { mountEditor } from '../../../../../apps/web/src/editor/view/index.ts';",
+      filename: CORE,
+      errors: [{ messageId: "outside" }],
+    },
+    {
+      code: "import { DurableObject } from 'cloudflare:workers';",
+      filename: WEB,
+      errors: [
+        {
+          messageId: "undeclared",
+          data: { dependency: "@cloudflare/workers-types", pkg: "@kushi/web" },
+        },
+      ],
+    },
+    {
+      code: "import React from 'react';",
+      filename: CORE,
+      errors: [{ messageId: "undeclared", data: { dependency: "react", pkg: "@kushi/core" } }],
     },
   ],
 });

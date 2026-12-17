@@ -11,3 +11,6 @@ __screenshots__/
 
 # Wrangler state and logs
 .wrangler/
+
+# The deploy wizard's wrangler config, made from wrangler.jsonc and kushi.deploy.json
+wrangler.self-host.json

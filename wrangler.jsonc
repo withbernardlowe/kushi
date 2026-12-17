@@ -1,15 +1,82 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kushi",
+  // One Worker serves both the Kushi server and the app's static files (see docs/deploy.md).
+  "main": "./apps/server/src/index.ts",
   "compatibility_date": "2026-12-10",
-  // Static assets only, no Worker code yet; add `main` when Kushi needs a backend.
+  // ML-DSA in Web Crypto, to verify post-quantum passkeys (ADR 0012).
+  // Experimental: if its API changes, only the ML-DSA path is affected.
+  // global_fetch_strictly_public: the OAuth provider fetches client ID
+  // metadata documents only with it, over the public internet.
+  // nodejs_compat: the Agents SDK's MCP handler uses AsyncLocalStorage.
+  "compatibility_flags": [
+    "nodejs_compat",
+    "webcrypto_modern_algorithms",
+    "global_fetch_strictly_public",
+  ],
   "assets": {
-    "directory": "./dist",
+    "directory": "./apps/web/dist",
+    "binding": "ASSETS",
     // Unknown paths get index.html, so client-side routes work on a fresh load.
     "not_found_handling": "single-page-application",
+    // Paths the server answers. Without this the SPA fallback would hand
+    // index.html to a browser that opens them. Add each new server route here.
+    "run_worker_first": [
+      "/.well-known/*",
+      "/auth/*",
+      "/setup",
+      "/login",
+      "/account",
+      "/authorize",
+      "/oauth/*",
+      "/api/*",
+      "/mcp",
+      "/live/*",
+    ],
+  },
+  // One SQLite-backed Durable Object per vault, and one for the accounts and
+  // their passkeys. These migrations declare the classes; each object's own
+  // SQL schema migrates when the object starts.
+  "durable_objects": {
+    "bindings": [
+      { "name": "VAULT", "class_name": "VaultObject" },
+      { "name": "ACCOUNTS", "class_name": "AccountObject" },
+    ],
+  },
+  // OAuth state (clients, grants, tokens) lives in KV, as
+  // @cloudflare/workers-oauth-provider requires; attachments live in R2 by
+  // their SHA-256. `scripts/setup-cloudflare.sh storage` created the kushi
+  // repo's own (KV kushi-oauth-kv, R2 kushi-attachments) and wrote their ids
+  // here. Without an id, `wrangler deploy` (4.172+) would provision resources
+  // on its own; we do not rely on that. A self-hosted deploy swaps in its own
+  // (docs/deploy.md).
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "322f2c2cf83e4923b69e0562cdedbf30" }],
+  "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-attachments" }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["VaultObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["AccountObject"] },
+  ],
+  // PR previews (`wrangler preview` in CI) do not inherit any binding from
+  // production. Each Preview gets Durable Objects of its own, deleted with the
+  // Preview, but the binding must be repeated here. KV namespaces and R2
+  // buckets go here too, pointing at preview-only resources, never the
+  // production ones.
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        { "name": "VAULT", "class_name": "VaultObject" },
+        { "name": "ACCOUNTS", "class_name": "AccountObject" },
+      ],
+    },
+    // Preview-only resources (KV kushi-preview-oauth-kv, R2
+    // kushi-preview-attachments), shared by every PR's Preview, never the
+    // production ones. Written by scripts/setup-cloudflare.sh storage.
+    "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "306c1a1b6ef1406a934b48009f8a8b6d" }],
+    "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
   },
   // Served at kushi.<subdomain>.workers.dev until there is a custom domain.
   "workers_dev": true,
-  // PR previews: `wrangler versions upload --preview-alias pr-<n>` in CI.
+  // Kept on as before for the workers.dev URLs of PR previews,
+  // pr-<n>-kushi.<subdomain>.workers.dev.
   "preview_urls": true,
 }

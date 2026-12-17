@@ -1,0 +1,966 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { panic } from "../lib/result/index.ts";
+import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import { notePath } from "../core/vault/vault-contract.ts";
+import {
+  API_VERSION,
+  type ChangeEvent,
+  type Cursor,
+  type ListEntry,
+  type ServerVault,
+} from "./protocol.ts";
+
+/** What a vault on the server holds before a contract test: files and empty folders. */
+export type ProtocolSeed = {
+  /** Content by path: text, stored as UTF-8, or bytes stored as they are. */
+  readonly files: Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>;
+  /** Folders that exist even with nothing inside. */
+  readonly folders?: readonly string[];
+};
+
+/**
+ * Opens a vault on a server holding `seed`, fresh for each test: an
+ * in-memory server, or a client talking HTTP to the real Worker.
+ */
+export type OpenServerVault = (seed: ProtocolSeed) => Promise<ServerVault>;
+
+/**
+ * What the contract needs beyond opening a vault, to see history kept per
+ * device. The history tests fake `Date` and move it forward by up to a
+ * month: an opener whose access tokens expire must get new ones.
+ */
+export type ProtocolHooks = {
+  /** The same vault as `server`, opened by another device. */
+  readonly anotherDevice: (server: ServerVault) => Promise<ServerVault>;
+};
+
+const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
+  result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
+
+/** Every entry, one line each, in path order: what the contract cares about, not the order. */
+const lines = (entries: readonly ListEntry[]): string[] =>
+  entries
+    .map((entry) =>
+      entry.kind === "file" ? `file ${entry.path} ${entry.hash}` : `folder ${entry.path}`,
+    )
+    .toSorted();
+
+/** The UTF-8 bytes of `text`, the content of a write. */
+const bytes = (text: string): Uint8Array<ArrayBuffer> => encodeUtf8(text);
+
+/** The text of the file at `raw` on `server`. */
+const textAt = async (server: ServerVault, raw: string): Promise<string> =>
+  unwrap(decodeUtf8(unwrap(await server.read(notePath(raw))).content));
+
+/** The listed entry at `raw`, or undefined when nothing is there. */
+const listedAt = async (server: ServerVault, raw: string): Promise<ListEntry | undefined> =>
+  unwrap(await server.list()).entries.find((entry) => entry.path === raw);
+
+/** The version of the file at `raw`, as listed. */
+const versionAt = async (server: ServerVault, raw: string): Promise<string> => {
+  const entry = await listedAt(server, raw);
+  return entry?.kind === "file" ? entry.version : panic(`no file at ${raw}`);
+};
+
+/** A subscription from `cursor`, collecting every change pushed to it. */
+const subscribed = async (server: ServerVault, cursor: Cursor) => {
+  const pushed: ChangeEvent[] = [];
+  let last = cursor;
+  const stop = unwrap(
+    await server.subscribe(cursor, {
+      changes: (changes) => {
+        pushed.push(...changes.changes);
+        last = changes.cursor;
+      },
+      lost: () => undefined,
+    }),
+  );
+  return { pushed, cursor: () => last, stop };
+};
+
+/** The error of a result that must have failed. */
+const failure = (result: { _tag: "Ok" } | { _tag: "Err"; error: unknown }): unknown =>
+  result._tag === "Err" ? result.error : panic("expected Err");
+
+// SHA-256 of the texts the tests use, from Node's `crypto.createHash("sha256")`.
+const HASH_OF_EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const HASH_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+/**
+ * The behaviour every implementation of the sync protocol shares. Call it
+ * with a way to open a server vault: the in-memory server in Node, and an
+ * HTTP client against the real Worker, so the fake and the real one are
+ * held to the same rules.
+ */
+export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolHooks): void => {
+  describe("the sync protocol", () => {
+    test("speaks this API version", async () => {
+      const server = await open({ files: {} });
+      expect(unwrap(await server.apiVersion())).toBe(API_VERSION);
+    });
+
+    test("lists every file with its hash, and every folder, empty ones and dot ones too", async () => {
+      const server = await open({
+        files: { "abc.md": "abc", "日記/空的.md": "", ".kushi/ignore": "abc" },
+        folders: ["空的/裡面"],
+      });
+      expect(lines(unwrap(await server.list()).entries)).toEqual(
+        [
+          `file abc.md ${HASH_OF_ABC}`,
+          "folder 日記",
+          `file 日記/空的.md ${HASH_OF_EMPTY}`,
+          "folder .kushi",
+          `file .kushi/ignore ${HASH_OF_ABC}`,
+          "folder 空的",
+          "folder 空的/裡面",
+        ].toSorted(),
+      );
+    });
+
+    test("reads a file's bytes as they are, with the version and hash the list gives", async () => {
+      const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]);
+      const server = await open({ files: { "附件/a.png": image, "abc.md": "abc" } });
+      const listed = unwrap(await server.list()).entries;
+      for (const [raw, content] of [
+        ["附件/a.png", image],
+        ["abc.md", bytes("abc")],
+      ] as const) {
+        const read = unwrap(await server.read(notePath(raw)));
+        expect(read.content).toEqual(content);
+        const entry = listed.find((each) => each.path === raw);
+        expect(entry).toEqual({ kind: "file", path: raw, version: read.version, hash: read.hash });
+      }
+    });
+
+    test.each([
+      ["a file that is not there", "missing.md"],
+      ["a folder", "日記"],
+    ])("reading %s fails with FileNotFound", async (_, raw) => {
+      const server = await open({ files: { "日記/a.md": "" } });
+      expect(failure(await server.read(notePath(raw)))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+
+    test("reads many notes at once: each note's text, version and hash, skipping what is not a note there", async () => {
+      const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]);
+      const server = await open({
+        files: { "abc.md": "abc", "日記/空的.md": "", "附件/a.png": image },
+        folders: ["空的"],
+      });
+      const listed = unwrap(await server.list()).entries;
+      const read = unwrap(
+        await server.readMany(
+          ["abc.md", "日記/空的.md", "附件/a.png", "空的", "missing.md"].map(notePath),
+        ),
+      );
+      expect(read.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual(
+        ["abc.md", "日記/空的.md"].map((raw) => {
+          const entry = listed.find((each) => each.path === raw);
+          return {
+            path: raw,
+            text: raw === "abc.md" ? "abc" : "",
+            version: entry?.kind === "file" ? entry.version : panic(`no file at ${raw}`),
+            hash: raw === "abc.md" ? HASH_OF_ABC : HASH_OF_EMPTY,
+          };
+        }),
+      );
+    });
+
+    test("reads many notes at once, more than one page of them", async () => {
+      const files = Object.fromEntries(
+        Array.from({ length: 120 }, (_, index) => [`筆記 ${index}.md`, `第 ${index} 篇`]),
+      );
+      const server = await open({ files });
+      const read = unwrap(await server.readMany(Object.keys(files).map(notePath)));
+      expect(read.map((note) => `${note.path}: ${note.text}`).toSorted()).toEqual(
+        Object.entries(files)
+          .map(([path, text]) => `${path}: ${text}`)
+          .toSorted(),
+      );
+    });
+
+    test("has no changes after a cursor when nothing changed", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const { cursor } = unwrap(await server.list());
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([]);
+    });
+
+    test("refuses a cursor it never gave with CursorExpired, for changes and for pushing", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const { cursor } = unwrap(await server.list());
+      const unknown = `${cursor}999`;
+
+      const changes = await server.changesSince(unknown);
+      const pushing = await server.subscribe(unknown, { changes: () => {}, lost: () => {} });
+      if (pushing._tag === "Ok") pushing.value();
+
+      expect(changes._tag === "Err" ? changes.error._tag : "Ok").toBe("CursorExpired");
+      expect(pushing._tag === "Err" ? pushing.error._tag : "Ok").toBe("CursorExpired");
+    });
+
+    test("gives with the changes a cursor after them, from which only later changes follow", async () => {
+      const server = await open({ files: {} });
+      const listed = unwrap(await server.list());
+      unwrap(await server.createFolder(notePath("一")));
+      const first = unwrap(await server.changesSince(listed.cursor));
+      expect(first.changes).toEqual([{ type: "create", entry: { kind: "folder", path: "一" } }]);
+      expect(unwrap(await server.changesSince(first.cursor)).changes).toEqual([]);
+      unwrap(await server.createFolder(notePath("二")));
+      expect(unwrap(await server.changesSince(first.cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "二" } },
+      ]);
+    });
+
+    test("writes a file at the version it holds, giving the new version and hash, logged as an edit", async () => {
+      const server = await open({ files: { "日記/a.md": "一" } });
+      const { cursor } = unwrap(await server.list());
+      const before = await versionAt(server, "日記/a.md");
+      const written = unwrap(await server.write(notePath("日記/a.md"), bytes("abc"), before));
+      expect(written.hash).toBe(HASH_OF_ABC);
+      expect(written.version).not.toBe(before);
+      expect(await textAt(server, "日記/a.md")).toBe("abc");
+      expect(await versionAt(server, "日記/a.md")).toBe(written.version);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "write", path: "日記/a.md", ...written, reason: "edit" },
+      ]);
+    });
+
+    test("writing with a version the file no longer has fails with VersionConflict, and writes nothing", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const stale = await versionAt(server, "a.md");
+      const current = unwrap(await server.write(notePath("a.md"), bytes("二"), stale)).version;
+      const { cursor } = unwrap(await server.list());
+      expect(failure(await server.write(notePath("a.md"), bytes("三"), stale))).toEqual(
+        expect.objectContaining({ _tag: "VersionConflict", path: "a.md", current }),
+      );
+      expect(await textAt(server, "a.md")).toBe("二");
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([]);
+    });
+
+    test.each([
+      ["a file that is not there", "missing.md"],
+      ["a folder", "日記"],
+    ])("writing %s fails with FileNotFound", async (_, raw) => {
+      const server = await open({ files: { "日記/a.md": "" } });
+      const version = await versionAt(server, "日記/a.md");
+      expect(failure(await server.write(notePath(raw), bytes("x"), version))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+
+    test("creates a file with the folders above it that are missing, each logged as created, folders first", async () => {
+      const server = await open({ files: { "專案/a.md": "" } });
+      const { cursor } = unwrap(await server.list());
+      const created = unwrap(await server.create(notePath("專案/2026/十二月/b.md"), bytes("abc")));
+      expect(created.hash).toBe(HASH_OF_ABC);
+      expect(await textAt(server, "專案/2026/十二月/b.md")).toBe("abc");
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "專案/2026" } },
+        { type: "create", entry: { kind: "folder", path: "專案/2026/十二月" } },
+        {
+          type: "create",
+          entry: { kind: "file", path: "專案/2026/十二月/b.md", ...created },
+        },
+      ]);
+    });
+
+    test.each([
+      ["a file", "a.md"],
+      ["a folder", "日記"],
+    ])(
+      "creating a file where %s is fails with AlreadyExists, and changes nothing",
+      async (_, raw) => {
+        const server = await open({ files: { "a.md": "原本的", "日記/b.md": "" } });
+        const before = unwrap(await server.list());
+        expect(failure(await server.create(notePath(raw), bytes("新的")))).toEqual(
+          expect.objectContaining({ _tag: "AlreadyExists", path: raw }),
+        );
+        expect(await textAt(server, "a.md")).toBe("原本的");
+        expect(unwrap(await server.changesSince(before.cursor)).changes).toEqual([]);
+      },
+    );
+
+    test("creating a file where a file stands in place of one of its folders fails with FileNotFound", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      expect(failure(await server.create(notePath("a.md/b.md"), bytes("")))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "a.md/b.md" }),
+      );
+      expect(lines(unwrap(await server.list()).entries)).toEqual([`file a.md ${HASH_OF_EMPTY}`]);
+    });
+
+    test("creates an empty folder, with the folders above it, which stays listed", async () => {
+      const server = await open({ files: {} });
+      const { cursor } = unwrap(await server.list());
+      unwrap(await server.createFolder(notePath("外/裡")));
+      expect(lines(unwrap(await server.list()).entries)).toEqual(["folder 外", "folder 外/裡"]);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "外" } },
+        { type: "create", entry: { kind: "folder", path: "外/裡" } },
+      ]);
+    });
+
+    test.each([
+      ["where a folder is", "日記", "AlreadyExists"],
+      ["where a file is", "a.md", "AlreadyExists"],
+      ["inside a file", "a.md/b", "FileNotFound"],
+    ])("creating a folder %s fails with %s", async (_, raw, tag) => {
+      const server = await open({ files: { "a.md": "", "日記/b.md": "" } });
+      expect(failure(await server.createFolder(notePath(raw)))).toEqual(
+        expect.objectContaining({ _tag: tag, path: raw }),
+      );
+    });
+
+    test("deletes a file at the version it holds, leaving its folder, logged as deleted", async () => {
+      const server = await open({ files: { "日記/a.md": "" } });
+      const { cursor } = unwrap(await server.list());
+      unwrap(await server.deleteFile(notePath("日記/a.md"), await versionAt(server, "日記/a.md")));
+      expect(lines(unwrap(await server.list()).entries)).toEqual(["folder 日記"]);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "delete", path: "日記/a.md" },
+      ]);
+    });
+
+    test("deleting a file at a version it no longer has fails with VersionConflict, and deletes nothing", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const stale = await versionAt(server, "a.md");
+      const current = unwrap(await server.write(notePath("a.md"), bytes("二"), stale)).version;
+      expect(failure(await server.deleteFile(notePath("a.md"), stale))).toEqual(
+        expect.objectContaining({ _tag: "VersionConflict", path: "a.md", current }),
+      );
+      expect(await textAt(server, "a.md")).toBe("二");
+    });
+
+    test.each([
+      ["a file that is not there", "missing.md"],
+      ["a folder", "日記"],
+    ])("deleting %s as a file fails with FileNotFound", async (_, raw) => {
+      const server = await open({ files: { "日記/a.md": "" } });
+      const version = await versionAt(server, "日記/a.md");
+      expect(failure(await server.deleteFile(notePath(raw), version))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+
+    test("deletes an empty folder, logged as deleted", async () => {
+      const server = await open({ files: {}, folders: ["外/裡"] });
+      const { cursor } = unwrap(await server.list());
+      unwrap(await server.deleteFolder(notePath("外/裡")));
+      expect(lines(unwrap(await server.list()).entries)).toEqual(["folder 外"]);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "delete", path: "外/裡" },
+      ]);
+    });
+
+    test.each([
+      ["a file", { "外/a.md": "" }, []],
+      ["a folder", {}, ["外/裡"]],
+    ])("deleting a folder with %s in it fails with FolderNotEmpty", async (_, files, folders) => {
+      const server = await open({ files, folders });
+      expect(failure(await server.deleteFolder(notePath("外")))).toEqual(
+        expect.objectContaining({ _tag: "FolderNotEmpty", path: "外" }),
+      );
+      expect(await listedAt(server, "外")).toEqual({ kind: "folder", path: "外" });
+    });
+
+    test.each([
+      ["nothing", "missing"],
+      ["a file", "a.md"],
+    ])("deleting a folder where %s is fails with FileNotFound", async (_, raw) => {
+      const server = await open({ files: { "a.md": "" } });
+      expect(failure(await server.deleteFolder(notePath(raw)))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+    describe("pushing changes (即時推送)", () => {
+      test("pushes each change to a subscriber as it is made, with the cursor after it", async () => {
+        const server = await open({ files: { "a.md": "一" } });
+        const { cursor } = unwrap(await server.list());
+        const subscriber = await subscribed(server, cursor);
+
+        const written = unwrap(
+          await server.write(notePath("a.md"), bytes("abc"), await versionAt(server, "a.md")),
+        );
+
+        await vi.waitFor(() =>
+          expect(subscriber.pushed).toEqual([
+            { type: "write", path: "a.md", ...written, reason: "edit" },
+          ]),
+        );
+        expect(unwrap(await server.changesSince(subscriber.cursor())).changes).toEqual([]);
+        subscriber.stop();
+      });
+
+      test("a subscriber from an older cursor first gets the changes it missed, in order", async () => {
+        const server = await open({ files: {} });
+        const { cursor } = unwrap(await server.list());
+        unwrap(await server.createFolder(notePath("一")));
+
+        const subscriber = await subscribed(server, cursor);
+        unwrap(await server.createFolder(notePath("二")));
+
+        await vi.waitFor(() =>
+          expect(subscriber.pushed).toEqual([
+            { type: "create", entry: { kind: "folder", path: "一" } },
+            { type: "create", entry: { kind: "folder", path: "二" } },
+          ]),
+        );
+        subscriber.stop();
+      });
+
+      test("pushes nothing more after the subscription is stopped", async () => {
+        const server = await open({ files: {} });
+        const { cursor } = unwrap(await server.list());
+        const stopped = await subscribed(server, cursor);
+        const still = await subscribed(server, cursor);
+
+        stopped.stop();
+        unwrap(await server.createFolder(notePath("一")));
+
+        // Once the subscriber still there has the change, the stopped one would have it too.
+        await vi.waitFor(() => expect(still.pushed).toHaveLength(1));
+        expect(stopped.pushed).toEqual([]);
+        still.stop();
+      });
+    });
+
+    describe("search", () => {
+      test("finds a substring of three characters or more, whatever its case, with the lines it is on", async () => {
+        const server = await open({
+          files: {
+            "專案/kushi.md": "# Kushi\nSync with the Kushi Server\nnothing here",
+            "other.md": "no match",
+          },
+        });
+        expect(unwrap(await server.search("KUSHI SERVER"))).toEqual([
+          {
+            path: "專案/kushi.md",
+            count: 1,
+            matches: [{ line: 2, text: "Sync with the Kushi Server" }],
+          },
+        ]);
+      });
+
+      test.each([
+        ["a two-character Chinese word", "天氣", "今天天氣很好"],
+        ["two letters, whatever their case", "Ok", "it is OK now"],
+        ["one character", "雨", "明天下雨"],
+        ["a letter beyond ASCII, whatever its case", "É", "un café"],
+      ])("finds %s, below what the index covers", async (_, query, line) => {
+        const server = await open({ files: { "日記.md": `# 日記\n${line}`, "空.md": "沒有" } });
+        expect(unwrap(await server.search(query))).toEqual([
+          { path: "日記.md", count: 1, matches: [{ line: 2, text: line }] },
+        ]);
+      });
+
+      test("folds the case of letters beyond ASCII in a longer query too", async () => {
+        const server = await open({ files: { "été.md": "un ÉTÉ chaud" } });
+        expect(unwrap(await server.search("été")).map((hit) => hit.path)).toEqual(["été.md"]);
+      });
+
+      test.each([
+        ["three characters or more", "secret word"],
+        ["fewer than three", "秘密"],
+      ])("searches notes only, not attachments, for %s", async (_, query) => {
+        const server = await open({
+          files: {
+            "note.md": `the ${query}`,
+            "file.txt": `the ${query}`,
+            "image.png": bytes(`the ${query}`),
+            "latin1.md": new Uint8Array([0x63, 0x61, 0x66, 0xe9]),
+          },
+        });
+        expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["note.md"]);
+      });
+
+      test.each([
+        ["three characters or more", "藍色的", "紅色的"],
+        ["fewer than three", "藍色", "紅色"],
+      ])("follows writes, creates and deletes, for %s", async (_, before, after) => {
+        const server = await open({ files: { "a.md": before, "b.md": before } });
+        const search = async (query: string) =>
+          unwrap(await server.search(query)).map((hit) => hit.path);
+        expect(await search(before)).toEqual(["a.md", "b.md"]);
+
+        unwrap(await server.write(notePath("a.md"), bytes(after), await versionAt(server, "a.md")));
+        unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+        unwrap(await server.create(notePath("資料夾/c.md"), bytes(before)));
+
+        expect(await search(before)).toEqual(["資料夾/c.md"]);
+        expect(await search(after)).toEqual(["a.md"]);
+      });
+
+      test("puts the notes with the most hits first, then by path, each with its first five lines", async () => {
+        const server = await open({
+          files: {
+            "one.md": "cat",
+            "also-one.md": "a Cat",
+            "many.md": "cat cat\nno\ncat\ncat\ncat\ncat\ncat",
+          },
+        });
+        expect(unwrap(await server.search("cat"))).toEqual([
+          {
+            path: "many.md",
+            count: 7,
+            matches: [
+              { line: 1, text: "cat cat" },
+              { line: 3, text: "cat" },
+              { line: 4, text: "cat" },
+              { line: 5, text: "cat" },
+              { line: 6, text: "cat" },
+            ],
+          },
+          { path: "also-one.md", count: 1, matches: [{ line: 1, text: "a Cat" }] },
+          { path: "one.md", count: 1, matches: [{ line: 1, text: "cat" }] },
+        ]);
+      });
+
+      test("cuts a long line to the text around the match", async () => {
+        const before = "前".repeat(100);
+        const after = "後".repeat(100);
+        const server = await open({ files: { "long.md": `${before}關鍵字${after}` } });
+        expect(unwrap(await server.search("關鍵字"))).toEqual([
+          {
+            path: "long.md",
+            count: 1,
+            matches: [{ line: 1, text: `…${"前".repeat(40)}關鍵字${"後".repeat(40)}…` }],
+          },
+        ]);
+      });
+
+      test.each([
+        ["an empty query", ""],
+        ["a query across lines", "a\nb"],
+      ])("finds nothing for %s", async (_, query) => {
+        const server = await open({ files: { "a.md": "a\nb" } });
+        expect(unwrap(await server.search(query))).toEqual([]);
+      });
+
+      test.each([['"quoted" OR NOT'], ["a*b"], ["(x)"]])(
+        "takes %s as text to find, not as query syntax",
+        async (query) => {
+          const server = await open({ files: { "a.md": `see ${query} here`, "b.md": "x" } });
+          expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["a.md"]);
+        },
+      );
+    });
+  });
+
+  describe("moving", () => {
+    const keep = { links: "keep" } as const;
+    const rewrite = { links: "rewrite" } as const;
+
+    test("moves a file with its version, creating the folders above, logged as folders created then one moveFile", async () => {
+      const server = await open({ files: { "a.md": "abc", "專案/b.md": "" } });
+      const { cursor } = unwrap(await server.list());
+      const version = await versionAt(server, "a.md");
+      expect(unwrap(await server.move(notePath("a.md"), notePath("專案/2026/a.md"), keep))).toEqual(
+        { rewritten: [] },
+      );
+      expect(lines(unwrap(await server.list()).entries)).toEqual(
+        [
+          "folder 專案",
+          "folder 專案/2026",
+          `file 專案/2026/a.md ${HASH_OF_ABC}`,
+          `file 專案/b.md ${HASH_OF_EMPTY}`,
+        ].toSorted(),
+      );
+      expect(await versionAt(server, "專案/2026/a.md")).toBe(version);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "專案/2026" } },
+        { type: "moveFile", from: "a.md", to: "專案/2026/a.md" },
+      ]);
+    });
+
+    test("moves a file only if it is still the version expected, else fails with VersionConflict and moves nothing", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const stale = await versionAt(server, "a.md");
+      const current = unwrap(await server.write(notePath("a.md"), bytes("二"), stale)).version;
+      const { cursor } = unwrap(await server.list());
+      expect(
+        failure(
+          await server.move(notePath("a.md"), notePath("b.md"), { ...keep, expected: stale }),
+        ),
+      ).toEqual(expect.objectContaining({ _tag: "VersionConflict", path: "a.md", current }));
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([]);
+      unwrap(await server.move(notePath("a.md"), notePath("b.md"), { ...keep, expected: current }));
+      expect(await textAt(server, "b.md")).toBe("二");
+    });
+
+    test.each([
+      ["nothing is at the path moved", "missing.md", "b/c.md", "FileNotFound", "missing.md", {}],
+      ["a file is at the new path", "a.md", "日記/b.md", "AlreadyExists", "日記/b.md", {}],
+      ["a folder is at the new path", "a.md", "日記", "AlreadyExists", "日記", {}],
+      [
+        "a file stands where a folder above it should be",
+        "a.md",
+        "x.md/a.md",
+        "FileNotFound",
+        "x.md/a.md",
+        {},
+      ],
+      ["a folder is moved at a version", "日記", "週記", "FileNotFound", "日記", { expected: "1" }],
+    ])("moving fails when %s, and changes nothing", async (_, from, to, tag, path, extra) => {
+      const server = await open({ files: { "a.md": "", "x.md": "", "日記/b.md": "" } });
+      const before = unwrap(await server.list());
+      expect(
+        failure(await server.move(notePath(from), notePath(to), { ...keep, ...extra })),
+      ).toEqual(expect.objectContaining({ _tag: tag, path }));
+      expect(lines(unwrap(await server.list()).entries)).toEqual(lines(before.entries));
+      expect(unwrap(await server.changesSince(before.cursor)).changes).toEqual([]);
+    });
+
+    test("moves a folder with everything in it, empty folders too, logged as one moveFolder", async () => {
+      const server = await open({
+        files: { "日記/a.md": "abc", "日記/2026/b.md": "", "日記本.md": "" },
+        folders: ["日記/空的"],
+      });
+      const { cursor } = unwrap(await server.list());
+      unwrap(await server.move(notePath("日記"), notePath("舊/日記"), keep));
+      expect(lines(unwrap(await server.list()).entries)).toEqual(
+        [
+          "folder 舊",
+          "folder 舊/日記",
+          `file 舊/日記/a.md ${HASH_OF_ABC}`,
+          "folder 舊/日記/2026",
+          `file 舊/日記/2026/b.md ${HASH_OF_EMPTY}`,
+          "folder 舊/日記/空的",
+          `file 日記本.md ${HASH_OF_EMPTY}`,
+        ].toSorted(),
+      );
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "舊" } },
+        { type: "moveFolder", from: "日記", to: "舊/日記" },
+      ]);
+    });
+
+    test("a folder of 1,000 files moves as one moveFolder", async () => {
+      const files = Object.fromEntries(
+        Array.from({ length: 1000 }, (_, index) => [`大/${index}.md`, `[[${index + 1}]]`]),
+      );
+      const server = await open({ files });
+      const { cursor } = unwrap(await server.list());
+      expect(unwrap(await server.move(notePath("大"), notePath("小"), rewrite))).toEqual({
+        rewritten: [],
+      });
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "moveFolder", from: "大", to: "小" },
+      ]);
+      expect(await textAt(server, "小/999.md")).toBe("[[1000]]");
+    }, 60_000);
+
+    test("rewrites the links a rename changes in the same step, each note logged as written for renameLinks", async () => {
+      const server = await open({
+        files: {
+          "想法.md": "",
+          "日記/一.md": "見 [[想法]] 和 [[想法#第一節|別名]]",
+          "日記/二.md": "見 [說明](../想法.md) 與 `[[想法]]`",
+          "日記/三.md": "沒有連到它：[[一]]",
+        },
+      });
+      const { cursor } = unwrap(await server.list());
+      const unchanged = await versionAt(server, "日記/三.md");
+      const moved = unwrap(await server.move(notePath("想法.md"), notePath("靈感.md"), rewrite));
+      expect(await textAt(server, "日記/一.md")).toBe("見 [[靈感]] 和 [[靈感#第一節|別名]]");
+      expect(await textAt(server, "日記/二.md")).toBe("見 [說明](../靈感.md) 與 `[[想法]]`");
+      expect(await versionAt(server, "日記/三.md")).toBe(unchanged);
+      const changes = unwrap(await server.changesSince(cursor)).changes;
+      expect(changes[0]).toEqual({ type: "moveFile", from: "想法.md", to: "靈感.md" });
+      const writes = changes.slice(1);
+      expect(
+        writes.map((change) => change.type === "write" && [change.path, change.reason]),
+      ).toEqual(
+        expect.arrayContaining([
+          ["日記/一.md", "renameLinks"],
+          ["日記/二.md", "renameLinks"],
+        ]),
+      );
+      expect(writes).toHaveLength(2);
+      expect(moved.rewritten.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual(
+        await Promise.all(
+          ["日記/一.md", "日記/二.md"].map(async (path) => {
+            const entry = await listedAt(server, path);
+            return entry?.kind === "file"
+              ? { path, version: entry.version, hash: entry.hash }
+              : panic(path);
+          }),
+        ),
+      );
+    });
+
+    test("rewrites a link a move would take from the file it pointed to, though that file did not move (ADR 0009)", async () => {
+      const server = await open({
+        files: { "日記/想法.md": "", "工作/深/想法.md": "", "a.md": "[[想法]]" },
+      });
+      unwrap(await server.move(notePath("工作/深/想法.md"), notePath("想法.md"), rewrite));
+      expect(await textAt(server, "a.md")).toBe("[[日記/想法]]");
+    });
+
+    test("moving a folder rewrites the links into it from outside, and the moved notes' links out of it, after them in the log", async () => {
+      const server = await open({
+        files: {
+          "日記/a.md": "[外](../外.md) [[日記/b]]",
+          "日記/b.md": "[[./a]]",
+          "外.md": "[[日記/a]] [[b]]",
+        },
+      });
+      const { cursor } = unwrap(await server.list());
+      unwrap(await server.move(notePath("日記"), notePath("舊/日記"), rewrite));
+      expect(await textAt(server, "舊/日記/a.md")).toBe("[外](../../外.md) [[舊/日記/b]]");
+      expect(await textAt(server, "舊/日記/b.md")).toBe("[[./a]]");
+      expect(await textAt(server, "外.md")).toBe("[[舊/日記/a]] [[b]]");
+      const changes = unwrap(await server.changesSince(cursor)).changes;
+      expect(changes.slice(0, 2)).toEqual([
+        { type: "create", entry: { kind: "folder", path: "舊" } },
+        { type: "moveFolder", from: "日記", to: "舊/日記" },
+      ]);
+      expect(
+        changes
+          .slice(2)
+          .flatMap((change) => (change.type === "write" ? [change.path] : []))
+          .toSorted(),
+      ).toEqual(["外.md", "舊/日記/a.md"]);
+    });
+
+    test("moving with the links kept leaves every note as it was", async () => {
+      const server = await open({ files: { "想法.md": "", "a.md": "[[想法]]" } });
+      const { cursor } = unwrap(await server.list());
+      unwrap(await server.move(notePath("想法.md"), notePath("靈感.md"), keep));
+      expect(await textAt(server, "a.md")).toBe("[[想法]]");
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "moveFile", from: "想法.md", to: "靈感.md" },
+      ]);
+    });
+
+    test("follows the links as notes are created, written, moved and deleted", async () => {
+      const server = await open({ files: { "想法.md": "", "a.md": "", "gone.md": "[[想法]]" } });
+      unwrap(
+        await server.write(notePath("a.md"), bytes("[[想法]]"), await versionAt(server, "a.md")),
+      );
+      unwrap(await server.create(notePath("b.md"), bytes("![[想法]]")));
+      unwrap(await server.move(notePath("b.md"), notePath("子/b.md"), keep));
+      unwrap(await server.deleteFile(notePath("gone.md"), await versionAt(server, "gone.md")));
+      unwrap(await server.create(notePath("gone.md"), bytes("沒有連結")));
+      const moved = unwrap(await server.move(notePath("想法.md"), notePath("靈感.md"), rewrite));
+      expect(moved.rewritten.map((note) => note.path).toSorted()).toEqual(["a.md", "子/b.md"]);
+      expect(await textAt(server, "a.md")).toBe("[[靈感]]");
+      expect(await textAt(server, "子/b.md")).toBe("![[靈感]]");
+    });
+
+    test("a note that is not UTF-8 is moved, not rewritten", async () => {
+      const latin1 = new Uint8Array([0x5b, 0x5b, 0x78, 0x5d, 0x5d, 0xe9]);
+      const server = await open({ files: { "x.md": "", "latin1.md": latin1 } });
+      expect(unwrap(await server.move(notePath("x.md"), notePath("y.md"), rewrite))).toEqual({
+        rewritten: [],
+      });
+      expect(unwrap(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
+    });
+  });
+
+  describe("history (歷史版本) and the trash (垃圾桶)", () => {
+    const MINUTE = 60 * 1000;
+    const DAY = 24 * 60 * MINUTE;
+
+    beforeEach(() => {
+      // From now: a server may hold tokens issued at the real time.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    /** The text of every version of the file at `raw`, newest first. */
+    const versionTexts = async (server: ServerVault, raw: string): Promise<string[]> =>
+      Promise.all(
+        unwrap(await server.history(notePath(raw))).map(async (version) =>
+          unwrap(decodeUtf8(unwrap(await server.readVersion(notePath(raw), version.id)).content)),
+        ),
+      );
+
+    const writeText = async (server: ServerVault, raw: string, text: string) =>
+      unwrap(await server.write(notePath(raw), bytes(text), await versionAt(server, raw)));
+
+    test("a new file's history is one version, its content, saved when it was created", async () => {
+      const server = await open({ files: {} });
+      const created = unwrap(await server.create(notePath("a.md"), bytes("abc")));
+      expect(
+        unwrap(await server.history(notePath("a.md"))).map(({ savedAt, hash }) => ({
+          savedAt,
+          hash,
+        })),
+      ).toEqual([{ savedAt: Date.now(), hash: created.hash }]);
+      expect(await versionTexts(server, "a.md")).toEqual(["abc"]);
+    });
+
+    test("writes from one device within ten minutes of a version's start replace it; later ones start a new one", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      await later(4 * MINUTE);
+      await writeText(server, "a.md", "二");
+      await later(5 * MINUTE);
+      await writeText(server, "a.md", "三");
+      expect(await versionTexts(server, "a.md")).toEqual(["三"]);
+      expect(unwrap(await server.history(notePath("a.md")))[0]?.savedAt).toBe(Date.now());
+      // Ten minutes after the version started, though only one after the last write.
+      await later(1 * MINUTE);
+      await writeText(server, "a.md", "四");
+      expect(await versionTexts(server, "a.md")).toEqual(["四", "三"]);
+    });
+
+    test("a write from another device starts a new version at once", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      await writeText(other, "a.md", "二");
+      await writeText(other, "a.md", "三");
+      await writeText(server, "a.md", "四");
+      expect(await versionTexts(server, "a.md")).toEqual(["四", "三", "一"]);
+    });
+
+    test("a file keeps its history when it moves, and a note whose links a move rewrote has the rewrite in its history", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(notePath("想法.md"), bytes("一")));
+      unwrap(await server.create(notePath("a.md"), bytes("[[想法]]")));
+      await later(11 * MINUTE);
+      await writeText(server, "想法.md", "二");
+      unwrap(await other.move(notePath("想法.md"), notePath("舊/靈感.md"), { links: "rewrite" }));
+      expect(await versionTexts(server, "舊/靈感.md")).toEqual(["二", "一"]);
+      expect(await versionTexts(server, "a.md")).toEqual(["[[靈感]]", "[[想法]]"]);
+      expect(failure(await server.history(notePath("想法.md")))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "想法.md" }),
+      );
+    });
+
+    test("history and reading a version fail with FileNotFound when there is no such file or version", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      expect(failure(await server.history(notePath("missing.md")))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "missing.md" }),
+      );
+      expect(failure(await server.readVersion(notePath("a.md"), "no-such-version"))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "a.md" }),
+      );
+    });
+
+    test("restoring a version writes its content back as an edit, in a new version of its own", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.md"), bytes("好的")));
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "改壞的");
+      const { cursor } = unwrap(await server.list());
+      const [, good] = unwrap(await server.history(notePath("a.md")));
+      const written = unwrap(
+        await server.restoreVersion(
+          notePath("a.md"),
+          good?.id ?? panic("no older version"),
+          await versionAt(server, "a.md"),
+        ),
+      );
+      expect(await textAt(server, "a.md")).toBe("好的");
+      expect(await versionAt(server, "a.md")).toBe(written.version);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "write", path: "a.md", ...written, reason: "edit" },
+      ]);
+      // Within ten minutes, yet the version restored over stays.
+      expect(await versionTexts(server, "a.md")).toEqual(["好的", "改壞的", "好的"]);
+    });
+
+    test("restoring a version over a file no longer at the version expected fails with VersionConflict, and writes nothing", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const stale = await versionAt(server, "a.md");
+      const [first] = unwrap(await server.history(notePath("a.md")));
+      const current = unwrap(await server.write(notePath("a.md"), bytes("二"), stale)).version;
+      expect(
+        failure(await server.restoreVersion(notePath("a.md"), first?.id ?? panic("none"), stale)),
+      ).toEqual(expect.objectContaining({ _tag: "VersionConflict", path: "a.md", current }));
+      expect(await textAt(server, "a.md")).toBe("二");
+    });
+
+    test("a deleted file goes to the trash, and comes back where it was, with its folders, logged as created", async () => {
+      const server = await open({ files: { "日記/a.md": "abc", "b.md": "" } });
+      unwrap(await server.deleteFile(notePath("日記/a.md"), await versionAt(server, "日記/a.md")));
+      unwrap(await server.deleteFolder(notePath("日記")));
+      const deletedAt = Date.now();
+      await later(1 * MINUTE);
+      unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+      const trashed = unwrap(await server.trash());
+      expect(trashed.map((file) => [file.path, file.deletedAt, file.hash])).toEqual([
+        ["b.md", Date.now(), HASH_OF_EMPTY],
+        ["日記/a.md", deletedAt, HASH_OF_ABC],
+      ]);
+      const { cursor } = unwrap(await server.list());
+      const restored = unwrap(await server.restoreTrashed(trashed[1]?.id ?? panic("none")));
+      expect(restored).toEqual(expect.objectContaining({ path: "日記/a.md", hash: HASH_OF_ABC }));
+      expect(await textAt(server, "日記/a.md")).toBe("abc");
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "日記" } },
+        {
+          type: "create",
+          entry: { kind: "file", path: "日記/a.md", version: restored.version, hash: HASH_OF_ABC },
+        },
+      ]);
+      expect(unwrap(await server.trash()).map((file) => file.path)).toEqual(["b.md"]);
+      expect(await versionTexts(server, "日記/a.md")).toContain("abc");
+    });
+
+    test("an attachment comes back from the trash byte for byte", async () => {
+      const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]);
+      const server = await open({ files: { "a.png": image } });
+      unwrap(await server.deleteFile(notePath("a.png"), await versionAt(server, "a.png")));
+      const [trashed] = unwrap(await server.trash());
+      unwrap(await server.restoreTrashed(trashed?.id ?? panic("none")));
+      expect(unwrap(await server.read(notePath("a.png"))).content).toEqual(image);
+    });
+
+    test("putting a file back where something now stands fails with AlreadyExists, and it stays in the trash", async () => {
+      const server = await open({ files: { "a.md": "舊的" } });
+      unwrap(await server.deleteFile(notePath("a.md"), await versionAt(server, "a.md")));
+      unwrap(await server.create(notePath("a.md"), bytes("新的")));
+      const [trashed] = unwrap(await server.trash());
+      expect(failure(await server.restoreTrashed(trashed?.id ?? panic("none")))).toEqual(
+        expect.objectContaining({ _tag: "AlreadyExists", path: "a.md" }),
+      );
+      expect(unwrap(await server.trash())).toHaveLength(1);
+      expect(await textAt(server, "a.md")).toBe("新的");
+    });
+
+    test("putting back what is not in the trash fails with NotInTrash", async () => {
+      const server = await open({ files: {} });
+      expect(failure(await server.restoreTrashed("no-such-file"))).toEqual(
+        expect.objectContaining({ _tag: "NotInTrash", id: "no-such-file" }),
+      );
+    });
+
+    test("the trash keeps a deleted file for 30 days", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      unwrap(await server.deleteFile(notePath("a.md"), await versionAt(server, "a.md")));
+      const [trashed] = unwrap(await server.trash());
+      await later(29 * DAY);
+      expect(unwrap(await server.trash())).toHaveLength(1);
+      await later(1 * DAY + MINUTE);
+      expect(unwrap(await server.trash())).toEqual([]);
+      expect(failure(await server.restoreTrashed(trashed?.id ?? panic("none")))).toEqual(
+        expect.objectContaining({ _tag: "NotInTrash" }),
+      );
+    });
+
+    test("a note's versions are kept for good, an attachment's older ones for 30 days", async () => {
+      const server = await open({ files: { "a.md": "一", "a.png": new Uint8Array([1]) } });
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "二");
+      const png = await versionAt(server, "a.png");
+      const written = unwrap(await server.write(notePath("a.png"), new Uint8Array([2]), png));
+      await later(29 * DAY);
+      expect(unwrap(await server.history(notePath("a.png")))).toHaveLength(2);
+      await later(1 * DAY + MINUTE);
+      expect(unwrap(await server.history(notePath("a.png"))).map(({ hash }) => hash)).toEqual([
+        written.hash,
+      ]);
+      expect(await versionTexts(server, "a.md")).toEqual(["二", "一"]);
+    });
+  });
+};

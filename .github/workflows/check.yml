@@ -39,12 +39,12 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --only-shell chromium
       - run: pnpm check
-      # pnpm check regenerates src/app/routeTree.gen.ts; it must match what was committed.
+      # pnpm check regenerates apps/web/src/app/routeTree.gen.ts; it must match what was committed.
       - name: Check the route tree is committed
         run: |
-          if [ -n "$(git status --porcelain -- src/app/routeTree.gen.ts)" ]; then
-            echo "::error file=src/app/routeTree.gen.ts::The route tree is out of date. Run pnpm check (it runs tsr generate) and commit src/app/routeTree.gen.ts."
-            git diff -- src/app/routeTree.gen.ts
+          if [ -n "$(git status --porcelain -- apps/web/src/app/routeTree.gen.ts)" ]; then
+            echo "::error file=apps/web/src/app/routeTree.gen.ts::The route tree is out of date. Run pnpm check (it runs tsr generate) and commit apps/web/src/app/routeTree.gen.ts."
+            git diff -- apps/web/src/app/routeTree.gen.ts
             exit 1
           fi
 
@@ -78,10 +78,11 @@ jobs:
         env:
           KUSHI_TEST_BROWSER: firefox
 
-  # Production: kushi.<subdomain>.workers.dev. See docs/deploy.md.
+  # Production: kushi.<subdomain>.workers.dev. See docs/deploy.md. Only in
+  # this repo: a fork that self-hosts deploys with self-host-upgrade.yml.
   deploy:
     needs: check
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'yurenju/kushi' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -97,12 +98,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  # PR preview: pr-<number>-kushi.<subdomain>.workers.dev, linked from one PR
-  # comment that each run updates. PRs from forks get no secrets, so they
-  # skip this job.
+  # PR preview: a Worker Preview named pr-<number>, at
+  # pr-<number>-kushi.<subdomain>.workers.dev, linked from one PR comment that
+  # each run updates. A Preview has Durable Objects of its own and binds the
+  # preview-only resources in the `previews` block of wrangler.jsonc, so it
+  # never touches production data. PRs from forks get no secrets, so they skip
+  # this job.
   preview:
     needs: check
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'yurenju/kushi' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -118,20 +122,32 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm build
       - run: node scripts/verify-dist.ts
-      - name: Upload preview version
+      - name: Deploy the Worker Preview
         id: upload
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The registration codes of the Preview (see docs/deploy.md): with
+          # them, /setup#<code> on the Preview registers a passkey.
+          PREVIEW_SETUP_CODE: ${{ secrets.PREVIEW_SETUP_CODE }}
+          PREVIEW_RECOVERY_CODE: ${{ secrets.PREVIEW_RECOVERY_CODE }}
         run: |
-          pnpm exec wrangler versions upload --preview-alias "pr-$PR_NUMBER"
-          url="$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")"
+          secrets="$RUNNER_TEMP/preview-secrets.json"
+          jq -n '{SETUP_CODE: env.PREVIEW_SETUP_CODE, RECOVERY_CODE: env.PREVIEW_RECOVERY_CODE}
+            | with_entries(select(.value != null and .value != ""))' > "$secrets"
+          pnpm exec wrangler preview --name "pr-$PR_NUMBER" --secrets-file "$secrets"
+          rm "$secrets"
+          url="$(jq -r 'select(.type == "preview") | .preview_urls[0] // empty' "$WRANGLER_OUTPUT_FILE_PATH")"
           if [ -z "$url" ]; then
-            echo "::error::wrangler did not report a preview alias URL; is preview_urls on in wrangler.jsonc?"
+            echo "::error::wrangler preview reported no Preview URL; see its output above."
             exit 1
           fi
+          case "$url" in
+            http*) ;;
+            *) url="https://$url" ;;
+          esac
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Comment the preview URL on the PR
         env:

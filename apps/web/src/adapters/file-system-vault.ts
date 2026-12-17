@@ -1,0 +1,257 @@
+import {
+  AlreadyExists,
+  ChangedOutside,
+  childPath,
+  FileNotFound,
+  FolderNotEmpty,
+  isDotEntry,
+  type FileVersion,
+  type NotePath,
+  NotUtf8,
+  sameVersion,
+  type Vault,
+  VaultAccessFailed,
+  type VaultEntry,
+} from "@kushi/core/core/vault/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  gen,
+  ok,
+  type Result,
+  tryCatch,
+} from "@kushi/core/lib/result/index.ts";
+
+/** What File System Access throws when a path is missing or names the wrong kind of entry. */
+const isMissing = (cause: unknown): boolean =>
+  cause instanceof DOMException &&
+  (cause.name === "NotFoundError" || cause.name === "TypeMismatchError");
+
+const listFolder = async function* (
+  folder: FileSystemDirectoryHandle,
+  path: NotePath | undefined,
+): AsyncGenerator<VaultEntry> {
+  for await (const handle of folder.values()) {
+    // Dot entries (`.git`, `.obsidian`) are not the vault's notes: never walked into.
+    if (isDotEntry(handle.name)) continue;
+    const entryPath = childPath(path, handle.name);
+    if (handle.kind === "directory") {
+      const children = [];
+      for await (const child of listFolder(handle, entryPath)) children.push(child);
+      yield { kind: "folder", name: handle.name, path: entryPath, children };
+    } else {
+      yield { kind: "file", name: handle.name, path: entryPath };
+    }
+  }
+};
+
+const collect = async (root: FileSystemDirectoryHandle): Promise<VaultEntry[]> => {
+  const entries = [];
+  for await (const entry of listFolder(root, undefined)) entries.push(entry);
+  return entries;
+};
+
+/** Any other failure of File System Access: the folder could not be reached as asked. */
+const accessFailed = (cause: unknown) => new VaultAccessFailed(cause);
+
+const missingOrFailed = (path: NotePath) => (cause: unknown) =>
+  isMissing(cause) ? new FileNotFound(path) : accessFailed(cause);
+
+/**
+ * Follows `path` from `root` to the folder it is in, and gives its name
+ * there; with `create`, makes the folders on the way that are missing.
+ */
+const parentOf = async (
+  root: FileSystemDirectoryHandle,
+  path: NotePath,
+  options: { readonly create?: boolean } = {},
+): AsyncResult<
+  { readonly folder: FileSystemDirectoryHandle; readonly name: string },
+  FileNotFound | VaultAccessFailed
+> => {
+  const segments = path.split("/");
+  const name = segments.pop() ?? "";
+  let folder = root;
+  for (const segment of segments) {
+    const next = await fromPromise(
+      () => folder.getDirectoryHandle(segment, options),
+      missingOrFailed(path),
+    );
+    if (next._tag === "Err") return next;
+    folder = next.value;
+  }
+  return ok({ folder, name });
+};
+
+/** Follows `path` from `root` to its file's handle; a missing step is FileNotFound. */
+const handleAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
+  gen(async function* () {
+    const { folder, name } = yield* await parentOf(root, path);
+    return yield* await fromPromise(() => folder.getFileHandle(name), missingOrFailed(path));
+  });
+
+/** Whether `folder` holds a file or folder named `name`. */
+const holds = async (folder: FileSystemDirectoryHandle, name: string): Promise<boolean> => {
+  for await (const key of folder.keys()) if (key === name) return true;
+  return false;
+};
+
+/** The file at `path` as it is now. */
+const fileAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
+  gen(async function* () {
+    const handle = yield* await handleAt(root, path);
+    return yield* await fromPromise(() => handle.getFile(), missingOrFailed(path));
+  });
+
+/** The file at `path` and its bytes, read together so the version is the one the bytes have. */
+const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
+  gen(async function* () {
+    const file = yield* await fileAt(root, path);
+    const buffer = yield* await fromPromise(() => file.arrayBuffer(), accessFailed);
+    return { file, bytes: new Uint8Array(buffer) };
+  });
+
+/** A file's modification time and size in bytes: either changes when something writes it. */
+const versionOf = (file: File): FileVersion => ({ token: `${file.lastModified}:${file.size}` });
+
+/** Ok when the file is still at the version a write was based on. */
+const unchangedSince = (
+  path: NotePath,
+  current: FileVersion,
+  expected: FileVersion,
+): Result<void, ChangedOutside> =>
+  sameVersion(current, expected) ? ok(undefined) : err(new ChangedOutside(path));
+
+/** Ok when nothing is at `path` yet, so a new note or a moved file can go there. */
+const nothingAt = (path: NotePath, taken: boolean): Result<void, AlreadyExists> =>
+  taken ? err(new AlreadyExists(path)) : ok(undefined);
+
+/** Whether nothing is in `folder`, dot entries counted: removing it would lose nothing. */
+const isEmpty = async (folder: FileSystemDirectoryHandle): Promise<boolean> => {
+  for await (const _ of folder.keys()) return false;
+  return true;
+};
+
+/** Ok when nothing is in the folder at `path`, so removing it loses nothing. */
+const emptyAt = (path: NotePath, empty: boolean): Result<void, FolderNotEmpty> =>
+  empty ? ok(undefined) : err(new FolderNotEmpty(path));
+
+/** Replaces the file's bytes; the browser swaps them in only once all are written. */
+const replaceBytes = async (
+  handle: FileSystemFileHandle,
+  bytes: Uint8Array<ArrayBuffer>,
+): Promise<void> => {
+  const writable = await handle.createWritable();
+  await writable.write(bytes).then(
+    () => writable.close(),
+    async (cause: unknown) => {
+      await writable.abort();
+      return Promise.reject(cause);
+    },
+  );
+};
+
+declare global {
+  interface FileSystemFileHandle {
+    /**
+     * Moves the file into `folder` as `name`. In Chromium and in OPFS in
+     * Firefox; not in lib.dom yet. It may write over a file already there,
+     * so callers check first.
+     */
+    move(folder: FileSystemDirectoryHandle, name: string): Promise<void>;
+  }
+}
+
+/**
+ * The vault in a folder on this computer, through File System Access (local
+ * mode only: the API is Chromium's, see docs/agents/coding-standards.md).
+ */
+export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
+  name: root.name,
+  listTree: () => fromPromise(() => collect(root), accessFailed),
+  readNote: (path) =>
+    gen(async function* () {
+      const { file, bytes } = yield* await contentAt(root, path);
+      // Strict UTF-8, and a BOM kept as U+FEFF so the text maps back to the same bytes.
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      const text = yield* tryCatch(
+        () => decoder.decode(bytes),
+        () => new NotUtf8(path),
+      );
+      return { text, version: versionOf(file) };
+    }),
+  readBytes: (path) =>
+    gen(async function* () {
+      return (yield* await contentAt(root, path)).bytes;
+    }),
+  writeNote: (path, text, expected) =>
+    gen(async function* () {
+      const handle = yield* await handleAt(root, path);
+      const current = versionOf(
+        yield* await fromPromise(() => handle.getFile(), missingOrFailed(path)),
+      );
+      yield* unchangedSince(path, current, expected);
+      yield* await fromPromise(
+        () => replaceBytes(handle, new TextEncoder().encode(text)),
+        missingOrFailed(path),
+      );
+      return versionOf(yield* await fromPromise(() => handle.getFile(), missingOrFailed(path)));
+    }),
+  createNote: (path, text) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path, { create: true });
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      yield* nothingAt(path, taken);
+      const handle = yield* await fromPromise(
+        () => folder.getFileHandle(name, { create: true }),
+        accessFailed,
+      );
+      yield* await fromPromise(
+        () => replaceBytes(handle, new TextEncoder().encode(text)),
+        accessFailed,
+      );
+      return versionOf(yield* await fromPromise(() => handle.getFile(), accessFailed));
+    }),
+  readVersion: (path) =>
+    gen(async function* () {
+      return versionOf(yield* await fileAt(root, path));
+    }),
+  moveFile: (from, to, expected) =>
+    gen(async function* () {
+      const handle = yield* await handleAt(root, from);
+      const current = versionOf(
+        yield* await fromPromise(() => handle.getFile(), missingOrFailed(from)),
+      );
+      yield* unchangedSince(from, current, expected);
+      const { folder, name } = yield* await parentOf(root, to, { create: true });
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      yield* nothingAt(to, taken);
+      yield* await fromPromise(() => handle.move(folder, name), missingOrFailed(from));
+      return undefined;
+    }),
+  createFolder: (path) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path, { create: true });
+      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      yield* nothingAt(path, taken);
+      yield* await fromPromise(
+        () => folder.getDirectoryHandle(name, { create: true }),
+        accessFailed,
+      );
+      return undefined;
+    }),
+  removeEmptyFolder: (path) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path);
+      const handle = yield* await fromPromise(
+        () => folder.getDirectoryHandle(name),
+        missingOrFailed(path),
+      );
+      // Without `recursive`, removing a folder with anything in it throws; checked first to say so.
+      const empty = yield* await fromPromise(() => isEmpty(handle), accessFailed);
+      yield* emptyAt(path, empty);
+      yield* await fromPromise(() => folder.removeEntry(name), missingOrFailed(path));
+      return undefined;
+    }),
+});
