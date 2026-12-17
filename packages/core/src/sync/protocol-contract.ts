@@ -432,11 +432,17 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         ["a two-character Chinese word", "天氣", "今天天氣很好"],
         ["two letters, whatever their case", "Ok", "it is OK now"],
         ["one character", "雨", "明天下雨"],
+        ["a letter beyond ASCII, whatever its case", "É", "un café"],
       ])("finds %s, below what the index covers", async (_, query, line) => {
         const server = await open({ files: { "日記.md": `# 日記\n${line}`, "空.md": "沒有" } });
         expect(unwrap(await server.search(query))).toEqual([
           { path: "日記.md", count: 1, matches: [{ line: 2, text: line }] },
         ]);
+      });
+
+      test("folds the case of letters beyond ASCII in a longer query too", async () => {
+        const server = await open({ files: { "été.md": "un ÉTÉ chaud" } });
+        expect(unwrap(await server.search("été")).map((hit) => hit.path)).toEqual(["été.md"]);
       });
 
       test.each([

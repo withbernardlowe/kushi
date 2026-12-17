@@ -516,10 +516,11 @@ export class VaultObject extends DurableObject {
               `"${query.replaceAll('"', '""')}"`,
             )
             .toArray()
-        : this.sql
+        : // SQLite's lower() folds ASCII only: a short query scans every note
+          // and `searchNotes` folds case as JavaScript does.
+          this.sql
             .exec<{ path: string; text: string }>(
-              "SELECT path, text FROM files WHERE text IS NOT NULL AND instr(lower(text), lower(?)) > 0",
-              query,
+              "SELECT path, text FROM files WHERE text IS NOT NULL",
             )
             .toArray();
     return searchNotes(
