@@ -17,6 +17,12 @@ import type {
   ServerVersion,
   Written,
 } from "@kushi/core/sync/protocol.ts";
+import {
+  characterCount,
+  type SearchHit,
+  searchNotes,
+  TRIGRAM_LENGTH,
+} from "@kushi/core/sync/search.ts";
 import { migrate, VAULT_MIGRATIONS } from "./migrations.ts";
 
 /**
@@ -176,6 +182,35 @@ export class VaultObject extends DurableObject {
           panic(`A logged change is broken: ${row.event}`),
       );
     return { changes, cursor: String(last) };
+  }
+
+  /**
+   * The notes holding `query`, ignoring case. Three characters or more go
+   * through the trigram index; shorter ones (a two-character Chinese word)
+   * scan every note's text with `lower` and `instr`, as LIKE caps its
+   * pattern at 50 bytes. Either way `searchNotes` confirms each candidate
+   * and cuts the snippets.
+   */
+  search(query: string): SearchHit[] {
+    if (query === "") return [];
+    const candidates =
+      characterCount(query) >= TRIGRAM_LENGTH
+        ? this.sql
+            .exec<{ path: string; text: string }>(
+              "SELECT path, text FROM note_search WHERE note_search MATCH ?",
+              `"${query.replaceAll('"', '""')}"`,
+            )
+            .toArray()
+        : this.sql
+            .exec<{ path: string; text: string }>(
+              "SELECT path, text FROM files WHERE text IS NOT NULL AND instr(lower(text), lower(?)) > 0",
+              query,
+            )
+            .toArray();
+    return searchNotes(
+      candidates.map((row) => ({ path: storedPath(row.path), text: row.text })),
+      query,
+    );
   }
 
   async read(path: NotePath): Promise<Outcome<StoredRead>> {

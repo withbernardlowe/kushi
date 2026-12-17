@@ -5,6 +5,7 @@
 import type { AsyncResult, Result } from "../lib/result/index.ts";
 import { err, ok } from "../lib/result/index.ts";
 import type { AlreadyExists, FileNotFound, FolderNotEmpty, NotePath } from "../core/vault/index.ts";
+import type { SearchHit } from "./search.ts";
 
 /** The protocol version this code speaks. A server reports its own at `/.well-known`. */
 export const API_VERSION = 1;
@@ -174,6 +175,11 @@ export interface ServerVault {
   readonly deleteFolder: (
     path: NotePath,
   ) => AsyncResult<void, FolderNotEmpty | FileNotFound | RequestError>;
+  /**
+   * The notes whose current text holds `query`, ignoring case: attachments
+   * are not searched. The most hits first; see `searchNotes`.
+   */
+  readonly search: (query: string) => AsyncResult<readonly SearchHit[], RequestError>;
 }
 
 /** The oldest server version this client still speaks: the one before the current. */

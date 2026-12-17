@@ -1,11 +1,12 @@
 import { err, gen, match, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
-import { encodeUtf8 } from "../lib/utf8/index.ts";
+import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import {
   AlreadyExists,
   FileNotFound,
   FolderNotEmpty,
   foldersAbove,
+  isNote,
   isWithin,
   type NotePath,
   parseNotePath,
@@ -19,6 +20,7 @@ import {
   type ServerVersion,
   VersionConflict,
 } from "./protocol.ts";
+import { searchNotes } from "./search.ts";
 
 /** What a vault on the memory server starts with: files (content by path) and empty folders. */
 export type MemoryServerSeed = {
@@ -151,6 +153,15 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): ServerVault => 
       folders.delete(path);
       log.push({ type: "delete", path });
       return ok(undefined);
+    },
+    search: async (query) => {
+      // Notes are the `.md` files that are UTF-8, as the real server keeps their text.
+      const notes = [...files].flatMap(([path, file]) => {
+        if (!isNote(path)) return [];
+        const text = decodeUtf8(file.content);
+        return text._tag === "Ok" ? [{ path, text: text.value }] : [];
+      });
+      return ok(searchNotes(notes, query));
     },
   };
 };

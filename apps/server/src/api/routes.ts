@@ -50,7 +50,7 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders)$/;
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders)$/;
 
 /** What a method needs: reading, or changing something. */
 const scopeFor = (method: string): Scope =>
@@ -131,6 +131,9 @@ export class ApiHandler extends WorkerEntrypoint {
       return changes === undefined
         ? badRequest("This vault never gave that cursor.")
         : reply(200, changes);
+    }
+    if (route === "GET search") {
+      return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });
     }
 
     const parsedPath = parseNotePath(url.searchParams.get("path") ?? "");

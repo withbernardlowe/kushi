@@ -171,6 +171,7 @@ export const fakeKushiServer = (options: {
       createFolder: guarded(inner.createFolder),
       deleteFile: guarded(inner.deleteFile),
       deleteFolder: guarded(inner.deleteFolder),
+      search: guarded(inner.search),
     };
   };
 

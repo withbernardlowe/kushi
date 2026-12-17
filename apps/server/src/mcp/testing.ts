@@ -71,3 +71,14 @@ export const NOTE = z.object({ path: z.string(), content: z.string(), version: z
 
 /** What `write_note` and `create_note` answer. */
 export const WRITTEN = z.object({ version: z.string() });
+
+/** What `search` answers. */
+export const SEARCH = z.object({
+  hits: z.array(
+    z.object({
+      path: z.string(),
+      count: z.number(),
+      matches: z.array(z.object({ line: z.number(), text: z.string() })),
+    }),
+  ),
+});
