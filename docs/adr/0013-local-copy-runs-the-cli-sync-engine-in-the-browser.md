@@ -15,4 +15,4 @@ app 開著時，筆記庫從那個目錄讀寫（和本機模式一樣的檔案�
 - app 和 CLI 可以輪流同步同一個目錄：Kushi 關著時用 `kushi sync --watch` 接手，打開時 app 接著同步。改 `.kushi/local/` 的格式要同時顧及兩邊，`local-state.test.ts` 和 CLI 的 `store.test.ts` 用同一份文字檢查。
 - 同步引擎是「整份比對」的：每次同步列出目錄和伺服器的全部檔案。筆記庫很大時一次同步比遠端模式的增量更新慢，日後太慢再改成增量。
 - 本機副本只能用在有 File System Access 的瀏覽器（電腦上的 Chrome、Edge）。沒有 `showDirectoryPicker` 時，「離線存取…」不列這一項。
-- 需要重新許可目錄、停止同步、離線改名、外部修改的察覺與輪詢、目錄不是空的情況，在後續的 ticket（#192–#195）補上；離線改名是 [ADR 0011](0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)「離線時停用改名」的例外，由 #193 更新該 ADR。
+- 需要重新許可目錄、停止同步、離線改名、外部修改的察覺與輪詢、目錄不是空的情況，在後續的 ticket（#192–#195）補上；離線改名是 [ADR 0011](0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)「離線時停用改名」的例外，已記在該 ADR。
