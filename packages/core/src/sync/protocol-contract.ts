@@ -1,8 +1,14 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
-import { API_VERSION, type ListEntry, type ServerVault } from "./protocol.ts";
+import {
+  API_VERSION,
+  type ChangeEvent,
+  type Cursor,
+  type ListEntry,
+  type ServerVault,
+} from "./protocol.ts";
 
 /** What a vault on the server holds before a contract test: files and empty folders. */
 export type ProtocolSeed = {
@@ -44,6 +50,22 @@ const listedAt = async (server: ServerVault, raw: string): Promise<ListEntry | u
 const versionAt = async (server: ServerVault, raw: string): Promise<string> => {
   const entry = await listedAt(server, raw);
   return entry?.kind === "file" ? entry.version : panic(`no file at ${raw}`);
+};
+
+/** A subscription from `cursor`, collecting every change pushed to it. */
+const subscribed = async (server: ServerVault, cursor: Cursor) => {
+  const pushed: ChangeEvent[] = [];
+  let last = cursor;
+  const stop = unwrap(
+    await server.subscribe(cursor, {
+      changes: (changes) => {
+        pushed.push(...changes.changes);
+        last = changes.cursor;
+      },
+      lost: () => undefined,
+    }),
+  );
+  return { pushed, cursor: () => last, stop };
 };
 
 /** The error of a result that must have failed. */
@@ -288,6 +310,57 @@ export const describeProtocolContract = (open: OpenServerVault): void => {
       expect(failure(await server.deleteFolder(notePath(raw)))).toEqual(
         expect.objectContaining({ _tag: "FileNotFound", path: raw }),
       );
+    });
+    describe("pushing changes (即時推送)", () => {
+      test("pushes each change to a subscriber as it is made, with the cursor after it", async () => {
+        const server = await open({ files: { "a.md": "一" } });
+        const { cursor } = unwrap(await server.list());
+        const subscriber = await subscribed(server, cursor);
+
+        const written = unwrap(
+          await server.write(notePath("a.md"), bytes("abc"), await versionAt(server, "a.md")),
+        );
+
+        await vi.waitFor(() =>
+          expect(subscriber.pushed).toEqual([
+            { type: "write", path: "a.md", ...written, reason: "edit" },
+          ]),
+        );
+        expect(unwrap(await server.changesSince(subscriber.cursor())).changes).toEqual([]);
+        subscriber.stop();
+      });
+
+      test("a subscriber from an older cursor first gets the changes it missed, in order", async () => {
+        const server = await open({ files: {} });
+        const { cursor } = unwrap(await server.list());
+        unwrap(await server.createFolder(notePath("一")));
+
+        const subscriber = await subscribed(server, cursor);
+        unwrap(await server.createFolder(notePath("二")));
+
+        await vi.waitFor(() =>
+          expect(subscriber.pushed).toEqual([
+            { type: "create", entry: { kind: "folder", path: "一" } },
+            { type: "create", entry: { kind: "folder", path: "二" } },
+          ]),
+        );
+        subscriber.stop();
+      });
+
+      test("pushes nothing more after the subscription is stopped", async () => {
+        const server = await open({ files: {} });
+        const { cursor } = unwrap(await server.list());
+        const stopped = await subscribed(server, cursor);
+        const still = await subscribed(server, cursor);
+
+        stopped.stop();
+        unwrap(await server.createFolder(notePath("一")));
+
+        // Once the subscriber still there has the change, the stopped one would have it too.
+        await vi.waitFor(() => expect(still.pushed).toHaveLength(1));
+        expect(stopped.pushed).toEqual([]);
+        still.stop();
+      });
     });
 
     describe("search", () => {

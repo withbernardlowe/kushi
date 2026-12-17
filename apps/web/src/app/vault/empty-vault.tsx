@@ -1,24 +1,25 @@
 import type { ReactNode } from "react";
 
 /** Which EmptyVault screen to show, and what its buttons do. */
-export type EmptyVaultProps = (
+export type EmptyVaultProps =
   /** This browser cannot open a folder on the computer. */
-  | { readonly kind: "unsupported" }
-  /** No vault yet. */
-  | { readonly kind: "open"; readonly onOpen: () => void }
-  /** The vault opened last time, waiting for the browser's permission. */
-  | {
-      readonly kind: "resume";
-      readonly name: string;
-      readonly onResume: () => void;
-      readonly onOpen: () => void;
-    }
-  /** Anything else: a message and what can be done, as the caller lays them out. */
-  | { readonly kind: "other"; readonly content: ReactNode }
-) & {
-  /** Below the rest: connecting to a Kushi server, where the app offers it. */
-  readonly connect?: ReactNode;
-};
+  (
+    | { readonly kind: "unsupported" }
+    /** No vault yet. */
+    | { readonly kind: "open"; readonly onOpen: () => void }
+    /** The vault opened last time, waiting for the browser's permission. */
+    | {
+        readonly kind: "resume";
+        readonly name: string;
+        readonly onResume: () => void;
+        readonly onOpen: () => void;
+      }
+    /** Anything else: a message and what can be done, as the caller lays them out. */
+    | { readonly kind: "other"; readonly content: ReactNode }
+  ) & {
+    /** Below the rest: connecting to a Kushi server, where the app offers it. */
+    readonly connect?: ReactNode;
+  };
 
 const body = (props: EmptyVaultProps) => {
   switch (props.kind) {

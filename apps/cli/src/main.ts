@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { runCli } from "./cli.ts";
+import { standardSockets } from "@kushi/core/sync/http-server-vault.ts";
 import { httpOpenServer } from "./http-server.ts";
 import { createOAuthAuthenticator } from "./oauth.ts";
 
@@ -65,7 +66,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
   configDir: configDir(),
   stdout: (text) => process.stdout.write(`${text}\n`),
   stderr: (text) => process.stderr.write(`${text}\n`),
-  openServer: httpOpenServer(fetch),
+  openServer: httpOpenServer(fetch, standardSockets(WebSocket)),
   auth: createOAuthAuthenticator({
     fetch,
     openBrowser,

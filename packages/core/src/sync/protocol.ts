@@ -5,6 +5,7 @@
 import type { AsyncResult, Result } from "../lib/result/index.ts";
 import { err, ok } from "../lib/result/index.ts";
 import type { AlreadyExists, FileNotFound, FolderNotEmpty, NotePath } from "../core/vault/index.ts";
+import type { Unsubscribe } from "./capabilities.ts";
 import type { SearchHit } from "./search.ts";
 
 /** The protocol version this code speaks. A server reports its own at `/.well-known`. */
@@ -76,6 +77,17 @@ export type Changes = {
   readonly cursor: Cursor;
 };
 
+/** What a subscription to a vault's changes calls. */
+export type ChangeListener = {
+  /** Each batch of changes as the server pushes it, oldest first, with the cursor after it. */
+  readonly changes: (changes: Changes) => void;
+  /**
+   * The connection is gone, and no more changes come. Not called after the
+   * subscription is stopped. Subscribing again from the last cursor catches up.
+   */
+  readonly lost: () => void;
+};
+
 /** A file as read: its bytes as they are, its version and hash. */
 export type ReadFile = {
   readonly content: Uint8Array<ArrayBuffer>;
@@ -142,6 +154,15 @@ export interface ServerVault {
   readonly list: () => AsyncResult<Listing, RequestError>;
   /** The changes made after `cursor`, which `list` or an earlier call gave. */
   readonly changesSince: (cursor: Cursor) => AsyncResult<Changes, RequestError>;
+  /**
+   * Has the server push the vault's changes as they are made (即時推送):
+   * first those after `cursor`, if any, then each new one. Ok once the
+   * subscription is in place, with a function that stops it.
+   */
+  readonly subscribe: (
+    cursor: Cursor,
+    listener: ChangeListener,
+  ) => AsyncResult<Unsubscribe, RequestError>;
   /** The bytes, version and hash of the file at `path`. FileNotFound: no file is there. */
   readonly read: (path: NotePath) => AsyncResult<ReadFile, FileNotFound | RequestError>;
   /**

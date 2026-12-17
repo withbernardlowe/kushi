@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { panic, tryCatch } from "@kushi/core/lib/result/index.ts";
 import {
   foldersAbove,
   isNote,
@@ -62,6 +62,28 @@ const refused = (error: ErrorBody["error"], extra: Partial<ErrorBody> = {}): Out
   error: { error, ...extra },
 });
 
+/** How long a ticket for a live connection can be used. */
+const TICKET_LIFETIME_MS = 60_000;
+/** Where the tickets are kept in the object's key-value storage, by ticket. */
+const TICKET_PREFIX = "live-ticket:";
+
+/** What a live connection keeps across hibernation: how far it has been given the log. */
+type LiveAttachment = { readonly cursor: string };
+
+/** The cursor a live connection's attachment holds; undefined when it holds none. */
+const cursorOf = (attachment: unknown): string | undefined =>
+  typeof attachment === "object" &&
+  attachment !== null &&
+  "cursor" in attachment &&
+  typeof attachment.cursor === "string"
+    ? attachment.cursor
+    : undefined;
+
+const randomTicket = (): string =>
+  [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+
 const sha256Hex = async (content: Uint8Array<ArrayBuffer>): Promise<ContentHash> => {
   const digest = await crypto.subtle.digest("SHA-256", content);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -71,7 +93,8 @@ const sha256Hex = async (content: Uint8Array<ArrayBuffer>): Promise<ContentHash>
  * One vault: its file list, the notes' text, and the change log, in the
  * object's SQLite. Notes (`.md` in UTF-8) keep their text here; every other
  * file is an attachment in R2 under its SHA-256, so the same content is
- * stored once.
+ * stored once. Live connections are WebSockets the object accepts with
+ * hibernation; each new change is pushed to them.
  */
 export class VaultObject extends DurableObject {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
@@ -96,6 +119,90 @@ export class VaultObject extends DurableObject {
 
   private log(event: ChangeEvent): void {
     this.sql.exec("INSERT INTO changes (event) VALUES (?)", JSON.stringify(event));
+    this.pushSoon();
+  }
+
+  private pushScheduled = false;
+
+  /**
+   * Pushes the new changes once the transaction that logged them is done.
+   * What is pushed is read back from the log, so a change rolled back is
+   * never pushed.
+   */
+  private pushSoon(): void {
+    if (this.pushScheduled) return;
+    this.pushScheduled = true;
+    queueMicrotask(() => {
+      this.pushScheduled = false;
+      this.push();
+    });
+  }
+
+  /** Gives each live connection the changes it has not had yet. */
+  private push(): void {
+    const after = new Map<string, Changes | undefined>();
+    for (const socket of this.ctx.getWebSockets()) {
+      const cursor = cursorOf(socket.deserializeAttachment());
+      if (cursor === undefined) continue;
+      if (!after.has(cursor)) after.set(cursor, this.changesSince(cursor));
+      const changes = after.get(cursor);
+      if (changes === undefined || changes.changes.length === 0) continue;
+      // A socket closing already fails to send: its client connects again and catches up.
+      const sent = tryCatch(
+        () => socket.send(JSON.stringify(changes)),
+        () => undefined,
+      );
+      if (sent._tag === "Ok") {
+        socket.serializeAttachment({ cursor: changes.cursor } satisfies LiveAttachment);
+      }
+    }
+  }
+
+  /** A ticket for one live connection, good for a minute. */
+  async issueTicket(): Promise<string> {
+    const now = Date.now();
+    const tickets = await this.ctx.storage.list<number>({ prefix: TICKET_PREFIX });
+    const expired = [...tickets].filter(([, expires]) => expires <= now).map(([key]) => key);
+    if (expired.length > 0) await this.ctx.storage.delete(expired);
+    const ticket = randomTicket();
+    await this.ctx.storage.put(`${TICKET_PREFIX}${ticket}`, now + TICKET_LIFETIME_MS);
+    return ticket;
+  }
+
+  /**
+   * Opens a live connection: a WebSocket, let in by a ticket this vault gave
+   * and not used yet. It first gets the changes after the cursor it asked
+   * from, then each new one.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const key = `${TICKET_PREFIX}${url.searchParams.get("ticket") ?? ""}`;
+    const expires = await this.ctx.storage.get<number>(key);
+    if (expires === undefined) return new Response("No such ticket.", { status: 403 });
+    await this.ctx.storage.delete(key);
+    if (expires <= Date.now()) return new Response("The ticket has expired.", { status: 403 });
+    // From here on nothing waits, so no change slips in between the catching up and the pushing.
+    const changes = this.changesSince(url.searchParams.get("cursor") ?? "");
+    if (changes === undefined) {
+      return new Response("This vault never gave that cursor.", { status: 400 });
+    }
+    const [client, server] = Object.values(new WebSocketPair());
+    if (client === undefined || server === undefined) return panic("A WebSocketPair has two ends.");
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ cursor: changes.cursor } satisfies LiveAttachment);
+    if (changes.changes.length > 0) server.send(JSON.stringify(changes));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** A client says nothing on a live connection; whatever it sends is ignored. */
+  override webSocketMessage(): void {}
+
+  override webSocketClose(socket: WebSocket, code: number, reason: string): void {
+    // Closing in turn; a socket closed already throws, and there is nothing left to do.
+    tryCatch(
+      () => socket.close(code, reason),
+      () => undefined,
+    );
   }
 
   /**
