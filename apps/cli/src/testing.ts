@@ -3,7 +3,11 @@
 // that it checks on every request, so a revoked or foreign token fails.
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
-import { createMemoryServerVault, type MemoryServerSeed } from "@kushi/core/sync/memory-server.ts";
+import {
+  createMemoryServerVault,
+  type MemoryServerSeed,
+  type MemoryServerVault,
+} from "@kushi/core/sync/memory-server.ts";
 import { API_VERSION, Forbidden, type ServerVault } from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import {
@@ -15,7 +19,7 @@ import {
 } from "./server.ts";
 
 type MemoryServer = {
-  readonly vaults: Map<string, { readonly name: string; readonly vault: ServerVault }>;
+  readonly vaults: Map<string, { readonly name: string; readonly vault: MemoryServerVault }>;
   apiVersion: number;
 };
 
@@ -25,7 +29,7 @@ export type MemoryServers = {
   /** Adds a vault to the server at `origin`, giving its ID. */
   readonly addVault: (origin: string, name: string, seed?: MemoryServerSeed) => string;
   /** The vault with `id` on the server at `origin`, unguarded, to look at or change. */
-  readonly vault: (origin: string, id: string) => ServerVault;
+  readonly vault: (origin: string, id: string) => MemoryServerVault;
   /** The vaults on the server at `origin`. */
   readonly vaults: (origin: string) => readonly VaultSummary[];
   /** Whether `origin` still accepts `token`. */
@@ -69,6 +73,8 @@ export const createMemoryServers = (): MemoryServers => {
       apiVersion: async () => ((await allowed()) ? vault.apiVersion() : forbidden),
       list: async () => ((await allowed()) ? vault.list() : forbidden),
       changesSince: async (cursor) => ((await allowed()) ? vault.changesSince(cursor) : forbidden),
+      subscribe: async (cursor, listener) =>
+        (await allowed()) ? vault.subscribe(cursor, listener) : forbidden,
       read: async (path) => {
         if (!(await allowed())) return forbidden;
         await readHook(path);
@@ -84,6 +90,7 @@ export const createMemoryServers = (): MemoryServers => {
       deleteFolder: async (path) => ((await allowed()) ? vault.deleteFolder(path) : forbidden),
       move: async (from, to, options) =>
         (await allowed()) ? vault.move(from, to, options) : forbidden,
+      search: async (query) => ((await allowed()) ? vault.search(query) : forbidden),
     };
     return checked;
   };

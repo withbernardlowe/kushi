@@ -50,11 +50,14 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders|move)$/;
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move)$/;
 
-/** What a method needs: reading, or changing something. */
-const scopeFor = (method: string): Scope =>
-  method === "GET" || method === "HEAD" ? "read" : "write";
+/**
+ * What a request needs: reading, or changing something. A ticket for a live
+ * connection only lets the client follow the changes, which is reading.
+ */
+const scopeFor = (method: string, resource: string): Scope =>
+  method === "GET" || method === "HEAD" || resource === "live" ? "read" : "write";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -85,7 +88,13 @@ export class ApiHandler extends WorkerEntrypoint {
       return reply(404, { error: "no_such_route" });
     }
     const vaultId = decodeURIComponent(route[1]);
-    const access = await vaultAccess(this.env, auth, props, vaultId, scopeFor(request.method));
+    const access = await vaultAccess(
+      this.env,
+      auth,
+      props,
+      vaultId,
+      scopeFor(request.method, route[2]),
+    );
     if (access._tag === "NotGranted") return refuse(403, { error: "forbidden" });
     if (access._tag === "InsufficientScope") {
       // The challenge tells an OAuth client which scope to ask for.
@@ -152,11 +161,15 @@ export class ApiHandler extends WorkerEntrypoint {
     const route = `${request.method} ${resource}`;
 
     if (route === "GET list") return reply(200, await vault.list());
+    if (route === "POST live") return reply(201, { ticket: await vault.issueTicket() });
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
       return changes === undefined
         ? badRequest("This vault never gave that cursor.")
         : reply(200, changes);
+    }
+    if (route === "GET search") {
+      return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });
     }
 
     if (route === "POST move") return this.move(request, vault);

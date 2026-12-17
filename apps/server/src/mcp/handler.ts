@@ -9,6 +9,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { parseGrantProps } from "../oauth/grant.ts";
 import type { McpGrant } from "./grant.ts";
 import { registerNoteTools } from "./notes.ts";
+import { registerSearchTools } from "./search.ts";
 
 export const MCP_ROUTE = "/mcp";
 
@@ -16,6 +17,7 @@ export const MCP_ROUTE = "/mcp";
 const kushiMcpServer = (grant: McpGrant): McpServer => {
   const server = new McpServer({ name: "kushi", version: "1.0.0" });
   registerNoteTools(server, grant);
+  registerSearchTools(server, grant);
   return server;
 };
 

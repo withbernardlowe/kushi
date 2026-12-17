@@ -7,6 +7,7 @@
 // implements one may refine its signature; what stays is that each is
 // optional and looked up by name.
 import type { AsyncResult } from "../lib/result/index.ts";
+import type { SearchHit } from "./search.ts";
 import type {
   AlreadyExists,
   ChangedOutside,
@@ -44,11 +45,7 @@ export type BatchNote = {
 /** A note's past version, kept by the server. */
 export type HistoryEntry = { readonly id: string; readonly savedAt: number };
 
-/** A note that matched a search: its path and the lines that matched, with what is around them. */
-export type SearchHit = {
-  readonly path: NotePath;
-  readonly matches: readonly { readonly line: number; readonly text: string }[];
-};
+export type { SearchHit } from "./search.ts";
 
 /** Stops what a subscription started. */
 export type Unsubscribe = () => void;
@@ -62,7 +59,10 @@ export type ExtendedCapabilities = {
    * links the move changes in every note (ADR 0009), all on the server in
    * one transaction (伺服器端改名並改寫連結).
    */
-  readonly renameWithLinks: (from: NotePath, to: NotePath) => AsyncResult<Relinked, ServerMoveError>;
+  readonly renameWithLinks: (
+    from: NotePath,
+    to: NotePath,
+  ) => AsyncResult<Relinked, ServerMoveError>;
   /** Applies every change or none (原子的多檔提交). */
   readonly commit: (
     changes: readonly CommitChange[],

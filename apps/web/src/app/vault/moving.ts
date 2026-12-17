@@ -24,7 +24,6 @@ import {
 } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
-import { capabilitiesOf } from "../../adapters/vault-capabilities.ts";
 import {
   type LinkProgress,
   moveOnServerRewritingLinks,
@@ -33,7 +32,7 @@ import {
 } from "./link-rewriting.ts";
 import { useRecentNotes } from "./recent-notes.ts";
 import { useSaving } from "./saving-context.ts";
-import { useVault } from "./vault-context.ts";
+import { useCapabilities, useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** A file's or folder's name as notices say it: a note's without `.md`, anything else's whole. */
@@ -181,6 +180,7 @@ export const useMoveEntry = (): ((
   onMoved?: () => void,
 ) => Promise<boolean>) => {
   const vault = useVault();
+  const { renameWithLinks } = useCapabilities();
   const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const recentNotes = useRecentNotes();
@@ -194,7 +194,6 @@ export const useMoveEntry = (): ((
     const { moves, move } = folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
     // Listed before a file can be picked to move; with no listing, no link is rewritten.
     const files = listing.files() ?? vaultFilesOf([]);
-    const { renameWithLinks } = capabilitiesOf(vault);
     const result =
       renameWithLinks === undefined
         ? await moveRewritingLinks({

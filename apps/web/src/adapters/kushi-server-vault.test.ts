@@ -1,13 +1,41 @@
-import { describeVaultContract, type VaultSeed } from "@kushi/core/core/vault/vault-contract.ts";
+import { describe, expect, test, vi } from "vitest";
+import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
-import { kushiServerVault } from "./kushi-server-vault.ts";
+import { kushiServerAdapter, kushiServerVault } from "./kushi-server-vault.ts";
 
-const open = async (seed: VaultSeed) =>
+describeVaultContract(async (seed) =>
   kushiServerVault(
     seed.name,
     createMemoryServerVault({ files: seed.files, folders: seed.folders ?? [] }),
-  );
+  ),
+);
 
-describeVaultContract(async (seed) => (await open(seed)).vault);
-describeCapabilitiesContract(open);
+describeCapabilitiesContract(async (seed) =>
+  kushiServerAdapter(
+    seed.name,
+    createMemoryServerVault({ files: seed.files, folders: seed.folders ?? [] }),
+  ),
+);
+
+describe("watching a vault on a Kushi server", () => {
+  test("tells of the paths another device changes, and not of what this device wrote", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "一" } });
+    const { vault, capabilities } = kushiServerAdapter("筆記", server);
+    const told: string[] = [];
+    const stop = capabilities.watch?.((path) => told.push(path)) ?? panic("no watch");
+    await vi.waitFor(() => expect(server.subscribers()).toBe(1));
+
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    await vault.writeNote(notePath("a.md"), "二", read.value.version);
+    await vault.createNote(notePath("這台寫的.md"), "");
+    await server.create(notePath("別台寫的.md"), encodeUtf8(""));
+
+    await vi.waitFor(() => expect(told).toEqual(["別台寫的.md"]));
+    stop();
+    return undefined;
+  });
+});

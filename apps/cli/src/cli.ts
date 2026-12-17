@@ -8,6 +8,7 @@ import {
   type AsyncResult,
   err,
   ok,
+  panic,
   type Result,
   tryCatch,
   unreachable,
@@ -20,6 +21,7 @@ import {
   type SkippedPath,
   syncMirror,
 } from "@kushi/core/sync/mirror.ts";
+import { followChanges } from "@kushi/core/sync/follow-changes.ts";
 import type { LocalFolder } from "@kushi/core/sync/local-folder.ts";
 import {
   API_VERSION,
@@ -58,7 +60,10 @@ export type CliDeps = {
   readonly caseSensitive?: boolean;
   /** Asks the user to pick one of `options`; gives its index, or undefined. */
   readonly choose: (question: string, options: readonly string[]) => Promise<number | undefined>;
-  /** Waits between polls of `kushi sync --watch`. */
+  /**
+   * Waits: between looks at the local folder in `kushi sync --watch`, and
+   * before connecting to the server again. Ends early when `signal` aborts.
+   */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Stops `kushi sync --watch`. */
   readonly signal?: AbortSignal;
@@ -71,7 +76,8 @@ const USAGE = `用法：
   kushi import <目錄> --server <伺服器網址> (--vault <筆記庫> | --create <名稱>)
   kushi sync [--watch] [--interval <秒>]
   kushi status
-  kushi prune-ignored`;
+  kushi prune-ignored
+  kushi search <文字>`;
 
 /** A command failed in a way the user should hear about; the message says what to do. */
 class Failure {
@@ -195,6 +201,9 @@ const run = async (argv: readonly string[], deps: CliDeps): AsyncResult<void, Fa
       return status(deps, deps.cwd);
     case "prune-ignored":
       return prune(deps, deps.cwd);
+    case "search":
+      if (target === undefined || target === "") return err(usage("少了要搜尋的文字。"));
+      return search(deps, deps.cwd, target);
     case undefined:
       deps.stdout(USAGE);
       return ok(undefined);
@@ -378,6 +387,9 @@ const report = (deps: CliDeps, done: MirrorReport) => {
   for (const skipped of done.skipped) deps.stderr(describeSkip(skipped));
 };
 
+/** The longest wait before connecting to the server again. */
+const MAX_RECONNECT_WAIT_MS = 60_000;
+
 const syncFolder = async (
   deps: CliDeps,
   folder: string,
@@ -402,8 +414,30 @@ const syncFolder = async (
   const first = await once();
   if (first._tag === "Err" || !watch) return first;
 
-  // Watching: poll the server's change log, and look at the local folder,
-  // syncing again when either has something new.
+  // Watching: the server pushes its changes, and the local folder is looked
+  // at every interval; something new on either side syncs again. A
+  // connection that drops is made again from the cursor, catching up.
+  const stopped = () => deps.signal?.aborted === true;
+  let pushed = false;
+  let refused: RequestError | undefined;
+  let wake = () => {};
+  const unfollow = followChanges(
+    vault,
+    state.cursor ?? panic("A sync that worked gives a cursor."),
+    (changes) => {
+      if (changes.changes.length === 0) return;
+      pushed = true;
+      wake();
+    },
+    {
+      wait: (attempt) =>
+        deps.sleep(Math.min(1000 * 2 ** attempt, MAX_RECONNECT_WAIT_MS), deps.signal),
+      failed: (error) => {
+        refused = error;
+        wake();
+      },
+    },
+  );
   const fingerprint = async (): Promise<string | undefined> => {
     const listed = await local.list();
     if (listed._tag === "Err") return undefined;
@@ -412,26 +446,30 @@ const syncFolder = async (
       .toSorted()
       .join("\n");
   };
-  const stopped = () => deps.signal?.aborted === true;
-  let lastLocal = await fingerprint();
-  while (!stopped()) {
-    await deps.sleep(intervalMs, deps.signal);
-    if (stopped()) break;
-    const changes = state.cursor === undefined ? undefined : await vault.changesSince(state.cursor);
-    if (changes?._tag === "Err") {
-      const failure = describeRequestError(binding.server, changes.error);
-      // A network hiccup: try again at the next poll.
-      if (changes.error._tag !== "ServerUnreachable") return err(failure);
-      deps.stderr(failure.message);
-      continue;
+  try {
+    let lastLocal = await fingerprint();
+    while (!stopped()) {
+      if (!pushed && refused === undefined) {
+        const woken = new AbortController();
+        const stop = () => woken.abort();
+        wake = stop;
+        deps.signal?.addEventListener("abort", stop);
+        await deps.sleep(intervalMs, woken.signal);
+        deps.signal?.removeEventListener("abort", stop);
+      }
+      if (stopped()) break;
+      if (refused !== undefined) return err(describeRequestError(binding.server, refused));
+      const remoteChanged = pushed;
+      pushed = false;
+      if (!remoteChanged && (await fingerprint()) === lastLocal) continue;
+      const synced = await once();
+      if (synced._tag === "Err") return synced;
+      lastLocal = await fingerprint();
     }
-    const remoteChanged = changes === undefined || changes.value.changes.length > 0;
-    if (!remoteChanged && (await fingerprint()) === lastLocal) continue;
-    const synced = await once();
-    if (synced._tag === "Err") return synced;
-    lastLocal = await fingerprint();
+    return ok(undefined);
+  } finally {
+    unfollow();
   }
-  return ok(undefined);
 };
 
 const status = async (deps: CliDeps, folder: string): AsyncResult<void, Failure> => {
@@ -460,5 +498,34 @@ const prune = async (deps: CliDeps, folder: string): AsyncResult<void, Failure> 
   if (pruned._tag === "Err") return err(describeMirrorError(binding.server, pruned.error));
   for (const path of pruned.value) deps.stdout(`已移進伺服器的垃圾桶：${path}`);
   if (pruned.value.length === 0) deps.stdout("伺服器上沒有被排除的檔案");
+  return ok(undefined);
+};
+
+// Searching ------------------------------------------------------------------
+
+/** Searches the notes of the vault `folder` is bound to, on its server. */
+const search = async (deps: CliDeps, folder: string, query: string): AsyncResult<void, Failure> => {
+  const binding = await loadBinding(folder);
+  if (binding._tag === "Err") return err(new Failure(`讀不了 ${binding.error.file}。`));
+  if (binding.value === undefined) {
+    return err(new Failure(`${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`));
+  }
+  const { server, vault } = binding.value;
+  const client = await connect(deps, server);
+  if (client._tag === "Err") return client;
+  const found = await client.value.vault(vault).search(query);
+  if (found._tag === "Err") return err(describeRequestError(server, found.error));
+  if (found.value.length === 0) {
+    deps.stdout(`找不到「${query}」`);
+    return ok(undefined);
+  }
+  deps.stdout(
+    found.value
+      .flatMap((hit) => [
+        `${hit.path}（${hit.count} 處）`,
+        ...hit.matches.map((match) => `  ${match.line}: ${match.text}`),
+      ])
+      .join("\n"),
+  );
   return ok(undefined);
 };

@@ -14,6 +14,7 @@ import {
 } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
+import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
 import type { AppRouterContext } from "../router.tsx";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
@@ -24,6 +25,7 @@ import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { EmptyVault } from "../vault/empty-vault.tsx";
+import { CapabilitiesContext } from "../vault/vault-context.ts";
 import { ChooseServerVault, ServerConnect, troubleText } from "../vault/server-sign-in.tsx";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
@@ -53,6 +55,7 @@ const reloadPage = (): void => location.reload();
 type OpenVault = {
   readonly _tag: "Ready";
   readonly vault: Vault;
+  readonly capabilities: Capabilities;
   readonly autosaves: AutosaveGroup;
   readonly notices: Notices;
   readonly listing: VaultListing;
@@ -67,9 +70,10 @@ type VaultState =
   | OpenVault
   | { readonly _tag: "Starting" };
 
-const openVault = (vault: Vault, clock: Clock): OpenVault => ({
+const openVault = (vault: Vault, clock: Clock, capabilities: Capabilities = {}): OpenVault => ({
   _tag: "Ready",
   vault,
+  capabilities,
   autosaves: createAutosaveGroup(),
   notices: createNotices(clock),
   listing: createVaultListing(vault),
@@ -132,6 +136,35 @@ const useListing = (listing: VaultListing | undefined, comingBack: ComingBack | 
   }, [listing, comingBack]);
 };
 
+/**
+ * Brings the file tree and the open notes up to date as the vault's adapter
+ * tells of changes made elsewhere (即時推送), as coming back does. A change
+ * told while a check runs has the check run again after it.
+ */
+const useLiveChanges = (
+  watch: Capabilities["watch"] | undefined,
+  comingBack: ComingBack | undefined,
+) => {
+  useEffect(() => {
+    if (watch === undefined || comingBack === undefined) return undefined;
+    let checking = false;
+    let again = false;
+    const check = async () => {
+      if (checking) {
+        again = true;
+        return;
+      }
+      checking = true;
+      do {
+        again = false;
+        await comingBack.run();
+      } while (again);
+      checking = false;
+    };
+    return watch(() => void check());
+  }, [watch, comingBack]);
+};
+
 /** Each time the vault is listed, the recent notes it no longer holds go. */
 const useRecentListed = (
   listing: VaultListing | undefined,
@@ -159,11 +192,15 @@ const Workspace = () => {
   useCheckOnComingBack(ready?.comingBack);
   useRecentListed(ready?.listing, ready?.recentNotes);
   useListing(ready?.listing, ready?.comingBack);
+  useLiveChanges(ready?.capabilities.watch, ready?.comingBack);
 
   useEffect(() => {
     let live = true;
     void vaultSource.start().then((start) => {
-      if (live) setState(start._tag === "Ready" ? openVault(start.vault, clock) : start);
+      if (live)
+        setState(
+          start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start,
+        );
     });
     return () => {
       live = false;
@@ -174,7 +211,7 @@ const Workspace = () => {
   /** Starts over: a Kushi server that could not be used is tried again. */
   const startAgain = async () => {
     const start = await vaultSource.start();
-    setState(start._tag === "Ready" ? openVault(start.vault, clock) : start);
+    setState(start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start);
   };
 
   /**
@@ -250,11 +287,14 @@ const Workspace = () => {
               <ChooseServerVault
                 server={state.server}
                 vaults={state.vaults}
-                onChoose={(vault) => setState(openVault(server.choose(vault), clock))}
+                onChoose={(summary) => {
+                  const { vault, capabilities } = server.choose(summary);
+                  setState(openVault(vault, clock, capabilities));
+                }}
                 onCreate={async (name) => {
                   const created = await server.create(name);
                   if (created._tag === "Err") return false;
-                  setState(openVault(created.value, clock));
+                  setState(openVault(created.value.vault, clock, created.value.capabilities));
                   return true;
                 }}
               />
@@ -296,11 +336,13 @@ const Workspace = () => {
             <VaultListingContext value={state.listing}>
               <ComingBackContext value={state.comingBack}>
                 <RecentNotesContext value={state.recentNotes}>
-                  <VaultShell
-                    key={generation}
-                    vault={state.vault}
-                    onOpenOther={() => void openOther()}
-                  />
+                  <CapabilitiesContext value={state.capabilities}>
+                    <VaultShell
+                      key={generation}
+                      vault={state.vault}
+                      onOpenOther={() => void openOther()}
+                    />
+                  </CapabilitiesContext>
                 </RecentNotesContext>
               </ComingBackContext>
             </VaultListingContext>

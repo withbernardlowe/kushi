@@ -1,8 +1,9 @@
 // The Kushi server adapter (Kushi 伺服器轉接器): a vault on a Kushi server, read
 // and written through the sync protocol. Only the file list is kept on the
 // device; a note's text is downloaded when it is opened, an attachment's
-// bytes when they are used. Beyond the `Vault` minimum it offers moving a
-// folder in one step and renaming with links, done by the server.
+// bytes when they are used. Beyond the `Vault` minimum it has the `watch`
+// capability: the server pushes what other devices change (即時推送); and
+// moving a folder in one step and renaming with links, done by the server.
 import {
   AlreadyExists,
   ChangedOutside,
@@ -22,16 +23,18 @@ import {
 import { type AsyncResult, err, ok, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
-  type Capabilities,
+  type ChangeEvent,
   createRelinkLog,
   type Cursor,
-  type ListEntry,
+  followChanges,
   type MoveOptions,
+  writeRedoingRelinks,
+  type Unsubscribe,
+  type VaultAdapter,
+  type ListEntry,
   type RequestError,
   type ServerVault,
-  type VaultAdapter,
   type VersionConflict,
-  writeRedoingRelinks,
 } from "@kushi/core/sync/index.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
@@ -95,16 +98,79 @@ const createError = (error: AlreadyExists | FileNotFound | RequestError) =>
 const moveError = (error: VersionConflict | AlreadyExists | FileNotFound | RequestError) =>
   error._tag === "AlreadyExists" ? error : writeError(error);
 
+/** The paths a change touches. */
+const pathsOf = (event: ChangeEvent): NotePath[] => {
+  switch (event.type) {
+    case "write":
+    case "delete":
+      return [event.path];
+    case "create":
+      return [event.entry.path];
+    case "moveFile":
+    case "moveFolder":
+      return [event.from, event.to];
+    default:
+      return unreachable(event);
+  }
+};
+
+/** The version a change gives a file, when it gives one. */
+const versionGiven = (event: ChangeEvent): string | undefined =>
+  event.type === "write"
+    ? event.version
+    : event.type === "create" && event.entry.kind === "file"
+      ? event.entry.version
+      : undefined;
+
+/** How long to wait before connecting again: longer each time, a minute at most. */
+const backOff = (attempt: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 60_000)));
+
+export type KushiServerAdapterOptions = {
+  /** Waits before connecting again after the live connection dropped; tests hold it. */
+  readonly reconnectWait?: (attempt: number) => Promise<void>;
+};
+
 /**
- * The vault `name` on a Kushi server, through `server`, with the
- * capabilities the server adds. The file list stays on the device and is
- * brought up to date from the server's change log each time the vault is
- * listed. A write that finds the note changed only by the server rewriting
- * its links for a rename makes the same rewrites and is sent again.
+ * The vault `name` on a Kushi server, through `server`. The file list stays
+ * on the device and is brought up to date from the server's change log each
+ * time the vault is listed.
  */
-export const kushiServerVault = (name: string, server: ServerVault): VaultAdapter => {
+export const kushiServerVault = (name: string, server: ServerVault): Vault =>
+  kushiServerAdapter(name, server).vault;
+
+/**
+ * The vault `name` on a Kushi server, with its capabilities. `watch` tells
+ * of each path another device changes, as the server pushes it; what this
+ * device wrote itself is left out. `renameWithLinks` and `moveFolder` move
+ * on the server in one step. A write that finds the note changed only by
+ * the server rewriting its links for a rename makes the same rewrites and
+ * is sent again (衝突時重做改寫連結).
+ */
+export const kushiServerAdapter = (
+  name: string,
+  server: ServerVault,
+  options: KushiServerAdapterOptions = {},
+): VaultAdapter => {
   let listed: { entries: ListEntry[]; cursor: Cursor } | undefined;
   const relinks = createRelinkLog();
+  /** The versions this device wrote, until the server pushes them back. */
+  const ours = new Set<string>();
+  /**
+   * The writes and creates on their way. The server may push a change
+   * before the request that made it has its answer: what is pushed waits
+   * for them, so this device's own changes are known as its own.
+   */
+  const sending = new Set<Promise<unknown>>();
+  const sent = <T>(request: Promise<T>): Promise<T> => {
+    sending.add(request);
+    void request.finally(() => sending.delete(request));
+    return request;
+  };
+  const wrote = (version: string) => {
+    ours.add(version);
+    return versionOf(version);
+  };
 
   /** The file list as the server holds it now: listed the first time, followed by changes after. */
   const refresh = async (): AsyncResult<readonly ListEntry[], VaultAccessFailed> => {
@@ -129,22 +195,44 @@ export const kushiServerVault = (name: string, server: ServerVault): VaultAdapte
     return err(read.error._tag === "FileNotFound" ? read.error : accessFailed(read.error));
   };
 
-  const move = async (from: NotePath, to: NotePath, options: MoveOptions) => {
-    const moved = await server.move(from, to, options);
-    return moved._tag === "Err" ? err(moveError(moved.error)) : moved;
+  /** Where to follow the change log from: where the file list is, listed first if need be. */
+  const followFrom = async (): Promise<Cursor | undefined> => {
+    if (listed === undefined) await refresh();
+    return listed?.cursor;
   };
 
-  const capabilities: Capabilities = {
-    moveFolder: async (from, to) => {
-      const moved = await move(from, to, { links: "keep" });
-      return moved._tag === "Err" ? moved : ok(undefined);
-    },
-    renameWithLinks: async (from, to) => {
-      const moved = await move(from, to, { links: "rewrite" });
-      return moved._tag === "Err"
-        ? moved
-        : ok({ rewritten: moved.value.rewritten.map((note) => note.path) });
-    },
+  const watch = (onChange: (path: NotePath) => void): Unsubscribe => {
+    let stopped = false;
+    let unfollow: Unsubscribe | undefined;
+    void followFrom().then((cursor) => {
+      // Not listed: the vault cannot be reached now, and coming back lists it again.
+      if (stopped || cursor === undefined) return;
+      unfollow = followChanges(
+        server,
+        cursor,
+        (changes) =>
+          void Promise.allSettled([...sending]).then(() => {
+            if (stopped) return;
+            for (const event of changes.changes) {
+              const version = versionGiven(event);
+              if (version !== undefined && ours.delete(version)) continue;
+              for (const path of pathsOf(event)) onChange(path);
+            }
+          }),
+        { wait: options.reconnectWait ?? backOff },
+      );
+    });
+    return () => {
+      stopped = true;
+      unfollow?.();
+    };
+  };
+
+  const move = async (from: NotePath, to: NotePath, how: MoveOptions) => {
+    const moved = await server.move(from, to, how);
+    if (moved._tag === "Err") return err(moveError(moved.error));
+    for (const note of moved.value.rewritten) wrote(note.version);
+    return moved;
   };
 
   const vault: Vault = {
@@ -165,20 +253,18 @@ export const kushiServerVault = (name: string, server: ServerVault): VaultAdapte
       return read._tag === "Err" ? read : ok(read.value.content);
     },
     writeNote: async (path, text, expected) => {
-      const written = await writeRedoingRelinks(server, relinks, refresh, {
-        path,
-        text,
-        expected: expected.token,
-      });
+      const written = await sent(
+        writeRedoingRelinks(server, relinks, refresh, { path, text, expected: expected.token }),
+      );
       return written._tag === "Err"
         ? err(writeError(written.error))
-        : ok(versionOf(written.value.version));
+        : ok(wrote(written.value.version));
     },
     createNote: async (path, text) => {
-      const created = await server.create(path, encodeUtf8(text));
+      const created = await sent(server.create(path, encodeUtf8(text)));
       return created._tag === "Err"
         ? err(createError(created.error))
-        : ok(versionOf(created.value.version));
+        : ok(wrote(created.value.version));
     },
     readVersion: async (path) => {
       const entries = await refresh();
@@ -205,5 +291,20 @@ export const kushiServerVault = (name: string, server: ServerVault): VaultAdapte
       );
     },
   };
-  return { vault, capabilities };
+  return {
+    vault,
+    capabilities: {
+      watch,
+      moveFolder: async (from, to) => {
+        const moved = await move(from, to, { links: "keep" });
+        return moved._tag === "Err" ? moved : ok(undefined);
+      },
+      renameWithLinks: async (from, to) => {
+        const moved = await move(from, to, { links: "rewrite" });
+        return moved._tag === "Err"
+          ? moved
+          : ok({ rewritten: moved.value.rewritten.map((note) => note.path) });
+      },
+    },
+  };
 };

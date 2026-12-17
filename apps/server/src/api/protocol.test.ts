@@ -22,6 +22,7 @@ import {
   routeFetchToWorker,
   signedInOwner,
 } from "../oauth/testing.ts";
+import { workerSockets } from "../vault/testing.ts";
 
 let token = "";
 
@@ -41,6 +42,7 @@ const client = (vault: string, apiVersion?: number): ServerVault =>
     vault,
     accessToken: async () => token,
     fetch: async (url, init) => worker.default.fetch(url, init),
+    openSocket: workerSockets,
     ...(apiVersion === undefined ? {} : { apiVersion }),
   });
 

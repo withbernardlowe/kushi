@@ -83,10 +83,7 @@ describe("findProblems", () => {
   test("reports dev-only code in the bundle: the agents' kushiDevEditor or the editor's snapshot module", () => {
     const dist = installableDist();
     dist.set("assets/index-abc.js", "globalThis.kushiDevEditor=e");
-    dist.set(
-      "assets/snapshot-def.js",
-      "`The editor's screen disagrees with its model in ${n} places:`",
-    );
+    dist.set("assets/snapshot-def.js", "`The editor's screen disagrees with its model in ${n} places:`");
     expect(findProblems(dist)).toEqual([
       "assets/index-abc.js contains dev-only code (kushiDevEditor)",
       "assets/snapshot-def.js contains dev-only code (the editor's snapshot module)",

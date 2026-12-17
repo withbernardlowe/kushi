@@ -14,6 +14,7 @@ export type {
   VaultAdapter,
 } from "./capabilities.ts";
 export { applyChanges } from "./file-list.ts";
+export { type FollowOptions, followChanges } from "./follow-changes.ts";
 export {
   createRelinkLog,
   type Relink,
@@ -38,7 +39,13 @@ export {
   LocalFolderFailed,
 } from "./local-folder.ts";
 export { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
-export { createMemoryServerVault, type MemoryServerSeed } from "./memory-server.ts";
+export {
+  createMemoryServerVault,
+  type MemoryServerSeed,
+  type MemoryServerVault,
+} from "./memory-server.ts";
+export { MAX_MATCHES_PER_NOTE, MAX_SEARCH_HITS, type SearchMatch, searchNotes } from "./search.ts";
+export { serverCapabilities } from "./server-capabilities.ts";
 export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
@@ -55,6 +62,7 @@ export {
 export {
   API_VERSION,
   type ChangeEvent,
+  type ChangeListener,
   type ChangeReason,
   type Changes,
   checkApiVersion,

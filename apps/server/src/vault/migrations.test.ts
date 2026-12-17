@@ -13,12 +13,17 @@ const newVault = () => env.VAULT.get(env.VAULT.idFromName(crypto.randomUUID()));
  * migrated it by the time a test gets to run code inside it.
  */
 const wipe = (storage: DurableObjectStorage): void => {
-  const tables = storage.sql
-    .exec<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
-    )
-    .toArray();
-  for (const { name } of tables) storage.sql.exec(`DROP TABLE "${name}"`);
+  const tables = () =>
+    storage.sql
+      .exec<{ name: string; sql: string }>(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
+      )
+      .toArray();
+  // Virtual tables first: dropping one drops its shadow tables with it.
+  for (const { name, sql } of tables()) {
+    if (sql.startsWith("CREATE VIRTUAL TABLE")) storage.sql.exec(`DROP TABLE "${name}"`);
+  }
+  for (const { name } of tables()) storage.sql.exec(`DROP TABLE "${name}"`);
 };
 
 const createNotes: Migration = (sql) => {
@@ -96,6 +101,23 @@ describe("VaultObject", () => {
       schemaVersion(state.storage),
     );
     expect(version).toBe(VAULT_MIGRATIONS.length);
+  });
+
+  test("notes a vault held before search existed are found once it is upgraded", async () => {
+    const vault = newVault();
+    await runInDurableObject(vault, (_vault, state) => {
+      wipe(state.storage);
+      // The schema just before the search index: files with their text.
+      migrate(state.storage, VAULT_MIGRATIONS.slice(0, 2));
+      state.storage.sql.exec(
+        "INSERT INTO files (path, kind, version, hash, text) VALUES ('舊.md', 'file', 'v1', 'h', '以前寫的筆記')",
+      );
+    });
+
+    await evictDurableObject(vault);
+
+    expect((await vault.search("以前寫")).map((hit) => hit.path)).toEqual(["舊.md"]);
+    expect((await vault.search("筆記")).map((hit) => hit.path)).toEqual(["舊.md"]);
   });
 });
 

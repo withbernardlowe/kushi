@@ -13,6 +13,7 @@ import {
   createHttpServerVault,
   type Fetch,
   type HttpResponse,
+  type OpenSocket,
   type VaultSummary,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { type OpenServer, VaultNameTaken } from "./server.ts";
@@ -30,7 +31,7 @@ const jsonOf = async (response: HttpResponse): AsyncResult<unknown, ServerUnreac
 
 /** Opens Kushi servers with `fetch`. */
 export const httpOpenServer =
-  (fetch: Fetch): OpenServer =>
+  (fetch: Fetch, openSocket?: OpenSocket): OpenServer =>
   (origin, accessToken) => {
     const send = async (
       method: string,
@@ -93,6 +94,13 @@ export const httpOpenServer =
           ? err(new ServerUnreachable(`creating a vault answered HTTP ${sent.value.status}`))
           : ok(created);
       },
-      vault: (id) => createHttpServerVault({ server: origin, vault: id, accessToken, fetch }),
+      vault: (id) =>
+        createHttpServerVault({
+          server: origin,
+          vault: id,
+          accessToken,
+          fetch,
+          ...(openSocket === undefined ? {} : { openSocket }),
+        }),
     };
   };

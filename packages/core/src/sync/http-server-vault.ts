@@ -10,6 +10,7 @@ import {
   ok,
   type Result,
   unreachable,
+  tryCatch,
 } from "../lib/result/index.ts";
 import {
   AlreadyExists,
@@ -34,6 +35,7 @@ import {
   VersionConflict,
   type Written,
 } from "./protocol.ts";
+import type { SearchHit, SearchMatch } from "./search.ts";
 
 /** The request header naming the protocol version the client speaks. */
 export const API_VERSION_HEADER = "Kushi-Api-Version";
@@ -67,6 +69,15 @@ const vaultPath = (vault: string) => `/api/vaults/${encodeURIComponent(vault)}`;
 
 /** The URLs of the API, relative to the server's origin. */
 export const apiPaths = {
+  /** POST: a ticket for one live connection (`live`), as `LiveTicket`. */
+  liveTicket: (vault: string) => `${vaultPath(vault)}/live`,
+  /**
+   * The WebSocket that pushes the vault's changes. A browser cannot send a
+   * bearer token with a WebSocket, so the socket shows a ticket instead:
+   * short-lived, good for one connection, got with the token.
+   */
+  live: (vault: string, ticket: string, cursor: string) =>
+    `/live/vaults/${encodeURIComponent(vault)}?ticket=${encodeURIComponent(ticket)}&cursor=${encodeURIComponent(cursor)}`,
   vaults: "/api/vaults",
   list: (vault: string) => `${vaultPath(vault)}/list`,
   changes: (vault: string, cursor: string) =>
@@ -76,7 +87,54 @@ export const apiPaths = {
   folder: (vault: string, path: string) =>
     `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
   move: (vault: string) => `${vaultPath(vault)}/move`,
+  search: (vault: string, query: string) =>
+    `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
 } as const;
+
+/** The body of a ticket for a live connection. */
+export type LiveTicket = { readonly ticket: string };
+
+/** What an open WebSocket calls: each text message, and its closing. */
+export type SocketHandlers = {
+  readonly message: (data: string) => void;
+  readonly closed: () => void;
+};
+
+/** An open WebSocket. */
+export type LiveSocket = { readonly close: () => void };
+
+/**
+ * Opens a WebSocket to `url`: resolves once it is open, or with undefined
+ * when it could not be opened.
+ */
+export type OpenSocket = (url: string, handlers: SocketHandlers) => Promise<LiveSocket | undefined>;
+
+/** The parts of the standard `WebSocket` (browsers, Node, Workers) `standardSockets` uses. */
+type StandardWebSocket = {
+  addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void;
+  close(): void;
+};
+
+/** Opens sockets with the standard `WebSocket` class, such as `globalThis.WebSocket`. */
+export const standardSockets =
+  (WebSocketClass: new (url: string) => StandardWebSocket): OpenSocket =>
+  (url, handlers) =>
+    new Promise((resolve) => {
+      const socket = new WebSocketClass(url);
+      let open = false;
+      socket.addEventListener("open", () => {
+        open = true;
+        resolve({ close: () => socket.close() });
+      });
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string") handlers.message(event.data);
+      });
+      socket.addEventListener("close", () => {
+        if (open) handlers.closed();
+        else resolve(undefined);
+      });
+    });
 
 // `fetch` as this client uses it. @kushi/core has no DOM or Workers types, so
 // the shape is spelled out; the global `fetch` of a browser, Node or a Worker
@@ -104,6 +162,8 @@ export type HttpServerVaultOptions = {
   readonly fetch: Fetch;
   /** The protocol version to claim; tests set another to see the server refuse it. */
   readonly apiVersion?: number;
+  /** Opens the WebSocket of `subscribe`; without it, subscribing fails with ServerUnreachable. */
+  readonly openSocket?: OpenSocket;
 };
 
 // Parsing what the server sends --------------------------------------------
@@ -190,6 +250,30 @@ export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
   }
 };
 
+const parseMatch = (value: unknown): SearchMatch | undefined => {
+  if (!isRecord(value)) return undefined;
+  const line = value["line"];
+  const text = stringAt(value, "text");
+  return typeof line === "number" && text !== undefined ? { line, text } : undefined;
+};
+
+const parseHit = (value: unknown): SearchHit | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const count = value["count"];
+  const raw = value["matches"];
+  if (path === undefined || typeof count !== "number" || !Array.isArray(raw)) return undefined;
+  const matches = raw.map(parseMatch);
+  return matches.every((match) => match !== undefined) ? { path, count, matches } : undefined;
+};
+
+/** A search's answer as JSON gives it back: `{ hits }`; undefined when it is not one. */
+export const parseSearchHits = (value: unknown): SearchHit[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["hits"])) return undefined;
+  const hits = value["hits"].map(parseHit);
+  return hits.every((hit) => hit !== undefined) ? hits : undefined;
+};
+
 const parseListing = (value: unknown): Listing | undefined => {
   if (!isRecord(value)) return undefined;
   const entries = parseEntries(value["entries"]);
@@ -203,6 +287,20 @@ const parseChanges = (value: unknown): Changes | undefined => {
   const cursor = stringAt(value, "cursor");
   if (cursor === undefined || !changes.every((event) => event !== undefined)) return undefined;
   return { changes, cursor };
+};
+
+const parseTicket = (value: unknown): LiveTicket | undefined => {
+  const ticket = isRecord(value) ? stringAt(value, "ticket") : undefined;
+  return ticket === undefined ? undefined : { ticket };
+};
+
+/** A pushed message: changes, or undefined when it is not the protocol. */
+const parsePushed = (data: string): Changes | undefined => {
+  const json = tryCatch(
+    (): unknown => JSON.parse(data),
+    () => undefined,
+  );
+  return json._tag === "Ok" ? parseChanges(json.value) : undefined;
 };
 
 const ERROR_CODES: readonly ErrorCode[] = [
@@ -390,6 +488,45 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     list: async () => parsed(plain(await request("GET", apiPaths.list(vault))), parseListing),
     changesSince: async (cursor) =>
       parsed(plain(await request("GET", apiPaths.changes(vault, cursor))), parseChanges),
+    subscribe: async (cursor, listener) => {
+      const openSocket = options.openSocket;
+      if (openSocket === undefined) {
+        return err(new ServerUnreachable("This client cannot open a WebSocket."));
+      }
+      const ticket = await parsed(
+        plain(await request("POST", apiPaths.liveTicket(vault))),
+        parseTicket,
+      );
+      if (ticket._tag === "Err") return ticket;
+      const url = `${options.server.replace(/^http/, "ws")}${apiPaths.live(vault, ticket.value.ticket, cursor)}`;
+      // Lost once, and never after being stopped.
+      let ended = false;
+      let socket: LiveSocket | undefined;
+      const lose = () => {
+        if (ended) return;
+        ended = true;
+        socket?.close();
+        listener.lost();
+      };
+      const handlers: SocketHandlers = {
+        message: (data) => {
+          if (ended) return;
+          const changes = parsePushed(data);
+          // Something that is not the protocol: what comes next cannot be trusted either.
+          if (changes === undefined) lose();
+          else listener.changes(changes);
+        },
+        closed: lose,
+      };
+      socket = await openSocket(url, handlers);
+      if (socket === undefined) return err(new ServerUnreachable(`Could not open ${url}`));
+      if (ended) socket.close();
+      const stop = () => {
+        ended = true;
+        socket?.close();
+      };
+      return ok(stop);
+    },
     read: async (path) => {
       const response = await send("GET", apiPaths.file(vault, path), path, readError);
       if (response._tag === "Err") return response;
@@ -447,5 +584,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
         parseMoved,
       );
     },
+    search: async (query) =>
+      parsed(plain(await request("GET", apiPaths.search(vault, query))), parseSearchHits),
   };
 };
