@@ -296,7 +296,15 @@ const connect = async (deps: CliDeps, origin: string): AsyncResult<ServerClient,
       const refreshed = await deps.auth.refresh(origin, tokens);
       if (refreshed._tag === "Ok") {
         tokens = refreshed.value;
-        await deps.store.saveTokens(origin, tokens);
+        const saved = await deps.store.saveTokens(origin, tokens);
+        if (saved._tag === "Err") {
+          // Carry on with the new token in memory; the next run may find the
+          // old refresh token already rotated away.
+          deps.stderr(
+            `警告：更新後的 token 存不進 ${saved.error.file}（${String(saved.error.cause)}），` +
+              `下次執行可能要重新登入：kushi login ${origin}`,
+          );
+        }
       }
     }
     return tokens.accessToken;
