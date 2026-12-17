@@ -1,0 +1,80 @@
+// The `kushi` executable: runs the CLI with the real world plugged in (the
+// file system, the network, the browser, the terminal).
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { runCli } from "./cli.ts";
+import { httpOpenServer } from "./http-server.ts";
+import { createOAuthAuthenticator } from "./oauth.ts";
+
+/** Where Kushi keeps the user's settings and tokens on this platform. */
+const configDir = (): string => {
+  const env = process.env;
+  const override = env["KUSHI_CONFIG_DIR"];
+  if (override !== undefined && override !== "") return override;
+  if (process.platform === "win32") {
+    return join(env["APPDATA"] ?? join(homedir(), "AppData", "Roaming"), "kushi");
+  }
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Application Support", "kushi");
+  }
+  return join(env["XDG_CONFIG_HOME"] ?? join(homedir(), ".config"), "kushi");
+};
+
+const openBrowser = async (url: string): Promise<void> => {
+  const [command, args]: [string, string[]] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", '""', url.replaceAll("&", "^&")]]
+        : ["xdg-open", [url]];
+  const child = spawn(command, args, { stdio: "ignore", detached: true });
+  // No browser to open: the URL is printed for the user anyway.
+  child.on("error", () => {});
+  child.unref();
+};
+
+const choose = async (question: string, options: readonly string[]) => {
+  if (!process.stdin.isTTY) return undefined;
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  options.forEach((option, index) => process.stdout.write(`  ${index + 1}. ${option}\n`));
+  const answer = await terminal.question(`${question}（1–${options.length}）`);
+  terminal.close();
+  const index = Number(answer.trim()) - 1;
+  return Number.isInteger(index) && index >= 0 && index < options.length ? index : undefined;
+};
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+const stop = new AbortController();
+process.once("SIGINT", () => stop.abort());
+
+const now = () => new Date();
+const fetch = globalThis.fetch.bind(globalThis);
+
+process.exitCode = await runCli(process.argv.slice(2), {
+  cwd: process.cwd(),
+  configDir: configDir(),
+  stdout: (text) => process.stdout.write(`${text}\n`),
+  stderr: (text) => process.stderr.write(`${text}\n`),
+  openServer: httpOpenServer(fetch),
+  auth: createOAuthAuthenticator({
+    fetch,
+    openBrowser,
+    say: (text) => process.stderr.write(`${text}\n`),
+    now,
+  }),
+  now,
+  platform: process.platform,
+  choose,
+  sleep,
+  signal: stop.signal,
+});
