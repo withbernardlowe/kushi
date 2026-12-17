@@ -1,21 +1,173 @@
-/* EmptyVault, AppShell's sidebar, FileTree (docs/design-system.md). */
+/* VaultList, AppShell's sidebar, FileTree (docs/design-system.md). */
 
-/* EmptyVault: the whole screen, only what can be done, in the middle. */
-.empty-vault {
+/* VaultList: the whole screen, a column in the middle, near the top: the
+   folders on this computer, then the server's vaults, one row each, and
+   what can be done under them. */
+.vault-list {
   box-sizing: border-box;
+  inline-size: min(100%, 34rem);
   min-block-size: 100dvh;
-  padding: var(--space-6);
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: var(--space-4);
+  margin-inline: auto;
+  padding: var(--space-7) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
   font: var(--ui-body);
   color: var(--ink-muted);
-  text-align: center;
 
   & p {
     margin: 0;
   }
+
+  /* What a section says in words (no vault yet, a server in trouble). */
+  & > p,
+  & .vault-list-note {
+    padding-inline: var(--space-3);
+  }
+}
+
+.vault-list-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* The group's name, with what stands for the whole group at its other end. */
+.vault-list-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-1);
+  font: var(--ui-section);
+  color: var(--ink-muted);
+}
+
+.vault-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row: the button that opens the vault, ⋯ at its end for a vault on a server. */
+.vault-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-item);
+
+  &:hover,
+  &:has(:focus-visible),
+  &:has([aria-expanded="true"]) {
+    background: var(--label);
+  }
+}
+
+.vault-list-open {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+
+  & svg {
+    flex: none;
+    inline-size: 16px;
+    block-size: 16px;
+    color: var(--ink-muted);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  /* A row without ⋯ keeps its place empty, so every row's words line up. */
+  &:only-child {
+    padding-inline-end: calc(
+      var(--space-3) + var(--space-1) + var(--control-height) + var(--space-1)
+    );
+  }
+}
+
+.vault-list-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* How this device keeps the vault, on the right, quieter than its name. */
+.vault-list-access {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+/* ⋯: shown while the row is hovered, focused or its menu open. */
+.vault-list-more {
+  display: grid;
+  place-items: center;
+  inline-size: var(--control-height);
+  block-size: var(--control-height);
+  margin-inline-end: var(--space-1);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  opacity: 0;
+
+  & svg {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+
+  .vault-list-row:hover &,
+  .vault-list-row:focus-within &,
+  &[aria-expanded="true"] {
+    opacity: 1;
+  }
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--line);
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    opacity: 1;
+  }
+}
+
+.vault-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+}
+
+/* What went wrong opening a vault, under the buttons. */
+.vault-list-problem {
+  padding-inline: var(--space-3);
+  font: var(--ui-section);
+  color: var(--ink-muted);
 }
 
 /* AppShell: the top bar across the top, then the sidebar, a fixed column
@@ -170,34 +322,13 @@
   white-space: normal;
 }
 
-/* 開啟其他目錄 under 繼續使用: a small link, not a second button. */
-.empty-vault-other {
-  padding: 0;
-  border: none;
-  background: none;
-  font: var(--ui-section);
-  color: var(--ink-meta);
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 0.2em;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--ink-muted);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
-}
-
-/* 連到 Kushi 伺服器 and 建立筆記庫: a label, a TextField and the button
-   under it, the same width, in the middle of EmptyVault. */
+/* 連到 Kushi 伺服器 and 在伺服器建立筆記庫…: a label, a TextField and the
+   button under it, under the vault list's buttons. */
 .server-connect {
   display: grid;
   gap: var(--space-2);
   inline-size: min(100%, 22rem);
+  padding-inline: var(--space-3);
   text-align: start;
 
   & label {
@@ -206,7 +337,7 @@
   }
 
   & .button {
-    justify-self: center;
+    justify-self: start;
   }
 }
 
@@ -214,18 +345,6 @@
 .server-connect-problem {
   font: var(--ui-section);
   color: var(--danger);
-  text-align: center;
-}
-
-/* The vaults on the server, one button each. */
-.server-vaults {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 /* 搬移到…: the folders listed as LinkSuggest lists files, the chosen one on
