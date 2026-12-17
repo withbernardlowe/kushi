@@ -1,17 +1,35 @@
 import { Outlet } from "@tanstack/react-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
+import { match } from "@kushi/core/lib/result/index.ts";
+import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
+import type {
+  BrowserOfflineAccess,
+  OfflineAccess,
+  SyncedAdapter,
+  SyncToFolderFailed,
+} from "../../adapters/remote-vault.ts";
+import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
+import {
+  createImportRun,
+  ImportRunContext,
+  useConfirmLeavingWhileImporting,
+} from "../vault/import-progress.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
+import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { MoreMenu } from "./more-menu.tsx";
+import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher } from "./quick-switcher.tsx";
 import { useGlobalShortcut } from "./shortcuts.ts";
 import { useSidebarOpen } from "./sidebar-open.ts";
+import { StopSyncDialog } from "./stop-sync-dialog.tsx";
+import { SyncStatus } from "./sync-status.tsx";
 
 /**
  * The writing screen with a vault open (AppShell in docs/design-system.md):
@@ -19,8 +37,15 @@ import { useSidebarOpen } from "./sidebar-open.ts";
  */
 export const VaultShell = (props: {
   readonly vault: Vault;
-  /** Asks for another folder and opens it as the vault, from 開啟其他目錄. */
-  readonly onOpenOther: () => void;
+  /** Opens `adapter` in place of the vault open now: the same vault, read and written elsewhere. */
+  readonly onSwitch?: (adapter: VaultAdapter) => void;
+  /** Shows the vault list, from 切換筆記庫…. */
+  readonly onSwitchVault: () => void;
+  /**
+   * 離線存取 chosen in the vault list that takes the open vault (a folder
+   * to pick, or 停止同步 to confirm), applied once the vault is open.
+   */
+  readonly applying?: OfflineAccess;
 }) => {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
@@ -32,37 +57,158 @@ export const VaultShell = (props: {
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   const remote = useRemoteStatus(props.vault);
+  const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
+  /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
+  const [stopping, setStopping] = useState<BrowserOfflineAccess | undefined>(undefined);
+  const { onSwitch } = props;
+  /** A folder picked that is not empty, with how to upload it when it can be; undefined when none. */
+  const [nonEmpty, setNonEmpty] = useState<
+    | {
+        readonly picked: NonEmptyFolder;
+        readonly upload?: () => AsyncResult<SyncedAdapter, SyncToFolderFailed>;
+      }
+    | undefined
+  >(undefined);
+  const folderFailed = () =>
+    notices.show({
+      key: "local-copy-failed",
+      tone: "danger",
+      text: "沒辦法使用這個電腦上的目錄。",
+    });
+  /** Asks for a folder on this computer, then reads and writes the vault there, or says why not. */
+  const pickFolder = (syncToFolder: NonNullable<NonNullable<typeof remote>["syncToFolder"]>) =>
+    void syncToFolder().then((outcome) =>
+      match(outcome, {
+        Ok: ({ value }) => {
+          if (value._tag === "Synced") onSwitch?.(value.adapter);
+          if (value._tag === "UploadExisting") {
+            setNonEmpty({ picked: value, upload: value.upload });
+          }
+          if (value._tag === "NotEmpty") setNonEmpty({ picked: value });
+        },
+        Err: folderFailed,
+      }),
+    );
+  /** Applies 離線存取: 同步到電腦上的目錄 asks for the folder, then reads and writes the vault there. */
+  const applyOfflineAccess = (access: OfflineAccess) => {
+    if (remote === undefined) return;
+    // Away from a folder on this computer: 停止同步 asks first.
+    if (access !== "folder" && remote.stopSync !== undefined) {
+      setStopping(access);
+      return;
+    }
+    const syncToFolder = remote.syncToFolder;
+    if (access !== "folder" || syncToFolder === undefined) {
+      remote.setOfflineAccess(access);
+      return;
+    }
+    pickFolder(syncToFolder);
+  };
+  /** Stops syncing to the folder on this computer, and opens the vault as it is kept from now on. */
+  const stopSync = (access: BrowserOfflineAccess) => {
+    void remote?.stopSync?.(access).then((stopped) =>
+      match(stopped, {
+        Ok: ({ value }) => onSwitch?.(value),
+        Err: () =>
+          notices.show({
+            key: "stop-sync-failed",
+            tone: "danger",
+            text: `沒辦法刪掉電腦上的「${remote.localFolder ?? ""}」目錄裡的 .kushi/local/，還在同步。`,
+          }),
+      }),
+    );
+  };
+  /** 繼續使用「〈目錄〉」: asked in the click, so the browser may ask the person. */
+  const allowFolder = () => {
+    void remote?.allowFolder?.().then((adapter?: SyncedAdapter) => {
+      if (adapter !== undefined) onSwitch?.(adapter);
+    });
+  };
+  const applyChosen = useEffectEvent((access: OfflineAccess) => applyOfflineAccess(access));
+  const ready = remote !== undefined;
+  // Once: the shell is made again for each vault opened.
+  const applied = useRef(false);
+  useEffect(() => {
+    if (props.applying === undefined || !ready || applied.current) return;
+    applied.current = true;
+    applyChosen(props.applying);
+  }, [props.applying, ready]);
+  // The shell is made again for each vault, so an import belongs to the vault it runs in.
+  const [importRun] = useState(createImportRun);
+  useConfirmLeavingWhileImporting(importRun);
   return (
     <VaultContext value={props.vault}>
-      <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
-        <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
-          <button
-            type="button"
-            className="top-bar-button"
-            aria-label="側欄"
-            aria-expanded={sidebarOpen}
-            onClick={toggleSidebar}
-          >
-            <SidebarIcon />
-          </button>
-          <Breadcrumb />
-          <MoreMenu
-            onOpenOther={props.onOpenOther}
-            onQuickSwitcher={openSwitcher}
-            {...(remote === undefined
-              ? {}
-              : { offlineAll: { on: remote.offlineAll, set: remote.setOfflineAll } })}
+      <ImportRunContext value={importRun}>
+        <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
+          <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
+            <button
+              type="button"
+              className="top-bar-button"
+              aria-label="側欄"
+              aria-expanded={sidebarOpen}
+              onClick={toggleSidebar}
+            >
+              <SidebarIcon />
+            </button>
+            <Breadcrumb />
+            <SyncStatus vaultName={props.vault.name} remote={remote} onAllowFolder={allowFolder} />
+            <MoreMenu
+              onQuickSwitcher={openSwitcher}
+              onSwitchVault={props.onSwitchVault}
+              {...(remote === undefined
+                ? {}
+                : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+            />
+          </header>
+          <aside className="sidebar" hidden={!sidebarOpen}>
+            <FileTree />
+          </aside>
+          <main ref={main} className="app-main">
+            <Outlet />
+          </main>
+        </div>
+        <NoticeArea notices={notices} immersed={immersed} />
+        <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
+        {remote !== undefined && settingOfflineAccess && (
+          <OfflineAccessDialog
+            vaultName={props.vault.name}
+            current={remote.offlineAccess}
+            canSyncToFolder={remote.syncToFolder !== undefined}
+            onApply={applyOfflineAccess}
+            onClose={() => setSettingOfflineAccess(false)}
           />
-        </header>
-        <aside className="sidebar" hidden={!sidebarOpen}>
-          <FileTree />
-        </aside>
-        <main ref={main} className="app-main">
-          <Outlet />
-        </main>
-      </div>
-      <NoticeArea notices={notices} immersed={immersed} />
-      <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
+        )}
+        {remote !== undefined && stopping !== undefined && (
+          <StopSyncDialog
+            folder={remote.localFolder ?? props.vault.name}
+            vaultName={props.vault.name}
+            next={offlineAccessLabel(stopping)}
+            unsent={remote.online ? 0 : remote.pending}
+            onStop={() => stopSync(stopping)}
+            onClose={() => setStopping(undefined)}
+          />
+        )}
+        {nonEmpty !== undefined && (
+          <LocalCopyFolderDialog
+            picked={nonEmpty.picked}
+            vaultName={props.vault.name}
+            onUpload={() => {
+              setNonEmpty(undefined);
+              void nonEmpty.upload?.().then((uploaded) =>
+                match(uploaded, {
+                  Ok: ({ value }) => onSwitch?.(value),
+                  Err: folderFailed,
+                }),
+              );
+            }}
+            onPickOther={() => {
+              setNonEmpty(undefined);
+              if (remote?.syncToFolder !== undefined) pickFolder(remote.syncToFolder);
+            }}
+            onClose={() => setNonEmpty(undefined)}
+          />
+        )}
+      </ImportRunContext>
     </VaultContext>
   );
 };

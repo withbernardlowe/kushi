@@ -5,7 +5,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { mouse } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { addressOf, asksToConfirmLeaving, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(unmountApps);
 
@@ -141,24 +141,17 @@ describe("autosave", () => {
   });
 });
 
-/** Fires beforeunload; says whether the page asked the browser to confirm leaving. */
-const asksToConfirm = () => {
-  const event = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(event);
-  return event.defaultPrevented;
-};
-
 describe("leaving the page", () => {
   test("asks to confirm while a change is not written, and not once it is", async () => {
     const vault = diary();
     const { clock } = await openNote(vault, "a.md", "# 甲\n");
-    expect(asksToConfirm()).toBe(false);
+    expect(asksToConfirmLeaving()).toBe(false);
     await typeAtStart("新");
     await expect.poll(editorText).toBe("# 新甲\n");
-    expect(asksToConfirm()).toBe(true);
+    expect(asksToConfirmLeaving()).toBe(true);
     clock.advance(1000);
     await expect.poll(() => vault.textOf("a.md")).toBe("# 新甲\n");
-    await expect.poll(asksToConfirm).toBe(false);
+    await expect.poll(asksToConfirmLeaving).toBe(false);
   });
 
   test("keeps asking while a change could not be written", async () => {
@@ -169,7 +162,7 @@ describe("leaving the page", () => {
     clock.advance(1000);
     await expect.poll(noticeText).toContain("沒有存進去");
     expect(vault.textOf("a.md")).toBe("# 甲\n");
-    expect(asksToConfirm()).toBe(true);
+    expect(asksToConfirmLeaving()).toBe(true);
   });
 
   test("keeps asking for a note left while its change could not be written, until it is", async () => {
@@ -181,12 +174,12 @@ describe("leaving the page", () => {
     await router.navigate({ to: "/n/$", params: { _splat: "b.md" } });
     await expect.poll(editorText).toBe("# 乙\n行尾空白   \n沒有結尾換行");
     expect(noticeText()).toBe("「a」沒有存進去。再試一次");
-    expect(asksToConfirm()).toBe(true);
+    expect(asksToConfirmLeaving()).toBe(true);
     vault.failWrites(false);
     await userEvent.click(retryButton());
     await expect.poll(() => vault.textOf("a.md")).toBe("# 新甲\n");
     await expect.poll(noticeText).toBe("");
-    await expect.poll(asksToConfirm).toBe(false);
+    await expect.poll(asksToConfirmLeaving).toBe(false);
   });
 });
 
@@ -363,7 +356,7 @@ describe("a note deleted or moved outside Kushi while it has changes", () => {
     clock.advance(60_000);
     expect(noticeText()).toBe(goneNotice);
     expect(editorText()).toBe("# 新散步\n");
-    expect(asksToConfirm()).toBe(true);
+    expect(asksToConfirmLeaving()).toBe(true);
   });
 
   test("tries no more writes until told what to do", async () => {
@@ -399,7 +392,7 @@ describe("a note deleted or moved outside Kushi while it has changes", () => {
     await typeAtStart("再");
     clock.advance(1000);
     await expect.poll(() => vault.textOf("日記/散步.md")).toBe("# 再新散步\n");
-    await expect.poll(asksToConfirm).toBe(false);
+    await expect.poll(asksToConfirmLeaving).toBe(false);
   });
 
   test("存回原處 keeps both when something is at that path again", async () => {
@@ -431,7 +424,7 @@ describe("a note deleted or moved outside Kushi while it has changes", () => {
     await expect.poll(() => addressOf(router)).toBe("/");
     await expect.poll(() => document.body.textContent).toContain("從左邊選一篇筆記。");
     expect(noticeText()).toBe("");
-    expect(asksToConfirm()).toBe(false);
+    expect(asksToConfirmLeaving()).toBe(false);
     clock.advance(60_000);
     expect(writes()).toBe(tried);
     expect(vault.textOf("日記/散步.md")).toBeUndefined();
@@ -446,12 +439,12 @@ describe("a note deleted or moved outside Kushi while it has changes", () => {
     await router.navigate({ to: "/n/$", params: { _splat: "b.md" } });
     await expect.poll(editorText).toBe("# 乙\n");
     await expect.poll(noticeText).toBe(goneNotice);
-    expect(asksToConfirm()).toBe(true);
+    expect(asksToConfirmLeaving()).toBe(true);
     await userEvent.click(noticeButton("關閉"));
     await expect.poll(noticeText).toBe("");
     expect(addressOf(router)).toBe("/n/b.md");
     expect(editorText()).toBe("# 乙\n");
-    expect(asksToConfirm()).toBe(false);
+    expect(asksToConfirmLeaving()).toBe(false);
   });
 
   test("found once the note is closed, 存回原處 puts it back", async () => {
@@ -465,6 +458,6 @@ describe("a note deleted or moved outside Kushi while it has changes", () => {
     await userEvent.click(noticeButton("存回原處"));
     await expect.poll(() => vault.textOf("日記/散步.md")).toBe("# 新散步\n");
     await expect.poll(noticeText).toBe("");
-    expect(asksToConfirm()).toBe(false);
+    expect(asksToConfirmLeaving()).toBe(false);
   });
 });

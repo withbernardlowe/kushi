@@ -1,0 +1,260 @@
+import { type ReactNode, type ToggleEvent, useId, useState } from "react";
+import { unreachable } from "@kushi/core/lib/result/index.ts";
+import { useImportProgress } from "../vault/import-progress.ts";
+import { OFFLINE_RENAME, type RemoteView } from "../vault/remote-status.ts";
+import {
+  agoLabel,
+  serverLabel,
+  type SyncState,
+  syncLabel,
+  syncStateOf,
+  syncTone,
+} from "./sync-state.ts";
+
+/**
+ * The top bar's sync status (SyncStatus in docs/design-system.md): a dot
+ * and a word left of ⋯, for a vault on a server. A vault on this computer
+ * (no `remote`) shows it only while an import runs. Quiet states fade with
+ * the top bar; `warn` ones stay while immersed. Clicked, it opens the details.
+ */
+export const SyncStatus = (props: {
+  readonly vaultName: string;
+  /** The server the vault syncs with; undefined for a vault on this computer. */
+  readonly remote: RemoteView | undefined;
+  /** 繼續使用「〈目錄〉」: asks the browser for the folder on the computer again. */
+  readonly onAllowFolder?: () => void;
+}) => {
+  const importing = useImportProgress();
+  const detailsId = useId();
+  const [open, setOpen] = useState(false);
+  // Read when the details open, so 上次同步 is current each time.
+  const [openedAt, setOpenedAt] = useState(() => new Date());
+
+  const onToggle = (event: ToggleEvent<HTMLDivElement>) => {
+    const opened = event.newState === "open";
+    if (opened) setOpenedAt(new Date());
+    setOpen(opened);
+  };
+
+  const state: SyncState | undefined =
+    props.remote !== undefined
+      ? syncStateOf(props.remote, importing)
+      : importing === undefined
+        ? undefined
+        : { _tag: "Importing", ...importing };
+  if (state === undefined) return null;
+  const tone = syncTone(state);
+  return (
+    <>
+      <button
+        type="button"
+        className="sync-status"
+        data-state={state._tag}
+        data-tone={tone}
+        aria-expanded={open}
+        commandfor={detailsId}
+        command="toggle-popover"
+      >
+        {state._tag === "Importing" || (state._tag === "Downloading" && state.up === true) ? (
+          <ImportIcon />
+        ) : state._tag === "Downloading" ? (
+          <DownloadIcon />
+        ) : (
+          <span className="sync-status-dot" aria-hidden="true" />
+        )}
+        {syncLabel(state)}
+      </button>
+      <div
+        id={detailsId}
+        className="sync-details"
+        popover="auto"
+        role="dialog"
+        aria-label="同步狀態"
+        onToggle={onToggle}
+      >
+        {open && state._tag === "Importing" && <ImportDetails state={state} />}
+        {open && state._tag !== "Importing" && props.remote !== undefined && (
+          <SyncDetails
+            state={state}
+            vaultName={props.vaultName}
+            remote={props.remote}
+            now={openedAt}
+            {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
+          />
+        )}
+      </div>
+    </>
+  );
+};
+
+/** What the details say in `state`: a heading, the facts, and a note on what it means. */
+const SyncDetails = (props: {
+  readonly state: SyncState;
+  readonly vaultName: string;
+  readonly remote: RemoteView;
+  readonly now: Date;
+  readonly onAllowFolder?: () => void;
+}) => {
+  const { state, remote } = props;
+  const facts: (readonly [string, string])[] = [];
+  if (remote.lastSynced !== undefined) {
+    facts.push(["上次同步", agoLabel(remote.lastSynced, props.now)]);
+  }
+  if (remote.localFolder !== undefined) facts.push(["電腦上的目錄", `「${remote.localFolder}」`]);
+  if (remote.server !== undefined) facts.push(["伺服器", serverLabel(remote.server)]);
+  return (
+    <>
+      <p className="sync-details-heading">
+        {headingOf(state, props.vaultName, remote.localFolder)}
+      </p>
+      {state._tag === "Downloading" && (
+        <>
+          <progress className="sync-details-progress" value={state.done} max={state.total} />
+          <p className="sync-details-count">
+            {counted(state.done)} / {counted(state.total)} 個檔案
+          </p>
+        </>
+      )}
+      {noteOf(state, remote.localFolder)}
+      {state._tag === "NeedsPermission" && (
+        <p>
+          <button type="button" className="button" onClick={props.onAllowFolder}>
+            繼續使用「{remote.localFolder ?? props.vaultName}」
+          </button>
+        </p>
+      )}
+      {facts.length > 0 && (
+        <dl className="sync-details-facts">
+          {facts.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {remote.localFolder !== undefined &&
+        state._tag !== "Downloading" &&
+        state._tag !== "NeedsPermission" && (
+          <p className="sync-details-aside">
+            Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
+          </p>
+        )}
+    </>
+  );
+};
+
+/** ↓ into the folder on the computer: an arrow down, 14px, 1.5 stroke with round caps. */
+const DownloadIcon = () => (
+  <svg
+    className="sync-status-icon"
+    viewBox="0 0 16 16"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+  >
+    <path
+      d="M8 4v8M4.5 8.5 8 12l3.5-3.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+/** ↑ into the vault: an arrow up, 14px, 1.5 stroke with round caps. */
+const ImportIcon = () => (
+  <svg
+    className="sync-status-icon"
+    viewBox="0 0 16 16"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+  >
+    <path
+      d="M8 12V4M4.5 7.5 8 4l3.5 3.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const counted = (count: number): string => count.toLocaleString("zh-TW");
+
+/** An import's details: what is imported, a progress bar, the files done, and how to go on after closing. */
+const ImportDetails = (props: { readonly state: Extract<SyncState, { _tag: "Importing" }> }) => {
+  const { state } = props;
+  return (
+    <>
+      <p className="sync-details-heading">{headingOf(state, "")}</p>
+      <progress className="sync-details-progress" value={state.done} max={state.total} />
+      <p className="sync-details-count">
+        {counted(state.done)} / {counted(state.total)} 個檔案
+      </p>
+      {noteOf(state)}
+    </>
+  );
+};
+
+const headingOf = (state: SyncState, vaultName: string, folder?: string): string => {
+  switch (state._tag) {
+    case "Synced":
+      return `「${vaultName}」已同步`;
+    case "Syncing":
+      return `「${vaultName}」同步中`;
+    case "Downloading":
+      return state.up === true
+        ? `正在把電腦上的「${folder ?? vaultName}」目錄上傳到「${vaultName}」`
+        : `正在把「${vaultName}」下載到電腦上的「${folder ?? vaultName}」目錄`;
+    case "Importing":
+      return `正在匯入${state.source}`;
+    case "Offline":
+      return "離線中";
+    case "NeedsPermission":
+      return "同步暫停：需要許可";
+    default:
+      return unreachable(state);
+  }
+};
+
+/** What the details add below the facts; `localFolder` set, the vault renames offline too. */
+const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
+  switch (state._tag) {
+    case "Synced":
+    case "Syncing":
+      return null;
+    case "Downloading":
+      return state.up === true ? (
+        <p className="sync-details-aside">關掉 Kushi 時暫停，下次打開接著上傳。</p>
+      ) : (
+        <p className="sync-details-aside">
+          下載完之前，還沒下載的筆記照樣從伺服器打開。關掉 Kushi 時暫停，下次打開接著下載。
+        </p>
+      );
+    case "Importing":
+      return (
+        <p className="sync-details-note">
+          已經匯入的筆記馬上出現在目錄樹裡。關掉 Kushi
+          時暫停，下次打開，再拖一次同一個目錄就接著匯入。
+        </p>
+      );
+    case "Offline":
+      return (
+        <p className="sync-details-note">
+          {state.pending === 0
+            ? "恢復連線後自動同步。"
+            : `${state.pending} 筆修改還沒送出，恢復連線後自動送出。`}
+          {localFolder === undefined && `${OFFLINE_RENAME}。`}
+        </p>
+      );
+    case "NeedsPermission":
+      return (
+        <p className="sync-details-note">
+          要繼續同步「{localFolder}」，需要瀏覽器的許可。在許可之前，修改會先存在 Kushi 裡。
+        </p>
+      );
+    default:
+      return unreachable(state);
+  }
+};

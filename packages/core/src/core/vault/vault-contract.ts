@@ -267,6 +267,50 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
     });
 
+    test("creates a file of any bytes, in folders that are not there, that reads back as written", async () => {
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]);
+      const vault = await open({ name: "v", files: { "日記/a.md": "" } });
+      const created = unwrap(await vault.createFile(notePath("匯入/附件/圖.png"), bytes));
+      expect(unwrap(await vault.readBytes(notePath("匯入/附件/圖.png")))).toEqual(bytes);
+      expect(unwrap(await vault.readVersion(notePath("匯入/附件/圖.png")))).toEqual(created);
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(
+        [
+          "folder 日記 日記",
+          "file 日記/a.md a.md",
+          "folder 匯入 匯入",
+          "folder 匯入/附件 附件",
+          "file 匯入/附件/圖.png 圖.png",
+        ].toSorted(),
+      );
+    });
+
+    test.each([
+      ["a file", "a.md"],
+      ["a folder", "日記"],
+    ])(
+      "creating a file where %s is fails with AlreadyExists, and changes nothing",
+      async (_, raw) => {
+        const vault = await open({ name: "v", files: { "a.md": "原本的", "日記/b.md": "" } });
+        const result = await vault.createFile(notePath(raw), encodeUtf8("新的"));
+        expect(result._tag === "Err" && result.error).toEqual(
+          expect.objectContaining({ _tag: "AlreadyExists", path: raw }),
+        );
+        expect(unwrap(await vault.readNote(notePath("a.md"))).text).toBe("原本的");
+        expect(flatten(unwrap(await vault.listTree()))).toEqual(
+          ["file a.md a.md", "folder 日記 日記", "file 日記/b.md b.md"].toSorted(),
+        );
+      },
+    );
+
+    test("creating a file where a file stands in place of one of its folders fails with FileNotFound", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "原本的" } });
+      const result = await vault.createFile(notePath("a.md/b.png"), new Uint8Array([1]));
+      expect(result._tag === "Err" && result.error).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "a.md/b.png" }),
+      );
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(["file a.md a.md"]);
+    });
+
     test("gives the version of a note, the one reading it gives", async () => {
       const vault = await open({ name: "v", files: { "a.md": "\uFEFF# 筆記\r\n" } });
       const version = unwrap(await vault.readVersion(notePath("a.md")));

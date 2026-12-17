@@ -4,21 +4,26 @@ import { createSampleVault } from "@kushi/core/core/vault/sample-vault.ts";
 
 /**
  * The vault source `?fake-vault=<state>` asks for under `pnpm dev`, to look
- * at each screen without a real folder: `unsupported`, `empty` (開啟目錄
+ * at each screen without a real folder: `unsupported`, `empty` (開啟電腦上的目錄
  * opens the sample vault), `ready` (the sample vault already open), or
- * `needs-permission` (繼續使用 or 開啟其他目錄 opens the sample vault).
+ * `needs-permission` (the list with the sample vault's folder, which opens
+ * it, as does 開啟電腦上的目錄).
  * With `ready`, the sample vault is also `globalThis.kushiDevVault`.
  */
 export const devVaultSource = (state: string): VaultSource => {
   const open = () => ({ _tag: "Opened", vault: createSampleVault() }) as const;
   switch (state) {
     case "unsupported":
-      return fakeVaultSource({ start: { _tag: "Unsupported" } });
+      return fakeVaultSource({ canOpenFolders: false });
     case "needs-permission":
       return fakeVaultSource({
-        start: { _tag: "NeedsPermission", name: createSampleVault().name },
+        folders: [
+          {
+            name: createSampleVault().name,
+            open: () => ({ _tag: "Resumed", vault: createSampleVault() }),
+          },
+        ],
         pick: open,
-        resume: () => ({ _tag: "Resumed", vault: createSampleVault() }),
       });
     case "ready": {
       const vault = createSampleVault();
@@ -28,6 +33,6 @@ export const devVaultSource = (state: string): VaultSource => {
       return fakeVaultSource({ start: { _tag: "Ready", vault }, pick: open });
     }
     default:
-      return fakeVaultSource({ start: { _tag: "NoVault" }, pick: open });
+      return fakeVaultSource({ pick: open });
   }
 };

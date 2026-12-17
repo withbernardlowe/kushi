@@ -75,6 +75,19 @@ body {
   }
 }
 
+/* The one main action of a dialog: ink ground, paper text (Button, 未定案). */
+.button-primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+
+  &:hover:enabled {
+    background: var(--ink-quote);
+    border-color: var(--ink-quote);
+    color: var(--paper);
+  }
+}
+
 /* A floating layer: raised paper, strong outline, popover shadow. */
 .update-bar,
 .version-panel {
@@ -190,6 +203,11 @@ body {
   font-weight: 600;
 }
 
+.dialog-text {
+  margin: var(--space-3) 0 0;
+  color: var(--ink-quote);
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -218,4 +236,25 @@ body {
     outline: 2px solid var(--focus-ring);
     outline-offset: 0;
   }
+}
+
+/* A warning inside a Dialog, before what it says: warn-soft, a warn line and
+   icon, ink words, as a warn Notice. */
+.dialog-warning {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+
+.dialog-warning-icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: 2px;
+  color: var(--warn);
 }

@@ -4,6 +4,7 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { localStateText, parseLocalSyncState } from "@kushi/core/sync/local-state.ts";
 import { nodeStore } from "./store.ts";
 
 const roots: string[] = [];
@@ -53,4 +54,24 @@ test("a folder's binding goes in its .kushi/local, without any token", async () 
     _tag: "Ok",
     value: { server: "https://kushi.example.com", vault: "vault-1" },
   });
+});
+
+test("a folder's binding and state are in the Local Copy's format, which the app reads too", async () => {
+  const folder = await tempDir();
+  const store = nodeStore(await tempDir());
+
+  await store.saveBinding(folder, { server: "https://kushi.example.com", vault: "vault-1" });
+  await store.saveState(folder, {
+    cursor: "c-42",
+    base: { files: { "a.md": "aaa" }, folders: [] },
+    skipped: [],
+  });
+
+  const local = join(folder, ".kushi", "local");
+  expect(await readFile(join(local, "binding.json"), "utf8")).toBe(
+    localStateText({ server: "https://kushi.example.com", vault: "vault-1" }),
+  );
+  expect(
+    parseLocalSyncState(JSON.parse(await readFile(join(local, "state.json"), "utf8"))),
+  ).toEqual({ cursor: "c-42", base: { files: { "a.md": "aaa" }, folders: [] }, skipped: [] });
 });

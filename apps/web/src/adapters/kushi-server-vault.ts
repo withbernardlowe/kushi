@@ -2,7 +2,8 @@
 // and written through the sync protocol. The file list is kept on the
 // device, in the local cache (本機快取) with the notes downloaded so far; a
 // note's text is downloaded when it is opened, or every note's at once when
-// 離線也能打開全部筆記 is on, and an attachment's bytes when they are used.
+// the device's Offline Access (離線存取) keeps them all in the browser, and an
+// attachment's bytes when they are used.
 // Offline, notes are still written, created and folders made or removed:
 // the changes wait in the pending list (待送清單) and go once the server can
 // be reached. Renaming and moving wait for the connection (ADR 0011).
@@ -61,7 +62,7 @@ import {
   memoryCache,
   type PendingChange,
 } from "./local-cache.ts";
-import type { RemoteVault } from "./remote-vault.ts";
+import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
@@ -77,7 +78,7 @@ const isHidden = (path: NotePath): boolean => path.split("/").some(isDotEntry);
 type MutableFolder = { readonly entry: VaultFolder; readonly children: VaultEntry[] };
 
 /** The file list as the nested tree `listTree` gives, dot entries and what is inside them left out. */
-const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
+export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
   const top: VaultEntry[] = [];
   const folders = new Map<NotePath, MutableFolder>();
   const childrenOf = (path: NotePath): VaultEntry[] => {
@@ -169,10 +170,10 @@ const ownMoveKeyOf = (event: ChangeEvent): string | undefined =>
 const backOff = (attempt: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 60_000)));
 
-/** A switch kept on the device, read and written as it is used. */
-export type DeviceSwitch = {
-  readonly read: () => boolean;
-  readonly write: (on: boolean) => void;
+/** A setting kept on the device, read and written as it is used. */
+export type DeviceSetting<T> = {
+  readonly read: () => T;
+  readonly write: (value: T) => void;
 };
 
 export type KushiServerAdapterOptions = {
@@ -180,14 +181,18 @@ export type KushiServerAdapterOptions = {
   readonly reconnectWait?: (attempt: number) => Promise<void>;
   /** Where the file list, the notes and the pending list are kept; in memory by default. */
   readonly cache?: LocalCache;
-  /** 離線也能打開全部筆記 on this device; off, and not remembered, by default. */
-  readonly offlineAll?: DeviceSwitch;
+  /** Offline Access (離線存取) on this device; the notes opened, and not remembered, by default. */
+  readonly offlineAccess?: DeviceSetting<OfflineAccess>;
   /** The time now, which names conflict copies. */
   readonly now?: () => Date;
   /** Where the browser says it went offline or online; `window` by default. */
   readonly events?: EventTarget;
   /** How long to wait, offline, before trying the server again (ms). */
   readonly retryEvery?: number;
+  /** The server's origin, which the sync status shows. */
+  readonly server?: string;
+  /** Syncs the vault to a folder on this computer, where the browser can pick one. */
+  readonly syncToFolder?: RemoteStatus["syncToFolder"];
 };
 
 /** How many notes one batch read asks for. */
@@ -287,7 +292,11 @@ export const kushiServerAdapter = (
    */
   const sentAs = new Map<NotePath, { readonly token: string; readonly server: ServerVersion }>();
   let online = true;
-  let offlineAll = options.offlineAll?.read() ?? false;
+  /** How many requests bringing the file list up to date are on their way. */
+  let refreshing = 0;
+  /** When the file list last matched the server's with nothing waiting to be sent. */
+  let lastSynced: Date | undefined;
+  let offlineAccess = options.offlineAccess?.read() ?? "opened";
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
@@ -299,11 +308,15 @@ export const kushiServerAdapter = (
     loading ??= (async () => {
       listed = await cache.readListing();
       pending = [...(await cache.readPending())];
+      notify();
     })();
     return loading;
   };
 
-  const savePending = () => cache.writePending([...pending]);
+  const savePending = () => {
+    notify();
+    return cache.writePending([...pending]);
+  };
 
   // The connection --------------------------------------------------------
 
@@ -327,8 +340,21 @@ export const kushiServerAdapter = (
 
   // The file list ---------------------------------------------------------
 
-  /** Brings the file list up to date with the server, and keeps it. */
+  /** Brings the file list up to date with the server, and keeps it; syncing meanwhile. */
   const refresh = async (): AsyncResult<void, RequestError> => {
+    refreshing += 1;
+    notify();
+    try {
+      const refreshed = await refreshList();
+      if (refreshed._tag === "Ok" && pending.length === 0) lastSynced = now();
+      return refreshed;
+    } finally {
+      refreshing -= 1;
+      notify();
+    }
+  };
+
+  const refreshList = async (): AsyncResult<void, RequestError> => {
     if (listed === undefined) {
       const listing = reached(await server.list());
       if (listing._tag === "Err") return listing;
@@ -340,7 +366,7 @@ export const kushiServerAdapter = (
         if (error._tag !== "CursorExpired") return err(error);
         // The server no longer knows the cursor: list the vault from scratch.
         listed = undefined;
-        return refresh();
+        return refreshList();
       }
       listed = {
         entries: relinks.follow(listed.entries, changes.value.changes),
@@ -348,7 +374,7 @@ export const kushiServerAdapter = (
       };
     }
     await cache.writeListing(listed);
-    if (offlineAll) void fetchAll();
+    if (offlineAccess === "browser") void fetchAll();
     return ok(undefined);
   };
 
@@ -555,7 +581,8 @@ export const kushiServerAdapter = (
   /** Sends the pending list in order, one change at a time; one run at once. */
   let sending: Promise<void> | undefined;
   const sendPending = (): Promise<void> => {
-    sending ??= (async () => {
+    if (sending !== undefined) return sending;
+    sending = (async () => {
       await loaded();
       let sentAny = false;
       for (;;) {
@@ -573,7 +600,9 @@ export const kushiServerAdapter = (
       }
     })().finally(() => {
       sending = undefined;
+      notify();
     });
+    notify();
     return sending;
   };
 
@@ -828,6 +857,19 @@ export const kushiServerAdapter = (
       await enqueue({ type: "create", path, text, token });
       return ok(versionOf(token));
     },
+    createFile: async (path, bytes) => {
+      // Text goes the way a new note does, offline too; other bytes only
+      // while the server is there, as the waiting list keeps text only.
+      const text = decodeUtf8(bytes);
+      if (text._tag === "Ok") return vault.createNote(path, text.value);
+      await loaded();
+      if (!direct()) return err(new VaultAccessFailed(new Offline()));
+      const created = reached(await ownCreate(path, bytes));
+      if (created._tag === "Err") return err(createError(created.error));
+      const { version, hash } = created.value;
+      listedNow({ kind: "file", path, version, hash });
+      return ok(versionOf(version));
+    },
     readVersion: async (path) => {
       await loaded();
       const refreshed = await refresh();
@@ -893,18 +935,30 @@ export const kushiServerAdapter = (
       online ? vault.moveFile(from, to, expected) : err(new VaultAccessFailed(new Offline())),
     remote: {
       online: () => online,
-      offlineAll: () => offlineAll,
-      setOfflineAll: (on) => {
-        if (on === offlineAll) return;
-        offlineAll = on;
-        options.offlineAll?.write(on);
+      pending: () => pending.length,
+      syncing: () => sending !== undefined || refreshing > 0,
+      lastSynced: () => lastSynced,
+      server: options.server,
+      hashes: () =>
+        new Map(
+          [...localEntries().values()].flatMap((entry): [NotePath, string][] =>
+            // A change waiting to be sent has no hash yet.
+            entry.kind === "file" && entry.hash !== "" ? [[entry.path, entry.hash]] : [],
+          ),
+        ),
+      offlineAccess: () => offlineAccess,
+      setOfflineAccess: (access) => {
+        if (access === offlineAccess) return;
+        offlineAccess = access;
+        options.offlineAccess?.write(access);
         notify();
-        if (on) void loaded().then(fetchAll);
+        if (access === "browser") void loaded().then(fetchAll);
       },
       subscribe: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
+      ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
     },
   };
   /** Offline, a move by the server waits for the connection too. */

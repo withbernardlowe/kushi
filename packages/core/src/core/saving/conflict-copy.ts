@@ -2,8 +2,8 @@ import { withoutNoteExtension } from "../vault/note-path.ts";
 
 const twoDigits = (value: number): string => String(value).padStart(2, "0");
 
-/** `MM-DD HH.mm` in the computer's local time. */
-const stampOf = (at: Date): string =>
+/** `MM-DD HH.mm` in the computer's local time: when a copy was made, in its name. */
+export const stampOf = (at: Date): string =>
   `${twoDigits(at.getMonth() + 1)}-${twoDigits(at.getDate())} ` +
   `${twoDigits(at.getHours())}.${twoDigits(at.getMinutes())}`;
 

@@ -35,6 +35,22 @@
   }
 }
 
+/* Immersed with the sync status in a warn state (offline): the status stays,
+   and can be clicked; the rest of the top bar fades, its paper and line too. */
+.top-bar[data-immersed="true"]:has(> .sync-status[data-tone="warn"]) {
+  opacity: 1;
+  background: transparent;
+  border-block-end-color: transparent;
+
+  & > :not(.sync-status, [popover]) {
+    opacity: 0;
+  }
+
+  & > .sync-status {
+    pointer-events: auto;
+  }
+}
+
 /* Buttons on the top bar have no outline (Button in docs/design-system.md). */
 .top-bar-button {
   display: grid;
@@ -81,6 +97,151 @@
 
 .breadcrumb-extension {
   color: var(--ink-faint);
+}
+
+/* SyncStatus (docs/design-system.md): a dot and a word left of ⋯, always
+   with text. Quiet when synced (an ok dot, ink-muted words); warn states
+   colour both. */
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-height);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  font: inherit;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--label);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  &[data-tone="warn"] {
+    color: var(--warn);
+  }
+}
+
+.sync-status-dot {
+  box-sizing: border-box;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--ok);
+
+  /* Sending or receiving: a ring, not yet the ok dot. */
+  [data-state="Syncing"] > & {
+    border: 1.5px solid var(--ink-muted);
+    background: none;
+  }
+
+  [data-tone="warn"] > & {
+    background: var(--warn);
+  }
+}
+
+/* The details the status opens: a floating layer below it, like Menu. */
+.sync-details {
+  inset: auto;
+  inline-size: 280px;
+  margin: var(--space-1) 0 0;
+  position-area: block-end span-inline-start;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-popover);
+  font: var(--ui-body);
+  color: var(--ink-muted);
+
+  &:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  & p,
+  & dl {
+    margin: 0;
+  }
+}
+
+.sync-details-heading {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sync-details-note {
+  color: var(--ink-quote);
+}
+
+/* A remark under the details, as the meta line says it. */
+.sync-details-aside {
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}
+
+/* An import's or a download's progress: a thin bar, the files done below it. */
+.sync-details-progress {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 4px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--label);
+  overflow: hidden;
+
+  &::-webkit-progress-bar {
+    background: var(--label);
+  }
+
+  &::-webkit-progress-value {
+    border-radius: var(--radius-full);
+    background: var(--ink-muted);
+  }
+
+  &::-moz-progress-bar {
+    border-radius: var(--radius-full);
+    background: var(--ink-muted);
+  }
+}
+
+.sync-details-count {
+  color: var(--ink-quote);
+}
+
+.sync-status-icon {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.sync-details-facts {
+  display: grid;
+  gap: var(--space-1);
+
+  & div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  & dd {
+    margin: 0;
+    color: var(--ink-quote);
+  }
 }
 
 /* Menu (docs/design-system.md): a floating layer below its button, flipping
@@ -149,17 +310,6 @@
   &[aria-disabled="true"] {
     color: var(--ink-faint);
     cursor: default;
-  }
-
-  /* A switch in the menu: its check mark at the end, where a shortcut would be. */
-  & .menu-check {
-    float: inline-end;
-    margin-inline-start: var(--space-5);
-    visibility: hidden;
-  }
-
-  &[aria-checked="true"] .menu-check {
-    visibility: visible;
   }
 
   &[aria-disabled="true"]:hover {
@@ -253,4 +403,56 @@
   margin: var(--space-2) 0 0;
   font: var(--ui-section);
   color: var(--danger);
+}
+
+/* 離線存取… (Dialog in docs/design-system.md): wider than a confirmation,
+   one bordered choice per kind of keeping, the chosen one on paper. */
+.offline-access-dialog:modal {
+  inline-size: min(500px, 100% - 2 * var(--space-4));
+}
+
+.offline-access-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.offline-access-choice {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  /* line-strong, not line: line hardly shows on raised paper in the dark theme. */
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+
+  &:has(:checked) {
+    border-color: var(--line-control);
+    background: var(--paper);
+  }
+
+  & input {
+    flex: none;
+    /* Centred on the first 20px line of ui-body: alignment, not spacing. */
+    margin: 3px 0 0;
+    accent-color: var(--ink);
+  }
+}
+
+.offline-access-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.offline-access-description {
+  color: var(--ink-quote);
+}
+
+.offline-access-note {
+  font: var(--ui-section);
+  color: var(--ink-meta);
 }

@@ -68,6 +68,10 @@ export const fakeKushiServer = (options: {
   const batchReads: (readonly NotePath[])[] = [];
   /** Whether the server cannot be reached, as when the device is offline. */
   let offline = false;
+  /** How many more files the server creates before it holds creates; undefined: no limit. */
+  let createsLeft: number | undefined;
+  /** The creates held, each going through when let go. */
+  let held: (() => void)[] = [];
   let issued = 0;
 
   const newTokens = () => {
@@ -182,7 +186,11 @@ export const fakeKushiServer = (options: {
         return inner.readMany(paths);
       }),
       write: guarded(inner.write),
-      create: guarded(inner.create),
+      create: guarded(async (...args: Parameters<typeof inner.create>) => {
+        if (createsLeft === 0) await new Promise<void>((resolve) => held.push(resolve));
+        else if (createsLeft !== undefined) createsLeft -= 1;
+        return inner.create(...args);
+      }),
       createFolder: guarded(inner.createFolder),
       deleteFile: guarded(inner.deleteFile),
       deleteFolder: guarded(inner.deleteFolder),
@@ -208,6 +216,23 @@ export const fakeKushiServer = (options: {
     /** The server can no longer be reached (true), or can again (false). */
     setOffline: (on: boolean) => {
       offline = on;
+    },
+    /**
+     * The server creates `count` more files, then holds every create
+     * unanswered, so a test can catch an import halfway.
+     */
+    holdCreatesAfter: (count: number) => {
+      createsLeft = count;
+    },
+    /** Creates are answered again, the held ones first. */
+    releaseCreates: () => {
+      createsLeft = undefined;
+      for (const release of held.splice(0)) release();
+    },
+    /** Creates are answered again; the held ones never are, as requests cut off when a tab closes. */
+    dropHeldCreates: () => {
+      createsLeft = undefined;
+      held = [];
     },
     /**
      * The person approves the sign-in the app sent the browser to at

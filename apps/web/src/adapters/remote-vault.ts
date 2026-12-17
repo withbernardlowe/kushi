@@ -1,13 +1,77 @@
 // What a vault in remote mode (遠端模式) tells the app beyond the `Vault`
-// minimum: whether its server can be reached now, and the device's switch
-// 離線也能打開全部筆記. The app asks for it by its presence, never by the
-// kind of adapter.
-import type { Vault } from "@kushi/core/core/vault/index.ts";
+// minimum: whether its server can be reached now, how its sync stands, and
+// how much of it this device keeps (離線存取). The app asks for it by its
+// presence, never by the kind of adapter.
+import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
+import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
+import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 
 /** Stops what a subscription started. */
 export type Unsubscribe = () => void;
 
-/** How a remote vault stands with its server, and the switches it offers. */
+/**
+ * Offline Access (離線存取): how much of a remote vault this device keeps.
+ * `opened`, the notes opened (the local cache, 本機快取), is the default;
+ * `browser` keeps every note's text in this browser; `folder` syncs the
+ * vault to a folder on this computer (the Local Copy, 本機副本).
+ */
+export type OfflineAccess = "opened" | "browser" | "folder";
+
+/**
+ * How far a long piece of work has gone: `done` of `total` files; `up` when
+ * it uploads a folder's files rather than downloading the vault into it.
+ */
+export type Progress = { readonly done: number; readonly total: number; readonly up?: boolean };
+
+/** What a folder on this computer would upload into an empty vault, and what it leaves out. */
+export type FolderToUpload = {
+  /** The folder's name. */
+  readonly folder: string;
+  readonly notes: number;
+  readonly others: number;
+  /** How many files and folders the rules leave out, and the first few names. */
+  readonly leftOut: number;
+  readonly leftOutNames: readonly string[];
+  /** Whether the folder has its own `.kushi/ignore`, which is kept. */
+  readonly hasRules: boolean;
+};
+
+/** A vault read and written in a folder on this computer, synced with the server. */
+export type SyncedAdapter = VaultAdapter & { readonly vault: RemoteVault };
+
+/**
+ * What came of syncing to a folder on this computer: the vault, now read
+ * and written in that folder (open it in place of the one open now); the
+ * picker closed; a folder holding files while the vault is empty, which
+ * `upload` binds and syncs once confirmed; or a folder that cannot be
+ * synced with the vault: both hold files, or it is bound to another vault.
+ */
+export type SyncToFolderOutcome =
+  | { readonly _tag: "Synced"; readonly adapter: SyncedAdapter }
+  | { readonly _tag: "Cancelled" }
+  | {
+      readonly _tag: "UploadExisting";
+      readonly survey: FolderToUpload;
+      readonly upload: () => AsyncResult<SyncedAdapter, SyncToFolderFailed>;
+    }
+  | { readonly _tag: "NotEmpty"; readonly folder: string };
+
+/** 離線存取 other than syncing to a folder on this computer: what a vault keeps once it stops. */
+export type BrowserOfflineAccess = Exclude<OfflineAccess, "folder">;
+
+/** Stopping the sync to the folder on this computer failed: `.kushi/local/` could not be deleted. */
+export class StopSyncFailed {
+  readonly _tag = "StopSyncFailed";
+  constructor(readonly cause: unknown) {}
+}
+
+/** The folder picker or the folder failed. */
+export class SyncToFolderFailed {
+  readonly _tag = "SyncToFolderFailed";
+  constructor(readonly cause: unknown) {}
+}
+
+/** How a remote vault stands with its server, and the settings it offers. */
 export interface RemoteStatus {
   /**
    * Whether the server can be reached, as far as the vault knows: its last
@@ -15,11 +79,54 @@ export interface RemoteStatus {
    * Offline, the vault is still read and written; renaming and moving wait.
    */
   readonly online: () => boolean;
-  /** Whether this device keeps every note's text, so any opens offline (預設關閉). */
-  readonly offlineAll: () => boolean;
-  /** Turns 離線也能打開全部筆記 on or off for this device. */
-  readonly setOfflineAll: (on: boolean) => void;
-  /** Calls `listener` whenever `online` or `offlineAll` may have changed. */
+  /** How many changes made here wait to be sent to the server (待送). */
+  readonly pending: () => number;
+  /** Whether changes are being sent or the file list brought up to date now. */
+  readonly syncing: () => boolean;
+  /** When the vault last matched the server with nothing waiting; undefined before that. */
+  readonly lastSynced: () => Date | undefined;
+  /** The server's origin, where it is known. */
+  readonly server: string | undefined;
+  /** How much of the vault this device keeps, for opening notes offline. */
+  readonly offlineAccess: () => OfflineAccess;
+  /** Sets how much of the vault this device keeps, and keeps that much from now on. */
+  readonly setOfflineAccess: (access: OfflineAccess) => void;
+  /**
+   * Asks for a folder on this computer and syncs the vault to it from now on
+   * (同步到電腦上的目錄). Needs a user gesture. Absent where the browser
+   * cannot pick a folder.
+   */
+  readonly syncToFolder?: () => AsyncResult<SyncToFolderOutcome, SyncToFolderFailed>;
+  /** The name of the folder on this computer the vault syncs to; absent when it syncs to none. */
+  readonly localFolder?: string;
+  /**
+   * Whether the folder on this computer the vault syncs to waits for the
+   * browser's permission again (同步暫停：需要許可), as after Chrome
+   * restarts: the vault is read and written on the server meanwhile.
+   */
+  readonly needsPermission?: () => boolean;
+  /**
+   * Asks the browser for the folder again (needs a user gesture); once it is
+   * given and the changes made meanwhile have reached the server, the vault
+   * read and written in the folder (open it in place of the one open now).
+   * Undefined when the person refused.
+   */
+  readonly allowFolder?: () => Promise<SyncedAdapter | undefined>;
+  /**
+   * Stops syncing to the folder on this computer (停止同步): its files stay,
+   * `.kushi/local/` goes, and the vault keeps `access` from now on; gives
+   * the vault as it opens now (open it in place of the one open now).
+   */
+  readonly stopSync?: (access: BrowserOfflineAccess) => AsyncResult<SyncedAdapter, StopSyncFailed>;
+  /** How far the first download into the folder has gone; undefined when none is going on. */
+  readonly download?: () => Progress | undefined;
+  /**
+   * The SHA-256 (lowercase hex) of each file as the server last listed it,
+   * by path; a file not listed yet, or with a change waiting to be sent, is
+   * left out. Lets an import tell the same content without downloading.
+   */
+  readonly hashes?: () => ReadonlyMap<NotePath, string>;
+  /** Calls `listener` whenever anything above may have changed. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
 }
 
