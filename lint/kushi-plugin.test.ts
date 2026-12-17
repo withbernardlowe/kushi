@@ -117,6 +117,8 @@ tester.run("package-imports", rule("package-imports"), {
     { code: "import path from 'node:path';", filename: CLI },
     // Shared tooling in the root package.json is there for every package's tests.
     { code: "import { test } from 'vitest';", filename: SERVER },
+    // The Workers runtime's own modules, for packages that declare its types.
+    { code: "import { DurableObject } from 'cloudflare:workers';", filename: SERVER },
     { code: "import React from 'react';", filename: WEB },
     { code: "import { createRoot } from 'react-dom/client';", filename: WEB },
     { code: "import { ok } from '@kushi/core/lib/result/index.ts';", filename: WEB },
@@ -162,6 +164,16 @@ tester.run("package-imports", rule("package-imports"), {
       code: "import { mountEditor } from '../../../../../apps/web/src/editor/view/index.ts';",
       filename: CORE,
       errors: [{ messageId: "outside" }],
+    },
+    {
+      code: "import { DurableObject } from 'cloudflare:workers';",
+      filename: WEB,
+      errors: [
+        {
+          messageId: "undeclared",
+          data: { dependency: "@cloudflare/workers-types", pkg: "@kushi/web" },
+        },
+      ],
     },
     {
       code: "import React from 'react';",

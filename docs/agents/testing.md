@@ -4,17 +4,27 @@
 
 測試框架是 Vitest，設定在根目錄的 `vitest.config.ts`，一次跑所有套件的測試；哪些檔案進哪個 project 寫在 `scripts/test-projects.ts`，瀏覽器的 project 用 app 自己的 `apps/web/vite.config.ts` build。測試檔放在被測的檔案旁邊，命名為 `*.test.ts`（或 `*.test.tsx`），跑哪一種環境由所在的套件與目錄決定，不用另外標註。新增的套件如果有測試，把它的 `src/` 加進 `scripts/test-projects.ts` 的 glob，`scripts/test-projects.test.ts` 會檢查每個測試檔都只落在一個 project。型別層面的保證（例如漏處理一個 `_tag` 要編譯失敗）用 `// @ts-expect-error` 寫進測試，由 `pnpm check` 的型別檢查驗證。
 
-測試依它要碰到什麼，分成兩種環境：
+測試依它要碰到什麼，分成三種環境：
 
 ## Node（不碰 DOM）
 
-適用於 `@kushi/core`（`lib/`、`core/`、`editor/core/`、`sync/`）、`apps/server`、`apps/cli`，以及 `scripts/`、`lint/` 裡的工具。
+適用於 `@kushi/core`（`lib/`、`core/`、`editor/core/`、`sync/`）、`apps/cli`，以及 `scripts/`、`lint/` 裡的工具。
 
 - 需要讀寫檔案的地方，傳入記憶體版本的轉接器，不碰真實的檔案系統。
 - 有「對任何輸入都成立」的性質時，用 fast-check 寫 property test，而不是只挑幾個例子。編輯器純核心至少要有這幾條：
   - 任何檔案讀進來再存回去，每個 byte 都一樣，包括任意 Unicode、CRLF、行尾空白、沒有結尾換行。
   - 任何一次編輯，只有被碰到的那幾列會改變。
 - 手感規則盡量寫在這一層驗證。它跑得快，也測得徹底。
+
+## 伺服器（workerd）
+
+適用於 `apps/server`：伺服器的 Worker 與 Durable Object。Vitest 的 `server` project 透過 `@cloudflare/vitest-plugin`，在部署時用的同一個 runtime（workerd）裡跑，用的是根目錄 `wrangler.jsonc` 描述的 Worker 與 binding，不連到 Cloudflare。`pnpm check` 和 `pnpm check:fast` 都跑它（workerd 啟動約多一秒）。
+
+- 從 HTTP 這一層測：`import { exports as worker } from "cloudflare:workers"`，再 `worker.default.fetch("https://kushi.test/…")`。不要寫成 `exports.default`，TypeScript 會把它當成 CommonJS 而讀錯型別。
+- Durable Object 裡面的事用 `cloudflare:test` 的 `runInDurableObject(stub, (instance, state) => …)`；`evictDurableObject(stub)` 讓物件下次被叫到時重新啟動（建構子會再跑一次，例如 SQLite 的 migration）。
+- 儲存空間只在測試檔之間隔離，同一個檔案的測試共用：每個測試用自己的物件（`env.VAULT.idFromName(crypto.randomUUID())`）。
+- `exports` 碰不到靜態檔（Workers Static Assets），所以「其他路徑交給 app 的靜態檔」不在這裡測。
+- 外掛會自動打開 `nodejs_compat`，所以測試裡能用的 Node API，部署後不一定有；伺服器的程式碼不要用 Node API。
 
 ## 瀏覽器（Vitest browser mode + Playwright）
 
@@ -70,7 +80,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - **50ms 上限**（`editor.perf.test.ts`，在 `pnpm test:perf` 裡，不在 `pnpm check` 裡，只在 Chromium）：一萬字筆記裡每個情境的 p95 小於 50ms，只擋任何機器上都看得出來的災難性退步。`[[` 在一萬與十萬個檔案時打字的情境也只受這個上限約束：照 ADR 0006，第一個字母幾乎符合所有名稱，搜尋本來就隨檔案數增加，超過上限就是該換二字索引的訊號。
 - **版本比較**（`pnpm perf:compare`，見下面）：同一台機器上交錯量測錨點版本與目前的版本，超過 1.2 倍就失敗。它抓的是 DOM 改動數看不到的變慢，例如每次按鍵重新解析整篇，或一點一點累積的退步。
 
-50ms 上限雖然只擋災難性的退步，量的仍是絕對毫秒：好幾個 agent 同時在一台機器上跑瀏覽器測試（load 6 到 10）時，它偶爾會紅，每次是不同的情境，同一份程式單獨跑又會通過（#139）。`pnpm check` 紅了應該代表程式真的壞了，所以時間關卡不放在 `pnpm check`，改由 `pnpm test:perf` 跑：Vitest 的 `perf` project 收 `apps/web/src/` 底下所有的 `*.perf.test.ts`，在瀏覽器裡跑，`node` 與 `browser` 兩個 project 都排除它們，`pnpm check` 只跑 `node` 與 `browser` 兩個 project。之後在 app 裡新增的時間關卡只要把檔名取成 `*.perf.test.ts`，不必改設定或 check 腳本（放在別的套件就要先在 `scripts/test-projects.ts` 把它加進 `perf` project）。CI 在動到編輯器的 PR 上由 `perf-compare` workflow 跑 `pnpm test:perf`（見下面的「版本比較」）；Firefox job 跑的是 `browser` project，本來就不含時間關卡。跟機器無關的 DOM 改動數關卡留在 `pnpm check`。
+50ms 上限雖然只擋災難性的退步，量的仍是絕對毫秒：好幾個 agent 同時在一台機器上跑瀏覽器測試（load 6 到 10）時，它偶爾會紅，每次是不同的情境，同一份程式單獨跑又會通過（#139）。`pnpm check` 紅了應該代表程式真的壞了，所以時間關卡不放在 `pnpm check`，改由 `pnpm test:perf` 跑：Vitest 的 `perf` project 收 `apps/web/src/` 底下所有的 `*.perf.test.ts`，在瀏覽器裡跑，`node` 與 `browser` 兩個 project 都排除它們，`pnpm check` 只跑 `node`、`server`、`browser` 三個 project。之後在 app 裡新增的時間關卡只要把檔名取成 `*.perf.test.ts`，不必改設定或 check 腳本（放在別的套件就要先在 `scripts/test-projects.ts` 把它加進 `perf` project）。CI 在動到編輯器的 PR 上由 `perf-compare` workflow 跑 `pnpm test:perf`（見下面的「版本比較」）；Firefox job 跑的是 `browser` project，本來就不含時間關卡。跟機器無關的 DOM 改動數關卡留在 `pnpm check`。
 
 長、短筆記的**時間比值**關卡延後到 #108：現在的編輯器每次輸入本來就有隨長度增加的工作（強制排版、對所有行的查詢），長短比已經在 2 倍左右，分不出現況和「每次重新解析整篇」這類退步，要等這些工作去掉後再上。
 

@@ -43,12 +43,14 @@ describe("route tree", () => {
 });
 
 describe("pnpm check", () => {
-  test("runs the Node and browser tests, leaving the timing gates to pnpm test:perf", () => {
+  test("runs the Node, server, and browser tests, leaving the timing gates to pnpm test:perf", () => {
     expect(tests?.command).toEqual([
       "vitest",
       "run",
       "--project",
       "node",
+      "--project",
+      "server",
       "--project",
       "browser",
       "--reporter",
@@ -58,9 +60,18 @@ describe("pnpm check", () => {
 });
 
 describe("pnpm check:fast", () => {
-  test("runs only the Node tests, leaving the browser tests to pnpm check and CI", () => {
+  test("runs the Node and server tests, leaving the browser tests to pnpm check and CI", () => {
     const vitest = FAST_STEPS.find((step) => step.name === "test");
-    expect(vitest?.command).toEqual(["vitest", "run", "--project", "node", "--reporter", "agent"]);
+    expect(vitest?.command).toEqual([
+      "vitest",
+      "run",
+      "--project",
+      "node",
+      "--project",
+      "server",
+      "--reporter",
+      "agent",
+    ]);
     expect(FAST_STEPS.map((step) => step.name)).toEqual(["routes", "typecheck", "lint", "test"]);
   });
 

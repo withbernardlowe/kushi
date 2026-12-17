@@ -97,9 +97,12 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  # PR preview: pr-<number>-kushi.<subdomain>.workers.dev, linked from one PR
-  # comment that each run updates. PRs from forks get no secrets, so they
-  # skip this job.
+  # PR preview: a Worker Preview named pr-<number>, at
+  # pr-<number>-kushi.<subdomain>.workers.dev, linked from one PR comment that
+  # each run updates. A Preview has Durable Objects of its own and binds the
+  # preview-only resources in the `previews` block of wrangler.jsonc, so it
+  # never touches production data. PRs from forks get no secrets, so they skip
+  # this job.
   preview:
     needs: check
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -118,7 +121,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm build
       - run: node scripts/verify-dist.ts
-      - name: Upload preview version
+      - name: Deploy the Worker Preview
         id: upload
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -126,12 +129,16 @@ jobs:
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          pnpm exec wrangler versions upload --preview-alias "pr-$PR_NUMBER"
-          url="$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")"
+          pnpm exec wrangler preview --name "pr-$PR_NUMBER"
+          url="$(jq -r 'select(.type == "preview") | .preview_urls[0] // empty' "$WRANGLER_OUTPUT_FILE_PATH")"
           if [ -z "$url" ]; then
-            echo "::error::wrangler did not report a preview alias URL; is preview_urls on in wrangler.jsonc?"
+            echo "::error::wrangler preview reported no Preview URL; see its output above."
             exit 1
           fi
+          case "$url" in
+            http*) ;;
+            *) url="https://$url" ;;
+          esac
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Comment the preview URL on the PR
         env:

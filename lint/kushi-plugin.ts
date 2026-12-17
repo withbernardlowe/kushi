@@ -259,7 +259,11 @@ const packageImports: Rule = {
         return;
       }
       if (isBuiltin(source) || source.startsWith("virtual:")) return;
-      const dependency = packageName(source);
+      // `cloudflare:workers` and friends are the Workers runtime's own modules;
+      // a package that runs there declares their types.
+      const dependency = source.startsWith("cloudflare:")
+        ? "@cloudflare/workers-types"
+        : packageName(source);
       // The root package.json holds the shared tooling (Vitest, fast-check) every package's tests use.
       if (
         dependency === own.name ||

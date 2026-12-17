@@ -223,7 +223,7 @@ WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%/}"
 WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%.workers.dev}"
 
 stage "建立 API token"
-say "CI 用這個 token 執行 wrangler deploy 和 wrangler versions upload。"
+say "CI 用這個 token 執行 wrangler deploy 和 wrangler preview。"
 open_url "https://dash.cloudflare.com/?to=/:account/api-tokens"
 step "在 Account API tokens 頁面選 Create Token，再選 Custom token 的 Get started。"
 step "Token name 填「kushi GitHub Actions」。"
