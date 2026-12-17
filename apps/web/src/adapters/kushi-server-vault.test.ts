@@ -39,3 +39,18 @@ describe("watching a vault on a Kushi server", () => {
     return undefined;
   });
 });
+
+describe("the capabilities of a vault on a Kushi server", () => {
+  test("include the server's search and history", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "今天天氣很好" } });
+    const { capabilities } = kushiServerAdapter("筆記", server);
+
+    const found = await (capabilities.search ?? panic("no search"))("天氣");
+    const versions = await (capabilities.history ?? panic("no history")).list(notePath("a.md"));
+
+    expect(found).toEqual(
+      expect.objectContaining({ _tag: "Ok", value: [expect.objectContaining({ path: "a.md" })] }),
+    );
+    expect(versions._tag).toBe("Ok");
+  });
+});

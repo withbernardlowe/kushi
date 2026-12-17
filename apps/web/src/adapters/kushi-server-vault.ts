@@ -48,6 +48,7 @@ import {
   type VaultAdapter,
   type ListEntry,
   type RequestError,
+  serverCapabilities,
   type ServerVault,
   type ServerVersion,
   type VersionConflict,
@@ -826,6 +827,8 @@ export const kushiServerAdapter = (
   return {
     vault: remoteVault,
     capabilities: {
+      // Search and history go to the server as they are; no UI uses them yet (M3).
+      ...serverCapabilities(server),
       watch,
       moveFolder: async (from, to) => {
         if (!online) return offlineMove();
