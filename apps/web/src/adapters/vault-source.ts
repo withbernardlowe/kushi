@@ -1,3 +1,4 @@
+import type { LocalCopyRecord } from "./local-copy-memory.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
@@ -18,8 +19,15 @@ export type VaultStart =
 /** A folder on this computer the app remembers, by its name: the browser gives no path. */
 export type LocalFolder = { readonly id: string; readonly name: string };
 
-/** A vault on the Kushi server signed in to, with how much of it this device keeps. */
-export type ServerVaultRow = VaultSummary & { readonly offlineAccess: OfflineAccess };
+/**
+ * A vault on the Kushi server signed in to, with how much of it this device
+ * keeps; synced to a folder on this computer, that folder's name and when
+ * it last synced.
+ */
+export type ServerVaultRow = VaultSummary & {
+  readonly offlineAccess: OfflineAccess;
+  readonly localCopy?: LocalCopyRecord;
+};
 
 /** The Kushi server signed in to: its vaults, or why it cannot be used now. */
 export type ServerVaults =
@@ -72,7 +80,7 @@ export interface ServerSignIn {
    */
   readonly signIn: (address: string) => AsyncResult<void, SignInFailed>;
   /** Opens `vault` on the server signed in to, and remembers it for next time. */
-  readonly choose: (vault: VaultSummary) => VaultAdapter;
+  readonly choose: (vault: VaultSummary) => Promise<VaultAdapter>;
   /** Creates a vault named `name` on the server and opens it. */
   readonly create: (name: string) => AsyncResult<VaultAdapter, ServerRequestFailed>;
   /** Sets how much of `vault` on the server signed in to this device keeps. */

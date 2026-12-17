@@ -1,0 +1,69 @@
+// The format of a Local Copy's `.kushi/local/`, shared by the CLI and the
+// app. The texts below are what the CLI writes; a change that breaks them
+// breaks a folder one of the two has bound for the other.
+import { expect, test } from "vitest";
+import {
+  EMPTY_LOCAL_SYNC_STATE,
+  localStateText,
+  parseLocalBinding,
+  parseLocalSyncState,
+} from "./local-state.ts";
+
+const BINDING_TEXT = `{
+  "server": "https://kushi.example.com",
+  "vault": "vault-1"
+}
+`;
+
+const STATE_TEXT = `{
+  "cursor": "c-42",
+  "base": {
+    "files": {
+      "a.md": "aaa",
+      "img/b.png": "bbb"
+    },
+    "folders": [
+      "img"
+    ]
+  },
+  "skipped": [
+    {
+      "path": "CON.md",
+      "reason": "cannotHold",
+      "detail": "Windows"
+    }
+  ]
+}
+`;
+
+test("a binding reads from and writes to the CLI's text", () => {
+  const binding = parseLocalBinding(JSON.parse(BINDING_TEXT));
+
+  expect(binding).toEqual({ server: "https://kushi.example.com", vault: "vault-1" });
+  expect(localStateText({ server: "https://kushi.example.com", vault: "vault-1" })).toBe(
+    BINDING_TEXT,
+  );
+});
+
+test("a sync state reads from and writes to the CLI's text", () => {
+  const state = parseLocalSyncState(JSON.parse(STATE_TEXT));
+
+  expect(state).toEqual({
+    cursor: "c-42",
+    base: { files: { "a.md": "aaa", "img/b.png": "bbb" }, folders: ["img"] },
+    skipped: [{ path: "CON.md", reason: "cannotHold", detail: "Windows" }],
+  });
+  expect(state === undefined ? "" : localStateText(state)).toBe(STATE_TEXT);
+});
+
+test("what is not a binding or a sync state is undefined", () => {
+  expect(parseLocalBinding({ server: "x" })).toBeUndefined();
+  expect(parseLocalBinding("binding")).toBeUndefined();
+  expect(parseLocalSyncState({ cursor: "c" })).toBeUndefined();
+});
+
+test("a state before the first sync has no cursor and nothing in its base", () => {
+  expect(parseLocalSyncState(JSON.parse(localStateText(EMPTY_LOCAL_SYNC_STATE)))).toEqual(
+    EMPTY_LOCAL_SYNC_STATE,
+  );
+});

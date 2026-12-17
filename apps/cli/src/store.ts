@@ -6,8 +6,15 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type AsyncResult, err, fromPromise, ok, tryCatch } from "@kushi/core/lib/result/index.ts";
-import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
-import { EMPTY_MIRROR_BASE, type MirrorBase, type SkippedPath } from "@kushi/core/sync/mirror.ts";
+import {
+  EMPTY_LOCAL_SYNC_STATE,
+  LOCAL_BINDING_PATH,
+  LOCAL_SYNC_STATE_PATH,
+  type LocalBinding,
+  type LocalSyncState,
+  parseLocalBinding,
+  parseLocalSyncState,
+} from "@kushi/core/sync/local-state.ts";
 import { codeOf } from "./node-folder.ts";
 import type { Tokens } from "./server.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
@@ -91,21 +98,16 @@ export const deleteTokens = async (
 };
 
 // A folder's binding and sync state -----------------------------------------
+// The format is the Local Copy's, shared with the app (`@kushi/core/sync/local-state.ts`).
 
 /** Which server and vault a folder mirrors. */
-export type Binding = { readonly server: string; readonly vault: string };
+export type Binding = LocalBinding;
 
 /** Where a folder's last sync left off. */
-export type SyncState = {
-  readonly cursor: string | undefined;
-  readonly base: MirrorBase;
-  /** What the last sync left as it was, for `kushi status`. */
-  readonly skipped: readonly SkippedPath[];
-};
+export type SyncState = LocalSyncState;
 
-const stateDir = (folder: string) => join(folder, ...LOCAL_STATE_FOLDER.split("/"));
-const bindingFile = (folder: string) => join(stateDir(folder), "binding.json");
-const stateFile = (folder: string) => join(stateDir(folder), "state.json");
+const bindingFile = (folder: string) => join(folder, ...LOCAL_BINDING_PATH.split("/"));
+const stateFile = (folder: string) => join(folder, ...LOCAL_SYNC_STATE_PATH.split("/"));
 
 export const saveBinding = (folder: string, binding: Binding) =>
   writeJson(bindingFile(folder), binding);
@@ -117,69 +119,23 @@ export const loadBinding = async (
   const file = bindingFile(folder);
   const json = await readJson(file);
   if (json._tag === "Err") return json;
-  const value = json.value;
-  if (value === undefined) return ok(undefined);
-  if (
-    !isRecord(value) ||
-    typeof value["server"] !== "string" ||
-    typeof value["vault"] !== "string"
-  ) {
-    return err(new StoreFailed(file, "not a binding"));
-  }
-  return ok({ server: value["server"], vault: value["vault"] });
+  if (json.value === undefined) return ok(undefined);
+  const binding = parseLocalBinding(json.value);
+  return binding === undefined ? err(new StoreFailed(file, "not a binding")) : ok(binding);
 };
 
-export const EMPTY_STATE: SyncState = { cursor: undefined, base: EMPTY_MIRROR_BASE, skipped: [] };
+export const EMPTY_STATE: SyncState = EMPTY_LOCAL_SYNC_STATE;
 
 export const saveState = (folder: string, state: SyncState) => writeJson(stateFile(folder), state);
-
-const parseSkipped = (value: unknown): SkippedPath[] =>
-  Array.isArray(value)
-    ? value.flatMap((entry): SkippedPath[] => {
-        if (!isRecord(entry) || typeof entry["path"] !== "string") return [];
-        const reason = entry["reason"];
-        if (
-          reason !== "cannotHold" &&
-          reason !== "caseClash" &&
-          reason !== "kindClash" &&
-          reason !== "changedDuringSync"
-        ) {
-          return [];
-        }
-        const detail = entry["detail"];
-        return [
-          typeof detail === "string"
-            ? { path: entry["path"], reason, detail }
-            : { path: entry["path"], reason },
-        ];
-      })
-    : [];
 
 /** The folder's sync state; the empty state before its first sync. */
 export const loadState = async (folder: string): AsyncResult<SyncState, StoreFailed> => {
   const file = stateFile(folder);
   const json = await readJson(file);
   if (json._tag === "Err") return json;
-  const value = json.value;
-  if (value === undefined) return ok(EMPTY_STATE);
-  const base = isRecord(value) ? value["base"] : undefined;
-  if (!isRecord(value) || !isRecord(base) || !isRecord(base["files"])) {
-    return err(new StoreFailed(file, "not a sync state"));
-  }
-  const files = Object.fromEntries(
-    Object.entries(base["files"]).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
-  const folders = Array.isArray(base["folders"])
-    ? base["folders"].filter((entry): entry is string => typeof entry === "string")
-    : [];
-  const cursor = value["cursor"];
-  return ok({
-    cursor: typeof cursor === "string" ? cursor : undefined,
-    base: { files, folders },
-    skipped: parseSkipped(value["skipped"]),
-  });
+  if (json.value === undefined) return ok(EMPTY_STATE);
+  const state = parseLocalSyncState(json.value);
+  return state === undefined ? err(new StoreFailed(file, "not a sync state")) : ok(state);
 };
 
 /**

@@ -36,6 +36,21 @@ describe("the sync status", () => {
     ]);
   });
 
+  test("while the first download into a folder on the computer goes on, is 下載中 with how far it is", () => {
+    expect(shown(remote({ syncing: true, download: { done: 2, total: 5 } }))).toEqual([
+      "下載中 40%",
+      "quiet",
+    ]);
+    expect(shown(remote({ syncing: true, download: { done: 0, total: 0 } }))).toEqual([
+      "下載中 0%",
+      "quiet",
+    ]);
+    expect(shown(remote({ online: false, pending: 1, download: { done: 2, total: 5 } }))).toEqual([
+      "離線 · 1 筆待送",
+      "warn",
+    ]);
+  });
+
   test("while importing, is 匯入中 with how far it has come, over syncing but not over offline", () => {
     const importing = { source: "「筆記」", done: 1206, total: 4826 };
     expect(shown(remote({ syncing: true }), importing)).toEqual(["匯入中 24%", "quiet"]);

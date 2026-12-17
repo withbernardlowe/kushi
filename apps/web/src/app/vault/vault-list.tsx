@@ -7,7 +7,9 @@ import type {
   VaultList,
 } from "../../adapters/vault-source.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
+import type { LocalCopyRecord } from "../../adapters/local-copy-memory.ts";
 import { itemsIn, moveFocus } from "../shell/menu.ts";
+import { agoLabel } from "../shell/sync-state.ts";
 import { OfflineAccessDialog } from "../shell/offline-access-dialog.tsx";
 import { CreateServerVault, hostOf, ServerConnect, troubleText } from "./server-sign-in.tsx";
 
@@ -17,20 +19,32 @@ import { CreateServerVault, hostOf, ServerConnect, troubleText } from "./server-
  */
 export type RowAccess =
   | { readonly _tag: "Local" }
-  | { readonly _tag: "Remote"; readonly offlineAccess: OfflineAccess };
+  | {
+      readonly _tag: "Remote";
+      readonly offlineAccess: OfflineAccess;
+      /** The folder on this computer it syncs to, and when it last synced. */
+      readonly localCopy?: LocalCopyRecord;
+    };
 
 const OFFLINE_ACCESS_TEXT: Readonly<Record<OfflineAccess, string>> = {
   opened: "只存打開過的筆記",
   browser: "瀏覽器裡存全部筆記",
+  folder: "同步到電腦上的目錄",
 };
 
-/** What a row says on its right. */
-export const accessText = (access: RowAccess): string => {
+/** What a row says on its right, at `now`. */
+export const accessText = (access: RowAccess, now = new Date()): string => {
   switch (access._tag) {
     case "Local":
       return "本機模式";
-    case "Remote":
-      return OFFLINE_ACCESS_TEXT[access.offlineAccess];
+    case "Remote": {
+      const copy = access.localCopy;
+      if (access.offlineAccess !== "folder" || copy === undefined) {
+        return OFFLINE_ACCESS_TEXT[access.offlineAccess];
+      }
+      const synced = copy.syncedAt === undefined ? "" : ` · ${agoLabel(copy.syncedAt, now)}同步`;
+      return `同步到電腦上的「${copy.folder}」目錄${synced}`;
+    }
     default:
       return unreachable(access);
   }
@@ -177,7 +191,11 @@ const ServerGroup = (props: {
                 key={vault.id}
                 name={vault.name}
                 icon={<CloudIcon />}
-                access={{ _tag: "Remote", offlineAccess: vault.offlineAccess }}
+                access={{
+                  _tag: "Remote",
+                  offlineAccess: vault.offlineAccess,
+                  ...(vault.localCopy === undefined ? {} : { localCopy: vault.localCopy }),
+                }}
                 onOpen={() => props.onChoose(vault)}
                 onOfflineAccess={() => props.onOfflineAccess(vault)}
               />

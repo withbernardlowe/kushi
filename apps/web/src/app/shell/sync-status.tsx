@@ -43,6 +43,8 @@ export const SyncStatus = (props: { readonly vaultName: string; readonly remote:
       >
         {state._tag === "Importing" ? (
           <ImportIcon />
+        ) : state._tag === "Downloading" ? (
+          <DownloadIcon />
         ) : (
           <span className="sync-status-dot" aria-hidden="true" />
         )}
@@ -82,10 +84,21 @@ const SyncDetails = (props: {
   if (remote.lastSynced !== undefined) {
     facts.push(["上次同步", agoLabel(remote.lastSynced, props.now)]);
   }
+  if (remote.localFolder !== undefined) facts.push(["電腦上的目錄", `「${remote.localFolder}」`]);
   if (remote.server !== undefined) facts.push(["伺服器", serverLabel(remote.server)]);
   return (
     <>
-      <p className="sync-details-heading">{headingOf(state, props.vaultName)}</p>
+      <p className="sync-details-heading">
+        {headingOf(state, props.vaultName, remote.localFolder)}
+      </p>
+      {state._tag === "Downloading" && (
+        <>
+          <progress className="sync-details-progress" value={state.done} max={state.total} />
+          <p className="sync-details-count">
+            {counted(state.done)} / {counted(state.total)} 個檔案
+          </p>
+        </>
+      )}
       {noteOf(state)}
       {facts.length > 0 && (
         <dl className="sync-details-facts">
@@ -97,9 +110,32 @@ const SyncDetails = (props: {
           ))}
         </dl>
       )}
+      {remote.localFolder !== undefined && state._tag !== "Downloading" && (
+        <p className="sync-details-aside">
+          Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
+        </p>
+      )}
     </>
   );
 };
+
+/** ↓ into the folder on the computer: an arrow down, 14px, 1.5 stroke with round caps. */
+const DownloadIcon = () => (
+  <svg
+    className="sync-status-icon"
+    viewBox="0 0 16 16"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+  >
+    <path
+      d="M8 4v8M4.5 8.5 8 12l3.5-3.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 /** ↑ into the vault: an arrow up, 14px, 1.5 stroke with round caps. */
 const ImportIcon = () => (
@@ -136,12 +172,14 @@ const ImportDetails = (props: { readonly state: Extract<SyncState, { _tag: "Impo
   );
 };
 
-const headingOf = (state: SyncState, vaultName: string): string => {
+const headingOf = (state: SyncState, vaultName: string, folder?: string): string => {
   switch (state._tag) {
     case "Synced":
       return `「${vaultName}」已同步`;
     case "Syncing":
       return `「${vaultName}」同步中`;
+    case "Downloading":
+      return `正在把「${vaultName}」下載到電腦上的「${folder ?? vaultName}」目錄`;
     case "Importing":
       return `正在匯入${state.source}`;
     case "Offline":
@@ -156,6 +194,12 @@ const noteOf = (state: SyncState): ReactNode => {
     case "Synced":
     case "Syncing":
       return null;
+    case "Downloading":
+      return (
+        <p className="sync-details-aside">
+          下載完之前，還沒下載的筆記照樣從伺服器打開。關掉 Kushi 時暫停，下次打開接著下載。
+        </p>
+      );
     case "Importing":
       return (
         <p className="sync-details-note">

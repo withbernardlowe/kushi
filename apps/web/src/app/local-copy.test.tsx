@@ -1,0 +1,479 @@
+// 同步到電腦上的目錄 (the Local Copy, 本機副本): a vault on a server kept as
+// real files in a folder on this computer, synced while Kushi is open. The
+// folder is a folder in the origin private file system, handed to the app
+// by a directory picker that answers at once.
+import { afterEach, describe, expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import {
+  type OpenServerVault,
+  type SettingStore,
+  withKushiServer,
+} from "../adapters/kushi-server-source.ts";
+import { indexedDbLocalCopyMemory } from "../adapters/local-copy-memory.ts";
+import type { DirectoryPicker } from "../adapters/local-vault-source.ts";
+import type { VaultSource } from "../adapters/vault-source.ts";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
+import { err, panic } from "@kushi/core/lib/result/index.ts";
+import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
+import {
+  parseLocalBinding,
+  parseLocalSyncState,
+  localStateText,
+} from "@kushi/core/sync/local-state.ts";
+import { type MemoryServerSeed, ServerUnreachable } from "@kushi/core/sync/index.ts";
+import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
+
+const APP_ORIGIN = "https://app.kushi.test";
+const SCRATCH = "local-copy-tests";
+
+/** The IndexedDB databases the tests made, deleted after each test. */
+const databases: string[] = [];
+
+const deleteDatabase = (name: string) =>
+  new Promise((resolve) => {
+    indexedDB.deleteDatabase(name).onsuccess = resolve;
+  });
+
+afterEach(async () => {
+  unmountApps();
+  // The folders the file tree keeps open, by vault.
+  localStorage.clear();
+  await Promise.all(databases.splice(0).map(deleteDatabase));
+  // A sync of the app just unmounted may still be writing: try until it is done.
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const removed = await (
+      await navigator.storage.getDirectory()
+    )
+      .removeEntry(SCRATCH, { recursive: true })
+      .then(
+        () => true,
+        (cause: unknown) => cause instanceof DOMException && cause.name === "NotFoundError",
+      );
+    if (removed) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+});
+
+const memorySettings = (): SettingStore => {
+  const stored = new Map<string, string>();
+  return {
+    read: (key) => stored.get(key),
+    write: (key, value) => {
+      if (value === undefined) stored.delete(key);
+      else stored.set(key, value);
+    },
+  };
+};
+
+/** One computer: its settings, its databases, and the folder its picker gives. */
+type Device = {
+  readonly settings: SettingStore;
+  readonly cache: string;
+  readonly copies: string;
+  readonly folder: FileSystemDirectoryHandle;
+};
+
+const newDevice = async (name = "日記本"): Promise<Device> => {
+  const cache = `kushi-cache-test-${crypto.randomUUID()}`;
+  const copies = `kushi-copies-test-${crypto.randomUUID()}`;
+  databases.push(cache, copies);
+  const scratch = await (
+    await navigator.storage.getDirectory()
+  ).getDirectoryHandle(SCRATCH, { create: true });
+  const box = await scratch.getDirectoryHandle(crypto.randomUUID(), { create: true });
+  const folder = await box.getDirectoryHandle(name, { create: true });
+  return { settings: memorySettings(), cache, copies, folder };
+};
+
+const pickerOf = (device: Device): DirectoryPicker => ({
+  showDirectoryPicker: async () => device.folder,
+});
+
+const visit = (
+  server: FakeKushiServer,
+  device: Device,
+  options: {
+    readonly callback?: string;
+    readonly redirects?: string[];
+    readonly picker?: DirectoryPicker;
+    readonly openVault?: OpenServerVault;
+  } = {},
+): VaultSource =>
+  withKushiServer(fakeVaultSource({}), {
+    appOrigin: APP_ORIGIN,
+    fetch: server.fetch,
+    openVault: options.openVault ?? server.openVault,
+    settings: device.settings,
+    cache: device.cache,
+    redirect: (url) => options.redirects?.push(url),
+    callback: options.callback,
+    picker: options.picker ?? pickerOf(device),
+    localCopies: indexedDbLocalCopyMemory(device.copies),
+    syncDelay: 0,
+  });
+
+const signIn = async (
+  server: FakeKushiServer,
+  device: Device,
+  options: { readonly picker?: DirectoryPicker; readonly openVault?: OpenServerVault } = {},
+) => {
+  const redirects: string[] = [];
+  await renderApp("/", visit(server, device, { redirects, ...options }));
+  await userEvent.click(page.getByRole("button", { name: "連到 Kushi 伺服器" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "伺服器網址" }), server.origin);
+  await userEvent.click(page.getByRole("button", { name: "登入" }));
+  await expect
+    .poll(() => signInProgress(redirects, []))
+    .toEqual(expect.objectContaining({ redirects: 1 }));
+  const callback = server.approve(redirects[0] ?? "");
+  unmountApps();
+  const clock = createManualClock();
+  await renderApp("/", visit(server, device, { callback, ...options }), { clock });
+  return { clock };
+};
+
+const comeBack = async (server: FakeKushiServer, device: Device, path = "/") => {
+  unmountApps();
+  const clock = createManualClock();
+  await renderApp(path, visit(server, device), { clock });
+  return { clock };
+};
+
+const SYNC_TO_FOLDER = "同步到電腦上的目錄";
+
+/** How long a poll waits for a sync: it reads and writes a real folder, slow on a busy machine. */
+const SYNCED = { timeout: 5000 };
+
+const openOfflineAccess = async () => {
+  await userEvent.click(page.getByRole("button", { name: "更多" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+};
+
+/** 離線存取… → 同步到電腦上的目錄 → 選擇目錄…, the picker answering with the device's folder. */
+const syncToFolder = async () => {
+  await openOfflineAccess();
+  await userEvent.click(page.getByRole("radio", { name: new RegExp(`^${SYNC_TO_FOLDER}`) }));
+  await userEvent.click(page.getByRole("button", { name: "選擇目錄…" }));
+};
+
+// The folder on the computer -------------------------------------------------
+
+const handleAt = async (
+  root: FileSystemDirectoryHandle,
+  path: string,
+): Promise<FileSystemFileHandle> => {
+  const segments = path.split("/");
+  const name = segments.pop() ?? panic("empty path");
+  let folder = root;
+  for (const segment of segments) folder = await folder.getDirectoryHandle(segment);
+  return folder.getFileHandle(name);
+};
+
+const bytesAt = async (root: FileSystemDirectoryHandle, path: string) =>
+  new Uint8Array(await (await (await handleAt(root, path)).getFile()).arrayBuffer());
+
+const textAt = async (root: FileSystemDirectoryHandle, path: string) => {
+  const text = decodeUtf8(await bytesAt(root, path));
+  return text._tag === "Ok" ? text.value : panic("not UTF-8");
+};
+
+const writeAt = async (root: FileSystemDirectoryHandle, path: string, text: string) => {
+  const segments = path.split("/");
+  const name = segments.pop() ?? panic("empty path");
+  let folder = root;
+  for (const segment of segments) {
+    folder = await folder.getDirectoryHandle(segment, { create: true });
+  }
+  const writable = await (await folder.getFileHandle(name, { create: true })).createWritable();
+  await writable.write(text);
+  await writable.close();
+};
+
+/** Every file in the folder, its path from the root, `.kushi/local/tmp` left out. */
+const filesIn = async (root: FileSystemDirectoryHandle): Promise<string[]> => {
+  const files: string[] = [];
+  const walk = async (folder: FileSystemDirectoryHandle, prefix: string) => {
+    for await (const handle of folder.values()) {
+      const path = `${prefix}${handle.name}`;
+      if (handle.kind === "directory") {
+        if (path !== ".kushi/local/tmp") await walk(handle, `${path}/`);
+      } else files.push(path);
+    }
+  };
+  await walk(root, "");
+  return files.toSorted();
+};
+
+/** The text at `path` in the folder; undefined while it is not there. */
+const textIfThere = async (root: FileSystemDirectoryHandle, path: string) =>
+  (await filesIn(root)).includes(path) ? textAt(root, path) : undefined;
+
+// The server -------------------------------------------------------------------
+
+const textOn = async (server: FakeKushiServer, path: string) => {
+  const read = await server.vault("日記本").read(notePath(path));
+  if (read._tag === "Err") return undefined;
+  const text = decodeUtf8(read.value.content);
+  return text._tag === "Ok" ? text.value : undefined;
+};
+
+const writeOnServer = async (server: FakeKushiServer, path: string, text: string) => {
+  const vault = server.vault("日記本");
+  const listing = await vault.list();
+  if (listing._tag === "Err") panic("list failed");
+  else {
+    const entry = listing.value.entries.find((each) => each.path === path);
+    if (entry?.kind === "file") await vault.write(notePath(path), encodeUtf8(text), entry.version);
+    else await vault.create(notePath(path), encodeUtf8(text));
+  }
+};
+
+const PICTURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
+  日記本: { files: { "a.md": "# 甲\n", "日記/散步.md": "# 散步\n", "圖/p.png": PICTURE } },
+});
+
+/**
+ * A server of its own for each test: a Local Copy syncs under a lock named
+ * after its server and vault, and an app a test unmounted may still hold it.
+ */
+const newServer = () =>
+  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults: diary() });
+
+const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
+const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
+const editor = () =>
+  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+
+const typeAtStart = async (text: string) => {
+  await expect.poll(() => document.querySelector(".kushi-line")?.textContent).toBeTruthy();
+  await userEvent.click(editor());
+  await userEvent.keyboard(`{ControlOrMeta>}{Home}{/ControlOrMeta}${text}`);
+};
+
+const EVERY_FILE = [
+  ".kushi/local/binding.json",
+  ".kushi/local/state.json",
+  "a.md",
+  "圖/p.png",
+  "日記/散步.md",
+];
+
+describe("同步到電腦上的目錄", () => {
+  test("an empty folder gets every file of the vault, attachments too, and is bound to it", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+
+    await syncToFolder();
+
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    expect(await textAt(device.folder, "日記/散步.md")).toBe("# 散步\n");
+    expect(await bytesAt(device.folder, "圖/p.png")).toEqual(PICTURE);
+    const binding = parseLocalBinding(
+      JSON.parse(await textAt(device.folder, ".kushi/local/binding.json")),
+    );
+    expect(binding).toEqual({ server: server.origin, vault: "vault-1" });
+    await expect
+      .poll(async () =>
+        Object.keys(
+          parseLocalSyncState(JSON.parse(await textAt(device.folder, ".kushi/local/state.json")))
+            ?.base.files ?? {},
+        ).toSorted(),
+      )
+      .toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("the sync status says which folder on the computer, and that it syncs only while Kushi is open", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    await userEvent.click(page.getByRole("button", { name: "已同步" }));
+
+    await expect.poll(detailsText).toContain("電腦上的目錄「日記本」");
+    expect(detailsText()).toContain("Kushi 關著時不同步，要一直同步，用 kushi sync --watch。");
+  });
+
+  test("the vault list says which folder the vault syncs to, and when it last synced", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    await userEvent.click(page.getByRole("button", { name: "更多" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+
+    await expect
+      .element(page.getByRole("button", { name: "日記本" }))
+      .toHaveAccessibleDescription("同步到電腦上的「日記本」目錄 · 剛剛同步");
+    // Opened from the list, it is read and written in the folder again.
+    await userEvent.click(page.getByRole("button", { name: "日記本" }));
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await userEvent.click(page.getByRole("button", { name: "已同步" }));
+    await expect.poll(detailsText).toContain("電腦上的目錄「日記本」");
+  });
+
+  test("a note changed in Kushi goes to the folder and to the server", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    const { clock } = await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await typeAtStart("新");
+    clock.advance(1000);
+
+    await expect.poll(() => textAt(device.folder, "a.md"), SYNCED).toBe("# 新甲\n");
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 新甲\n");
+  });
+
+  test("a change another device makes on the server comes into the folder", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    await writeOnServer(server, "日記/散步.md", "# 散步\n手機上寫的\n");
+    await writeOnServer(server, "手機.md", "# 手機\n");
+
+    await expect
+      .poll(() => textIfThere(device.folder, "日記/散步.md"), SYNCED)
+      .toBe("# 散步\n手機上寫的\n");
+    await expect.poll(() => textIfThere(device.folder, "手機.md"), SYNCED).toBe("# 手機\n");
+    await expect.element(page.getByRole("treeitem", { name: "手機.md" })).toBeVisible();
+  });
+
+  test("opened again after the server changed meanwhile, the folder catches up", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    unmountApps();
+
+    await writeOnServer(server, "a.md", "# 甲\n關著時改的\n");
+    await comeBack(server, device);
+
+    await expect.poll(() => textIfThere(device.folder, "a.md"), SYNCED).toBe("# 甲\n關著時改的\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("while the download goes on, the top bar says how far, and a note not down yet opens from the server", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    // The picture comes down only once the test lets it.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        read: async (path) => {
+          if (path === "圖/p.png") await held;
+          return inner.read(path);
+        },
+      };
+    };
+    await signIn(server, device, { openVault: holding });
+
+    await syncToFolder();
+
+    await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
+    await userEvent.click(page.getByRole("treeitem", { name: "日記" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }));
+    await expect.poll(() => document.querySelector(".kushi-line")?.textContent).toBe("# 散步");
+    expect(await filesIn(device.folder)).not.toContain("日記/散步.md");
+    letThrough();
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("a download cut short goes on the next time Kushi opens", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    // The picture's download never ends until the app closes, cutting it off.
+    let close: () => void = () => undefined;
+    const closed = new Promise<void>((resolve) => {
+      close = resolve;
+    });
+    const cutShort: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        read: async (path) => {
+          if (path !== "圖/p.png") return inner.read(path);
+          await closed;
+          return err(new ServerUnreachable("the app closed"));
+        },
+      };
+    };
+    await signIn(server, device, { openVault: cutShort });
+    await syncToFolder();
+    await expect.poll(() => textIfThere(device.folder, "a.md"), SYNCED).toBe("# 甲\n");
+    unmountApps();
+    close();
+
+    await comeBack(server, device);
+
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+  });
+
+  test("a folder the CLI bound to the vault is taken as it is, its files kept", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    // As `kushi init` and a first `kushi sync` leave it, and one note changed since.
+    await writeAt(
+      device.folder,
+      ".kushi/local/binding.json",
+      localStateText({ server: server.origin, vault: "vault-1" }),
+    );
+    await writeAt(device.folder, "a.md", "# 甲\nCLI 同步後改的\n");
+    await writeAt(device.folder, "日記/散步.md", "# 散步\n");
+    await writeAt(
+      device.folder,
+      ".kushi/local/state.json",
+      localStateText({
+        cursor: undefined,
+        base: {
+          files: {
+            "a.md": sha256Hex(encodeUtf8("# 甲\n")),
+            "日記/散步.md": sha256Hex(encodeUtf8("# 散步\n")),
+          },
+          folders: ["日記"],
+        },
+        skipped: [],
+      }),
+    );
+    await signIn(server, device);
+
+    await syncToFolder();
+
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 甲\nCLI 同步後改的\n");
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+  });
+
+  test("a browser without a directory picker does not offer it", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device, { picker: { showDirectoryPicker: undefined } });
+
+    await openOfflineAccess();
+
+    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeVisible();
+    expect(document.body.textContent).not.toContain(SYNC_TO_FOLDER);
+  });
+});

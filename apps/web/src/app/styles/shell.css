@@ -187,7 +187,13 @@
   color: var(--ink-quote);
 }
 
-/* An import's progress: a thin bar, the files done below it. */
+/* A remark under the details, as the meta line says it. */
+.sync-details-aside {
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}
+
+/* An import's or a download's progress: a thin bar, the files done below it. */
 .sync-details-progress {
   appearance: none;
   display: block;
@@ -443,4 +449,9 @@
 
 .offline-access-description {
   color: var(--ink-quote);
+}
+
+.offline-access-note {
+  font: var(--ui-section);
+  color: var(--ink-meta);
 }

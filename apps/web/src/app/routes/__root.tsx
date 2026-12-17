@@ -295,10 +295,10 @@ const Workspace = () => {
             : {
                 server: {
                   signIn: server,
-                  onChoose: (summary) => {
-                    const { vault, capabilities } = server.choose(summary);
-                    void switchTo(vault, capabilities);
-                  },
+                  onChoose: (summary) =>
+                    void server
+                      .choose(summary)
+                      .then(({ vault, capabilities }) => switchTo(vault, capabilities)),
                   onCreate: async (name) => {
                     const created = await server.create(name);
                     if (created._tag === "Err") return false;
@@ -326,6 +326,7 @@ const Workspace = () => {
                       key={generation}
                       vault={state.vault}
                       onOpenOther={() => void openOther()}
+                      onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
                       onSwitchVault={() => void switchVault()}
                     />
                   </CapabilitiesContext>

@@ -28,6 +28,17 @@ import {
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import { offlineAccessSetting, readOfflineAccess, writeOfflineAccess } from "./offline-access.ts";
+import type { DirectoryPicker } from "./local-vault-source.ts";
+import { localCopyAdapter } from "./local-copy.ts";
+import { pickLocalCopyFolder } from "./local-copy-folder.ts";
+import {
+  indexedDbLocalCopyMemory,
+  type LocalCopyMemory,
+  readLocalCopyRecord,
+  writeLocalCopyRecord,
+} from "./local-copy-memory.ts";
+import type { RemoteVault, SyncToFolderOutcome } from "./remote-vault.ts";
+import { SyncToFolderFailed } from "./remote-vault.ts";
 import {
   ServerRequestFailed,
   type ServerSignIn,
@@ -77,6 +88,15 @@ export type KushiServerOptions = {
   readonly exclusively?: <T>(refresh: () => Promise<T>) => Promise<T>;
   /** The IndexedDB database of the local cache (本機快取); tests give each device its own. */
   readonly cache?: string;
+  /**
+   * Picks a folder on this computer to sync a vault to (同步到電腦上的目錄);
+   * without one, or where the browser has no picker, it is not offered.
+   */
+  readonly picker?: DirectoryPicker;
+  /** Where the folder each vault syncs to is remembered; IndexedDB by default. */
+  readonly localCopies?: LocalCopyMemory;
+  /** How long after a change made in Kushi a Local Copy syncs (ms); tests give 0. */
+  readonly syncDelay?: number;
 };
 
 const CONNECTION_KEY = "kushi-server";
@@ -355,6 +375,15 @@ const serverAt = (server: string, fetch: Fetch) => {
 
 // The source ----------------------------------------------------------------
 
+/** Whether this app may read and write `folder` now; a handle with no permission API may. */
+const permissionOf = async (folder: FileSystemDirectoryHandle): Promise<PermissionState> => {
+  const asked = await fromPromise(
+    async () => (await folder.queryPermission?.({ mode: "readwrite" })) ?? "granted",
+    (cause) => cause,
+  );
+  return asked._tag === "Ok" ? asked.value : "denied";
+};
+
 /**
  * `local` with remote mode on a Kushi server added: `start` comes back to
  * the server signed in to last time, or finishes a sign-in the page came
@@ -426,13 +455,82 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const cacheOf = (server: string, vault: VaultSummary): LocalCache =>
     indexedDbCache(options.cache ?? CACHE_DATABASE, `${server} ${vault.id}`);
 
+  const localCopies = options.localCopies ?? indexedDbLocalCopyMemory();
+  const showDirectoryPicker = options.picker?.showDirectoryPicker;
+
+  /** `vault` on `server` synced to `folder`, a folder this app may read and write. */
+  const localCopyOn = (
+    server: string,
+    vault: VaultSummary,
+    folder: FileSystemDirectoryHandle,
+  ): VaultAdapter & { readonly vault: RemoteVault } =>
+    localCopyAdapter({
+      name: vault.name,
+      vaultId: vault.id,
+      folder,
+      server: openVault({ server, vault: vault.id, accessToken }),
+      origin: server,
+      offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
+      synced: (at) =>
+        writeLocalCopyRecord(options.settings, server, vault.id, {
+          folder: folder.name,
+          syncedAt: at,
+        }),
+      ...(options.syncDelay === undefined ? {} : { syncDelay: options.syncDelay }),
+    });
+
+  /**
+   * Asks for a folder and syncs `vault` to it: an empty one, or one already
+   * bound to this vault (by `kushi init`, or by this app before).
+   */
+  const syncToFolder =
+    (server: string, vault: VaultSummary) =>
+    async (): AsyncResult<SyncToFolderOutcome, SyncToFolderFailed> => {
+      if (showDirectoryPicker === undefined) return ok({ _tag: "Cancelled" });
+      const picked = await pickLocalCopyFolder(showDirectoryPicker, {
+        server,
+        vault: vault.id,
+      });
+      if (picked._tag === "Err") return err(new SyncToFolderFailed(picked.error));
+      const outcome = picked.value;
+      if (outcome._tag !== "Ready") return ok(outcome);
+      const folder = outcome.folder;
+      // Not remembering only costs picking it again next time: the folder still syncs now.
+      await localCopies.remember(server, vault.id, folder);
+      offlineAccessSetting(options.settings, server, vault.id).write("folder");
+      writeLocalCopyRecord(options.settings, server, vault.id, {
+        folder: folder.name,
+        syncedAt: readLocalCopyRecord(options.settings, server, vault.id)?.syncedAt,
+      });
+      return ok({ _tag: "Synced", adapter: localCopyOn(server, vault, folder) });
+    };
+
   const vaultOn = (server: string, vault: VaultSummary): VaultAdapter =>
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
       server,
       offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
       ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
+      ...(showDirectoryPicker === undefined ? {} : { syncToFolder: syncToFolder(server, vault) }),
     });
+
+  /**
+   * `vault` on `server` as this device keeps it: from its folder on this
+   * computer when it syncs to one this app may still use, else from the
+   * server. A folder that needs permission again opens from the server too
+   * until it is given (#195).
+   */
+  const openOn = async (server: string, vault: VaultSummary): Promise<VaultAdapter> => {
+    if (readOfflineAccess(options.settings, server, vault.id) !== "folder") {
+      return vaultOn(server, vault);
+    }
+    const recalled = await localCopies.recall(server, vault.id);
+    const folder = recalled._tag === "Ok" ? recalled.value : undefined;
+    if (folder === undefined || (await permissionOf(folder)) !== "granted") {
+      return vaultOn(server, vault);
+    }
+    return localCopyOn(server, vault, folder);
+  };
 
   /**
    * Exchanges the code the server sent back for tokens, and keeps them;
@@ -470,6 +568,13 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     return undefined;
   };
 
+  /** The Local Copy of `vault` on `server`, for its row; nothing when it syncs to no folder. */
+  const localCopyOf = (server: string, vault: string) => {
+    if (readOfflineAccess(options.settings, server, vault) !== "folder") return {};
+    const record = readLocalCopyRecord(options.settings, server, vault);
+    return record === undefined ? {} : { localCopy: record };
+  };
+
   /** The vaults on the server signed in to, or why it cannot be used now. */
   const askServer = async (connection: Connection): Promise<ServerVaults> => {
     const server = connection.server;
@@ -487,14 +592,15 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       vaults: vaults.value.map((vault) => ({
         ...vault,
         offlineAccess: readOfflineAccess(options.settings, server, vault.id),
+        ...localCopyOf(server, vault.id),
       })),
     };
   };
 
   /** Opens `vault` on the server, remembering it as the vault opened last. */
-  const openOnServer = (server: string, vault: VaultSummary): VaultAdapter => {
+  const openOnServer = (server: string, vault: VaultSummary): Promise<VaultAdapter> => {
     saveLast({ kind: "server", vault: { id: vault.id, name: vault.name } });
-    return vaultOn(server, vault);
+    return openOn(server, vault);
   };
 
   /**
@@ -507,15 +613,15 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     const server = connection.server;
     const answer = await askServer(connection);
     if (answer._tag === "Trouble" && answer.trouble === "unreachable" && last !== undefined) {
-      return { _tag: "Ready", ...vaultOn(server, last) } as const;
+      return { _tag: "Ready", ...(await openOn(server, last)) } as const;
     }
     const vaults = answer._tag === "SignedIn" ? answer.vaults : [];
     const chosen = vaults.find((vault) => vault.id === last?.id);
-    if (chosen !== undefined) return { _tag: "Ready", ...vaultOn(server, chosen) } as const;
+    if (chosen !== undefined) return { _tag: "Ready", ...(await openOn(server, chosen)) } as const;
     const list: VaultList = { ...(await local.list()), server: answer };
     const [only, ...others] = vaults;
     if (only !== undefined && others.length === 0 && list.folders.length === 0) {
-      return { _tag: "Ready", ...openOnServer(server, only) } as const;
+      return { _tag: "Ready", ...(await openOnServer(server, only)) } as const;
     }
     return { _tag: "List", list } as const;
   };
@@ -582,7 +688,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
         name,
       );
       if (created._tag === "Err") return err(new ServerRequestFailed(created.error));
-      return ok(openOnServer(connection.value.server, created.value));
+      return ok(await openOnServer(connection.value.server, created.value));
     },
     setOfflineAccess: (vault, access) => {
       const connection = loadConnection();

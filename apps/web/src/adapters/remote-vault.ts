@@ -3,6 +3,8 @@
 // how much of it this device keeps (離線存取). The app asks for it by its
 // presence, never by the kind of adapter.
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
+import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
+import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 
 /** Stops what a subscription started. */
 export type Unsubscribe = () => void;
@@ -10,9 +12,29 @@ export type Unsubscribe = () => void;
 /**
  * Offline Access (離線存取): how much of a remote vault this device keeps.
  * `opened`, the notes opened (the local cache, 本機快取), is the default;
- * `browser` keeps every note's text in this browser.
+ * `browser` keeps every note's text in this browser; `folder` syncs the
+ * vault to a folder on this computer (the Local Copy, 本機副本).
  */
-export type OfflineAccess = "opened" | "browser";
+export type OfflineAccess = "opened" | "browser" | "folder";
+
+/** How far a long piece of work has gone: `done` of `total` files. */
+export type Progress = { readonly done: number; readonly total: number };
+
+/**
+ * What came of syncing to a folder on this computer: the vault, now read
+ * and written in that folder (open it in place of the one open now); the
+ * picker closed; or a folder that is neither empty nor bound to this vault.
+ */
+export type SyncToFolderOutcome =
+  | { readonly _tag: "Synced"; readonly adapter: VaultAdapter & { readonly vault: RemoteVault } }
+  | { readonly _tag: "Cancelled" }
+  | { readonly _tag: "NotEmpty"; readonly folder: string };
+
+/** The folder picker or the folder failed. */
+export class SyncToFolderFailed {
+  readonly _tag = "SyncToFolderFailed";
+  constructor(readonly cause: unknown) {}
+}
 
 /** How a remote vault stands with its server, and the settings it offers. */
 export interface RemoteStatus {
@@ -34,6 +56,16 @@ export interface RemoteStatus {
   readonly offlineAccess: () => OfflineAccess;
   /** Sets how much of the vault this device keeps, and keeps that much from now on. */
   readonly setOfflineAccess: (access: OfflineAccess) => void;
+  /**
+   * Asks for a folder on this computer and syncs the vault to it from now on
+   * (同步到電腦上的目錄). Needs a user gesture. Absent where the browser
+   * cannot pick a folder.
+   */
+  readonly syncToFolder?: () => AsyncResult<SyncToFolderOutcome, SyncToFolderFailed>;
+  /** The name of the folder on this computer the vault syncs to; absent when it syncs to none. */
+  readonly localFolder?: string;
+  /** How far the first download into the folder has gone; undefined when none is going on. */
+  readonly download?: () => Progress | undefined;
   /**
    * The SHA-256 (lowercase hex) of each file as the server last listed it,
    * by path; a file not listed yet, or with a change waiting to be sent, is

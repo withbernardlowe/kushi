@@ -1,6 +1,11 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
-import { type OfflineAccess, remoteOf, type RemoteStatus } from "../../adapters/remote-vault.ts";
+import {
+  type OfflineAccess,
+  type Progress,
+  remoteOf,
+  type RemoteStatus,
+} from "../../adapters/remote-vault.ts";
 import { useVault } from "./vault-context.ts";
 
 /**
@@ -17,6 +22,12 @@ export type RemoteView = {
   readonly server: string | undefined;
   readonly offlineAccess: OfflineAccess;
   readonly setOfflineAccess: (access: OfflineAccess) => void;
+  /** Syncs the vault to a folder on this computer; absent where the browser cannot. */
+  readonly syncToFolder?: NonNullable<RemoteStatus["syncToFolder"]>;
+  /** The folder on this computer the vault syncs to, by name; undefined when none. */
+  readonly localFolder?: string;
+  /** How far the first download into that folder has gone, while it goes on. */
+  readonly download?: Progress;
 };
 
 const noSubscription = () => () => undefined;
@@ -41,9 +52,12 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
           remote.syncing(),
           remote.lastSynced()?.getTime(),
           remote.offlineAccess(),
+          remote.download?.()?.done,
+          remote.download?.()?.total,
         ].join(" "),
   );
   if (remote === undefined || snapshot === "") return undefined;
+  const download = remote.download?.();
   return {
     online: remote.online(),
     pending: remote.pending(),
@@ -52,6 +66,9 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     server: remote.server,
     offlineAccess: remote.offlineAccess(),
     setOfflineAccess: remote.setOfflineAccess,
+    ...(remote.syncToFolder === undefined ? {} : { syncToFolder: remote.syncToFolder }),
+    ...(remote.localFolder === undefined ? {} : { localFolder: remote.localFolder }),
+    ...(download === undefined ? {} : { download }),
   };
 };
 
