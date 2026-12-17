@@ -43,6 +43,8 @@ const parsePath = (raw: string): NotePath =>
 export type MemoryServerVault = ServerVault & {
   /** Drops every subscription's connection, as a network outage would: each is told it is lost. */
   readonly dropConnections: () => void;
+  /** How many subscriptions are in place. */
+  readonly subscribers: () => number;
 };
 
 /**
@@ -180,6 +182,7 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       logged({ type: "delete", path });
       return ok(undefined);
     },
+    subscribers: () => subscribers.size,
     dropConnections: () => {
       const dropped = [...subscribers.keys()];
       subscribers.clear();

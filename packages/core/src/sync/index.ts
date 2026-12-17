@@ -13,6 +13,7 @@ export type {
   VaultAdapter,
 } from "./capabilities.ts";
 export { applyChanges } from "./file-list.ts";
+export { type FollowOptions, followChanges } from "./follow-changes.ts";
 export {
   DEFAULT_IGNORE_TEXT,
   type EntryKind,
