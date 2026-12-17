@@ -15,8 +15,17 @@ import {
   AuthFailed,
   type OpenServer,
   type ServerClient,
+  type Tokens,
   VaultNameTaken,
 } from "./server.ts";
+import {
+  createMemoryLocalFolder,
+  type MemoryLocalFolder,
+} from "@kushi/core/sync/memory-local-folder.ts";
+import { CannotHoldName } from "@kushi/core/sync/local-folder.ts";
+import { pathProblem } from "./file-names.ts";
+import type { OpenFolder } from "./node-folder.ts";
+import { type Binding, type CliStore, EMPTY_STATE, type SyncState } from "./store.ts";
 
 type MemoryServer = {
   readonly vaults: Map<string, { readonly name: string; readonly vault: MemoryServerVault }>;
@@ -157,4 +166,88 @@ export const createMemoryServers = (): MemoryServers => {
       readHook = hook;
     },
   };
+};
+
+/** The CLI's store in memory, with what tests need to look inside it. */
+export type MemoryStore = CliStore & {
+  /** The tokens kept for each server. */
+  readonly tokens: () => ReadonlyMap<string, Tokens>;
+  /** The bindings kept for each folder. */
+  readonly bindings: () => ReadonlyMap<string, Binding>;
+};
+
+export const createMemoryStore = (): MemoryStore => {
+  const tokens = new Map<string, Tokens>();
+  const bindings = new Map<string, Binding>();
+  const states = new Map<string, SyncState>();
+  return {
+    tokens: () => tokens,
+    bindings: () => bindings,
+    saveTokens: async (origin, saved) => {
+      tokens.set(origin, saved);
+      return ok(undefined);
+    },
+    loadTokens: async (origin) => ok(tokens.get(origin)),
+    deleteTokens: async (origin) => {
+      tokens.delete(origin);
+      return ok(undefined);
+    },
+    saveBinding: async (folder, binding) => {
+      bindings.set(folder, binding);
+      return ok(undefined);
+    },
+    loadBinding: async (folder) => ok(bindings.get(folder)),
+    saveState: async (folder, state) => {
+      states.set(folder, state);
+      return ok(undefined);
+    },
+    loadState: async (folder) => ok(states.get(folder) ?? EMPTY_STATE),
+  };
+};
+
+/**
+ * Local folders in memory by path, opened as the CLI opens folders. A folder
+ * opened with a platform refuses the names that platform cannot hold, as a
+ * folder on disk would.
+ */
+export const createMemoryFolders = () => {
+  const folders = new Map<string, MemoryLocalFolder>();
+  /** The folder at `root`, made empty when first asked for. */
+  const at = (root: string, caseSensitive = true): MemoryLocalFolder => {
+    const known = folders.get(root);
+    if (known !== undefined) return known;
+    const made = createMemoryLocalFolder({}, { caseSensitive });
+    folders.set(root, made);
+    return made;
+  };
+  /** What the CLI did to each folder: writes, deletes and renames, in order. */
+  const logs = new Map<string, string[]>();
+  const openFolder: OpenFolder = async (root, { platform, caseSensitive }) => {
+    const folder = at(root, caseSensitive ?? true);
+    const log = logs.get(root) ?? [];
+    logs.set(root, log);
+    const refuse = (path: NotePath) => {
+      const problem = pathProblem(path, platform);
+      return problem === undefined ? undefined : err(new CannotHoldName(path, problem));
+    };
+    return ok({
+      ...folder,
+      write: async (path, content, expected) => {
+        log.push(`write ${path}`);
+        return refuse(path) ?? folder.write(path, content, expected);
+      },
+      deleteFile: async (path, expected) => {
+        log.push(`delete ${path}`);
+        return folder.deleteFile(path, expected);
+      },
+      rename: async (from, to, expected) => {
+        log.push(`rename ${from}→${to}`);
+        return refuse(to) ?? folder.rename(from, to, expected);
+      },
+      createFolder: async (path) => refuse(path) ?? folder.createFolder(path),
+    });
+  };
+  /** What the CLI did to the folder at `root` since the last call, and forgets it. */
+  const changes = (root: string): string[] => logs.get(root)?.splice(0) ?? [];
+  return { at, openFolder, changes };
 };

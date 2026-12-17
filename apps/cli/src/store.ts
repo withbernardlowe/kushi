@@ -181,3 +181,32 @@ export const loadState = async (folder: string): AsyncResult<SyncState, StoreFai
     skipped: parseSkipped(value["skipped"]),
   });
 };
+
+/**
+ * Where the CLI keeps what it needs between runs: the tokens per server,
+ * and each folder's binding and sync state. An adapter: `nodeStore` on disk,
+ * an in-memory one in tests.
+ */
+export type CliStore = {
+  readonly saveTokens: (origin: string, tokens: Tokens) => AsyncResult<void, StoreFailed>;
+  /** The tokens for `origin`; undefined when the user has not signed in there. */
+  readonly loadTokens: (origin: string) => AsyncResult<Tokens | undefined, StoreFailed>;
+  readonly deleteTokens: (origin: string) => AsyncResult<void, StoreFailed>;
+  readonly saveBinding: (folder: string, binding: Binding) => AsyncResult<void, StoreFailed>;
+  /** The folder's binding; undefined when `kushi init` has not bound it. */
+  readonly loadBinding: (folder: string) => AsyncResult<Binding | undefined, StoreFailed>;
+  readonly saveState: (folder: string, state: SyncState) => AsyncResult<void, StoreFailed>;
+  /** The folder's sync state; the empty state before its first sync. */
+  readonly loadState: (folder: string) => AsyncResult<SyncState, StoreFailed>;
+};
+
+/** The store on disk: tokens under `configDir`, the rest in each folder's `.kushi/local/`. */
+export const nodeStore = (configDir: string): CliStore => ({
+  saveTokens: (origin, tokens) => saveTokens(configDir, origin, tokens),
+  loadTokens: (origin) => loadTokens(configDir, origin),
+  deleteTokens: (origin) => deleteTokens(configDir, origin),
+  saveBinding,
+  loadBinding,
+  saveState,
+  loadState,
+});
