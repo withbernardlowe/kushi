@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { match, panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
-import { type NotePath, parseNotePath } from "../core/vault/index.ts";
+import { isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault } from "./memory-server.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, type MirrorReport, syncMirror } from "./mirror.ts";
@@ -88,32 +88,63 @@ describe("a full mirror between a local folder and a vault on a server", () => {
 // The property test ----------------------------------------------------------
 
 const PATHS = ["a.md", "b.md", "d/c.md", "d/e/f.png"] as const;
+/** Where moves go: the paths above, and others in folders not there yet. */
+const TARGETS = [...PATHS, "g/c.md", "g/e/f.png", "h.md"] as const;
+const FOLDERS = ["d", "d/e", "g", "g/e", "h"] as const;
+
+type Side = "local" | "remote";
 
 type Op =
-  | {
-      readonly side: "local" | "remote";
-      readonly type: "write";
-      readonly path: string;
-      readonly text: string;
-    }
-  | { readonly side: "local" | "remote"; readonly type: "delete"; readonly path: string };
+  | { readonly side: Side; readonly type: "write"; readonly path: string; readonly text: string }
+  | { readonly side: Side; readonly type: "delete"; readonly path: string }
+  | { readonly side: Side; readonly type: "move"; readonly from: string; readonly to: string };
+
+const sideArb = fc.constantFrom("local" as const, "remote" as const);
 
 const opArb: fc.Arbitrary<Op> = fc.oneof(
   fc.record({
-    side: fc.constantFrom("local" as const, "remote" as const),
+    side: sideArb,
     type: fc.constant("write" as const),
     path: fc.constantFrom(...PATHS),
     text: fc.string({ maxLength: 6 }),
   }),
   fc.record({
-    side: fc.constantFrom("local" as const, "remote" as const),
+    side: sideArb,
     type: fc.constant("delete" as const),
     path: fc.constantFrom(...PATHS),
   }),
+  // A file renamed, or a folder renamed with what is in it. Files and
+  // folders keep apart names, so no file stands where the other side has a
+  // folder (a clash the mirror skips, see "kindClash").
+  fc.record({
+    side: sideArb,
+    type: fc.constant("move" as const),
+    from: fc.constantFrom(...TARGETS),
+    to: fc.constantFrom(...TARGETS),
+  }),
+  fc.record({
+    side: sideArb,
+    type: fc.constant("move" as const),
+    from: fc.constantFrom(...FOLDERS),
+    to: fc.constantFrom(...FOLDERS),
+  }),
 );
+
+/** Moves the file or folder at `from` to `to` on `side`, if it can be. */
+const move = async (op: Op & { type: "move" }, local: MemoryLocalFolder, remote: ServerVault) => {
+  const from = path(op.from);
+  const to = path(op.to);
+  if (isWithin(to, from)) return;
+  if (op.side === "local") {
+    await local.rename(from, to, local.hashOf(from));
+  } else {
+    await remote.move(from, to, { links: "keep" });
+  }
+};
 
 /** Applies `op` to its side, as a user or another device would. */
 const apply = async (op: Op, local: MemoryLocalFolder, remote: ServerVault) => {
+  if (op.type === "move") return move(op, local, remote);
   const at = path(op.path);
   if (op.side === "local") {
     const current = local.hashOf(at);
@@ -125,6 +156,7 @@ const apply = async (op: Op, local: MemoryLocalFolder, remote: ServerVault) => {
     const version = await versionOn(remote, op.path);
     if (version !== undefined) await remote.deleteFile(at, version);
   }
+  return undefined;
 };
 
 describe("the full mirror, whatever both sides do in between", () => {
@@ -138,13 +170,7 @@ describe("the full mirror, whatever both sides do in between", () => {
           let base = EMPTY_MIRROR_BASE;
           for (const ops of rounds) {
             const before = local.files();
-            const lastWritten = new Map<string, string>();
-            for (const op of ops) {
-              await apply(op, local, remote);
-              const key = `${op.side} ${op.path}`;
-              if (op.type === "write") lastWritten.set(key, op.text);
-              else lastWritten.delete(key);
-            }
+            for (const op of ops) await apply(op, local, remote);
             const sideFiles = { local: local.files(), remote: await serverFiles(remote) };
 
             ({ base } = await sync(local, remote, base));

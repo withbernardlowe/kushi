@@ -4,7 +4,16 @@
 // file. Paths are compared in NFC; a name stored in NFD (as macOS may store
 // it) keeps its own spelling on disk.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rmdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
 import {
@@ -34,6 +43,9 @@ const hashOf = (content: Uint8Array): ContentHash =>
   createHash("sha256").update(content).digest("hex");
 
 const failed = (path: string) => (cause: unknown) => new LocalFolderFailed(path, cause);
+
+/** What `currentHash` gives for a folder: a value no hash can be. */
+const FOLDER_HASH = "(a folder)";
 
 /** Where temporary files wait before they are renamed into place: inside the folder, so rename stays on one disk. */
 const TEMP_FOLDER = `${LOCAL_STATE_FOLDER}/tmp`;
@@ -69,7 +81,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     if (read._tag === "Ok") return ok(hashOf(read.value));
     const code = codeOf(read.error);
     if (code === "ENOENT" || code === "ENOTDIR") return ok(undefined);
-    if (code === "EISDIR") return ok("(a folder)");
+    if (code === "EISDIR") return ok(FOLDER_HASH);
     return err(new LocalFolderFailed(path, read.error));
   };
 
@@ -183,6 +195,46 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
         return err(new LocalFolderFailed(path, removed.error));
       }
       onDisk.delete(path);
+      return ok(undefined);
+    },
+    rename: async (from, to, expected) => {
+      const problem = cannotHold(to);
+      if (problem !== undefined) return err(problem);
+      const current = await currentHash(from);
+      if (current._tag === "Err") return current;
+      const isFolder = current.value === FOLDER_HASH;
+      if (expected === undefined ? !isFolder : current.value !== expected) {
+        return err(new LocalChanged(from));
+      }
+      const there = await fromPromise(lstat(absolute(to)), (cause) => cause);
+      if (there._tag === "Ok") return err(new LocalChanged(to));
+      if (codeOf(there.error) !== "ENOENT") return err(new LocalFolderFailed(to, there.error));
+
+      const target = absolute(to);
+      const folders = await makeFolders(to, join(target, ".."));
+      if (folders._tag === "Err") return folders;
+      const source = absolute(from);
+      const renamed = await fromPromise(rename(source, target), (cause) => cause);
+      if (renamed._tag === "Err") {
+        const code = codeOf(renamed.error);
+        if (code === "ENOENT") return err(new LocalChanged(from));
+        if (code === "EINVAL" || code === "ENAMETOOLONG") {
+          return err(new CannotHoldName(to, `這個系統建立不了這個名稱（${code}）`));
+        }
+        return err(new LocalFolderFailed(to, renamed.error));
+      }
+      // What was inside keeps its spelling on disk, under the new name.
+      const spelledFrom = diskPath(from);
+      const spelledTo = diskPath(to);
+      for (const [path, spelled] of [...onDisk]) {
+        if (path !== from && !path.startsWith(`${from}/`)) continue;
+        onDisk.delete(path);
+        onDisk.set(
+          `${to}${path.slice(from.length)}`,
+          `${spelledTo}${spelled.slice(spelledFrom.length)}`,
+        );
+      }
+      onDisk.set(to, spelledTo);
       return ok(undefined);
     },
     createFolder: async (path) => {

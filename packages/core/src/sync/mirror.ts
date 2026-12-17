@@ -63,6 +63,9 @@ export type SkippedPath = {
   readonly detail?: string;
 };
 
+/** A file or folder that moved from one path to another. */
+export type MovedPath = { readonly from: string; readonly to: string };
+
 /** What a sync did, and the base to give the next one. */
 export type MirrorReport = {
   readonly base: MirrorBase;
@@ -72,6 +75,10 @@ export type MirrorReport = {
   readonly downloaded: readonly string[];
   readonly deletedOnServer: readonly string[];
   readonly deletedLocally: readonly string[];
+  /** Renames made here, sent to the server as moves so the files keep their history. */
+  readonly movedOnServer: readonly MovedPath[];
+  /** Folders renamed on the server, renamed here in one step. */
+  readonly movedLocally: readonly MovedPath[];
   readonly conflictCopies: readonly string[];
   readonly skipped: readonly SkippedPath[];
   /** Files the rules exclude that the server still holds (`kushi prune-ignored` removes them). */
@@ -155,6 +162,14 @@ export const conflictCopyPath = (
   return childPath(folder, `${copy.slice(0, -".md".length)}${extension}`);
 };
 
+/** One side's files and folders, as the rename detection looks at them. */
+type Side = {
+  readonly hash: (raw: string) => ContentHash | undefined;
+  readonly hasFolder: (raw: string) => boolean;
+  readonly files: () => [string, ContentHash][];
+  readonly folders: () => string[];
+};
+
 type RemoteFile = {
   readonly path: NotePath;
   readonly version: ServerVersion;
@@ -226,6 +241,8 @@ export const syncMirror = async (
   const deletedOnServer: string[] = [];
   const deletedLocally: string[] = [];
   const conflictCopies: string[] = [];
+  const movedOnServer: MovedPath[] = [];
+  const movedLocally: MovedPath[] = [];
   const skipped: SkippedPath[] = [];
   const excludedOnServer = [...remoteFiles.keys()]
     .filter((path) => excluded(path, "file"))
@@ -344,6 +361,152 @@ export const syncMirror = async (
     return ok(undefined);
   };
 
+  /** Records that the file at `from` is at `to` on the server now, as in the base. */
+  const movedRemotely = (from: string, to: NotePath) => {
+    const file = remoteFiles.get(from);
+    const hash = baseFiles.get(from);
+    if (file === undefined || hash === undefined) return;
+    remoteFiles.delete(from);
+    remoteFiles.set(to, { ...file, path: to });
+    baseFiles.delete(from);
+    baseFiles.set(to, hash);
+  };
+
+  // Folders renamed on one side: every file the folder held is in another
+  // folder there, at the same place and with the same content, and nothing
+  // in it changed on the other side. The other side renames the folder in
+  // one step, rather than file by file.
+  const baseFolders = new Set(options.base.folders);
+  const inside = (folder: string, raw: string) => raw.startsWith(`${folder}/`);
+  const along = (raw: string, from: string, to: string) => `${to}${raw.slice(from.length)}`;
+  const localSide: Side = {
+    hash: (raw) => localFiles.get(raw),
+    hasFolder: (raw) => localFolders.has(raw),
+    files: () => [...localFiles],
+    folders: () => [...localFolders],
+  };
+  const remoteSide: Side = {
+    hash: (raw) => remoteFiles.get(raw)?.hash,
+    hasFolder: (raw) => remoteFolders.has(raw),
+    files: () => [...remoteFiles].map(([raw, file]) => [raw, file.hash]),
+    folders: () => [...remoteFolders.keys()],
+  };
+  /** Where the folder `from` was renamed to on `moved`, if it was, with nothing in it changed on `other`. */
+  const folderRenamedTo = (from: string, moved: Side, other: Side): string | undefined => {
+    if (moved.hasFolder(from) || !other.hasFolder(from) || excluded(from, "folder"))
+      return undefined;
+    const held = [...baseFiles].filter(([raw]) => inside(from, raw));
+    const [first] = held;
+    if (first === undefined) return undefined;
+    const nothingNewOnOther =
+      other
+        .files()
+        .every(([raw]) => !inside(from, raw) || baseFiles.has(raw) || excluded(raw, "file")) &&
+      other
+        .folders()
+        .every((raw) => !inside(from, raw) || baseFolders.has(raw) || excluded(raw, "folder"));
+    if (!nothingNewOnOther) return undefined;
+    const renamedTo = (to: string) =>
+      moved.hasFolder(to) &&
+      !other.hasFolder(to) &&
+      other.hash(to) === undefined &&
+      !baseFolders.has(to) &&
+      !baseFiles.has(to) &&
+      !excluded(to, "folder") &&
+      !inside(from, to) &&
+      !inside(to, from) &&
+      held.every(([raw, hash]) => {
+        const at = along(raw, from, to);
+        return other.hash(raw) === hash && moved.hash(at) === hash && !baseFiles.has(at);
+      });
+    const rest = first[0].slice(from.length);
+    return moved
+      .files()
+      .filter(([raw, hash]) => hash === first[1] && raw.endsWith(rest) && raw.length > rest.length)
+      .map(([raw]) => raw.slice(0, -rest.length))
+      .toSorted(byPath)
+      .find(renamedTo);
+  };
+  const byDepth = (a: string, b: string) =>
+    a.split("/").length - b.split("/").length || byPath(a, b);
+
+  for (const from of [...baseFolders].toSorted(byDepth)) {
+    const to = folderRenamedTo(from, localSide, remoteSide);
+    const remoteFolder = remoteFolders.get(from);
+    const toAt = to === undefined ? undefined : toPath(to);
+    if (to === undefined || toAt === undefined || remoteFolder === undefined) continue;
+    const sent = soft(await remote.move(remoteFolder, toAt, { links: "keep" }));
+    if (sent._tag === "Err") return sent;
+    // Changed there meanwhile: left to the file by file sync below.
+    if (sent.value._tag === "Err") continue;
+    for (const raw of [...baseFiles.keys()]) {
+      const at = toPath(along(raw, from, to));
+      if (inside(from, raw) && at !== undefined) movedRemotely(raw, at);
+    }
+    for (const [raw, folder] of [...remoteFolders]) {
+      if (raw !== from && !inside(from, raw)) continue;
+      remoteFolders.delete(raw);
+      remoteFolders.set(along(raw, from, to), toPath(along(raw, from, to)) ?? folder);
+    }
+    movedOnServer.push({ from, to });
+  }
+
+  for (const from of [...baseFolders].toSorted(byDepth)) {
+    const to = folderRenamedTo(from, remoteSide, localSide);
+    const fromAt = toPath(from);
+    const toAt = to === undefined ? undefined : toPath(to);
+    if (to === undefined || toAt === undefined || fromAt === undefined) continue;
+    const renamed = soft(await local.rename(fromAt, toAt, undefined));
+    if (renamed._tag === "Err") return renamed;
+    if (renamed.value._tag === "Err") continue;
+    for (const [raw, hash] of [...localFiles]) {
+      if (!inside(from, raw)) continue;
+      localFiles.delete(raw);
+      localFiles.set(along(raw, from, to), hash);
+      const inBase = baseFiles.get(raw);
+      if (inBase === undefined) continue;
+      baseFiles.delete(raw);
+      baseFiles.set(along(raw, from, to), inBase);
+    }
+    for (const raw of [...localFolders]) {
+      if (raw !== from && !inside(from, raw)) continue;
+      localFolders.delete(raw);
+      localFolders.add(along(raw, from, to));
+    }
+    movedLocally.push({ from, to });
+  }
+
+  // Renames made here: a file gone from its path, unchanged on the server,
+  // and a new file with the same content. Sent as a move, the file keeps
+  // its history; the links Obsidian rewrote go up as edits below. A file
+  // whose content is now at an excluded path was moved there: to the sync,
+  // a delete, never a rename.
+  const inExcluded = new Set(
+    [...localFiles].filter(([raw]) => excluded(raw, "file")).map(([, hash]) => hash),
+  );
+  const newHere = new Map<ContentHash, string[]>();
+  for (const [raw, hash] of [...localFiles].toSorted(([a], [b]) => byPath(a, b))) {
+    if (baseFiles.has(raw) || remoteFiles.has(raw) || remoteFolders.has(raw)) continue;
+    if (excluded(raw, "file")) continue;
+    newHere.set(hash, [...(newHere.get(hash) ?? []), raw]);
+  }
+  for (const [from, hash] of [...baseFiles].toSorted(([a], [b]) => byPath(a, b))) {
+    if (localFiles.has(from) || localFolders.has(from) || excluded(from, "file")) continue;
+    const remoteFile = remoteFiles.get(from);
+    if (remoteFile?.hash !== hash || inExcluded.has(hash)) continue;
+    const to = newHere.get(hash)?.shift();
+    const toAt = to === undefined ? undefined : toPath(to);
+    if (to === undefined || toAt === undefined) continue;
+    const sent = soft(
+      await remote.move(remoteFile.path, toAt, { links: "keep", expected: remoteFile.version }),
+    );
+    if (sent._tag === "Err") return sent;
+    // Changed there meanwhile: left to the file by file sync below.
+    if (sent.value._tag === "Err") continue;
+    movedRemotely(from, toAt);
+    movedOnServer.push({ from, to });
+  }
+
   const allFiles = new Set([...localFiles.keys(), ...remoteFiles.keys(), ...baseFiles.keys()]);
   for (const raw of [...allFiles].toSorted(byPath)) {
     const path = toPath(raw);
@@ -425,6 +588,8 @@ export const syncMirror = async (
     downloaded,
     deletedOnServer,
     deletedLocally,
+    movedOnServer,
+    movedLocally,
     conflictCopies,
     skipped,
     excludedOnServer,
