@@ -10,7 +10,6 @@ import {
   ok,
   type Result,
   tryCatch,
-  unreachable,
 } from "@kushi/core/lib/result/index.ts";
 import {
   API_VERSION_HEADER,
@@ -30,27 +29,13 @@ import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import { offlineAccessSetting, readOfflineAccess, writeOfflineAccess } from "./offline-access.ts";
 import type { DirectoryPicker } from "./local-vault-source.ts";
-import { localCopyAdapter } from "./local-copy.ts";
-import {
-  pickLocalCopyFolder,
-  removeLocalState,
-  surveyFolder,
-  writeBinding,
-  writeDefaultIgnore,
-} from "./local-copy-folder.ts";
+import { localCopySource } from "./local-copy-source.ts";
 import {
   indexedDbLocalCopyMemory,
   type LocalCopyMemory,
   readLocalCopyRecord,
-  writeLocalCopyRecord,
 } from "./local-copy-memory.ts";
-import type {
-  BrowserOfflineAccess,
-  RemoteStatus,
-  SyncedAdapter,
-  SyncToFolderOutcome,
-} from "./remote-vault.ts";
-import { StopSyncFailed, SyncToFolderFailed } from "./remote-vault.ts";
+import type { SyncedAdapter } from "./remote-vault.ts";
 import {
   ServerRequestFailed,
   type ServerSignIn,
@@ -389,36 +374,6 @@ const serverAt = (server: string, fetch: Fetch) => {
 
 // The source ----------------------------------------------------------------
 
-/** Whether this app may read and write `folder` now; a handle with no permission API may. */
-const permissionOf = async (folder: FileSystemDirectoryHandle): Promise<PermissionState> => {
-  const asked = await fromPromise(
-    async () => (await folder.queryPermission?.({ mode: "readwrite" })) ?? "granted",
-    (cause) => cause,
-  );
-  return asked._tag === "Ok" ? asked.value : "denied";
-};
-
-/** Asks the person for permission to read and write `folder` again; needs a user gesture. */
-const askPermission = async (folder: FileSystemDirectoryHandle): Promise<PermissionState> => {
-  const asked = await fromPromise(
-    async () => (await folder.requestPermission?.({ mode: "readwrite" })) ?? "granted",
-    (cause) => cause,
-  );
-  return asked._tag === "Ok" ? asked.value : "denied";
-};
-
-/** Waits until nothing made on `remote` waits to be sent: all of it is on the server. */
-const allSent = (remote: RemoteStatus): Promise<void> =>
-  new Promise((resolve) => {
-    const check = () => {
-      if (remote.pending() > 0) return;
-      unsubscribe();
-      resolve();
-    };
-    const unsubscribe = remote.subscribe(check);
-    check();
-  });
-
 /**
  * `local` with remote mode on a Kushi server added: `start` comes back to
  * the server signed in to last time, or finishes a sign-in the page came
@@ -490,119 +445,15 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const cacheOf = (server: string, vault: VaultSummary): LocalCache =>
     indexedDbCache(options.cache ?? CACHE_DATABASE, `${server} ${vault.id}`);
 
-  const localCopies = options.localCopies ?? indexedDbLocalCopyMemory();
-  const showDirectoryPicker = options.picker?.showDirectoryPicker;
-
-  /**
-   * Forgets that `vault` on `server` syncs to a folder, and keeps `access`
-   * from now on: the vault opens from the server again.
-   */
-  const forgetFolder = async (
-    server: string,
-    vault: VaultSummary,
-    access: BrowserOfflineAccess,
-  ) => {
-    // Not forgetting the handle only leaves it unused: the setting no longer says folder.
-    await localCopies.forget(server, vault.id);
-    writeLocalCopyRecord(options.settings, server, vault.id, undefined);
-    offlineAccessSetting(options.settings, server, vault.id).write(access);
-  };
-
-  /** `vault` on `server` synced to `folder`, a folder this app may read and write. */
-  const localCopyOn = (
-    server: string,
-    vault: VaultSummary,
-    folder: FileSystemDirectoryHandle,
-    uploading = false,
-  ): SyncedAdapter =>
-    localCopyAdapter({
-      ...(uploading ? { uploading } : {}),
-      stopSync: async (access) => {
-        const removed = await removeLocalState(folder);
-        if (removed._tag === "Err") return err(new StopSyncFailed(removed.error));
-        await forgetFolder(server, vault, access);
-        return ok(vaultOn(server, vault));
-      },
-      name: vault.name,
-      vaultId: vault.id,
-      folder,
-      server: openVault({ server, vault: vault.id, accessToken }),
-      origin: server,
-      offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
-      synced: (at) =>
-        writeLocalCopyRecord(options.settings, server, vault.id, {
-          folder: folder.name,
-          syncedAt: at,
-        }),
-      ...(options.syncDelay === undefined ? {} : { syncDelay: options.syncDelay }),
-      ...(options.lookEvery === undefined ? {} : { lookEvery: options.lookEvery }),
-    });
-
-  /** Syncs `vault` to `folder`, bound to it, on this device from now on. */
-  const startLocalCopy = async (
-    server: string,
-    vault: VaultSummary,
-    folder: FileSystemDirectoryHandle,
-    uploading = false,
-  ): Promise<SyncedAdapter> => {
-    // Not remembering only costs picking it again next time: the folder still syncs now.
-    await localCopies.remember(server, vault.id, folder);
-    offlineAccessSetting(options.settings, server, vault.id).write("folder");
-    writeLocalCopyRecord(options.settings, server, vault.id, {
-      folder: folder.name,
-      syncedAt: readLocalCopyRecord(options.settings, server, vault.id)?.syncedAt,
-    });
-    return localCopyOn(server, vault, folder, uploading);
-  };
-
-  /**
-   * `folder`, holding files, offered for upload when `vault` holds none;
-   * refused as NotEmpty when it does. Nothing is written until `upload`.
-   */
-  const offerUpload = async (
-    server: string,
-    vault: VaultSummary,
-    folder: FileSystemDirectoryHandle,
-  ): AsyncResult<SyncToFolderOutcome, SyncToFolderFailed> => {
-    const listing = await openVault({ server, vault: vault.id, accessToken }).list();
-    if (listing._tag === "Err") return err(new SyncToFolderFailed(listing.error));
-    if (listing.value.entries.some((entry) => entry.kind === "file")) {
-      return ok({ _tag: "NotEmpty", folder: folder.name });
-    }
-    const survey = await surveyFolder(folder);
-    if (survey._tag === "Err") return err(new SyncToFolderFailed(survey.error));
-    return ok({
-      _tag: "UploadExisting",
-      survey: { folder: folder.name, ...survey.value },
-      upload: async () => {
-        const rules = await writeDefaultIgnore(folder);
-        if (rules._tag === "Err") return err(new SyncToFolderFailed(rules.error));
-        const bound = await writeBinding(folder, { server, vault: vault.id });
-        if (bound._tag === "Err") return err(new SyncToFolderFailed(bound.error));
-        return ok(await startLocalCopy(server, vault, folder, true));
-      },
-    });
-  };
-
-  /**
-   * Asks for a folder and syncs `vault` to it: an empty one, or one already
-   * bound to this vault (by `kushi init`, or by this app before). One holding
-   * files is offered for upload when the vault is empty.
-   */
-  const syncToFolder =
-    (server: string, vault: VaultSummary) =>
-    async (): AsyncResult<SyncToFolderOutcome, SyncToFolderFailed> => {
-      if (showDirectoryPicker === undefined) return ok({ _tag: "Cancelled" });
-      const picked = await pickLocalCopyFolder(showDirectoryPicker, {
-        server,
-        vault: vault.id,
-      });
-      if (picked._tag === "Err") return err(new SyncToFolderFailed(picked.error));
-      const outcome = picked.value;
-      if (outcome._tag === "HasFiles") return offerUpload(server, vault, outcome.folder);
-      if (outcome._tag !== "Ready") return ok(outcome);
-      return ok({ _tag: "Synced", adapter: await startLocalCopy(server, vault, outcome.folder) });
-    };
+  const copies = localCopySource({
+    settings: options.settings,
+    localCopies: options.localCopies ?? indexedDbLocalCopyMemory(),
+    showDirectoryPicker: options.picker?.showDirectoryPicker,
+    serverVault: (server, vault) => openVault({ server, vault: vault.id, accessToken }),
+    fromServer: (server, vault) => vaultOn(server, vault),
+    ...(options.syncDelay === undefined ? {} : { syncDelay: options.syncDelay }),
+    ...(options.lookEvery === undefined ? {} : { lookEvery: options.lookEvery }),
+  });
 
   const vaultOn = (server: string, vault: VaultSummary): SyncedAdapter =>
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
@@ -610,87 +461,16 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       server,
       offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
       ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
-      ...(showDirectoryPicker === undefined ? {} : { syncToFolder: syncToFolder(server, vault) }),
+      ...(options.picker?.showDirectoryPicker === undefined
+        ? {}
+        : { syncToFolder: copies.syncToFolder(server, vault) }),
     });
 
   /**
-   * `vault` on `server`, synced to `folder`, opened from the server while the
-   * browser asks for permission to the folder again (同步暫停：需要許可).
-   * Once it is given, and what was changed meanwhile is on the server, the
-   * vault is read and written in the folder, which the sync brings it into.
-   */
-  const waitingForPermission = (
-    server: string,
-    vault: VaultSummary,
-    folder: FileSystemDirectoryHandle,
-  ): SyncedAdapter => {
-    const adapter = vaultOn(server, vault);
-    const remote = adapter.vault.remote;
-    let waiting = true;
-    const listeners = new Set<() => void>();
-    const stopWaiting = () => {
-      waiting = false;
-      for (const listener of listeners) listener();
-    };
-    return {
-      ...adapter,
-      vault: {
-        ...adapter.vault,
-        remote: {
-          ...remote,
-          localFolder: folder.name,
-          needsPermission: () => waiting,
-          allowFolder: async () => {
-            if ((await askPermission(folder)) !== "granted") return undefined;
-            stopWaiting();
-            await allSent(remote);
-            return localCopyOn(server, vault, folder);
-          },
-          // Without permission `.kushi/local/` stays; the folder is no longer used.
-          stopSync: async (access) => {
-            await forgetFolder(server, vault, access);
-            remote.setOfflineAccess(access);
-            stopWaiting();
-            return ok(adapter);
-          },
-          subscribe: (listener) => {
-            listeners.add(listener);
-            const unsubscribe = remote.subscribe(listener);
-            return () => {
-              listeners.delete(listener);
-              unsubscribe();
-            };
-          },
-        },
-      },
-    };
-  };
-
-  /**
    * `vault` on `server` as this device keeps it: from its folder on this
-   * computer when it syncs to one this app may still use, else from the
-   * server. A folder that needs permission again opens from the server until
-   * it is given.
+   * computer when it syncs to one, else from the server.
    */
-  const openOn = async (server: string, vault: VaultSummary): Promise<VaultAdapter> => {
-    if (readOfflineAccess(options.settings, server, vault.id) !== "folder") {
-      return vaultOn(server, vault);
-    }
-    const recalled = await localCopies.recall(server, vault.id);
-    const folder = recalled._tag === "Ok" ? recalled.value : undefined;
-    if (folder === undefined) return vaultOn(server, vault);
-    const permission = await permissionOf(folder);
-    switch (permission) {
-      case "granted":
-        return localCopyOn(server, vault, folder);
-      case "prompt":
-        return waitingForPermission(server, vault, folder);
-      case "denied":
-        return vaultOn(server, vault);
-      default:
-        return unreachable(permission);
-    }
-  };
+  const openOn = copies.open;
 
   /**
    * Exchanges the code the server sent back for tokens, and keeps them;
@@ -850,6 +630,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       if (created._tag === "Err") return err(new ServerRequestFailed(created.error));
       return ok(await openOnServer(connection.value.server, created.value));
     },
+    canSyncToFolder: options.picker?.showDirectoryPicker !== undefined,
     setOfflineAccess: (vault, access) => {
       const connection = loadConnection();
       if (connection !== undefined) {

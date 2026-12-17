@@ -22,7 +22,15 @@ import {
   VaultAccessFailed,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, ok, type Result } from "@kushi/core/lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  gen,
+  mapError,
+  match,
+  ok,
+  type Result,
+} from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   followChanges,
@@ -32,11 +40,13 @@ import {
   type LocalFolderFailed,
   type MirrorError,
   type MirrorReport,
+  type RequestError,
   type ServerVault,
   type ServerVersion,
   syncMirror,
   type Unsubscribe,
   type VaultAdapter,
+  type VersionConflict,
 } from "@kushi/core/sync/index.ts";
 import type { LocalSyncState } from "@kushi/core/sync/local-state.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
@@ -90,6 +100,39 @@ export type LocalCopyOptions = {
 /** How long to wait before following the server again after the connection dropped. */
 const backOff = (attempt: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 60_000)));
+
+// A request to the server that failed, in the vault's terms ------------------
+
+/** The server could not be used: not signed in, refused, too old or new, or out of reach. */
+const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
+
+const REQUEST_FAILED = {
+  Unauthenticated: accessFailed,
+  Forbidden: accessFailed,
+  IncompatibleApiVersion: accessFailed,
+  ServerUnreachable: accessFailed,
+} as const;
+
+/** Reading a note from the server failed: it is not there, or the server could not be used. */
+const readFailed = (error: FileNotFound | RequestError): FileNotFound | VaultAccessFailed =>
+  match<FileNotFound | RequestError, FileNotFound | VaultAccessFailed>(error, {
+    FileNotFound: (notFound) => notFound,
+    ...REQUEST_FAILED,
+  });
+
+/** Writing the note at `path` on the server failed; changed there since it was read, it changed outside. */
+const writeFailed = (
+  path: NotePath,
+  error: VersionConflict | FileNotFound | RequestError,
+): ChangedOutside | FileNotFound | VaultAccessFailed =>
+  match<
+    VersionConflict | FileNotFound | RequestError,
+    ChangedOutside | FileNotFound | VaultAccessFailed
+  >(error, {
+    VersionConflict: () => new ChangedOutside(path),
+    FileNotFound: (notFound) => notFound,
+    ...REQUEST_FAILED,
+  });
 
 /** Every path in `entries`, nested, as a flat list. */
 const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
@@ -196,50 +239,45 @@ export const localCopyAdapter = (
   /** What one sync brought: the engine's report, and the paths Kushi had changed. */
   type Synced = { readonly report: MirrorReport; readonly sent: ReadonlySet<string> };
 
-  const syncOnce = async (): AsyncResult<Synced, MirrorError> => {
-    local ??= openFileSystemLocalFolder(folder);
-    // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
-    state = readSyncState(folder);
-    const opened = await local;
-    if (opened._tag === "Err") return opened;
-    const from = await state;
-    if (from._tag === "Err") return from;
-    const base = from.value.base;
-    const first = Object.keys(base.files).length === 0 && base.folders.length === 0;
-    if (!first && downloading) {
-      downloading = false;
-      notify();
-    }
-    const sent = new Set(dirty);
-    const synced = await syncMirror({
-      local: opened.value,
-      remote: server,
-      base,
-      now,
-      ...(first
-        ? {
-            onProgress: (done: number, total: number) => {
-              progress = options.uploading === true ? { done, total, up: true } : { done, total };
-              notify();
-            },
-          }
-        : {}),
+  const syncOnce = (): AsyncResult<Synced, MirrorError> =>
+    gen(async function* () {
+      local ??= openFileSystemLocalFolder(folder);
+      // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
+      state = readSyncState(folder);
+      const opened = yield* await local;
+      const { base } = yield* await state;
+      const first = Object.keys(base.files).length === 0 && base.folders.length === 0;
+      if (!first && downloading) {
+        downloading = false;
+        notify();
+      }
+      const sent = new Set(dirty);
+      const report = yield* await syncMirror({
+        local: opened,
+        remote: server,
+        base,
+        now,
+        ...(first
+          ? {
+              onProgress: (done: number, total: number) => {
+                progress = options.uploading === true ? { done, total, up: true } : { done, total };
+                notify();
+              },
+            }
+          : {}),
+      });
+      const next: LocalSyncState = {
+        cursor: report.cursor,
+        base: report.base,
+        skipped: report.skipped,
+      };
+      state = Promise.resolve(ok(next));
+      yield* await writeSyncState(folder, next);
+      for (const path of sent) dirty.delete(path);
+      lastLocal = await fingerprintOf(opened);
+      settling = undefined;
+      return { report, sent };
     });
-    if (synced._tag === "Err") return synced;
-    const report = synced.value;
-    const next: LocalSyncState = {
-      cursor: report.cursor,
-      base: report.base,
-      skipped: report.skipped,
-    };
-    state = Promise.resolve(ok(next));
-    const saved = await writeSyncState(folder, next);
-    if (saved._tag === "Err") return saved;
-    for (const path of sent) dirty.delete(path);
-    lastLocal = await fingerprintOf(opened.value);
-    settling = undefined;
-    return ok({ report, sent });
-  };
 
   const follow = (cursor: string) => {
     if (following !== undefined || watchers.size === 0 || stopped) return;
@@ -353,14 +391,9 @@ export const localCopyAdapter = (
   // Reading what is not in the folder yet -------------------------------------
 
   const fromServerRead = async (path: NotePath) => {
-    const read = await server.read(path);
-    if (read._tag === "Err") {
-      return err(
-        read.error._tag === "FileNotFound" ? read.error : new VaultAccessFailed(read.error),
-      );
-    }
-    fromServer.set(path, read.value.version);
-    return ok(read.value);
+    const read = mapError(await server.read(path), readFailed);
+    if (read._tag === "Ok") fromServer.set(path, read.value.version);
+    return read;
   };
 
   const listTree = async (): AsyncResult<readonly VaultEntry[], VaultAccessFailed> => {
@@ -425,17 +458,10 @@ export const localCopyAdapter = (
         return changed(path, await files.writeNote(path, text, expected));
       }
       // A note read from the server before it came down: written there.
-      const written = await server.write(path, encodeUtf8(text), version);
-      if (written._tag === "Err") {
-        const error = written.error;
-        return err(
-          error._tag === "VersionConflict"
-            ? new ChangedOutside(path)
-            : error._tag === "FileNotFound"
-              ? error
-              : new VaultAccessFailed(error),
-        );
-      }
+      const written = mapError(await server.write(path, encodeUtf8(text), version), (error) =>
+        writeFailed(path, error),
+      );
+      if (written._tag === "Err") return written;
       fromServer.set(path, written.value.version);
       schedule(syncDelay);
       return ok<FileVersion>({ token: written.value.version });

@@ -38,6 +38,8 @@ const paths = async (vault: MemoryVault): Promise<string[]> => {
 };
 
 const dialog = () => page.getByRole("dialog");
+const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
+const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
 const noticeText = () =>
   Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
 
@@ -171,6 +173,38 @@ describe("importing by dropping files on the file tree", () => {
     await userEvent.click(dialog().getByRole("button", { name: "取消" }));
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(await paths(vault)).toEqual(before);
+  });
+
+  test("shows 匯入中 in the top bar while it runs, and no sync status once it is over", async () => {
+    const vault = work();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The second file waits, so the import is caught halfway.
+    let created = 0;
+    const holding: MemoryVault = {
+      ...vault,
+      createFile: async (path, bytes) => {
+        created += 1;
+        if (created > 1) await held;
+        return vault.createFile(path, bytes);
+      },
+    };
+    await renderApp("/", ready(holding));
+    await expect.element(page.getByRole("treeitem", { name: "專案" })).toBeVisible();
+    expect(statusText()).toBeUndefined();
+    drop(blankOfTree(), [droppedFile("a.md", "a"), droppedFile("b.md", "b")]);
+    await userEvent.click(dialog().getByRole("button", { name: "匯入" }));
+
+    await expect.poll(statusText).toBe("匯入中 50%");
+    await userEvent.click(page.getByRole("button", { name: /^匯入中/ }));
+    await expect.poll(detailsText).toContain("正在匯入「a.md」等 2 項");
+    await expect.poll(detailsText).toMatch(/1 \/ 2 個檔案/);
+
+    release();
+    await expect.poll(noticeText).toBe("已把 2 篇筆記匯入「工作」。");
+    await expect.poll(statusText).toBeUndefined();
   });
 
   test("a drag that carries no files (a link, text) is not taken for an import", async () => {

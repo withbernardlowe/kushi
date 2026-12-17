@@ -1,5 +1,5 @@
 import { Outlet } from "@tanstack/react-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
@@ -39,6 +39,11 @@ export const VaultShell = (props: {
   readonly onSwitch?: (adapter: VaultAdapter) => void;
   /** Shows the vault list, from 切換筆記庫…. */
   readonly onSwitchVault: () => void;
+  /**
+   * 離線存取 chosen in the vault list that takes the open vault (a folder
+   * to pick, or 停止同步 to confirm), applied once the vault is open.
+   */
+  readonly applying?: OfflineAccess;
 }) => {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
@@ -117,6 +122,15 @@ export const VaultShell = (props: {
       if (adapter !== undefined) onSwitch?.(adapter);
     });
   };
+  const applyChosen = useEffectEvent((access: OfflineAccess) => applyOfflineAccess(access));
+  const ready = remote !== undefined;
+  // Once: the shell is made again for each vault opened.
+  const applied = useRef(false);
+  useEffect(() => {
+    if (props.applying === undefined || !ready || applied.current) return;
+    applied.current = true;
+    applyChosen(props.applying);
+  }, [props.applying, ready]);
   // The shell is made again for each vault, so an import belongs to the vault it runs in.
   const [importRun] = useState(createImportRun);
   return (
@@ -134,13 +148,7 @@ export const VaultShell = (props: {
               <SidebarIcon />
             </button>
             <Breadcrumb />
-            {remote !== undefined && (
-              <SyncStatus
-                vaultName={props.vault.name}
-                remote={remote}
-                onAllowFolder={allowFolder}
-              />
-            )}
+            <SyncStatus vaultName={props.vault.name} remote={remote} onAllowFolder={allowFolder} />
             <MoreMenu
               onOpenOther={props.onOpenOther}
               onQuickSwitcher={openSwitcher}

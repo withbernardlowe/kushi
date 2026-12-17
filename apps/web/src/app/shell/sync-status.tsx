@@ -13,17 +13,18 @@ import {
 
 /**
  * The top bar's sync status (SyncStatus in docs/design-system.md): a dot
- * and a word left of ⋯, for a vault on a server. Quiet states fade with the
- * top bar; `warn` ones stay while immersed. Clicked, it opens the details.
+ * and a word left of ⋯, for a vault on a server. A vault on this computer
+ * (no `remote`) shows it only while an import runs. Quiet states fade with
+ * the top bar; `warn` ones stay while immersed. Clicked, it opens the details.
  */
 export const SyncStatus = (props: {
   readonly vaultName: string;
-  readonly remote: RemoteView;
+  /** The server the vault syncs with; undefined for a vault on this computer. */
+  readonly remote: RemoteView | undefined;
   /** 繼續使用「〈目錄〉」: asks the browser for the folder on the computer again. */
   readonly onAllowFolder?: () => void;
 }) => {
-  const state = syncStateOf(props.remote, useImportProgress());
-  const tone = syncTone(state);
+  const importing = useImportProgress();
   const detailsId = useId();
   const [open, setOpen] = useState(false);
   // Read when the details open, so 上次同步 is current each time.
@@ -35,6 +36,14 @@ export const SyncStatus = (props: {
     setOpen(opened);
   };
 
+  const state: SyncState | undefined =
+    props.remote !== undefined
+      ? syncStateOf(props.remote, importing)
+      : importing === undefined
+        ? undefined
+        : { _tag: "Importing", ...importing };
+  if (state === undefined) return null;
+  const tone = syncTone(state);
   return (
     <>
       <button
@@ -63,7 +72,8 @@ export const SyncStatus = (props: {
         aria-label="同步狀態"
         onToggle={onToggle}
       >
-        {open && (
+        {open && state._tag === "Importing" && <ImportDetails state={state} />}
+        {open && state._tag !== "Importing" && props.remote !== undefined && (
           <SyncDetails
             state={state}
             vaultName={props.vaultName}
@@ -86,7 +96,6 @@ const SyncDetails = (props: {
   readonly onAllowFolder?: () => void;
 }) => {
   const { state, remote } = props;
-  if (state._tag === "Importing") return <ImportDetails state={state} />;
   const facts: (readonly [string, string])[] = [];
   if (remote.lastSynced !== undefined) {
     facts.push(["上次同步", agoLabel(remote.lastSynced, props.now)]);

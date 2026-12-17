@@ -48,20 +48,30 @@ afterEach(async () => {
   // The folders the file tree keeps open, by vault.
   localStorage.clear();
   await Promise.all(databases.splice(0).map(deleteDatabase));
-  // A sync of the app just unmounted may still be writing: try until it is done.
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const removed = await (
+  // A sync of the app just unmounted may still be writing. Each runs under
+  // its vault's Web Lock: holding them all waits for it to end, and keeps
+  // another from starting until the folders are gone.
+  await holdingAll(syncLocks.splice(0), async () => {
+    await (
       await navigator.storage.getDirectory()
     )
       .removeEntry(SCRATCH, { recursive: true })
-      .then(
-        () => true,
-        (cause: unknown) => cause instanceof DOMException && cause.name === "NotFoundError",
-      );
-    if (removed) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+      .catch((cause: unknown) => {
+        if (!(cause instanceof DOMException && cause.name === "NotFoundError")) {
+          panic("the test folders could not be removed", cause);
+        }
+      });
+  });
 });
+
+/** The Web Locks the tests' Local Copies sync under, one per vault on each server made. */
+const syncLocks: string[] = [];
+
+/** Runs `run` holding every lock in `names`. */
+const holdingAll = (names: readonly string[], run: () => Promise<void>): Promise<void> => {
+  const [name, ...others] = names;
+  return name === undefined ? run() : navigator.locks.request(name, () => holdingAll(others, run));
+};
 
 const memorySettings = (): SettingStore => {
   const stored = new Map<string, string>();
@@ -310,8 +320,16 @@ const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
  * A server of its own for each test: a Local Copy syncs under a lock named
  * after its server and vault, and an app a test unmounted may still hold it.
  */
-const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) =>
-  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
+const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) => {
+  const server = fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
+  // The fake server numbers its vaults vault-1, vault-2… in the order given.
+  syncLocks.push(
+    ...Object.keys(vaults).map(
+      (_, index) => `kushi-local-copy ${server.origin} vault-${index + 1}`,
+    ),
+  );
+  return server;
+};
 
 const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
 const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
@@ -713,6 +731,90 @@ describe("停止同步電腦上的目錄", () => {
     await userEvent.click(page.getByRole("button", { name: "仍然停止同步" }));
     await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
     expect(await textAt(device.folder, "a.md")).toBe("# 新甲\n");
+  });
+});
+
+/** 切換筆記庫…, then 離線存取… on the vault's row in the list. */
+const offlineAccessFromList = async () => {
+  await userEvent.click(page.getByRole("button", { name: "更多" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+  await expect.element(page.getByRole("button", { name: "日記本" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "更多" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+};
+
+describe("離線存取… from the vault list", () => {
+  test("offers 同步到電腦上的目錄, and choosing it syncs the vault to the folder picked", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await expect.poll(statusText).toBe("已同步");
+
+    await offlineAccessFromList();
+    await userEvent.click(page.getByRole("radio", { name: new RegExp(`^${SYNC_TO_FOLDER}`) }));
+    await userEvent.click(page.getByRole("button", { name: "選擇目錄…" }));
+
+    await syncedToFolder(device);
+  });
+
+  test("a vault synced to a folder has that choice checked, and 套用 on it changes nothing", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await syncedToFolder(device);
+
+    await offlineAccessFromList();
+
+    await expect
+      .element(page.getByRole("radio", { name: new RegExp(`^${SYNC_TO_FOLDER}`) }))
+      .toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "套用" }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "日記本" }))
+      .toHaveAccessibleDescription(/^同步到電腦上的「日記本」目錄/);
+    expect(await hasLocalState(device.folder)).toBe(true);
+  });
+
+  test("leaving a folder asks to stop syncing first, then deletes .kushi/local/", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await syncedToFolder(device);
+
+    await offlineAccessFromList();
+    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("button", { name: "套用" }));
+
+    await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
+    await userEvent.click(page.getByRole("button", { name: "停止同步", exact: true }));
+    await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
+    expect(await filesIn(device.folder)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
+    await openOfflineAccess();
+    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
+  });
+
+  test("leaving a folder and cancelling the confirmation keeps it syncing", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await syncedToFolder(device);
+
+    await offlineAccessFromList();
+    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("button", { name: "套用" }));
+    await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
+    await userEvent.click(page.getByRole("button", { name: "取消" }));
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(await hasLocalState(device.folder)).toBe(true);
+    await openOfflineAccess();
+    await expect
+      .element(page.getByRole("radio", { name: new RegExp(`^${SYNC_TO_FOLDER}`) }))
+      .toBeChecked();
   });
 });
 

@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
+import { useModalDialog } from "./dialog.tsx";
 
 /** One choice of 離線存取: what it keeps, in the person's words, and the button that applies it. */
 type Choice = {
@@ -49,7 +50,10 @@ type OfflineAccessDialogProps = {
   readonly vaultName: string;
   /** How much this device keeps now, chosen when the dialog opens. */
   readonly current: OfflineAccess;
-  /** Whether this browser can sync to a folder on the computer, offering the third choice. */
+  /**
+   * Whether this browser can sync to a folder on the computer, offering the
+   * third choice; it is offered anyway while it is the current one.
+   */
   readonly canSyncToFolder?: boolean;
   /** The person chose `access` and applied it. */
   readonly onApply: (access: OfflineAccess) => void;
@@ -65,16 +69,15 @@ type OfflineAccessDialogProps = {
  */
 export const OfflineAccessDialog = (props: OfflineAccessDialogProps) => {
   const { current } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { dialog } = useModalDialog();
   const ids = useId();
   const [chosen, setChosen] = useState<OfflineAccess>(current);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
-  const choices = props.canSyncToFolder === true ? [...CHOICES, SYNC_TO_FOLDER] : CHOICES;
-  const choice = choices.find((each) => each.access === chosen) ?? choices[0];
+  const choices =
+    props.canSyncToFolder === true || current === "folder" ? [...CHOICES, SYNC_TO_FOLDER] : CHOICES;
+  // The current choice takes nothing more: its button only closes, as 套用.
+  const action =
+    chosen === current ? "套用" : choices.find((each) => each.access === chosen)?.action;
 
   return (
     <dialog
@@ -121,7 +124,7 @@ export const OfflineAccessDialog = (props: OfflineAccessDialogProps) => {
             取消
           </button>
           <button type="submit" className="button">
-            {choice?.action}
+            {action}
           </button>
         </div>
       </form>
