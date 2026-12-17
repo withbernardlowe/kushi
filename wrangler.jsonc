@@ -8,7 +8,12 @@
   // Experimental: if its API changes, only the ML-DSA path is affected.
   // global_fetch_strictly_public: the OAuth provider fetches client ID
   // metadata documents only with it, over the public internet.
-  "compatibility_flags": ["webcrypto_modern_algorithms", "global_fetch_strictly_public"],
+  // nodejs_compat: the Agents SDK's MCP handler uses AsyncLocalStorage.
+  "compatibility_flags": [
+    "nodejs_compat",
+    "webcrypto_modern_algorithms",
+    "global_fetch_strictly_public",
+  ],
   "assets": {
     "directory": "./apps/web/dist",
     "binding": "ASSETS",
@@ -25,6 +30,7 @@
       "/authorize",
       "/oauth/*",
       "/api/*",
+      "/mcp",
     ],
   },
   // One SQLite-backed Durable Object per vault, and one for the accounts and
