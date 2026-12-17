@@ -2,7 +2,7 @@
 
 Kushi 部署在 Cloudflare Workers。主流程是**完整的一套**：一個 Worker 同時提供 Kushi 伺服器（Kushi Server：API、MCP、登入頁、授權頁、帳號頁、`/setup`）和 Kushi app 的靜態檔（Workers Static Assets），在同一個網域，版本永遠一致。伺服器的設計見 [ADR 0011](adr/0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md) 與 [ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)；選 Workers 的理由見[前端架構研究](research/2026-12-frontend-architecture-on-cloudflare.md)第 4 節。
 
-> Kushi 伺服器還在 [#146](https://github.com/yurenju/kushi/issues/146) 實作中。Worker（`apps/server`）、筆記庫的 Durable Object 與 PR 預覽已經就位；下面「自架 Kushi 伺服器」描述的部署精靈、登入與 API 還是目標的做法。
+> Kushi 伺服器（[#146](https://github.com/yurenju/kushi/issues/146)）的伺服器、部署精靈、passkey 登入、OAuth 與 API、MCP 都已經實作，下面描述的就是現在的做法。還沒完成的是 kushi repo 自己的那一套：PR 預覽用的 KV 與 R2 還沒建立（見下面「PR 預覽：Worker Previews」），也還沒在真的 Cloudflare 帳號上從頭跑過一次部署精靈驗證。
 
 ## 自架 Kushi 伺服器
 
