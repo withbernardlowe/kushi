@@ -242,8 +242,8 @@ const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
  * A server of its own for each test: a Local Copy syncs under a lock named
  * after its server and vault, and an app a test unmounted may still hold it.
  */
-const newServer = () =>
-  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults: diary() });
+const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) =>
+  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
 
 const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
 const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
@@ -475,5 +475,114 @@ describe("同步到電腦上的目錄", () => {
 
     await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeVisible();
     expect(document.body.textContent).not.toContain(SYNC_TO_FOLDER);
+  });
+});
+
+describe("renaming and moving offline, with a folder on the computer", () => {
+  /** A vault with a note that links to another in a folder, and a note to change. */
+  const linked = (): Readonly<Record<string, MemoryServerSeed>> => ({
+    日記本: {
+      files: {
+        "a.md": "見 [[散步]]\n",
+        "日記/散步.md": "# 散步\n",
+        "封存/舊.md": "# 舊\n",
+        "雜記.md": "# 雜記\n",
+      },
+    },
+  });
+
+  /** Every move the app sends the server: from, to, and what it asks done with links. */
+  const recordingMoves = (server: FakeKushiServer) => {
+    const moves: [string, string, string][] = [];
+    const openVault: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        move: async (from, to, options) => {
+          moves.push([from, to, options.links]);
+          return inner.move(from, to, options);
+        },
+      };
+    };
+    return { moves, openVault };
+  };
+
+  const filesOn = async (server: FakeKushiServer) => {
+    const listing = await server.vault("日記本").list();
+    if (listing._tag === "Err") return panic("list failed");
+    return listing.value.entries
+      .filter((entry) => entry.kind === "file")
+      .map((entry) => entry.path)
+      .toSorted();
+  };
+
+  const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+  const noticeText = () =>
+    Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
+
+  /** Synced to the folder, then offline: a change made in Kushi cannot be sent. */
+  const syncedThenOffline = async () => {
+    const server = newServer(linked());
+    const device = await newDevice();
+    const { moves, openVault } = recordingMoves(server);
+    const { clock } = await signIn(server, device, { openVault });
+    await syncToFolder();
+    await expect.poll(() => textIfThere(device.folder, "雜記.md"), SYNCED).toBe("# 雜記\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    server.setOffline(true);
+    await userEvent.click(row("雜記.md"));
+    await typeAtStart("新");
+    clock.advance(1000);
+    await expect.poll(statusText, SYNCED).toMatch(/^離線/);
+    return { server, device, moves };
+  };
+
+  const comeOnline = (server: FakeKushiServer) => {
+    server.setOffline(false);
+    window.dispatchEvent(new Event("online"));
+  };
+
+  test("a note linked to is renamed in the folder, its links rewritten there, and sent as one move", async () => {
+    const { server, device, moves } = await syncedThenOffline();
+
+    await userEvent.click(row("日記"));
+    await userEvent.click(row("散步.md"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+    await userEvent.keyboard("走路{Enter}");
+
+    await expect.poll(noticeText).toContain("更新了 1 篇筆記的連結。");
+    expect(await textAt(device.folder, "a.md")).toBe("見 [[走路]]\n");
+    expect(await textAt(device.folder, "日記/走路.md")).toBe("# 散步\n");
+    comeOnline(server);
+    await expect.poll(() => textOn(server, "日記/走路.md"), SYNCED).toBe("# 散步\n");
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("見 [[走路]]\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    expect(moves).toEqual([["日記/散步.md", "日記/走路.md", "keep"]]);
+    expect(await filesOn(server)).toEqual(["a.md", "封存/舊.md", "日記/走路.md", "雜記.md"]);
+  });
+
+  test("a folder moved offline is one folder move on the server once back online", async () => {
+    const { server, device, moves } = await syncedThenOffline();
+
+    await userEvent.click(row("日記"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "搬移到…" }));
+    await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard("封存{Enter}");
+
+    await expect.poll(() => filesIn(device.folder)).toContain("封存/日記/散步.md");
+    comeOnline(server);
+    await expect.poll(() => textOn(server, "封存/日記/散步.md"), SYNCED).toBe("# 散步\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    expect(moves).toEqual([["日記", "封存/日記", "keep"]]);
+    expect(await filesOn(server)).toEqual(["a.md", "封存/日記/散步.md", "封存/舊.md", "雜記.md"]);
+  });
+
+  test("offline, the sync status does not say renaming waits", async () => {
+    await syncedThenOffline();
+
+    await userEvent.click(page.getByRole("button", { name: /^離線/ }));
+
+    await expect.poll(detailsText).toContain("恢復連線後自動送出。");
+    expect(detailsText()).not.toContain("離線時無法改名");
   });
 });
