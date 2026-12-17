@@ -323,16 +323,33 @@ export const FileTree = () => {
       (element) => element.dataset["entryPath"] === path,
     );
 
+  /** Whether focus is somewhere other than the tree or nowhere (the page itself). */
+  const focusMovedOn = () => {
+    const focused = document.activeElement;
+    return (
+      focused !== null &&
+      focused !== document.body &&
+      !(treeRef.current?.contains(focused) ?? false)
+    );
+  };
+
   const focusRow = (path: string | undefined) => {
     const target = rowElement(path);
     target?.focus();
     target?.scrollIntoView({ block: "nearest" });
   };
 
-  // A row to focus may only show after a listing: focus it once it does.
+  // A row to focus may only show after a listing: focus it once it does,
+  // unless the person has put focus somewhere else meanwhile (the editor,
+  // to go on typing), where it stays.
   useEffect(() => {
     const path = focusNext.current;
-    if (path === undefined || rowElement(path) === undefined) return;
+    if (path === undefined) return;
+    if (focusMovedOn()) {
+      focusNext.current = undefined;
+      return;
+    }
+    if (rowElement(path) === undefined) return;
     focusNext.current = undefined;
     focusRow(path);
   });
