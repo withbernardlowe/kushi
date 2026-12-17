@@ -6,7 +6,8 @@ packages:
 # Install scripts pnpm may run. esbuild and workerd come with wrangler and
 # @cloudflare/vitest-plugin. Neither needs its install script: both binaries
 # come from platform packages pnpm installs anyway (Vite 8 does not use esbuild;
-# wrangler bundles the Worker with it, and the server's tests run in workerd).
+# wrangler bundles the Worker with it, @kushi/cli bundles the CLI with it, and the
+# server's tests run in workerd).
 # core-js-pure (agents → mimetext → @babel/runtime-corejs3) only prints a
 # message from its install script.
 allowBuilds:

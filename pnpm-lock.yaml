@@ -220,10 +220,13 @@ importers:
         version: 4.172.1(@types/node@26.6.11)(vitest@5.1.2)
 
   apps/cli:
-    dependencies:
+    devDependencies:
       '@kushi/core':
         specifier: workspace:*
         version: link:../../packages/core
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   apps/server:
     dependencies:

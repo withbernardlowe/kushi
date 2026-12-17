@@ -1,5 +1,5 @@
 // The sync layer: the protocol between Kushi and a Kushi server, the
-// adapters' capabilities, and an in-memory server for tests. The contract
+// adapters' capabilities, the full mirror, and in-memory sides for tests. The contract
 // (`protocol-contract.ts`) is imported from its own module, as it needs Vitest.
 export type {
   BatchNote,
@@ -12,7 +12,36 @@ export type {
   Unsubscribe,
   VaultAdapter,
 } from "./capabilities.ts";
+export {
+  DEFAULT_IGNORE_TEXT,
+  type EntryKind,
+  type ExcludedPaths,
+  IGNORE_FILE_PATH,
+  LOCAL_STATE_FOLDER,
+  parseExcludedPaths,
+} from "./excluded-paths.ts";
+export {
+  CannotHoldName,
+  type LocalEntry,
+  type LocalFolder,
+  LocalChanged,
+  LocalFolderFailed,
+} from "./local-folder.ts";
+export { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 export { createMemoryServerVault, type MemoryServerSeed } from "./memory-server.ts";
+export {
+  conflictCopyPath,
+  EMPTY_MIRROR_BASE,
+  excludedOnServer,
+  type MirrorBase,
+  type MirrorError,
+  type MirrorOptions,
+  type MirrorReport,
+  pruneExcludedOnServer,
+  type SkippedPath,
+  type SkipReason,
+  syncMirror,
+} from "./mirror.ts";
 export {
   API_VERSION,
   type ChangeEvent,
