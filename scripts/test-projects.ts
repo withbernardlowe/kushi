@@ -30,6 +30,29 @@ export const PERF_TESTS = "src/**/*.perf.test.ts";
 export const SERVER_TESTS = ["apps/server/src/**/*.test.ts"];
 
 /**
+ * The Playwright launch options of the browser the browser projects run in.
+ *
+ * Playwright ships only an x64 Chromium for Windows. On Windows on ARM it runs
+ * emulated, so there the browser tests use the native Edge, which is Chromium
+ * too: comparing the editor's versions should measure native speed, and
+ * emulation makes the tests much slower.
+ *
+ * Firefox starts with form history off. It records every address a test sends
+ * through the sign-in form, under the field's `useId` id, which repeats from
+ * one test file to the next; a later file then may get a history dropdown
+ * under that field, and the click outside it that closes it loses its
+ * mousedown, so 登入 never submits (#174). The app's own `autocomplete` stays.
+ */
+export const browserLaunchOptions = (
+  browserName: "chromium" | "firefox",
+  platform: NodeJS.Platform,
+  arch: NodeJS.Architecture,
+): { readonly channel?: string; readonly firefoxUserPrefs?: Record<string, boolean> } => {
+  if (browserName === "firefox") return { firefoxUserPrefs: { "browser.formfill.enable": false } };
+  return platform === "win32" && arch === "arm64" ? { channel: "msedge" } : {};
+};
+
+/**
  * What the browser projects run in, decided by vitest.config.ts from the
  * environment, and the plugins that run the server's tests in workerd.
  */

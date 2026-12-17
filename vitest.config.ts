@@ -6,7 +6,7 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import { browserCommands } from "./scripts/browser-commands.ts";
-import { testProjects } from "./scripts/test-projects.ts";
+import { browserLaunchOptions, testProjects } from "./scripts/test-projects.ts";
 import { traceCommands, tracingRequested } from "./scripts/trace.ts";
 
 // The browser tests run in Chromium. KUSHI_TEST_BROWSER=firefox runs them in
@@ -27,14 +27,9 @@ if (tracing && testBrowserName !== "chromium") {
   throw new Error("KUSHI_TRACE records Chromium traces; unset KUSHI_TEST_BROWSER or KUSHI_TRACE.");
 }
 
-// Playwright ships only an x64 Chromium for Windows. On Windows on ARM it runs
-// emulated, so there the browser tests use the native Edge, which is Chromium
-// too: comparing the editor's versions should measure native speed, and
-// emulation makes the tests much slower.
-const browserProvider =
-  testBrowserName === "chromium" && process.platform === "win32" && process.arch === "arm64"
-    ? playwright({ launchOptions: { channel: "msedge" } })
-    : playwright();
+const browserProvider = playwright({
+  launchOptions: browserLaunchOptions(testBrowserName, process.platform, process.arch),
+});
 
 export default defineConfig({
   test: {
