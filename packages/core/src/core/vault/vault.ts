@@ -132,6 +132,16 @@ export interface Vault {
    * anything already there. Gives the new file's version.
    */
   readonly createNote: (path: NotePath, text: string) => AsyncResult<FileVersion, CreateNoteError>;
+  /**
+   * Creates a file at `path` holding `bytes` as they are, any kind of file
+   * (an image, a note imported), along with the folders above it that are
+   * missing. Never writes over anything already there, and a file cut short
+   * is never left at `path`. Gives the new file's version.
+   */
+  readonly createFile: (
+    path: NotePath,
+    bytes: Uint8Array<ArrayBuffer>,
+  ) => AsyncResult<FileVersion, CreateNoteError>;
   /** The version of the file at `path`, any kind of file, without reading its content. */
   readonly readVersion: (path: NotePath) => AsyncResult<FileVersion, ReadVersionError>;
   /**
