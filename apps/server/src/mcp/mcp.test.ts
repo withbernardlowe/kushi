@@ -294,7 +294,10 @@ describe("moving, history and the trash", () => {
   test("moving onto a path that is taken is refused, and moves nothing", async () => {
     const { vault, mcp } = await agentWith({ "a.md": "a", "b.md": "b" });
 
-    const moved = await mcp.callTool({ name: "move", arguments: { vault, from: "a.md", to: "b.md" } });
+    const moved = await mcp.callTool({
+      name: "move",
+      arguments: { vault, from: "a.md", to: "b.md" },
+    });
 
     expect(moved.isError).toBe(true);
     expect(moved.structuredContent).toEqual(expect.objectContaining({ error: "already_exists" }));
@@ -339,7 +342,10 @@ describe("moving, history and the trash", () => {
       await mcp.callTool({ name: "note_history", arguments: { vault, path: "a.md" } }),
       HISTORY,
     ).versions;
-    await mcp.callTool({ name: "write_note", arguments: { vault, path: "a.md", content: "二", version } });
+    await mcp.callTool({
+      name: "write_note",
+      arguments: { vault, path: "a.md", content: "二", version },
+    });
 
     const restored = await mcp.callTool({
       name: "restore_note_version",
@@ -378,7 +384,10 @@ describe("moving, history and the trash", () => {
   test("with read access, history and the trash can be seen", async () => {
     const { vault, mcp } = await agentWith({ "a.md": "a" }, "read");
 
-    const history = await mcp.callTool({ name: "note_history", arguments: { vault, path: "a.md" } });
+    const history = await mcp.callTool({
+      name: "note_history",
+      arguments: { vault, path: "a.md" },
+    });
     const trash = await mcp.callTool({ name: "list_trash", arguments: { vault } });
 
     expect(parsed(history, HISTORY).versions).toHaveLength(1);
