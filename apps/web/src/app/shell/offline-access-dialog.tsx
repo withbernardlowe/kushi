@@ -40,6 +40,10 @@ const SYNC_TO_FOLDER: Choice = {
   action: "選擇目錄…",
 };
 
+/** The name of `access`, as the dialog lists it. */
+export const offlineAccessLabel = (access: OfflineAccess): string =>
+  [...CHOICES, SYNC_TO_FOLDER].find((each) => each.access === access)?.label ?? access;
+
 type OfflineAccessDialogProps = {
   /** The vault's name, as the title says it. */
   readonly vaultName: string;

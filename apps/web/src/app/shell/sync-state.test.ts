@@ -57,6 +57,14 @@ describe("the sync status", () => {
     expect(shown(remote({}), { ...importing, done: 0, total: 0 })).toEqual(["匯入中 0%", "quiet"]);
     expect(shown(remote({ online: false }), importing)).toEqual(["離線", "warn"]);
   });
+
+  test("with the folder on the computer waiting for permission, is a warning over everything else", () => {
+    expect(shown(remote({ needsPermission: true }))).toEqual(["同步暫停：需要許可", "warn"]);
+    expect(shown(remote({ needsPermission: true, online: false, pending: 2 }))).toEqual([
+      "同步暫停：需要許可",
+      "warn",
+    ]);
+  });
 });
 
 test("the last sync reads as how long ago it was", () => {

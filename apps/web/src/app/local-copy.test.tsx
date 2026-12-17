@@ -11,7 +11,7 @@ import {
   type SettingStore,
   withKushiServer,
 } from "../adapters/kushi-server-source.ts";
-import { indexedDbLocalCopyMemory } from "../adapters/local-copy-memory.ts";
+import { indexedDbLocalCopyMemory, type LocalCopyMemory } from "../adapters/local-copy-memory.ts";
 import type { DirectoryPicker } from "../adapters/local-vault-source.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
@@ -25,6 +25,7 @@ import {
   localStateText,
 } from "@kushi/core/sync/local-state.ts";
 import { type MemoryServerSeed, ServerUnreachable } from "@kushi/core/sync/index.ts";
+import { mouse } from "../editor/view/testing.ts";
 import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
@@ -75,6 +76,8 @@ type Device = {
   readonly cache: string;
   readonly copies: string;
   readonly folder: FileSystemDirectoryHandle;
+  /** What the browser says when asked for the folder again; `prompt` after Chrome restarts. */
+  readonly permission: { state: PermissionState };
 };
 
 const newDevice = async (name = "日記本"): Promise<Device> => {
@@ -86,7 +89,33 @@ const newDevice = async (name = "日記本"): Promise<Device> => {
   ).getDirectoryHandle(SCRATCH, { create: true });
   const box = await scratch.getDirectoryHandle(crypto.randomUUID(), { create: true });
   const folder = await box.getDirectoryHandle(name, { create: true });
-  return { settings: memorySettings(), cache, copies, folder };
+  return { settings: memorySettings(), cache, copies, folder, permission: { state: "granted" } };
+};
+
+/**
+ * The device's remembered folders, each handed back answering permission
+ * as `device.permission` says; asked for it, the person allows it.
+ */
+const permissionAsking = (device: Device): LocalCopyMemory => {
+  const memory = indexedDbLocalCopyMemory(device.copies);
+  return {
+    ...memory,
+    recall: async (server, vault) => {
+      const recalled = await memory.recall(server, vault);
+      if (recalled._tag === "Ok" && recalled.value !== undefined) {
+        Object.defineProperties(recalled.value, {
+          queryPermission: { value: async () => device.permission.state },
+          requestPermission: {
+            value: async () => {
+              device.permission.state = "granted";
+              return "granted";
+            },
+          },
+        });
+      }
+      return recalled;
+    },
+  };
 };
 
 const pickerOf = (device: Device): DirectoryPicker => ({
@@ -112,7 +141,7 @@ const visit = (
     redirect: (url) => options.redirects?.push(url),
     callback: options.callback,
     picker: options.picker ?? pickerOf(device),
-    localCopies: indexedDbLocalCopyMemory(device.copies),
+    localCopies: permissionAsking(device),
     syncDelay: 0,
   });
 
@@ -475,5 +504,104 @@ describe("同步到電腦上的目錄", () => {
 
     await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeVisible();
     expect(document.body.textContent).not.toContain(SYNC_TO_FOLDER);
+  });
+});
+
+/** Waits until the vault is down in the device's folder and in sync, read and written there. */
+const syncedToFolder = async (device: Device) => {
+  await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+  await expect.poll(statusText, SYNCED).toBe("已同步");
+};
+
+/** What the dialog open now says. */
+const stopSyncText = () => document.querySelector("dialog[open]")?.textContent ?? "";
+
+/** Whether the folder still has `.kushi/local/`, where the binding and the sync state are. */
+const hasLocalState = async (root: FileSystemDirectoryHandle) =>
+  (await filesIn(root)).some((path) => path.startsWith(".kushi/local/"));
+
+describe("同步到電腦上的目錄，需要重新許可", () => {
+  test("waiting for permission, the vault opens from the server and takes changes; once allowed, they reach the folder", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await syncedToFolder(device);
+    // Chrome restarted: the folder needs permission again.
+    device.permission.state = "prompt";
+
+    const { clock } = await comeBack(server, device);
+
+    await expect.poll(statusText, SYNCED).toBe("同步暫停：需要許可");
+    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await typeAtStart("新");
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 新甲\n");
+    expect(await textAt(device.folder, "a.md")).toBe("# 甲\n");
+
+    await userEvent.click(page.getByRole("button", { name: "同步暫停：需要許可" }));
+    await expect
+      .poll(detailsText)
+      .toContain("要繼續同步「日記本」，需要瀏覽器的許可。在許可之前，修改會先存在 Kushi 裡。");
+    await userEvent.click(page.getByRole("button", { name: "繼續使用「日記本」" }));
+
+    await expect.poll(() => textAt(device.folder, "a.md"), SYNCED).toBe("# 新甲\n");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+});
+
+describe("停止同步電腦上的目錄", () => {
+  test("stopping deletes .kushi/local/, keeps the files, and the vault keeps what was chosen", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await syncedToFolder(device);
+
+    await openOfflineAccess();
+    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("button", { name: "套用" }));
+    await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
+    expect(stopSyncText()).toContain(
+      "目錄裡的檔案留在這台電腦上，不再跟伺服器連動。伺服器上的「日記本」不受影響，這台裝置之後改成「只存打開過的筆記」。",
+    );
+    await userEvent.click(page.getByRole("button", { name: "停止同步", exact: true }));
+
+    await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
+    expect(await filesIn(device.folder)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
+    await userEvent.click(page.getByRole("button", { name: "已同步" }));
+    expect(detailsText()).not.toContain("電腦上的目錄");
+    await userEvent.keyboard("{Escape}");
+    await openOfflineAccess();
+    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
+  });
+
+  test("offline with changes not sent yet, the confirmation warns they stay only in the folder", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    const { clock } = await signIn(server, device);
+    await syncToFolder();
+    await syncedToFolder(device);
+    server.setOffline(true);
+    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await typeAtStart("新");
+    clock.advance(1000);
+    await expect.poll(statusText, SYNCED).toBe("離線 · 1 筆待送");
+    // Typing hid the top bar; moving the mouse brings it back.
+    await mouse.move(300, 300);
+    await mouse.move(310, 310);
+
+    await openOfflineAccess();
+    await userEvent.click(page.getByRole("radio", { name: /^在這個瀏覽器存下全部筆記/ }));
+    await userEvent.click(page.getByRole("button", { name: "套用" }));
+
+    await expect
+      .poll(stopSyncText)
+      .toContain(
+        "離線中，有 1 篇筆記的修改還沒送到伺服器。現在停止，這些修改只留在電腦上的目錄裡。",
+      );
+    await userEvent.click(page.getByRole("button", { name: "仍然停止同步" }));
+    await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
+    expect(await textAt(device.folder, "a.md")).toBe("# 新甲\n");
   });
 });
