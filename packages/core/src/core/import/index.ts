@@ -8,3 +8,4 @@ export {
   planImport,
   type SourceEntry,
 } from "./import-plan.ts";
+export { type ImportOutcome, type ImportWriter, runImport } from "./run-import.ts";

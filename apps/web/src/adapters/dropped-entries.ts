@@ -27,34 +27,22 @@ export type DroppedEntry =
       };
     };
 
-/** The entry a browser gives for a dropped item, as a `DroppedEntry`; undefined if neither kind. */
-export const droppedEntryOf = (entry: FileSystemEntry): DroppedEntry | undefined => {
-  if (entry instanceof FileSystemFileEntry) {
-    return {
-      isFile: true,
-      isDirectory: false,
-      name: entry.name,
-      file: (success, failure) => entry.file(success, failure),
-    };
+/**
+ * Whether `value` is a dropped entry: what `webkitGetAsEntry()` gives (a
+ * `FileSystemFileEntry` or `FileSystemDirectoryEntry`, and what a folder's
+ * reader gives), or a test's stand-in for one. Checked by shape, as lib.dom
+ * types the two kinds too loosely to tell apart.
+ */
+export const isDroppedEntry = (value: unknown): value is DroppedEntry => {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("name" in value) || typeof value.name !== "string") return false;
+  if ("isFile" in value && value.isFile === true) {
+    return "file" in value && typeof value.file === "function";
   }
-  if (entry instanceof FileSystemDirectoryEntry) {
-    return {
-      isFile: false,
-      isDirectory: true,
-      name: entry.name,
-      createReader: () => {
-        const reader = entry.createReader();
-        return {
-          readEntries: (success, failure) =>
-            reader.readEntries(
-              (entries) => success(entries.flatMap((inside) => droppedEntryOf(inside) ?? [])),
-              failure,
-            ),
-        };
-      },
-    };
+  if ("isDirectory" in value && value.isDirectory === true) {
+    return "createReader" in value && typeof value.createReader === "function";
   }
-  return undefined;
+  return false;
 };
 
 /** A dropped file or folder could not be read: gone since, or the browser refused. */
