@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@kushi/core": "workspace:*"
+    "@kushi/core": "workspace:*",
+    "@simplewebauthn/server": "^14.2.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261214.1"

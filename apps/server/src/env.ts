@@ -1,3 +1,4 @@
+import type { AccountObject } from "./auth/account-object.ts";
 import type { VaultObject } from "./vault/vault-object.ts";
 
 // What wrangler.jsonc gives the Worker, declared where the Workers types look
@@ -9,10 +10,23 @@ declare global {
       readonly ASSETS: Fetcher;
       /** One Durable Object per vault. */
       readonly VAULT: DurableObjectNamespace<VaultObject>;
+      /** The server's accounts and their passkeys, in one Durable Object. */
+      readonly ACCOUNTS: DurableObjectNamespace<AccountObject>;
+      /**
+       * The "set up the owner" registration code (`wrangler secret put
+       * SETUP_CODE`), from /setup#<code>. Works once, while no owner exists.
+       */
+      readonly SETUP_CODE?: string;
+      /**
+       * The "recovery" registration code (`wrangler secret put
+       * RECOVERY_CODE`): adds a passkey to the owner's account. Works once;
+       * the deploy wizard writes a new one for each recovery.
+       */
+      readonly RECOVERY_CODE?: string;
     }
     interface GlobalProps {
       mainModule: typeof import("./index.ts");
-      durableNamespaces: "VaultObject";
+      durableNamespaces: "VaultObject" | "AccountObject";
     }
   }
 }

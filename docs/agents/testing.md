@@ -25,6 +25,7 @@
 - 儲存空間只在測試檔之間隔離，同一個檔案的測試共用：每個測試用自己的物件（`env.VAULT.idFromName(crypto.randomUUID())`）。
 - `exports` 碰不到靜態檔（Workers Static Assets），所以「其他路徑交給 app 的靜態檔」不在這裡測。
 - 外掛會自動打開 `nodejs_compat`，所以測試裡能用的 Node API，部署後不一定有；伺服器的程式碼不要用 Node API。
+- passkey 從 HTTP 這一層測：`apps/server/src/auth/testing.ts` 的 `softwarePasskey(alg)` 用 Web Crypto 在測試裡產生金鑰（含 ML-DSA），回應伺服器的 WebAuthn options，也能故意謊報 `alg` 或曲線。伺服器的程式碼沒有任何測試用的後門。註冊碼的測試值寫在 `vitest.config.ts` 的 `miniflare.bindings`。
 
 ## 瀏覽器（Vitest browser mode + Playwright）
 

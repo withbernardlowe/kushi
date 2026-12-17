@@ -1,0 +1,526 @@
+// The server's accounts, their passkeys, and their sign-in sessions, in one
+// SQLite-backed Durable Object (ADR 0012). Everything that must not happen
+// twice (a registration code, a challenge) is checked and used up here, in
+// one place, without a gap between the check and the write.
+import { DurableObject } from "cloudflare:workers";
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+  type AuthenticationResponseJSON,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type RegistrationResponseJSON,
+} from "@simplewebauthn/server";
+import { isoBase64URL } from "@simplewebauthn/server/helpers";
+import { fromPromise } from "@kushi/core/lib/result/index.ts";
+import { migrate } from "../vault/migrations.ts";
+import {
+  acceptedAlgorithm,
+  ALGORITHM_NAMES,
+  isWeak,
+  SUPPORTED_ALGORITHMS,
+  type PasskeyAlgorithm,
+} from "./algorithms.ts";
+import { ACCOUNT_MIGRATIONS } from "./account-migrations.ts";
+
+/** Where the passkeys are bound: the server's hostname, and its origin. */
+export type RelyingParty = { readonly id: string; readonly origin: string };
+
+export type Role = "owner" | "member";
+
+/** A signed-in account, as a session resolves to it. */
+export type Account = { readonly id: string; readonly name: string; readonly role: Role };
+
+/** A passkey as the account page shows it. */
+export type PasskeySummary = {
+  readonly id: string;
+  readonly algorithm: PasskeyAlgorithm;
+  readonly algorithmName: string;
+  /** On a 256-bit curve (ES256, EdDSA): worth replacing with a stronger one. */
+  readonly weak: boolean;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+};
+
+export type AccountView = Account & { readonly passkeys: readonly PasskeySummary[] };
+
+/** What a registration code is for. */
+export type CodePurpose = "setup" | "recovery";
+
+// Outcomes cross the RPC boundary as plain tagged objects: class instances
+// (Ok, Err, error classes) do not survive it.
+export type InvalidCode = { readonly _tag: "InvalidCode" };
+export type VerificationFailed = { readonly _tag: "VerificationFailed"; readonly reason: string };
+export type UnknownPasskey = { readonly _tag: "UnknownPasskey" };
+export type SignedIn = { readonly _tag: "SignedIn"; readonly session: string };
+
+/**
+ * WebAuthn options, as the JSON text the page hands to
+ * `PublicKeyCredential.parse…OptionsFromJSON()`. Text, because the
+ * library's option types do not cross the RPC boundary.
+ */
+export type OptionsJSON = string;
+
+export type RegistrationOptions =
+  | { readonly _tag: "Options"; readonly purpose: CodePurpose; readonly options: OptionsJSON }
+  | InvalidCode;
+export type Registered = SignedIn | InvalidCode | VerificationFailed;
+export type PasskeyAdded = { readonly _tag: "PasskeyAdded" } | VerificationFailed;
+export type SignIn = SignedIn | UnknownPasskey | VerificationFailed;
+export type Renamed =
+  | { readonly _tag: "Renamed" }
+  | { readonly _tag: "NameTaken" }
+  | { readonly _tag: "InvalidName" };
+export type Revoked =
+  | { readonly _tag: "Revoked" }
+  | { readonly _tag: "NotFound" }
+  | { readonly _tag: "LastPasskey" };
+
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_NAME = "owner";
+const MAX_NAME_LENGTH = 64;
+
+/** What a challenge was handed out for, and what finishing it needs. */
+type Challenge = {
+  readonly purpose: "setup" | "recovery" | "add" | "login";
+  readonly account_id: string | null;
+  readonly code_hash: string | null;
+};
+
+type PasskeyRow = {
+  id: string;
+  account_id: string;
+  public_key: ArrayBuffer;
+  alg: PasskeyAlgorithm;
+  counter: number;
+  transports: string;
+  created_at: number;
+  last_used_at: number | null;
+};
+
+const sha256Hex = async (text: string): Promise<string> => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+const randomToken = (): string =>
+  isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(32)));
+
+const parseTransports = (text: string): string[] => {
+  const parsed: unknown = JSON.parse(text);
+  return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+};
+
+const failed = (cause: unknown): VerificationFailed => ({
+  _tag: "VerificationFailed",
+  reason: cause instanceof Error ? cause.message : String(cause),
+});
+
+export class AccountObject extends DurableObject {
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    void ctx.blockConcurrencyWhile(async () => migrate(ctx.storage, ACCOUNT_MIGRATIONS));
+  }
+
+  private get sql(): SqlStorage {
+    return this.ctx.storage.sql;
+  }
+
+  // Registration codes ---------------------------------------------------
+
+  /**
+   * What `code` is for, if it is one of the server's codes, has not been
+   * used, and fits the server's state: setting up needs a server without an
+   * owner, recovery one with an owner.
+   */
+  private async codePurpose(
+    code: string,
+  ): Promise<{ purpose: CodePurpose; hash: string } | undefined> {
+    if (code === "") return undefined;
+    const hash = await sha256Hex(code);
+    const purpose = await this.purposeOfHash(hash);
+    return purpose === undefined || !this.codeUsable(purpose, hash) ? undefined : { purpose, hash };
+  }
+
+  private async purposeOfHash(hash: string): Promise<CodePurpose | undefined> {
+    const { SETUP_CODE, RECOVERY_CODE } = this.env;
+    if (SETUP_CODE !== undefined && SETUP_CODE !== "" && hash === (await sha256Hex(SETUP_CODE))) {
+      return "setup";
+    }
+    if (
+      RECOVERY_CODE !== undefined &&
+      RECOVERY_CODE !== "" &&
+      hash === (await sha256Hex(RECOVERY_CODE))
+    ) {
+      return "recovery";
+    }
+    return undefined;
+  }
+
+  /** Synchronous, so it can be checked again right before the code is used up. */
+  private codeUsable(purpose: CodePurpose, hash: string): boolean {
+    const used =
+      this.sql.exec("SELECT 1 FROM used_codes WHERE hash = ?", hash).toArray().length > 0;
+    if (used) return false;
+    const hasOwner = this.owner() !== undefined;
+    return purpose === "setup" ? !hasOwner : hasOwner;
+  }
+
+  private owner(): Account | undefined {
+    return this.sql
+      .exec<Account>("SELECT id, name, role FROM accounts WHERE role = 'owner' LIMIT 1")
+      .toArray()[0];
+  }
+
+  // Challenges -----------------------------------------------------------
+
+  private storeChallenge(challenge: string, row: Challenge): void {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM challenges WHERE expires_at < ?", now);
+    this.sql.exec(
+      "INSERT INTO challenges (challenge, purpose, account_id, code_hash, expires_at) VALUES (?, ?, ?, ?, ?)",
+      challenge,
+      row.purpose,
+      row.account_id,
+      row.code_hash,
+      now + CHALLENGE_TTL_MS,
+    );
+  }
+
+  /** Uses up a challenge: it answers once, whatever happens next. */
+  private takeChallenge(challenge: string): Challenge | undefined {
+    const row = this.sql
+      .exec<Challenge & { expires_at: number }>(
+        "SELECT purpose, account_id, code_hash, expires_at FROM challenges WHERE challenge = ?",
+        challenge,
+      )
+      .toArray()[0];
+    this.sql.exec("DELETE FROM challenges WHERE challenge = ?", challenge);
+    return row === undefined || row.expires_at < Date.now() ? undefined : row;
+  }
+
+  // Registering passkeys -------------------------------------------------
+
+  private async creationOptions(
+    rp: RelyingParty,
+    account: { id: string; name: string },
+  ): Promise<PublicKeyCredentialCreationOptionsJSON> {
+    const existing = this.sql
+      .exec<{ id: string; transports: string }>(
+        "SELECT id, transports FROM passkeys WHERE account_id = ?",
+        account.id,
+      )
+      .toArray();
+    return generateRegistrationOptions({
+      rpName: "Kushi",
+      rpID: rp.id,
+      userName: account.name,
+      userID: new TextEncoder().encode(account.id),
+      attestationType: "none",
+      excludeCredentials: existing.map((row) => ({
+        id: row.id,
+        transports: parseTransports(row.transports),
+      })),
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      supportedAlgorithmIDs: [...SUPPORTED_ALGORITHMS],
+    });
+  }
+
+  /** Registration options for a registration code, or nothing if the code does not work. */
+  async registrationOptions(code: string, rp: RelyingParty): Promise<RegistrationOptions> {
+    const usable = await this.codePurpose(code);
+    if (usable === undefined) return { _tag: "InvalidCode" };
+    const account =
+      usable.purpose === "setup" ? { id: crypto.randomUUID(), name: DEFAULT_NAME } : this.owner();
+    if (account === undefined) return { _tag: "InvalidCode" };
+    const options = await this.creationOptions(rp, account);
+    this.storeChallenge(options.challenge, {
+      purpose: usable.purpose,
+      account_id: account.id,
+      code_hash: usable.hash,
+    });
+    return { _tag: "Options", purpose: usable.purpose, options: JSON.stringify(options) };
+  }
+
+  /**
+   * Verifies a new passkey against the challenge it answers. Returns the
+   * challenge it used up and what to store, or why it was refused.
+   */
+  private async verifyNewPasskey(
+    response: RegistrationResponseJSON,
+    rp: RelyingParty,
+    accepts: (challenge: Challenge) => boolean,
+  ): Promise<
+    | { _tag: "Verified"; challenge: Challenge; row: Omit<PasskeyRow, "account_id"> }
+    | VerificationFailed
+  > {
+    let taken: Challenge | undefined;
+    const verified = await fromPromise(
+      () =>
+        verifyRegistrationResponse({
+          response,
+          expectedChallenge: (challenge) => {
+            taken = this.takeChallenge(challenge);
+            return taken !== undefined && accepts(taken);
+          },
+          expectedOrigin: rp.origin,
+          expectedRPID: rp.id,
+          requireUserVerification: true,
+          supportedAlgorithmIDs: [...SUPPORTED_ALGORITHMS],
+        }),
+      failed,
+    );
+    if (verified._tag === "Err") return verified.error;
+    const { registrationInfo } = verified.value;
+    if (!verified.value.verified || registrationInfo === undefined || taken === undefined) {
+      return { _tag: "VerificationFailed", reason: "The passkey did not verify." };
+    }
+    const { credential } = registrationInfo;
+    const alg = acceptedAlgorithm(credential.publicKey);
+    if (alg === undefined) {
+      return {
+        _tag: "VerificationFailed",
+        reason: "The passkey's key does not match the algorithm it claims.",
+      };
+    }
+    return {
+      _tag: "Verified",
+      challenge: taken,
+      row: {
+        id: credential.id,
+        public_key: credential.publicKey.slice().buffer,
+        alg,
+        counter: credential.counter,
+        transports: JSON.stringify(credential.transports ?? []),
+        created_at: Date.now(),
+        last_used_at: null,
+      },
+    };
+  }
+
+  private insertPasskey(accountId: string, row: Omit<PasskeyRow, "account_id">): void {
+    this.sql.exec(
+      "INSERT INTO passkeys (id, account_id, public_key, alg, counter, transports, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      accountId,
+      row.public_key,
+      row.alg,
+      row.counter,
+      row.transports,
+      row.created_at,
+      row.last_used_at,
+    );
+  }
+
+  /**
+   * Finishes a registration a code started: sets up the owner, or adds a
+   * passkey to the owner's account. Uses up the code, and signs in.
+   */
+  async register(
+    code: string,
+    response: RegistrationResponseJSON,
+    rp: RelyingParty,
+  ): Promise<Registered> {
+    const hash = await sha256Hex(code);
+    const result = await this.verifyNewPasskey(
+      response,
+      rp,
+      (challenge) =>
+        (challenge.purpose === "setup" || challenge.purpose === "recovery") &&
+        challenge.code_hash === hash,
+    );
+    if (result._tag === "VerificationFailed") return result;
+    const { challenge, row } = result;
+    const purpose = challenge.purpose === "setup" ? "setup" : "recovery";
+    const accountId = challenge.account_id;
+    if (accountId === null) return { _tag: "InvalidCode" };
+    const session = randomToken();
+    const sessionHash = await sha256Hex(session);
+    // Checked again right before it is used up, with nothing in between:
+    // another tab may have used the code while this passkey was verified.
+    if (!this.codeUsable(purpose, hash)) return { _tag: "InvalidCode" };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO used_codes (hash, used_at) VALUES (?, ?)", hash, Date.now());
+      if (purpose === "setup") {
+        this.sql.exec(
+          "INSERT INTO accounts (id, name, role, created_at) VALUES (?, ?, 'owner', ?)",
+          accountId,
+          DEFAULT_NAME,
+          Date.now(),
+        );
+      }
+      this.insertPasskey(accountId, row);
+      this.insertSession(sessionHash, accountId);
+    });
+    return { _tag: "SignedIn", session };
+  }
+
+  /** Options for a signed-in account to register one more passkey. */
+  async passkeyOptions(accountId: string, rp: RelyingParty): Promise<OptionsJSON> {
+    const account = this.accountRow(accountId);
+    const options = await this.creationOptions(rp, account);
+    this.storeChallenge(options.challenge, {
+      purpose: "add",
+      account_id: accountId,
+      code_hash: null,
+    });
+    return JSON.stringify(options);
+  }
+
+  async addPasskey(
+    accountId: string,
+    response: RegistrationResponseJSON,
+    rp: RelyingParty,
+  ): Promise<PasskeyAdded> {
+    const result = await this.verifyNewPasskey(
+      response,
+      rp,
+      (challenge) => challenge.purpose === "add" && challenge.account_id === accountId,
+    );
+    if (result._tag === "VerificationFailed") return result;
+    this.insertPasskey(accountId, result.row);
+    return { _tag: "PasskeyAdded" };
+  }
+
+  // Signing in -----------------------------------------------------------
+
+  /** Options for signing in with any passkey: no account name to type. */
+  async loginOptions(rp: RelyingParty): Promise<OptionsJSON> {
+    const options = await generateAuthenticationOptions({
+      rpID: rp.id,
+      userVerification: "required",
+    });
+    this.storeChallenge(options.challenge, { purpose: "login", account_id: null, code_hash: null });
+    return JSON.stringify(options);
+  }
+
+  async login(response: AuthenticationResponseJSON, rp: RelyingParty): Promise<SignIn> {
+    const passkey = this.sql
+      .exec<PasskeyRow>("SELECT * FROM passkeys WHERE id = ?", response.id)
+      .toArray()[0];
+    if (passkey === undefined) return { _tag: "UnknownPasskey" };
+    // A discoverable passkey says whose it is; it must be the account that
+    // registered it.
+    const userHandle = response.response.userHandle;
+    const owner =
+      userHandle === undefined
+        ? undefined
+        : new TextDecoder().decode(isoBase64URL.toBuffer(userHandle));
+    if (owner !== passkey.account_id) {
+      return { _tag: "VerificationFailed", reason: "The passkey belongs to another account." };
+    }
+    const verified = await fromPromise(
+      () =>
+        verifyAuthenticationResponse({
+          response,
+          expectedChallenge: (challenge) => this.takeChallenge(challenge)?.purpose === "login",
+          expectedOrigin: rp.origin,
+          expectedRPID: rp.id,
+          requireUserVerification: true,
+          credential: {
+            id: passkey.id,
+            publicKey: new Uint8Array(passkey.public_key),
+            counter: passkey.counter,
+            transports: parseTransports(passkey.transports),
+          },
+        }),
+      failed,
+    );
+    if (verified._tag === "Err") return verified.error;
+    if (!verified.value.verified) {
+      return { _tag: "VerificationFailed", reason: "The passkey did not verify." };
+    }
+    const session = randomToken();
+    const sessionHash = await sha256Hex(session);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        "UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ?",
+        verified.value.authenticationInfo.newCounter,
+        Date.now(),
+        passkey.id,
+      );
+      this.insertSession(sessionHash, passkey.account_id);
+    });
+    return { _tag: "SignedIn", session };
+  }
+
+  // Sessions -------------------------------------------------------------
+
+  private insertSession(tokenHash: string, accountId: string): void {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
+    this.sql.exec(
+      "INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)",
+      tokenHash,
+      accountId,
+      now + SESSION_TTL_MS,
+    );
+  }
+
+  /** The account a session token signs in, if the session is still on. */
+  async sessionAccount(token: string): Promise<Account | undefined> {
+    const tokenHash = await sha256Hex(token);
+    return this.sql
+      .exec<Account>(
+        "SELECT a.id, a.name, a.role FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND s.expires_at >= ?",
+        tokenHash,
+        Date.now(),
+      )
+      .toArray()[0];
+  }
+
+  async endSession(token: string): Promise<void> {
+    this.sql.exec("DELETE FROM sessions WHERE token_hash = ?", await sha256Hex(token));
+  }
+
+  // The account ----------------------------------------------------------
+
+  private accountRow(accountId: string): Account {
+    return this.sql
+      .exec<Account>("SELECT id, name, role FROM accounts WHERE id = ?", accountId)
+      .one();
+  }
+
+  account(accountId: string): AccountView {
+    const passkeys = this.sql
+      .exec<PasskeyRow>(
+        "SELECT * FROM passkeys WHERE account_id = ? ORDER BY created_at",
+        accountId,
+      )
+      .toArray()
+      .map((row): PasskeySummary => ({
+        id: row.id,
+        algorithm: row.alg,
+        algorithmName: ALGORITHM_NAMES[row.alg],
+        weak: isWeak(row.alg),
+        createdAt: row.created_at,
+        lastUsedAt: row.last_used_at,
+      }));
+    return { ...this.accountRow(accountId), passkeys };
+  }
+
+  /** Renames the account. Names are unique on the server. */
+  rename(accountId: string, name: string): Renamed {
+    const trimmed = name.trim();
+    if (trimmed === "" || trimmed.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const taken = this.sql
+      .exec("SELECT 1 FROM accounts WHERE name = ? AND id != ?", trimmed, accountId)
+      .toArray();
+    if (taken.length > 0) return { _tag: "NameTaken" };
+    this.sql.exec("UPDATE accounts SET name = ? WHERE id = ?", trimmed, accountId);
+    return { _tag: "Renamed" };
+  }
+
+  /** Revokes one of the account's passkeys, but never the last one. */
+  revokePasskey(accountId: string, passkeyId: string): Revoked {
+    const passkeys = this.sql
+      .exec<{ id: string }>("SELECT id FROM passkeys WHERE account_id = ?", accountId)
+      .toArray();
+    if (!passkeys.some((passkey) => passkey.id === passkeyId)) return { _tag: "NotFound" };
+    if (passkeys.length === 1) return { _tag: "LastPasskey" };
+    this.sql.exec("DELETE FROM passkeys WHERE id = ?", passkeyId);
+    return { _tag: "Revoked" };
+  }
+}

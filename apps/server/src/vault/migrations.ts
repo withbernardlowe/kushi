@@ -53,8 +53,8 @@ export const migrate = (storage: DurableObjectStorage, migrations: readonly Migr
   const current = schemaVersion(storage);
   if (current > migrations.length) {
     panic(
-      `The vault's schema is at version ${current}, newer than this server's ${migrations.length}. ` +
-        "An older server version must not run against a vault a newer one has migrated.",
+      `The schema is at version ${current}, newer than this server's ${migrations.length}. ` +
+        "An older server version must not run against an object a newer one has migrated.",
     );
   }
   migrations.slice(current).forEach((migration, index) => {

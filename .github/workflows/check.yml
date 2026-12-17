@@ -128,8 +128,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The registration codes of the Preview (see docs/deploy.md): with
+          # them, /setup#<code> on the Preview registers a passkey.
+          PREVIEW_SETUP_CODE: ${{ secrets.PREVIEW_SETUP_CODE }}
+          PREVIEW_RECOVERY_CODE: ${{ secrets.PREVIEW_RECOVERY_CODE }}
         run: |
-          pnpm exec wrangler preview --name "pr-$PR_NUMBER"
+          secrets="$RUNNER_TEMP/preview-secrets.json"
+          jq -n '{SETUP_CODE: env.PREVIEW_SETUP_CODE, RECOVERY_CODE: env.PREVIEW_RECOVERY_CODE}
+            | with_entries(select(.value != null and .value != ""))' > "$secrets"
+          pnpm exec wrangler preview --name "pr-$PR_NUMBER" --secrets-file "$secrets"
+          rm "$secrets"
           url="$(jq -r 'select(.type == "preview") | .preview_urls[0] // empty' "$WRANGLER_OUTPUT_FILE_PATH")"
           if [ -z "$url" ]; then
             echo "::error::wrangler preview reported no Preview URL; see its output above."
