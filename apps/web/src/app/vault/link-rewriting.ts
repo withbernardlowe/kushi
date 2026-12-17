@@ -26,6 +26,7 @@ import {
   rewriteLinks,
 } from "@kushi/core/editor/core/index.ts";
 import { type AsyncResult, err, gen, ok, type Result } from "@kushi/core/lib/result/index.ts";
+import type { ExtendedCapabilities, ServerMoveError } from "@kushi/core/sync/index.ts";
 import type { OpenNote } from "./open-notes.ts";
 
 /** How many notes are read at once: about 1.4 s for a vault of 4,000 notes (docs/research/2026-12-vault-file-discovery.md). */
@@ -227,4 +228,55 @@ export const moveRewritingLinks = async (
   }
   writing(withRewrites.length);
   return ok({ moved, stopped, rewritten, notRewritten });
+};
+
+/** What moving files with the server rewriting their links needs. */
+export type ServerLinkedMove = {
+  /** The vault's files before the move: the listing (ADR 0006). */
+  readonly files: VaultFiles;
+  /** Every file that moves, old path to new: one file, or all of a folder's. */
+  readonly moves: Moves;
+  /** Renames on the server, rewriting the links there (the adapter's capability). */
+  readonly renameWithLinks: () => ReturnType<ExtendedCapabilities["renameWithLinks"]>;
+  /** The editor on the note at a path, if one is open. */
+  readonly editorAt: (path: NotePath) => OpenNote | undefined;
+};
+
+/**
+ * Moves files with the server rewriting the links in every note, in one
+ * step (ADR 0011): nothing is read here. A note open in an editor gets the
+ * same rewrites in its text, with what is not yet written, so its next
+ * save carries them; the server's copy has them already, and the save that
+ * meets it is sent again on it (`writeRedoingRelinks`), not kept twice.
+ * One that moves stops writing during the move and goes on at its new path.
+ */
+export const moveOnServerRewritingLinks = async (
+  linked: ServerLinkedMove,
+): AsyncResult<Rewritten, ServerMoveError> => {
+  const { files, moves, editorAt } = linked;
+  const movingEditors = [...moves.keys()].flatMap((from) => {
+    const editor = editorAt(from);
+    return editor === undefined ? [] : [{ from, to: moves.get(from) ?? from, editor }];
+  });
+  const resumes = await Promise.all(movingEditors.map(({ editor }) => editor.hold()));
+  const renamed = await linked.renameWithLinks();
+  if (renamed._tag === "Ok") {
+    const plan = { before: files, after: filesAfterMoves(files, moves), moves };
+    const notes = files.targets.map((target) => target.path).filter(isNote);
+    for (const path of notes) {
+      const editor = editorAt(path);
+      if (editor === undefined) continue;
+      const replacementsFor = (text: string) => linkReplacements(plan, path, text);
+      if (replacementsFor(editor.text()).length > 0) editor.replace(replacementsFor);
+    }
+    for (const { to, editor } of movingEditors) editor.movedTo(to);
+  }
+  resumes.forEach((resume) => resume());
+  if (renamed._tag === "Err") return renamed;
+  return ok({
+    moved: moves,
+    stopped: undefined,
+    rewritten: renamed.value.rewritten.length,
+    notRewritten: [],
+  });
 };

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, test } from "vitest";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { migrate, schemaVersion, VAULT_MIGRATIONS, type Migration } from "./migrations.ts";
 
 /** A vault of its own: storage is shared by every test in this file. */
@@ -117,5 +118,30 @@ describe("VaultObject", () => {
 
     expect((await vault.search("以前寫")).map((hit) => hit.path)).toEqual(["舊.md"]);
     expect((await vault.search("筆記")).map((hit) => hit.path)).toEqual(["舊.md"]);
+  });
+});
+
+describe("the link index", () => {
+  test("holds the links of the notes a vault had before it, so renaming one of their targets rewrites them", async () => {
+    const vault = newVault();
+    await runInDurableObject(vault, (_vault, state) => {
+      wipe(state.storage);
+      // The two steps before the link index, and notes stored as they stored them.
+      migrate(state.storage, VAULT_MIGRATIONS.slice(0, 2));
+      const insert =
+        "INSERT INTO files (path, kind, version, hash, text) VALUES (?, 'file', ?, '', ?)";
+      state.storage.sql.exec(insert, "想法.md", "1", "");
+      state.storage.sql.exec(insert, "a.md", "2", "見 [[想法]]");
+    });
+    await evictDurableObject(vault);
+
+    const text = await runInDurableObject(vault, async (object) => {
+      const moved = object.move(notePath("想法.md"), notePath("靈感.md"), { links: "rewrite" });
+      expect(moved._tag).toBe("Ok");
+      const read = await object.read(notePath("a.md"));
+      return read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : undefined;
+    });
+
+    expect(text).toBe("見 [[靈感]]");
   });
 });

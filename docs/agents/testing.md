@@ -62,7 +62,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 遠端模式（Kushi 伺服器）的畫面用 `apps/web/src/adapters/fake-kushi-server.ts` 的 `fakeKushiServer({ vaults })` 測：它是記憶體版的伺服器，有 OAuth 端點（會檢查 PKCE、client ID、redirect URI）、筆記庫清單和記憶體版的筆記庫（`createMemoryServerVault`），並記下 app 讀過哪些檔案（`reads()`）。`withKushiServer(本機來源, { fetch: server.fetch, openVault: server.openVault, … })` 接上它；登入時 app 把瀏覽器送去的網址交給 `server.approve(網址)`，拿回伺服器導回 app 時帶的 query，再當成 `callback` 開下一次 app。要模擬另一台裝置的修改，直接寫 `server.vault(名稱)`。寫法見 `apps/web/src/app/server-mode.test.tsx`。
 
-筆記庫轉接器的共同規格寫在 `packages/core/src/core/vault/vault-contract.ts`，每個轉接器的測試都呼叫 `describeVaultContract` 跑一次。File System Access 轉接器用 OPFS（`navigator.storage.getDirectory()`）的 handle 測，Chromium 和 Firefox 都能跑。
+筆記庫轉接器的共同規格寫在 `packages/core/src/core/vault/vault-contract.ts`，每個轉接器的測試都呼叫 `describeVaultContract` 跑一次。有擴充能力（Extended Capabilities）的轉接器，另外呼叫 `packages/core/src/sync/capabilities-contract.ts` 的 `describeCapabilitiesContract`，轉接器沒有的能力那一段會跳過。File System Access 轉接器用 OPFS（`navigator.storage.getDirectory()`）的 handle 測，Chromium 和 Firefox 都能跑。
 
 中文輸入法的測試方法另外寫在 [editor-input.md](editor-input.md)。
 

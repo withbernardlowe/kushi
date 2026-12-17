@@ -1,12 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { panic, tryCatch } from "@kushi/core/lib/result/index.ts";
+import { sha256Hex as sha256HexNow } from "@kushi/core/lib/sha256/index.ts";
 import {
   foldersAbove,
   isNote,
   type NotePath,
   parseNotePath,
 } from "@kushi/core/core/vault/index.ts";
+import { type MovePlan, type NoteToCheck, rewriteLinks } from "@kushi/core/editor/core/index.ts";
+import { namesAMoveChanges, notesMovedBy, planServerMove } from "@kushi/core/sync/server-move.ts";
 import { type ErrorBody, parseChangeEvent } from "@kushi/core/sync/http-server-vault.ts";
 import type {
   ChangeEvent,
@@ -15,6 +18,9 @@ import type {
   ListEntry,
   Listing,
   ReadNote,
+  Moved,
+  MoveOptions,
+  RewrittenNote,
   ServerVersion,
   Written,
 } from "@kushi/core/sync/protocol.ts";
@@ -24,7 +30,7 @@ import {
   searchNotes,
   TRIGRAM_LENGTH,
 } from "@kushi/core/sync/search.ts";
-import { migrate, VAULT_MIGRATIONS } from "./migrations.ts";
+import { indexLinks, migrate, VAULT_MIGRATIONS } from "./migrations.ts";
 
 /**
  * What a vault operation gives. Plain objects, as outcomes cross the RPC
@@ -259,7 +265,60 @@ export class VaultObject extends DurableObject {
       hash,
       text,
     );
+    indexLinks(this.sql, path, text ?? "");
     return version;
+  }
+
+  /** Every file's path. */
+  private filePaths(): NotePath[] {
+    return this.sql
+      .exec<{ path: string }>("SELECT path FROM files WHERE kind = 'file'")
+      .toArray()
+      .map((row) => storedPath(row.path));
+  }
+
+  /**
+   * The notes whose links `plan` may change, at their paths before it:
+   * those that move, and those the link index has a link of named as a
+   * file that moves. Notes not in UTF-8 have no text here and are left out.
+   */
+  private notesToCheck(plan: MovePlan): NoteToCheck[] {
+    const names = [...namesAMoveChanges(plan)];
+    const paths = new Set<string>(notesMovedBy(plan));
+    // A query binds at most 100 values.
+    for (let start = 0; start < names.length; start += 90) {
+      const some = names.slice(start, start + 90);
+      const rows = this.sql
+        .exec<{ source: string }>(
+          `SELECT DISTINCT source FROM links WHERE name IN (${some.map(() => "?").join(", ")})`,
+          ...some,
+        )
+        .toArray();
+      for (const row of rows) paths.add(row.source);
+    }
+    return [...paths].flatMap((path) => {
+      const text = this.row(path)?.text;
+      return text === null || text === undefined ? [] : [{ path: storedPath(path), text }];
+    });
+  }
+
+  /** Renames everything at or inside `from` to sit at or inside `to`: one range, no LIKE. */
+  private moveRows(from: NotePath, to: NotePath): void {
+    // Everything inside sorts between "<from>/" and "<from>0" ('0' follows '/').
+    for (const [table, column] of [
+      ["files", "path"],
+      ["links", "source"],
+    ] as const) {
+      this.sql.exec(
+        `UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1)
+         WHERE ${column} = ? OR (${column} > ? AND ${column} < ?)`,
+        to,
+        from,
+        from,
+        `${from}/`,
+        `${from}0`,
+      );
+    }
   }
 
   list(): Listing {
@@ -402,8 +461,42 @@ export class VaultObject extends DurableObject {
       if (row?.kind !== "file") return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
+      this.sql.exec("DELETE FROM links WHERE source = ?", path);
       this.log({ type: "delete", path });
       return done(null);
+    });
+  }
+
+  /**
+   * Moves the file or folder at `from` to `to`, and with `links: "rewrite"`
+   * rewrites the links the move changes, all in one transaction.
+   */
+  move(from: NotePath, to: NotePath, options: MoveOptions): Outcome<Moved> {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(from);
+      if (row === undefined) return refused("not_found", { path: from });
+      if (options.expected !== undefined) {
+        if (row.kind !== "file") return refused("not_found", { path: from });
+        if (row.version !== options.expected) {
+          return refused("version_conflict", { current: row.version, path: from });
+        }
+      }
+      const place = this.placeFor(to);
+      if (place._tag === "Err") return refused(place.error.error, { path: to });
+      const plan = planServerMove(this.filePaths(), from, to);
+      const rewrites =
+        options.links === "rewrite" ? rewriteLinks(plan, this.notesToCheck(plan)) : [];
+      this.addFolders(place.value);
+      this.moveRows(from, to);
+      this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to });
+      const rewritten = rewrites.map((rewrite): RewrittenNote => {
+        const path = plan.moves.get(rewrite.path) ?? rewrite.path;
+        const hash = sha256HexNow(encodeUtf8(rewrite.text));
+        const version = this.storeFile(path, hash, rewrite.text);
+        this.log({ type: "write", path, version, hash, reason: "renameLinks" });
+        return { path, version, hash };
+      });
+      return done({ rewritten });
     });
   }
 

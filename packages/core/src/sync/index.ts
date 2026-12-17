@@ -7,6 +7,7 @@ export type {
   CommitChange,
   ExtendedCapabilities,
   HistoryEntry,
+  Relinked,
   SearchHit,
   ServerMoveError,
   Unsubscribe,
@@ -14,6 +15,14 @@ export type {
 } from "./capabilities.ts";
 export { applyChanges } from "./file-list.ts";
 export { type FollowOptions, followChanges } from "./follow-changes.ts";
+export {
+  createRelinkLog,
+  type Relink,
+  type RelinkLog,
+  redoRelinks,
+  writeRedoingRelinks,
+} from "./relinks.ts";
+export { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 export {
   DEFAULT_IGNORE_TEXT,
   type EntryKind,
@@ -66,9 +75,12 @@ export {
   type ListedFolder,
   type ListEntry,
   type Listing,
+  type Moved,
+  type MoveOptions,
   type ReadFile,
   type ReadNote,
   type RequestError,
+  type RewrittenNote,
   ServerUnreachable,
   type ServerVault,
   type ServerVersion,

@@ -9,6 +9,7 @@ import {
   fromPromise,
   ok,
   type Result,
+  unreachable,
   tryCatch,
 } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
@@ -29,6 +30,7 @@ import {
   type ListEntry,
   type Listing,
   type ReadNote,
+  type Moved,
   type RequestError,
   ServerUnreachable,
   type ServerVault,
@@ -50,6 +52,16 @@ export type ErrorBody = {
   readonly current?: string;
   /** incompatible_api_version: the version the server speaks. */
   readonly server?: number;
+  /** not_found and already_exists of a move: the path, `from` or `to`, the error is about. */
+  readonly path?: string;
+};
+
+/** The body of a move: `POST` to `apiPaths.move`. */
+export type MoveBody = {
+  readonly from: string;
+  readonly to: string;
+  readonly links: "rewrite" | "keep";
+  readonly expected?: string;
 };
 
 /** A vault on a server, as `GET /api/vaults` lists it. */
@@ -81,6 +93,7 @@ export const apiPaths = {
    * one JSON `ReadNote` per line (NDJSON), streamed as the server reads them.
    */
   notes: (vault: string) => `${vaultPath(vault)}/notes`,
+  move: (vault: string) => `${vaultPath(vault)}/move`,
   search: (vault: string, query: string) =>
     `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
 } as const;
@@ -202,6 +215,17 @@ const parseWritten = (value: unknown): Written | undefined => {
   const version = stringAt(value, "version");
   const hash = stringAt(value, "hash");
   return version === undefined || hash === undefined ? undefined : { version, hash };
+};
+
+const parseMoved = (value: unknown): Moved | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["rewritten"])) return undefined;
+  const rewritten = value["rewritten"].map((note: unknown) => {
+    if (!isRecord(note)) return undefined;
+    const path = pathAt(note, "path");
+    const written = parseWritten(note);
+    return path === undefined || written === undefined ? undefined : { path, ...written };
+  });
+  return rewritten.every((note) => note !== undefined) ? { rewritten } : undefined;
 };
 
 /** A change event as JSON gives it back; undefined when it is not one. */
@@ -330,10 +354,12 @@ const parseErrorBody = (value: unknown): ErrorBody | undefined => {
   if (!isRecord(value) || !isErrorCode(value["error"])) return undefined;
   const current = stringAt(value, "current");
   const server = value["server"];
+  const path = stringAt(value, "path");
   return {
     error: value["error"],
     ...(current === undefined ? {} : { current }),
     ...(typeof server === "number" ? { server } : {}),
+    ...(path === undefined ? {} : { path }),
   };
 };
 
@@ -376,6 +402,25 @@ const createError = (path: NotePath, body: ErrorBody) =>
     : body.error === "not_found"
       ? new FileNotFound(path)
       : unexpected(body);
+/** A move's error: about `from` unless the body names the path. */
+const moveError = (from: NotePath, body: ErrorBody) => {
+  const path = body.path === undefined ? from : pathAt(body, "path");
+  if (path === undefined) return unexpected(body);
+  switch (body.error) {
+    case "version_conflict":
+      return new VersionConflict(path, body.current ?? "");
+    case "not_found":
+      return new FileNotFound(path);
+    case "already_exists":
+      return new AlreadyExists(path);
+    case "folder_not_empty":
+    case "forbidden":
+    case "incompatible_api_version":
+      return unexpected(body);
+    default:
+      return unreachable(body.error);
+  }
+};
 const deleteFolderError = (path: NotePath, body: ErrorBody) =>
   body.error === "folder_not_empty"
     ? new FolderNotEmpty(path)
@@ -399,7 +444,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
   const request = async (
     method: string,
     url: string,
-    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> } = {},
+    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> | string } = {},
   ): AsyncResult<HttpResponse, RequestError | Refusal> => {
     const token = await options.accessToken();
     const sent = await fromPromise(
@@ -461,7 +506,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     url: string,
     path: NotePath,
     map: (path: NotePath, body: ErrorBody) => E,
-    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> } = {},
+    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> | string } = {},
   ) => about(path, await request(method, url, extra), map);
 
   return {
@@ -583,6 +628,16 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     deleteFolder: async (path) => {
       const response = await send("DELETE", apiPaths.folder(vault, path), path, deleteFolderError);
       return response._tag === "Err" ? response : ok(undefined);
+    },
+    move: async (from, to, how) => {
+      const body: MoveBody = { from, to, ...how };
+      return parsed(
+        await send("POST", apiPaths.move(vault), from, moveError, {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        parseMoved,
+      );
     },
     search: async (query) =>
       parsed(plain(await request("GET", apiPaths.search(vault, query))), parseSearchHits),

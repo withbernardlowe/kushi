@@ -21,6 +21,9 @@ import type {
 /** Why a move done by the server failed. */
 export type ServerMoveError = AlreadyExists | ChangedOutside | FileNotFound | VaultAccessFailed;
 
+/** What a rename with links did: the notes whose links it rewrote, at their paths after it. */
+export type Relinked = { readonly rewritten: readonly NotePath[] };
+
 /** One change of an atomic commit. */
 export type CommitChange =
   | {
@@ -49,13 +52,17 @@ export type Unsubscribe = () => void;
 
 /** The extended capabilities (擴充能力), every one optional. */
 export type ExtendedCapabilities = {
-  /** Moves a folder with everything inside it in one step (目錄整個搬移). */
+  /** Moves a folder with everything inside it in one step (目錄整個搬移), no link rewritten. */
   readonly moveFolder: (from: NotePath, to: NotePath) => AsyncResult<void, ServerMoveError>;
   /**
-   * Renames or moves a note or folder and rewrites the links to it, all on
-   * the server in one transaction (伺服器端改名並改寫連結).
+   * Renames or moves a note, an attachment or a folder and rewrites the
+   * links the move changes in every note (ADR 0009), all on the server in
+   * one transaction (伺服器端改名並改寫連結).
    */
-  readonly renameWithLinks: (from: NotePath, to: NotePath) => AsyncResult<void, ServerMoveError>;
+  readonly renameWithLinks: (
+    from: NotePath,
+    to: NotePath,
+  ) => AsyncResult<Relinked, ServerMoveError>;
   /** Applies every change or none (原子的多檔提交). */
   readonly commit: (
     changes: readonly CommitChange[],

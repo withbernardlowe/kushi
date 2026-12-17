@@ -72,6 +72,8 @@ export {
   undo,
 } from "./history.ts";
 export {
+  linkNameOf,
+  linkNamesIn,
   linkReplacements,
   type Moves,
   type MovePlan,

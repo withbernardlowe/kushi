@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
@@ -7,6 +8,13 @@ import { kushiServerAdapter, kushiServerVault } from "./kushi-server-vault.ts";
 
 describeVaultContract(async (seed) =>
   kushiServerVault(
+    seed.name,
+    createMemoryServerVault({ files: seed.files, folders: seed.folders ?? [] }),
+  ),
+);
+
+describeCapabilitiesContract(async (seed) =>
+  kushiServerAdapter(
     seed.name,
     createMemoryServerVault({ files: seed.files, folders: seed.folders ?? [] }),
   ),
