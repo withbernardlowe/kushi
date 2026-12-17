@@ -1,6 +1,7 @@
 // Kushi servers in memory, for testing the CLI from its commands: each
 // server holds vaults (the in-memory sync protocol) and hands out tokens
-// that it checks on every request, so a revoked or foreign token fails.
+// that it checks on every request, so a revoked or foreign token fails
+// (Unauthenticated), and a vault it does not hold is Forbidden.
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import {
@@ -8,7 +9,12 @@ import {
   type MemoryServerSeed,
   type MemoryServerVault,
 } from "@kushi/core/sync/memory-server.ts";
-import { API_VERSION, Forbidden, type ServerVault } from "@kushi/core/sync/protocol.ts";
+import {
+  API_VERSION,
+  Forbidden,
+  type ServerVault,
+  Unauthenticated,
+} from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import {
   type Authenticator,
@@ -77,37 +83,35 @@ export const createMemoryServers = (): MemoryServers => {
   /** The vault with every request checked against the token first. */
   const guarded = (origin: string, vault: ServerVault, accessToken: () => Promise<string>) => {
     const allowed = async () => tokens.get(await accessToken()) === origin;
-    const forbidden = err(new Forbidden());
+    const refused = err(new Unauthenticated());
     const checked: ServerVault = {
-      apiVersion: async () => ((await allowed()) ? vault.apiVersion() : forbidden),
-      list: async () => ((await allowed()) ? vault.list() : forbidden),
-      changesSince: async (cursor) => ((await allowed()) ? vault.changesSince(cursor) : forbidden),
+      apiVersion: async () => ((await allowed()) ? vault.apiVersion() : refused),
+      list: async () => ((await allowed()) ? vault.list() : refused),
+      changesSince: async (cursor) => ((await allowed()) ? vault.changesSince(cursor) : refused),
       subscribe: async (cursor, listener) =>
-        (await allowed()) ? vault.subscribe(cursor, listener) : forbidden,
+        (await allowed()) ? vault.subscribe(cursor, listener) : refused,
       read: async (path) => {
-        if (!(await allowed())) return forbidden;
+        if (!(await allowed())) return refused;
         await readHook(path);
         return vault.read(path);
       },
-      readMany: async (paths) => ((await allowed()) ? vault.readMany(paths) : forbidden),
+      readMany: async (paths) => ((await allowed()) ? vault.readMany(paths) : refused),
       write: async (path, content, expected) =>
-        (await allowed()) ? vault.write(path, content, expected) : forbidden,
-      create: async (path, content) =>
-        (await allowed()) ? vault.create(path, content) : forbidden,
-      createFolder: async (path) => ((await allowed()) ? vault.createFolder(path) : forbidden),
+        (await allowed()) ? vault.write(path, content, expected) : refused,
+      create: async (path, content) => ((await allowed()) ? vault.create(path, content) : refused),
+      createFolder: async (path) => ((await allowed()) ? vault.createFolder(path) : refused),
       deleteFile: async (path, expected) =>
-        (await allowed()) ? vault.deleteFile(path, expected) : forbidden,
-      deleteFolder: async (path) => ((await allowed()) ? vault.deleteFolder(path) : forbidden),
+        (await allowed()) ? vault.deleteFile(path, expected) : refused,
+      deleteFolder: async (path) => ((await allowed()) ? vault.deleteFolder(path) : refused),
       move: async (from, to, options) =>
-        (await allowed()) ? vault.move(from, to, options) : forbidden,
-      search: async (query) => ((await allowed()) ? vault.search(query) : forbidden),
-      history: async (path) => ((await allowed()) ? vault.history(path) : forbidden),
-      readVersion: async (path, id) =>
-        (await allowed()) ? vault.readVersion(path, id) : forbidden,
+        (await allowed()) ? vault.move(from, to, options) : refused,
+      search: async (query) => ((await allowed()) ? vault.search(query) : refused),
+      history: async (path) => ((await allowed()) ? vault.history(path) : refused),
+      readVersion: async (path, id) => ((await allowed()) ? vault.readVersion(path, id) : refused),
       restoreVersion: async (path, id, expected) =>
-        (await allowed()) ? vault.restoreVersion(path, id, expected) : forbidden,
-      trash: async () => ((await allowed()) ? vault.trash() : forbidden),
-      restoreTrashed: async (id) => ((await allowed()) ? vault.restoreTrashed(id) : forbidden),
+        (await allowed()) ? vault.restoreVersion(path, id, expected) : refused,
+      trash: async () => ((await allowed()) ? vault.trash() : refused),
+      restoreTrashed: async (id) => ((await allowed()) ? vault.restoreTrashed(id) : refused),
     };
     return checked;
   };
@@ -116,9 +120,10 @@ export const createMemoryServers = (): MemoryServers => {
     const allowed = async () => tokens.get(await accessToken()) === origin;
     return {
       apiVersion: async () => ok(server(origin).apiVersion),
-      listVaults: async () => ((await allowed()) ? ok(summaries(origin)) : err(new Forbidden())),
+      listVaults: async () =>
+        (await allowed()) ? ok(summaries(origin)) : err(new Unauthenticated()),
       createVault: async (name) => {
-        if (!(await allowed())) return err(new Forbidden());
+        if (!(await allowed())) return err(new Unauthenticated());
         const taken = summaries(origin).some((vault) => vault.name === name);
         return taken ? err(new VaultNameTaken(name)) : ok({ id: addVault(origin, name), name });
       },

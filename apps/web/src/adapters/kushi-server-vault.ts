@@ -113,6 +113,7 @@ const writeError = (error: VersionConflict | FileNotFound | RequestError) => {
       return new ChangedOutside(error.path);
     case "FileNotFound":
       return error;
+    case "Unauthenticated":
     case "Forbidden":
     case "IncompatibleApiVersion":
     case "ServerUnreachable":
@@ -195,6 +196,7 @@ const BATCH = 200;
 /** Whether `error` says the server could not be reached, rather than refused. */
 const isRequestError = (error: { readonly _tag: string }): error is RequestError =>
   error._tag === "ServerUnreachable" ||
+  error._tag === "Unauthenticated" ||
   error._tag === "Forbidden" ||
   error._tag === "IncompatibleApiVersion";
 
@@ -447,7 +449,11 @@ export const kushiServerAdapter = (
     if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
       return sendConflictCopy(childPath(undefined, nameOf(path)), text);
     }
-    return !(created.error._tag === "ServerUnreachable" || created.error._tag === "Forbidden");
+    return !(
+      created.error._tag === "ServerUnreachable" ||
+      created.error._tag === "Unauthenticated" ||
+      created.error._tag === "Forbidden"
+    );
   };
 
   /**
@@ -462,6 +468,7 @@ export const kushiServerAdapter = (
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
   const stopOn = (error: RequestError): Sent | undefined =>
     error._tag === "ServerUnreachable" ||
+    error._tag === "Unauthenticated" ||
     error._tag === "Forbidden" ||
     error._tag === "IncompatibleApiVersion"
       ? { _tag: "stop" }

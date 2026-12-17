@@ -88,6 +88,7 @@ export {
   type ServerVault,
   type ServerVersion,
   type TrashedFile,
+  Unauthenticated,
   type Untrashed,
   VersionConflict,
   type VersionContent,
