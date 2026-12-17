@@ -35,6 +35,21 @@ describe("the sync status", () => {
       "warn",
     ]);
   });
+
+  test("while the first download into a folder on the computer goes on, is 下載中 with how far it is", () => {
+    expect(shown(remote({ syncing: true, download: { done: 2, total: 5 } }))).toEqual([
+      "下載中 40%",
+      "quiet",
+    ]);
+    expect(shown(remote({ syncing: true, download: { done: 0, total: 0 } }))).toEqual([
+      "下載中 0%",
+      "quiet",
+    ]);
+    expect(shown(remote({ online: false, pending: 1, download: { done: 2, total: 5 } }))).toEqual([
+      "離線 · 1 筆待送",
+      "warn",
+    ]);
+  });
 });
 
 test("the last sync reads as how long ago it was", () => {

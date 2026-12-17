@@ -138,7 +138,8 @@
   background: var(--ok);
 
   /* Sending or receiving: a ring, not yet the ok dot. */
-  [data-state="Syncing"] > & {
+  [data-state="Syncing"] > &,
+  [data-state="Downloading"] > & {
     border: 1.5px solid var(--ink-muted);
     background: none;
   }
@@ -185,6 +186,35 @@
 
 .sync-details-note {
   color: var(--ink-quote);
+}
+
+/* A remark under the details, as the meta line says it. */
+.sync-details-aside {
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}
+
+/* The download's progress: a thin bar, its track the label tone. */
+.sync-details-progress {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 4px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--label);
+  overflow: hidden;
+
+  &::-webkit-progress-bar {
+    background: var(--label);
+  }
+
+  &::-webkit-progress-value {
+    background: var(--ink-muted);
+  }
+
+  &::-moz-progress-bar {
+    background: var(--ink-muted);
+  }
 }
 
 .sync-details-facts {
@@ -408,4 +438,9 @@
 
 .offline-access-description {
   color: var(--ink-quote);
+}
+
+.offline-access-note {
+  font: var(--ui-section);
+  color: var(--ink-meta);
 }

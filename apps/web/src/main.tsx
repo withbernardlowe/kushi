@@ -45,16 +45,15 @@ const signInCallback = (): string | undefined => {
 const vaultSource = async (): Promise<VaultSource> => {
   const fake = import.meta.env.DEV ? new URLSearchParams(location.search).get("fake-vault") : null;
   if (fake === null) {
-    const local = localVaultSource(
-      { showDirectoryPicker: window.showDirectoryPicker?.bind(window) },
-      indexedDbHandleMemory(),
-    );
+    const picker = { showDirectoryPicker: window.showDirectoryPicker?.bind(window) };
+    const local = localVaultSource(picker, indexedDbHandleMemory());
     return withKushiServer(local, {
       appOrigin: location.origin,
       fetch: (url, init) => fetch(url, init),
       settings: { read: readSetting, write: writeSetting },
       redirect: (url) => location.assign(url),
       callback: signInCallback(),
+      picker,
     });
   }
   const { devVaultSource } = await import("./app/vault/dev-vault-source.ts");

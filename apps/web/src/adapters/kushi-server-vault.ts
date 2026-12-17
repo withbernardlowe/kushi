@@ -62,7 +62,7 @@ import {
   memoryCache,
   type PendingChange,
 } from "./local-cache.ts";
-import type { OfflineAccess, RemoteVault } from "./remote-vault.ts";
+import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
@@ -78,7 +78,7 @@ const isHidden = (path: NotePath): boolean => path.split("/").some(isDotEntry);
 type MutableFolder = { readonly entry: VaultFolder; readonly children: VaultEntry[] };
 
 /** The file list as the nested tree `listTree` gives, dot entries and what is inside them left out. */
-const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
+export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
   const top: VaultEntry[] = [];
   const folders = new Map<NotePath, MutableFolder>();
   const childrenOf = (path: NotePath): VaultEntry[] => {
@@ -191,6 +191,8 @@ export type KushiServerAdapterOptions = {
   readonly retryEvery?: number;
   /** The server's origin, which the sync status shows. */
   readonly server?: string;
+  /** Syncs the vault to a folder on this computer, where the browser can pick one. */
+  readonly syncToFolder?: RemoteStatus["syncToFolder"];
 };
 
 /** How many notes one batch read asks for. */
@@ -949,6 +951,7 @@ export const kushiServerAdapter = (
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
+      ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
     },
   };
   /** Offline, a move by the server waits for the connection too. */

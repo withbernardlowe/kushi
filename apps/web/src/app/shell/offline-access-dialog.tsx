@@ -6,6 +6,8 @@ type Choice = {
   readonly access: OfflineAccess;
   readonly label: string;
   readonly description: string;
+  /** A line under the description, on where it works. */
+  readonly note?: string;
   /** The button that applies it, in place of 套用 (選擇目錄… for a folder on this computer). */
   readonly action: string;
 };
@@ -29,11 +31,22 @@ const CHOICES: readonly Choice[] = [
   },
 ];
 
+/** 同步到電腦上的目錄, offered only where the browser can pick a folder. */
+const SYNC_TO_FOLDER: Choice = {
+  access: "folder",
+  label: "同步到電腦上的目錄",
+  description: "筆記和附件都存成電腦上的檔案，Obsidian、git 也能打開。Kushi 開著時同步。",
+  note: "只有電腦上的 Chrome、Edge 能用。",
+  action: "選擇目錄…",
+};
+
 type OfflineAccessDialogProps = {
   /** The vault's name, as the title says it. */
   readonly vaultName: string;
   /** How much this device keeps now, chosen when the dialog opens. */
   readonly current: OfflineAccess;
+  /** Whether this browser can sync to a folder on the computer, offering the third choice. */
+  readonly canSyncToFolder?: boolean;
   /** The person chose `access` and applied it. */
   readonly onApply: (access: OfflineAccess) => void;
   /** Closed, applied or not: 取消, Esc, a click outside, or after onApply. */
@@ -56,7 +69,8 @@ export const OfflineAccessDialog = (props: OfflineAccessDialogProps) => {
     dialog.current?.showModal();
   }, []);
 
-  const choice = CHOICES.find((each) => each.access === chosen) ?? CHOICES[0];
+  const choices = props.canSyncToFolder === true ? [...CHOICES, SYNC_TO_FOLDER] : CHOICES;
+  const choice = choices.find((each) => each.access === chosen) ?? choices[0];
 
   return (
     <dialog
@@ -76,7 +90,7 @@ export const OfflineAccessDialog = (props: OfflineAccessDialogProps) => {
           在這台裝置上，「{props.vaultName}」要存多少？
         </h1>
         <fieldset className="offline-access-choices">
-          {CHOICES.map((each) => (
+          {choices.map((each) => (
             <label key={each.access} className="offline-access-choice">
               <input
                 type="radio"
@@ -91,6 +105,9 @@ export const OfflineAccessDialog = (props: OfflineAccessDialogProps) => {
                 <span id={`${ids}-${each.access}`} className="offline-access-description">
                   {each.description}
                 </span>
+                {each.note !== undefined && (
+                  <span className="offline-access-note">{each.note}</span>
+                )}
               </span>
             </label>
           ))}

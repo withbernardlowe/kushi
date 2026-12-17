@@ -1,6 +1,9 @@
 import { Outlet } from "@tanstack/react-router";
 import { useCallback, useRef, useState } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
+import { match } from "@kushi/core/lib/result/index.ts";
+import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
+import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
@@ -23,6 +26,8 @@ export const VaultShell = (props: {
   readonly vault: Vault;
   /** Asks for another folder and opens it as the vault, from 開啟其他目錄. */
   readonly onOpenOther: () => void;
+  /** Opens `adapter` in place of the vault open now: the same vault, read and written elsewhere. */
+  readonly onSwitch?: (adapter: VaultAdapter) => void;
 }) => {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
@@ -35,6 +40,37 @@ export const VaultShell = (props: {
   const [immersed, reveal] = useImmersion(main);
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
+  const { onSwitch } = props;
+  /** Applies 離線存取: 同步到電腦上的目錄 asks for the folder, then reads and writes the vault there. */
+  const applyOfflineAccess = (access: OfflineAccess) => {
+    if (remote === undefined) return;
+    const syncToFolder = remote.syncToFolder;
+    if (access !== "folder" || syncToFolder === undefined) {
+      remote.setOfflineAccess(access);
+      return;
+    }
+    void syncToFolder().then((outcome) =>
+      match(outcome, {
+        Ok: ({ value }) => {
+          if (value._tag === "Synced") onSwitch?.(value.adapter);
+          // A folder that is not empty is #194's to explain; for now it says so.
+          if (value._tag === "NotEmpty") {
+            notices.show({
+              key: "local-copy-not-empty",
+              tone: "warn",
+              text: `電腦上的「${value.folder}」目錄不是空的。請選一個空目錄。`,
+            });
+          }
+        },
+        Err: () =>
+          notices.show({
+            key: "local-copy-failed",
+            tone: "danger",
+            text: "沒辦法使用這個電腦上的目錄。",
+          }),
+      }),
+    );
+  };
   return (
     <VaultContext value={props.vault}>
       <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
@@ -71,7 +107,8 @@ export const VaultShell = (props: {
         <OfflineAccessDialog
           vaultName={props.vault.name}
           current={remote.offlineAccess}
-          onApply={remote.setOfflineAccess}
+          canSyncToFolder={remote.syncToFolder !== undefined}
+          onApply={applyOfflineAccess}
           onClose={() => setSettingOfflineAccess(false)}
         />
       )}

@@ -220,11 +220,15 @@ const Workspace = () => {
    * A change that cannot be written keeps the vault open now, with the
    * change and the notice that says it was not written.
    */
-  const switchTo = async (vault: Vault, beforeSwitch?: () => Promise<void>) => {
+  const switchTo = async (
+    vault: Vault,
+    beforeSwitch?: () => Promise<void>,
+    capabilities?: Capabilities,
+  ) => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
     await beforeSwitch?.();
-    setState(openVault(vault, clock));
+    setState(openVault(vault, clock, capabilities));
     setGeneration((count) => count + 1);
   };
 
@@ -341,6 +345,9 @@ const Workspace = () => {
                       key={generation}
                       vault={state.vault}
                       onOpenOther={() => void openOther()}
+                      onSwitch={(adapter) =>
+                        void switchTo(adapter.vault, undefined, adapter.capabilities)
+                      }
                     />
                   </CapabilitiesContext>
                 </RecentNotesContext>

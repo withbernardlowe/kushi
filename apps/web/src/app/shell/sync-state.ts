@@ -9,6 +9,8 @@ import type { RemoteView } from "../vault/remote-status.ts";
 export type SyncState =
   | { readonly _tag: "Synced" }
   | { readonly _tag: "Syncing" }
+  /** The first download into a folder on this computer (the Local Copy), `done` of `total` files. */
+  | { readonly _tag: "Downloading"; readonly done: number; readonly total: number }
   | { readonly _tag: "Offline"; readonly pending: number };
 
 /** How a state shows: quiet ones fade with the top bar, `warn` ones stay while immersed. */
@@ -17,9 +19,14 @@ export type SyncTone = "quiet" | "warn";
 /** The state `remote` is in; offline wins over everything else. */
 export const syncStateOf = (remote: RemoteView): SyncState => {
   if (!remote.online) return { _tag: "Offline", pending: remote.pending };
+  if (remote.download !== undefined) return { _tag: "Downloading", ...remote.download };
   if (remote.syncing || remote.pending > 0) return { _tag: "Syncing" };
   return { _tag: "Synced" };
 };
+
+/** How far `progress` has gone, in whole percent; nothing to do is 0. */
+export const percentOf = (progress: { readonly done: number; readonly total: number }): number =>
+  progress.total === 0 ? 0 : Math.floor((progress.done / progress.total) * 100);
 
 /** The words on the top bar. */
 export const syncLabel = (state: SyncState): string => {
@@ -28,6 +35,8 @@ export const syncLabel = (state: SyncState): string => {
       return "已同步";
     case "Syncing":
       return "同步中";
+    case "Downloading":
+      return `下載中 ${percentOf(state)}%`;
     case "Offline":
       return state.pending === 0 ? "離線" : `離線 · ${state.pending} 筆待送`;
     default:
@@ -39,6 +48,7 @@ export const syncTone = (state: SyncState): SyncTone => {
   switch (state._tag) {
     case "Synced":
     case "Syncing":
+    case "Downloading":
       return "quiet";
     case "Offline":
       return "warn";
