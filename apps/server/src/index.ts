@@ -8,7 +8,7 @@ import { API_VERSION } from "@kushi/core/sync/protocol.ts";
 import { authPage } from "./auth/pages.ts";
 import { authRoute } from "./auth/routes.ts";
 import type { Env } from "./env.ts";
-import { clientDocument } from "./oauth/clients.ts";
+import { answeringOwnDocuments, clientDocument } from "./oauth/clients.ts";
 import { authorizePage } from "./oauth/consent.ts";
 import { liveRoute } from "./vault/live.ts";
 import { trackGrants } from "./oauth/grants.ts";
@@ -38,9 +38,15 @@ const site: SiteHandler = async (request, env, oauth) => {
   );
 };
 
+// The origins this Worker has served. The OAuth provider fetches the app's
+// and the CLI's documents on them, and those fetches are answered here.
+const served = new Set<string>();
+globalThis.fetch = answeringOwnDocuments(globalThis.fetch.bind(globalThis), served);
+
 export default {
   fetch: async (request, env, ctx) => {
     const origin = new URL(request.url).origin;
+    served.add(origin);
     return trackGrants(request, env, ctx, oauthProvider(origin, site), () =>
       oauthHelpers(origin, env, site),
     );
