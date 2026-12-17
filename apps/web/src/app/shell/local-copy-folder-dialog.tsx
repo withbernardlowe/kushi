@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import type { FolderToUpload } from "../../adapters/remote-vault.ts";
+import { DialogWarning, useModalDialog } from "./dialog.tsx";
 
 /** A folder picked for 同步到電腦上的目錄 that is not empty: what the dialog asks or says. */
 export type NonEmptyFolder =
@@ -42,23 +43,6 @@ const leftOutText = (survey: FolderToUpload): string => {
   return `不上傳：${survey.leftOutNames.join("、")}${more}，${rules}。`;
 };
 
-/** △ with a mark: the warn icon (Icons in docs/design-system.md), 16px, 1.5 stroke. */
-const WarnIcon = () => (
-  <svg
-    className="local-copy-warning-icon"
-    viewBox="0 0 16 16"
-    aria-hidden="true"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M8 2 14.5 13.5h-13z" />
-    <path d="M8 6.5v3M8 11.5v.01" />
-  </svg>
-);
-
 /**
  * After a folder is picked for 同步到電腦上的目錄 that is not empty (Dialog in
  * docs/design-system.md): into an empty vault, the confirmation that its
@@ -68,21 +52,8 @@ const WarnIcon = () => (
  */
 export const LocalCopyFolderDialog = (props: LocalCopyFolderDialogProps) => {
   const { picked, vaultName } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { dialog, end } = useModalDialog();
   const ids = useId();
-  // Ending once: a button closes the dialog, which fires `close` too.
-  const ended = useRef(false);
-
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
-  const end = (then: () => void) => {
-    if (ended.current) return;
-    ended.current = true;
-    dialog.current?.close();
-    then();
-  };
 
   return (
     <dialog
@@ -117,10 +88,7 @@ export const LocalCopyFolderDialog = (props: LocalCopyFolderDialogProps) => {
           <h1 id={`${ids}-title`} className="dialog-title">
             不能把「{picked.folder}」和「{vaultName}」同步
           </h1>
-          <p className="local-copy-warning">
-            <WarnIcon />
-            <span>{refusalText(picked.folder, vaultName)}</span>
-          </p>
+          <DialogWarning>{refusalText(picked.folder, vaultName)}</DialogWarning>
           <div className="dialog-actions">
             <button
               type="button"

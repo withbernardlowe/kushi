@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
+import { useModalDialog } from "./dialog.tsx";
 
 /** One choice of 離線存取: what it keeps, in the person's words, and the button that applies it. */
 type Choice = {
@@ -68,13 +69,9 @@ type OfflineAccessDialogProps = {
  */
 export const OfflineAccessDialog = (props: OfflineAccessDialogProps) => {
   const { current } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { dialog } = useModalDialog();
   const ids = useId();
   const [chosen, setChosen] = useState<OfflineAccess>(current);
-
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
 
   const choices =
     props.canSyncToFolder === true || current === "folder" ? [...CHOICES, SYNC_TO_FOLDER] : CHOICES;
