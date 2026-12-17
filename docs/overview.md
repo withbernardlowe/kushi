@@ -11,8 +11,8 @@
 - **能通用就通用**：通用的做法可行時，不為特定情境設計專用的功能或類型。
 - **規範留在使用者心中**：系統不強制任何方法論的規則。
 - **檔案為主**：筆記庫是一個裝 Markdown 檔案的目錄，檔案是唯一的真實來源。和 Obsidian 相容是起點，不是終點（[ADR 0001](adr/0001-start-from-an-obsidian-compatible-file-base.md)）。Kushi 自己的資料放在筆記庫的 `.kushi/`。
-- **形式**：自己做的 PWA，手機和電腦共用。本機模式打開電腦上的目錄；遠端模式透過轉接器（Adapter）讀寫網路上的筆記庫，第一個是 wspc drive。遠端模式在本機鏡像全部筆記的文字，其他檔案用到才下載，離線時也能編輯與改名，恢復連線後同步變更（[ADR 0008](adr/0008-remote-mode-mirrors-all-note-text-over-generic-cloud-drives.md)）。
-- **從 client side 開始**：目前的一切都在瀏覽器裡完成，不需要自己的伺服器。之後的功能（例如發布）可能需要 backend，設計時不要排除這個可能。
+- **形式**：自己做的 PWA，手機和電腦共用。本機模式打開電腦上的目錄；遠端模式透過轉接器（Adapter）讀寫網路上的筆記庫。主要的遠端是使用者自架的 Kushi 伺服器（Kushi Server）：本機存檔案清單，筆記文字打開時才下載並快取，改名時改寫連結、搜尋這類需要全部文字的操作交給伺服器；離線時能編輯但不能改名，恢復連線後同步變更（[ADR 0011](adr/0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)）。通用雲端硬碟也支援，在本機鏡像全部筆記的文字（[ADR 0008](adr/0008-remote-mode-mirrors-all-note-text-over-generic-cloud-drives.md)）。Kushi 伺服器的筆記庫可以用 CLI 同步成電腦上的目錄，Obsidian、git 照樣打開。
+- **app 在瀏覽器裡，伺服器由使用者自架**：app 是純前端，本機模式不需要任何伺服器。需要伺服器的功能（遠端模式、MCP、之後的發布）放在 Kushi 伺服器，由使用者架在自己的 Cloudflare 帳號上，筆記庫放在自己的儲存空間，不依賴官方託管的服務（[ADR 0011](adr/0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)）。
 - **Agent 是一等公民**：AI agent 之後會透過 MCP 之類的介面讀寫 Kushi 的一切內容。
 - **寫作的三件事**：
   - **預設值就是產品**：好的排版預先調好，不用調就能開始寫。設定盡量精簡，但美觀因人而異的地方（例如字型）還是提供選項。
@@ -26,7 +26,7 @@
 每個里程碑都要先打磨到願意每天用，才往下一個走。
 
 1. **M1 電腦上的手感筆記 app**（見下方）。
-2. **M2 遠端模式與手機**：把 M1 搬上手機，接上 wspc drive。
+2. **M2 遠端模式與手機**：把 M1 搬上手機，接上自架的 Kushi 伺服器。
 3. **M3 日常取代 Obsidian**：反向連結、嵌入、全文搜尋、每日筆記、屬性、附件、Obsidian Tasks 語法。
 4. **M4 完全取代 Obsidian**：白板（讀寫 `.canvas`）、關係圖。做完就停用 Obsidian。
 
