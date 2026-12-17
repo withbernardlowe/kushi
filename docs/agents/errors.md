@@ -18,6 +18,7 @@ Kushi 用 `packages/core/src/lib/result/` 裡自己寫的 Result library 處理�
 - `ok(value)`、`err(error)` 建立 `Result`；`AsyncResult<T, E>` 就是 `Promise<Result<T, E>>`，`async` 函式直接回傳 `ok(...)` / `err(...)` 即可。
 - `match(value, handlers)` 依 `_tag` 分派，`Result` 和錯誤 union 都用它：`match(result, { Ok: ({ value }) => …, Err: ({ error }) => … })`。
 - `gen(function* () { const a = yield* stepA(); … return x; })` 回傳 `Result`；用 `async function*` 並對每個 `AsyncResult` 寫 `yield* await`，就回傳 `AsyncResult`。遇到第一個 `Err` 就停下並回傳它，generator 裡的 `finally` 仍會執行。
+- `mapError(result, (error) => new OtherError(error))` 把 `Err` 裡的錯誤換成另一種，`Ok` 原樣留著；在 `gen` 裡寫 `yield* mapError(...)`。要在 `gen` 裡直接以錯誤結束，寫 `return yield* fail(new SomeError())`（`fail` 就是型別寫成 `Result` 的 `err`，單獨的 `Err` 不能在 `gen` 裡 `yield*`）。
 - `panic(message, cause?)` 丟出 `Panic`；`unreachable(value)` 放在窮舉 `switch` 的 `default`，參數型別是 `never`。
 - `tryCatch(() => call(), (cause) => new SomeError(cause))` 包同步的例外；`fromPromise(promiseOrThunk, (cause) => new SomeError(cause))` 包 Promise 的 reject。兩者都不攔 `Panic`，缺陷會繼續往外丟。
 
@@ -41,3 +42,5 @@ Durable Object 的方法經由 RPC 回傳時，值會被結構化複製（struct
 瀏覽器 API、第三方套件會 `throw` 或回傳會 reject 的 Promise，用 `tryCatch`（同步）或 `fromPromise`（非同步）包起來，把例外轉成具體的預期錯誤類別。`try/catch` 只出現在這兩個包裝函式裡，`throw` 只出現在 `panic` / `unreachable` 裡，各套件 `src/` 的其他地方都由 lint（`kushi/no-try-catch`、`kushi/no-throw`）擋下。`scripts/`、`lint/` 這些在 Node 跑的工具不受這兩條規則限制。
 
 React 元件和編輯器的 view 層是命令式的程式碼，它們呼叫核心後拿到 `Result`，在呼叫的地方用 `match` 轉成 UI 狀態。
+
+CLI（`apps/cli`）也一樣，錯誤一路保持帶 `_tag` 的型別，到最外層才轉成訊息和結束代碼（exit code）。每個指令的錯誤型別都是 `apps/cli/src/errors.ts` 裡的 `CliError` union，只有一層。core 和登入模組的錯誤不帶伺服器 origin，所以在 CLI 呼叫它們的地方，用窮舉的轉換（`switch` 加 `unreachable`，例如 `fromRequestError`）轉成帶 origin 的 CLI 類別。`runCli` 只在一個地方用 `match`（`describe`）同時決定印什麼和用哪個結束代碼，中間的程式不把錯誤轉成字串。結束代碼是給呼叫 `kushi` 的腳本的約定，表列在 `kushi` 的用法說明裡。新增一種 CLI 錯誤時，沒有在 `describe` 幫它決定訊息和結束代碼，型別檢查就會失敗。

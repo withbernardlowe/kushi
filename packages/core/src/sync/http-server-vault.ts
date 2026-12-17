@@ -27,6 +27,7 @@ import {
   CursorExpired,
   type ErrorCode,
   Forbidden,
+  Unauthenticated,
   IncompatibleApiVersion,
   type ListEntry,
   type Listing,
@@ -530,7 +531,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     const response = sent.value;
     if (response.status >= 200 && response.status < 300) return ok(response);
     // A token that is missing, expired or revoked.
-    if (response.status === 401) return err(new Forbidden());
+    if (response.status === 401) return err(new Unauthenticated());
     const body = await bodyOf(response, parseErrorBody);
     if (body._tag === "Err") return body;
     const code = body.value.error;

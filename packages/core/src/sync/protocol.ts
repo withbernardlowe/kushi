@@ -133,7 +133,19 @@ export class CursorExpired {
   constructor(readonly cursor: Cursor) {}
 }
 
-/** The access the client was given does not cover this vault or this request. */
+/**
+ * The server does not accept the sign-in: the token is missing, expired or
+ * revoked (401). Signing in again fixes it.
+ */
+export class Unauthenticated {
+  readonly _tag = "Unauthenticated";
+}
+
+/**
+ * The sign-in is accepted, but the access it was given does not cover this
+ * vault or this request (403 `forbidden`): the vault was not granted, or the
+ * scope is too narrow.
+ */
 export class Forbidden {
   readonly _tag = "Forbidden";
 }
@@ -154,7 +166,7 @@ export class ServerUnreachable {
 }
 
 /** What any request can fail with, besides what is particular to it. */
-export type RequestError = Forbidden | IncompatibleApiVersion | ServerUnreachable;
+export type RequestError = Unauthenticated | Forbidden | IncompatibleApiVersion | ServerUnreachable;
 
 /** How a move treats the links to what it moves. */
 export type MoveOptions = {

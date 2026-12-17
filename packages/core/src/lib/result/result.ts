@@ -29,5 +29,15 @@ export const ok = <T>(value: T): Ok<T> => new Ok(value);
 
 export const err = <E>(error: E): Err<E> => new Err(error);
 
+/**
+ * An Err typed as a whole Result, to end a `gen` block with it:
+ * `return yield* fail(error)`. A bare `Err` cannot be delegated to there.
+ */
+export const fail = <E>(error: E): Result<never, E> => err(error);
+
 /** The outcome of an asynchronous operation that can fail in an expected way. */
 export type AsyncResult<T, E> = Promise<Result<T, E>>;
+
+/** `result`, its error turned into another by `convert`; an Ok as it is. */
+export const mapError = <T, E, F>(result: Result<T, E>, convert: (error: E) => F): Result<T, F> =>
+  result._tag === "Ok" ? result : err(convert(result.error));

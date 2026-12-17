@@ -120,7 +120,11 @@ export const registerHistoryTools = (server: McpServer, grant: McpGrant): void =
       if ("refusal" in opened) return opened.refusal;
       const files = await opened.vault.trash();
       return success({
-        files: files.map((file) => ({ id: file.id, path: file.path, deletedAt: iso(file.deletedAt) })),
+        files: files.map((file) => ({
+          id: file.id,
+          path: file.path,
+          deletedAt: iso(file.deletedAt),
+        })),
       });
     },
   );

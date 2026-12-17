@@ -10,6 +10,7 @@ import type {
   Forbidden,
   IncompatibleApiVersion,
   ServerVault,
+  Unauthenticated,
 } from "./protocol.ts";
 
 export type FollowOptions = {
@@ -20,11 +21,13 @@ export type FollowOptions = {
   readonly wait: (attempt: number) => Promise<void>;
   /**
    * The server refused in a way trying again would not change: it no
-   * longer accepts the sign-in, speaks another protocol version, or no
-   * longer knows the cursor (list the vault again and follow from there).
-   * Following has stopped.
+   * longer accepts the sign-in, no longer gives access to the vault, speaks
+   * another protocol version, or no longer knows the cursor (list the vault
+   * again and follow from there). Following has stopped.
    */
-  readonly failed?: (error: CursorExpired | Forbidden | IncompatibleApiVersion) => void;
+  readonly failed?: (
+    error: CursorExpired | Unauthenticated | Forbidden | IncompatibleApiVersion,
+  ) => void;
 };
 
 /**

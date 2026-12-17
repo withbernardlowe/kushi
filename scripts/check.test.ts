@@ -7,7 +7,7 @@ const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), ste
 describe("pnpm check report", () => {
   test("is a single line when every step passes", () => {
     const results = STEPS.map((step) => ({ step, ok: true, output: "lots of noise" }));
-    expect(report(results)).toBe("pnpm check passed (routes, typecheck, lint, test)");
+    expect(report(results)).toBe("pnpm check passed (routes, typecheck, format, lint, test)");
   });
 
   test("shows only the failing steps' output and names them last", () => {
@@ -43,6 +43,12 @@ describe("route tree", () => {
 });
 
 describe("pnpm check", () => {
+  test("checks every file's formatting, not only the files an agent's Edit or Write touched", () => {
+    for (const steps of [STEPS, FAST_STEPS]) {
+      expect(steps.find((step) => step.name === "format")?.command).toEqual(["oxfmt", "--check"]);
+    }
+  });
+
   test("runs the Node, server, and browser tests, leaving the timing gates to pnpm test:perf", () => {
     expect(tests?.command).toEqual([
       "vitest",
@@ -72,13 +78,19 @@ describe("pnpm check:fast", () => {
       "--reporter",
       "agent",
     ]);
-    expect(FAST_STEPS.map((step) => step.name)).toEqual(["routes", "typecheck", "lint", "test"]);
+    expect(FAST_STEPS.map((step) => step.name)).toEqual([
+      "routes",
+      "typecheck",
+      "format",
+      "lint",
+      "test",
+    ]);
   });
 
   test("names itself in the report", () => {
     const results = FAST_STEPS.map((step) => ({ step, ok: true, output: "" }));
     expect(report(results, "pnpm check:fast")).toBe(
-      "pnpm check:fast passed (routes, typecheck, lint, test)",
+      "pnpm check:fast passed (routes, typecheck, format, lint, test)",
     );
   });
 });

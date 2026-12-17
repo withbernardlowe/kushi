@@ -1,9 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
 import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
+import {
+  createMemoryServerVault,
+  ServerUnreachable,
+  type ServerVault,
+  Unauthenticated,
+} from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter, kushiServerVault } from "./kushi-server-vault.ts";
 
 describeVaultContract(async (seed) =>
@@ -108,5 +113,45 @@ describe("the capabilities of a vault on a Kushi server", () => {
       expect.objectContaining({ _tag: "Ok", value: [expect.objectContaining({ path: "a.md" })] }),
     );
     expect(versions._tag).toBe("Ok");
+  });
+});
+
+describe("an edit waiting to be sent to a Kushi server", () => {
+  test("stays waiting while the server no longer accepts the sign-in", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一", "b.md": "乙" } });
+    let reachable = true;
+    let signedIn = true;
+    let refused = 0;
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : err(new ServerUnreachable("offline"))),
+      write: async (path, content, expected) =>
+        !reachable
+          ? err(new ServerUnreachable("offline"))
+          : signedIn
+            ? memory.write(path, content, expected)
+            : ((refused += 1), err(new Unauthenticated())),
+    };
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events });
+    await vault.listTree();
+    const a = await vault.readNote(notePath("a.md"));
+    const b = await vault.readNote(notePath("b.md"));
+    if (a._tag === "Err" || b._tag === "Err") return panic("a.md and b.md are not readable");
+
+    reachable = false;
+    await vault.writeNote(notePath("a.md"), "二", a.value.version);
+    signedIn = false;
+    reachable = true;
+    events.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(refused).toBe(1));
+    signedIn = true;
+    await vault.writeNote(notePath("b.md"), "丙", b.value.version);
+
+    await vi.waitFor(async () => {
+      const read = await memory.read(notePath("a.md"));
+      expect(read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : read).toBe("二");
+    });
+    return undefined;
   });
 });

@@ -1,12 +1,12 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { match, panic } from "../lib/result/index.ts";
+import { err, match, panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault } from "./memory-server.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, type MirrorReport, syncMirror } from "./mirror.ts";
-import type { ServerVault } from "./protocol.ts";
+import { type ServerVault, Unauthenticated } from "./protocol.ts";
 
 const path = (raw: string): NotePath =>
   match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
@@ -158,6 +158,22 @@ const apply = async (op: Op, local: MemoryLocalFolder, remote: ServerVault) => {
   }
   return undefined;
 };
+
+describe("a mirror the server stops accepting the sign-in of", () => {
+  test("stops the sync with Unauthenticated, rather than skipping the file", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } });
+    const remote: ServerVault = { ...memory, read: async () => err(new Unauthenticated()) };
+
+    const synced = await syncMirror({
+      local: createMemoryLocalFolder({}),
+      remote,
+      base: EMPTY_MIRROR_BASE,
+      now: () => AT,
+    });
+
+    expect(synced).toEqual(err(new Unauthenticated()));
+  });
+});
 
 describe("the full mirror, whatever both sides do in between", () => {
   test("after a sync both sides hold the same files, and no side's change is lost", async () => {

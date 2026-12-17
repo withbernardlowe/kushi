@@ -1,5 +1,5 @@
 // `pnpm check`: the one command that says whether a change is correct.
-// Regenerates the route tree, then runs the type check, lint, and tests in
+// Regenerates the route tree, then runs the type check, format check, lint, and tests in
 // order and prints only what failed.
 // The timing gates are not part of it; `pnpm test:perf` runs them.
 // `pnpm check:fast` (`--fast`) skips the browser tests (the server's tests in
@@ -25,6 +25,10 @@ export const STEPS: readonly Step[] = [
   // tsr reads apps/web/tsr.config.json, so it runs in the app's folder.
   { name: "routes", command: ["tsr", "generate"], cwd: "apps/web" },
   { name: "typecheck", command: ["tsc", "-b", "--pretty", "false"] },
+  // The PostToolUse hook formats only files an agent changes with Edit or
+  // Write; a file changed from the shell, in a merge, or by hand skips it.
+  // Checking the whole repo catches those (it takes well under a second).
+  { name: "format", command: ["oxfmt", "--check"] },
   { name: "lint", command: ["oxlint", "--type-aware", "--format", "agent"] },
   // The timing gates (`*.perf.test.ts`, the `perf` project) depend on how
   // busy the machine is, so they run in `pnpm test:perf` instead.

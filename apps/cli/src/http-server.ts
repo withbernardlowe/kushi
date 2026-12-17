@@ -6,6 +6,7 @@ import {
   Forbidden,
   ServerUnreachable,
   type RequestError,
+  Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
 import {
   API_VERSION_HEADER,
@@ -52,7 +53,8 @@ export const httpOpenServer =
       );
       if (sent._tag === "Err") return sent;
       const status = sent.value.status;
-      if (status === 401 || status === 403) return err(new Forbidden());
+      if (status === 401) return err(new Unauthenticated());
+      if (status === 403) return err(new Forbidden());
       return ok(sent.value);
     };
 
