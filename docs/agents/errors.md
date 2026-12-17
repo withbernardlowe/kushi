@@ -1,6 +1,6 @@
 # 錯誤處理
 
-Kushi 用 `src/lib/result/` 裡自己寫的 Result library 處理錯誤，不用 Effect 或 neverthrow，理由見 [ADR 0003](../adr/0003-own-result-library-instead-of-effect.md)。目標是讓每一種可能的失敗都寫在型別上，漏處理就編譯不過。
+Kushi 用 `packages/core/src/lib/result/` 裡自己寫的 Result library 處理錯誤，不用 Effect 或 neverthrow，理由見 [ADR 0003](../adr/0003-own-result-library-instead-of-effect.md)。目標是讓每一種可能的失敗都寫在型別上，漏處理就編譯不過。
 
 ## 兩種失敗
 
@@ -13,7 +13,7 @@ Kushi 用 `src/lib/result/` 裡自己寫的 Result library 處理錯誤，不用
 
 ## API 一覽
 
-都從 `src/lib/result/index.ts` import。
+都從 `@kushi/core/lib/result/index.ts` import（`@kushi/core` 裡面用相對路徑）。
 
 - `ok(value)`、`err(error)` 建立 `Result`；`AsyncResult<T, E>` 就是 `Promise<Result<T, E>>`，`async` 函式直接回傳 `ok(...)` / `err(...)` 即可。
 - `match(value, handlers)` 依 `_tag` 分派，`Result` 和錯誤 union 都用它：`match(result, { Ok: ({ value }) => …, Err: ({ error }) => … })`。
@@ -29,6 +29,6 @@ Kushi 用 `src/lib/result/` 裡自己寫的 Result library 處理錯誤，不用
 
 ## 和外部世界的邊界
 
-瀏覽器 API、第三方套件會 `throw` 或回傳會 reject 的 Promise，用 `tryCatch`（同步）或 `fromPromise`（非同步）包起來，把例外轉成具體的預期錯誤類別。`try/catch` 只出現在這兩個包裝函式裡，`throw` 只出現在 `panic` / `unreachable` 裡，`src/` 的其他地方都由 lint（`kushi/no-try-catch`、`kushi/no-throw`）擋下。`scripts/`、`lint/` 這些在 Node 跑的工具不受這兩條規則限制。
+瀏覽器 API、第三方套件會 `throw` 或回傳會 reject 的 Promise，用 `tryCatch`（同步）或 `fromPromise`（非同步）包起來，把例外轉成具體的預期錯誤類別。`try/catch` 只出現在這兩個包裝函式裡，`throw` 只出現在 `panic` / `unreachable` 裡，各套件 `src/` 的其他地方都由 lint（`kushi/no-try-catch`、`kushi/no-throw`）擋下。`scripts/`、`lint/` 這些在 Node 跑的工具不受這兩條規則限制。
 
 React 元件和編輯器的 view 層是命令式的程式碼，它們呼叫核心後拿到 `Result`，在呼叫的地方用 `match` 轉成 UI 狀態。

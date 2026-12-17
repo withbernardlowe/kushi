@@ -1,6 +1,6 @@
 # 設計系統
 
-Token 的值在 [`src/app/styles/tokens.css`](../src/app/styles/tokens.css)，以 CSS 變數提供，淺色、深色兩套，預設跟隨系統（`prefers-color-scheme`），也可以在 `<html>` 上用 `data-theme="light"` 或 `"dark"` 指定。使用者用深淺色切換（見 AppShell）選的就是寫在這裡，並存在 localStorage 的 `kushi-theme`，`index.html` 在第一次繪製前套用。下文提到的 token 名稱，在 CSS 裡就是 `var(--名稱)`；字級樣式是 `font` 的簡寫，例如 `font: var(--note-body)`。`compact-width` 不能用在 media query 裡，要寫死成 720px。
+Token 的值在 [`apps/web/src/app/styles/tokens.css`](../apps/web/src/app/styles/tokens.css)，以 CSS 變數提供，淺色、深色兩套，預設跟隨系統（`prefers-color-scheme`），也可以在 `<html>` 上用 `data-theme="light"` 或 `"dark"` 指定。使用者用深淺色切換（見 AppShell）選的就是寫在這裡，並存在 localStorage 的 `kushi-theme`，`apps/web/index.html` 在第一次繪製前套用。下文提到的 token 名稱，在 CSS 裡就是 `var(--名稱)`；字級樣式是 `font` 的簡寫，例如 `font: var(--note-body)`。`compact-width` 不能用在 media query 裡，要寫死成 720px。
 
 Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設計系統涵蓋 M1（電腦上的筆記 app）與 M2（遠端模式與手機）。寫作畫面的外觀已經定案，這裡照定案整理成 tokens 與元件；還沒討論過的部分（對話框、通知、同步狀態、手機版）標成**未定案**，是先提出的做法，做到時再確認。
 
@@ -34,7 +34,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
 
 ## 字型
 
-- 字型跟著 App 一起帶，不用系統字型，讓每台電腦看起來都一樣，而且只用 OFL 授權的字型。網頁版分段、按需要載入，載入前先用系統字型頂著。字型來自 Fontsource 的 npm 套件，不放進 git：正文三組在 `src/app/styles/fonts.css`，楷體由編輯器自己載入（`src/editor/view/editor.ts`）。PWA 不預先快取字型，用過的分段才存下來，所以離線時沒顯示過的字會退回系統字型。
+- 字型跟著 App 一起帶，不用系統字型，讓每台電腦看起來都一樣，而且只用 OFL 授權的字型。網頁版分段、按需要載入，載入前先用系統字型頂著。字型來自 Fontsource 的 npm 套件，不放進 git：正文三組在 `apps/web/src/app/styles/fonts.css`，楷體由編輯器自己載入（`apps/web/src/editor/view/editor.ts`）。PWA 不預先快取字型，用過的分段才存下來，所以離線時沒顯示過的字會退回系統字型。
 - 正文三組，預設黑體：
   - `font-sans`：IBM Plex Sans＋思源黑體（Noto Sans TC）。正文預設，也是介面字型。
   - `font-serif`：Source Serif 4＋思源宋體（Noto Serif TC）。

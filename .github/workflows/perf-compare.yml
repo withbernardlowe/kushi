@@ -9,18 +9,19 @@ name: perf-compare
 on:
   pull_request:
     # What the measurement page builds from or measures with: the editor and
-    # the layers below it (src/ imports only point down), the page and its
-    # styles, the comparison itself and its anchor, and the dependencies
-    # that build and drive it.
+    # the layers below it (imports only point down, and @kushi/core holds
+    # those below the editor's view), the page and its styles, the comparison
+    # itself and its anchor, and the dependencies that build and drive it.
     paths:
-      - "src/editor/**"
-      - "src/core/**"
-      - "src/lib/**"
-      - "src/app/measurement/**"
-      - "src/app/styles/**"
+      - "apps/web/src/editor/**"
+      - "packages/core/src/**"
+      - "apps/web/src/app/measurement/**"
+      - "apps/web/src/app/styles/**"
       - "scripts/perf/**"
-      - "vite.measurement.config.ts"
+      - "apps/web/vite.measurement.config.ts"
       - "package.json"
+      - "apps/web/package.json"
+      - "packages/core/package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/perf-compare.yml"
 

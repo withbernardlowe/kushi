@@ -22,7 +22,7 @@
 
 ## 不能用的鍵
 
-這裡的三級清單以 `src/core/keyboard/blocked-keys.ts` 為準，測試用的是那份；改一邊就要同步改另一邊。
+這裡的三級清單以 `packages/core/src/core/keyboard/blocked-keys.ts` 為準，測試用的是那份；改一邊就要同步改另一邊。
 
 ### 第一級：瀏覽器保留
 
@@ -107,10 +107,10 @@
 
 ## 集中登記與自訂
 
-- 所有快速鍵登記在 `src/core/keyboard/shortcuts.ts`，每個都有固定的命令（Command）名稱，例如 `toggleSidebar`。程式裡判斷快速鍵一律透過登記表（`editor/view` 的 `isShortcut`），不自己比對按鍵。
+- 所有快速鍵登記在 `packages/core/src/core/keyboard/shortcuts.ts`，每個都有固定的命令（Command）名稱，例如 `toggleSidebar`。程式裡判斷快速鍵一律透過登記表（`editor/view` 的 `isShortcut`），不自己比對按鍵。
 - 只登記命令。導覽與編輯鍵（見上方「作用範圍與單鍵」）留在各元件裡。
 - 之後會開放使用者自訂快速鍵，命令名稱就是自訂時對應的鍵值，所以一旦定了就不要改名。現在還不做自訂。
-- `src/core/keyboard/problems.test.ts` 檢查登記表：每個鍵都不在三級「不能用的鍵」裡；同一範圍內不互撞，全域的鍵也不能和任何範圍的鍵相同；全域與編輯器的快速鍵一定要有命令鍵。新增的快速鍵有問題時，測試會失敗並說明是哪個命令、哪組鍵、為什麼。「少用的鍵」不在檢查範圍內，挑鍵時自己判斷。
+- `packages/core/src/core/keyboard/problems.test.ts` 檢查登記表：每個鍵都不在三級「不能用的鍵」裡；同一範圍內不互撞，全域的鍵也不能和任何範圍的鍵相同；全域與編輯器的快速鍵一定要有命令鍵。新增的快速鍵有問題時，測試會失敗並說明是哪個命令、哪組鍵、為什麼。「少用的鍵」不在檢查範圍內，挑鍵時自己判斷。
 
 ## 一覽表
 
@@ -118,7 +118,7 @@
 
 ### 命令
 
-登記在 `src/core/keyboard/shortcuts.ts` 的快速鍵。
+登記在 `packages/core/src/core/keyboard/shortcuts.ts` 的快速鍵。
 
 | 命令         | 命令名稱        | macOS | 其他系統             | 範圍   | Obsidian | 備註                           |
 | ------------ | --------------- | ----- | -------------------- | ------ | -------- | ------------------------------ |

@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "pnpm typecheck && vite build",
+    "dev": "pnpm --filter @kushi/web dev",
+    "build": "pnpm typecheck && pnpm --filter @kushi/web build",
     "typecheck": "tsc -b --pretty false",
     "lint": "oxlint --type-aware",
     "format": "oxfmt",
@@ -15,24 +15,8 @@
     "check:fast": "node scripts/check.ts --fast",
     "perf:compare": "node scripts/perf/compare.ts"
   },
-  "dependencies": {
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/ibm-plex-sans": "^5.3.1",
-    "@fontsource/lxgw-wenkai-tc": "^5.3.2",
-    "@fontsource/noto-sans-tc": "^5.3.2",
-    "@fontsource/noto-serif-tc": "^5.3.2",
-    "@fontsource/source-serif-4": "^5.3.2",
-    "@tanstack/react-router": "^1.171.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
   "devDependencies": {
-    "@tanstack/router-cli": "^1.168.2",
-    "@tanstack/router-plugin": "^1.170.1",
     "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
     "@vitest/browser-playwright": "^5.1.2",
     "fast-check": "^4.11.0",
     "oxfmt": "^0.82.0",
@@ -40,10 +24,7 @@
     "oxlint-tsgolint": "^7.0.2009",
     "playwright": "^1.65.2",
     "typescript": "7.0.2",
-    "vite": "^8.4.2",
-    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
-    "workbox-window": "^7.4.1",
     "wrangler": "^4.172.1"
   },
   "engines": {

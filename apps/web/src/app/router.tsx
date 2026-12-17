@@ -1,0 +1,42 @@
+import { createRouter, type RouterHistory } from "@tanstack/react-router";
+import type { VaultSource } from "../adapters/vault-source.ts";
+import type { Clock } from "@kushi/core/core/saving/index.ts";
+import { routeTree } from "./routeTree.gen.ts";
+
+/** What every route can reach: how the app gets its vault, and where time comes from. */
+export type AppRouterContext = {
+  readonly vaultSource: VaultSource;
+  readonly clock: Clock;
+};
+
+/** Time from the browser's timers. */
+const browserClock: Clock = {
+  now: () => new Date(),
+  after: (ms, run) => {
+    const id = setTimeout(run, ms);
+    return () => clearTimeout(id);
+  },
+};
+
+/**
+ * The app's router. Without a history it uses the browser's location;
+ * tests pass `createMemoryHistory` so they never touch `window.location`,
+ * a fake vault source so they never open a real folder, and a manual clock
+ * (`createManualClock`) when they need autosave's timing.
+ */
+export const createAppRouter = (options: {
+  readonly vaultSource: VaultSource;
+  readonly history?: RouterHistory;
+  readonly clock?: Clock;
+}) =>
+  createRouter({
+    routeTree,
+    context: { vaultSource: options.vaultSource, clock: options.clock ?? browserClock },
+    ...(options.history === undefined ? {} : { history: options.history }),
+  });
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>;
+  }
+}

@@ -1,0 +1,13 @@
+{
+  // The app's source, which may touch the DOM: editor/view/, adapters/, app/.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "@vitest/browser-playwright"],
+    "jsx": "react-jsx",
+    "outDir": "../../node_modules/.cache/tsc/web",
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/web.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [{ "path": "../../packages/core" }]
+}

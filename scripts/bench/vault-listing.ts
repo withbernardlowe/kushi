@@ -269,7 +269,7 @@ const ORIGIN = "https://kushi.test";
 
 // Runs in the page. Plain JavaScript, so it needs no DOM types here.
 // `listFolder` copies the File System Access adapter's walk
-// (src/adapters/file-system-vault.ts), with dot entries kept or skipped.
+// (apps/web/src/adapters/file-system-vault.ts), with dot entries kept or skipped.
 const PAGE_SCRIPT = `
 const vaultRoot = async () =>
   (await navigator.storage.getDirectory()).getDirectoryHandle("vault", { create: true });

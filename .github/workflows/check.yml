@@ -39,12 +39,12 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --only-shell chromium
       - run: pnpm check
-      # pnpm check regenerates src/app/routeTree.gen.ts; it must match what was committed.
+      # pnpm check regenerates apps/web/src/app/routeTree.gen.ts; it must match what was committed.
       - name: Check the route tree is committed
         run: |
-          if [ -n "$(git status --porcelain -- src/app/routeTree.gen.ts)" ]; then
-            echo "::error file=src/app/routeTree.gen.ts::The route tree is out of date. Run pnpm check (it runs tsr generate) and commit src/app/routeTree.gen.ts."
-            git diff -- src/app/routeTree.gen.ts
+          if [ -n "$(git status --porcelain -- apps/web/src/app/routeTree.gen.ts)" ]; then
+            echo "::error file=apps/web/src/app/routeTree.gen.ts::The route tree is out of date. Run pnpm check (it runs tsr generate) and commit apps/web/src/app/routeTree.gen.ts."
+            git diff -- apps/web/src/app/routeTree.gen.ts
             exit 1
           fi
 
