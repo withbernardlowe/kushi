@@ -78,10 +78,11 @@ jobs:
         env:
           KUSHI_TEST_BROWSER: firefox
 
-  # Production: kushi.<subdomain>.workers.dev. See docs/deploy.md.
+  # Production: kushi.<subdomain>.workers.dev. See docs/deploy.md. Only in
+  # this repo: a fork that self-hosts deploys with self-host-upgrade.yml.
   deploy:
     needs: check
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'yurenju/kushi' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -105,7 +106,7 @@ jobs:
   # this job.
   preview:
     needs: check
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'yurenju/kushi' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

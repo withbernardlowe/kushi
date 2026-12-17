@@ -17,7 +17,9 @@ export default {
     return (
       (await authRoute(request, env)) ??
       (await authPage(request, env)) ??
-      env.ASSETS.fetch(request)
+      (env.ASSETS === undefined
+        ? new Response("Not found", { status: 404 })
+        : env.ASSETS.fetch(request))
     );
   },
 } satisfies ExportedHandler<Env>;
