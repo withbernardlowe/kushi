@@ -34,6 +34,8 @@
       "/live/*",
     ],
   },
+  // Workers Logs, so console.error shows on the Worker's Observability tab.
+  "observability": { "enabled": true },
   // One SQLite-backed Durable Object per vault, and one for the accounts and
   // their passkeys. These migrations declare the classes; each object's own
   // SQL schema migrates when the object starts.
@@ -73,7 +75,7 @@
     // production ones. Written by scripts/setup-cloudflare.sh storage.
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "306c1a1b6ef1406a934b48009f8a8b6d" }],
     "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
-    // Workers Logs, so a Preview's console.error shows on its Observability tab.
+    // Previews do not inherit it from production either.
     "observability": { "enabled": true },
   },
   // Production at kushi.yurenju.me; PR previews at
