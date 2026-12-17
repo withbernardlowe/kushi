@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { parseGrantProps } from "../oauth/grant.ts";
 import type { McpGrant } from "./grant.ts";
+import { registerHistoryTools } from "./history.ts";
 import { registerNoteTools } from "./notes.ts";
 import { registerSearchTools } from "./search.ts";
 
@@ -18,6 +19,7 @@ const kushiMcpServer = (grant: McpGrant): McpServer => {
   const server = new McpServer({ name: "kushi", version: "1.0.0" });
   registerNoteTools(server, grant);
   registerSearchTools(server, grant);
+  registerHistoryTools(server, grant);
   return server;
 };
 

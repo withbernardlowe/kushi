@@ -28,10 +28,14 @@ import {
   IncompatibleApiVersion,
   type ListEntry,
   type Listing,
+  type HistoryVersion,
   type Moved,
+  NotInTrash,
   type RequestError,
   ServerUnreachable,
   type ServerVault,
+  type TrashedFile,
+  type Untrashed,
   VersionConflict,
   type Written,
 } from "./protocol.ts";
@@ -89,6 +93,17 @@ export const apiPaths = {
   move: (vault: string) => `${vaultPath(vault)}/move`,
   search: (vault: string, query: string) =>
     `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
+  /** GET: the file's history, as `{ versions }`. */
+  history: (vault: string, path: string) =>
+    `${vaultPath(vault)}/history?path=${encodeURIComponent(path)}`,
+  /** GET: a version's bytes, with its hash in `HASH_HEADER`. POST with If-Match: restores it. */
+  version: (vault: string, path: string, id: string) =>
+    `${vaultPath(vault)}/version?path=${encodeURIComponent(path)}&id=${encodeURIComponent(id)}`,
+  /** GET: the files in the trash, as `{ files }`. */
+  trash: (vault: string) => `${vaultPath(vault)}/trash`,
+  /** POST: puts a file back from the trash, answering an `Untrashed`. */
+  untrash: (vault: string, id: string) =>
+    `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
 } as const;
 
 /** The body of a ticket for a live connection. */
@@ -218,6 +233,39 @@ const parseMoved = (value: unknown): Moved | undefined => {
   return rewritten.every((note) => note !== undefined) ? { rewritten } : undefined;
 };
 
+const parseVersions = (value: unknown): HistoryVersion[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["versions"])) return undefined;
+  const versions = value["versions"].map((each: unknown) => {
+    if (!isRecord(each)) return undefined;
+    const id = stringAt(each, "id");
+    const hash = stringAt(each, "hash");
+    const savedAt = each["savedAt"];
+    if (id === undefined || hash === undefined || typeof savedAt !== "number") return undefined;
+    return { id, savedAt, hash };
+  });
+  return versions.every((version) => version !== undefined) ? versions : undefined;
+};
+
+const parseTrash = (value: unknown): TrashedFile[] | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["files"])) return undefined;
+  const files = value["files"].map((each: unknown) => {
+    if (!isRecord(each)) return undefined;
+    const id = stringAt(each, "id");
+    const path = pathAt(each, "path");
+    const hash = stringAt(each, "hash");
+    const deletedAt = each["deletedAt"];
+    if (id === undefined || path === undefined || hash === undefined) return undefined;
+    return typeof deletedAt === "number" ? { id, path, deletedAt, hash } : undefined;
+  });
+  return files.every((file) => file !== undefined) ? files : undefined;
+};
+
+const parseUntrashed = (value: unknown): Untrashed | undefined => {
+  const written = parseWritten(value);
+  const path = isRecord(value) ? pathAt(value, "path") : undefined;
+  return written === undefined || path === undefined ? undefined : { path, ...written };
+};
+
 /** A change event as JSON gives it back; undefined when it is not one. */
 export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
   if (!isRecord(value)) return undefined;
@@ -307,6 +355,7 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "version_conflict",
   "already_exists",
   "not_found",
+  "not_in_trash",
   "folder_not_empty",
   "forbidden",
   "incompatible_api_version",
@@ -377,6 +426,7 @@ const moveError = (from: NotePath, body: ErrorBody) => {
       return new FileNotFound(path);
     case "already_exists":
       return new AlreadyExists(path);
+    case "not_in_trash":
     case "folder_not_empty":
     case "forbidden":
     case "incompatible_api_version":
@@ -384,6 +434,17 @@ const moveError = (from: NotePath, body: ErrorBody) => {
     default:
       return unreachable(body.error);
   }
+};
+/** Putting back from the trash: not in it, or about the path it goes back to, which the body names. */
+const untrashError = (id: string, body: ErrorBody) => {
+  if (body.error === "not_in_trash") return new NotInTrash(id);
+  const path = pathAt(body, "path");
+  if (path === undefined) return unexpected(body);
+  return body.error === "already_exists"
+    ? new AlreadyExists(path)
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
 };
 const deleteFolderError = (path: NotePath, body: ErrorBody) =>
   body.error === "folder_not_empty"
@@ -586,5 +647,34 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     },
     search: async (query) =>
       parsed(plain(await request("GET", apiPaths.search(vault, query))), parseSearchHits),
+    history: async (path) =>
+      parsed(await send("GET", apiPaths.history(vault, path), path, readError), parseVersions),
+    readVersion: async (path, id) => {
+      const response = await send("GET", apiPaths.version(vault, path, id), path, readError);
+      if (response._tag === "Err") return response;
+      const hash = response.value.headers.get(HASH_HEADER);
+      if (hash === null) return err(new ServerUnreachable("A version came without its hash."));
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      return bytes._tag === "Err" ? bytes : ok({ content: new Uint8Array(bytes.value), hash });
+    },
+    restoreVersion: async (path, id, expected) =>
+      parsed(
+        await send("POST", apiPaths.version(vault, path, id), path, writeError, {
+          headers: { "If-Match": expected },
+        }),
+        parseWritten,
+      ),
+    trash: async () => parsed(plain(await request("GET", apiPaths.trash(vault))), parseTrash),
+    restoreTrashed: async (id) => {
+      const response = await request("POST", apiPaths.untrash(vault, id));
+      if (response._tag === "Err") {
+        const error = response.error;
+        return err(error._tag === "Refusal" ? untrashError(id, error.body) : error);
+      }
+      return bodyOf(response.value, parseUntrashed);
+    },
   };
 };

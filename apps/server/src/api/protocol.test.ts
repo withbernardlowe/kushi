@@ -18,6 +18,7 @@ import {
 import {
   authorize,
   createVault,
+  grantDirectly,
   ORIGIN,
   routeFetchToWorker,
   signedInOwner,
@@ -25,26 +26,59 @@ import {
 import { workerSockets } from "../vault/testing.ts";
 
 let token = "";
+let accountId = "";
 
 beforeAll(async () => {
   routeFetchToWorker();
   const owner = await signedInOwner();
   token = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
+  accountId = token.split(":")[0] ?? panic("Not a token of the provider");
 });
 
 beforeEach(() => {
   routeFetchToWorker();
 });
 
-const client = (vault: string, apiVersion?: number): ServerVault =>
-  createHttpServerVault({
+/** Access tokens last an hour; a device gets a new one this long after the last. */
+const TOKEN_REFRESHED_AFTER_MS = 50 * 60 * 1000;
+
+/**
+ * A device: the access tokens of one grant, the way the vault's history
+ * tells devices apart. When the clock has moved past a token's lifetime
+ * (the history tests fake it a month ahead), it signs in again: as a new
+ * grant, as the old one has expired too.
+ */
+const device = (first: string) => {
+  let current = first;
+  let issuedAt = Date.now();
+  return async (): Promise<string> => {
+    if (Math.abs(Date.now() - issuedAt) > TOKEN_REFRESHED_AFTER_MS) {
+      current = (await grantDirectly(accountId, { access: "write", vaults: "all" })).access_token;
+      issuedAt = Date.now();
+    }
+    return current;
+  };
+};
+
+/** The vault each client opened talks to. */
+const vaultOf = new WeakMap<ServerVault, string>();
+
+const client = (
+  vault: string,
+  apiVersion?: number,
+  accessToken: () => Promise<string> = device(token),
+): ServerVault => {
+  const server = createHttpServerVault({
     server: ORIGIN,
     vault,
-    accessToken: async () => token,
+    accessToken,
     fetch: async (url, init) => worker.default.fetch(url, init),
     openSocket: workerSockets,
     ...(apiVersion === undefined ? {} : { apiVersion }),
   });
+  vaultOf.set(server, vault);
+  return server;
+};
 
 const must = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
   result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
@@ -67,7 +101,13 @@ const open = async (seed: ProtocolSeed): Promise<ServerVault> => {
   return client(id);
 };
 
-describeProtocolContract(open);
+describeProtocolContract(open, {
+  anotherDevice: async (server) => {
+    const tokens = await grantDirectly(accountId, { access: "write", vaults: "all" });
+    const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
+    return client(vault, undefined, device(tokens.access_token));
+  },
+});
 
 describe("over HTTP", () => {
   test("a client speaking a protocol version this server does not is refused, with the server's version", async () => {

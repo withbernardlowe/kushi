@@ -82,3 +82,22 @@ export const SEARCH = z.object({
     }),
   ),
 });
+
+/** What `move` answers. */
+export const MOVED = z.object({ rewritten: z.array(z.string()) });
+
+/** What `note_history` answers. */
+export const HISTORY = z.object({
+  versions: z.array(z.object({ id: z.string(), savedAt: z.string(), hash: z.string() })),
+});
+
+/** What `read_note_version` answers. */
+export const VERSION = z.object({ path: z.string(), id: z.string(), content: z.string() });
+
+/** What `list_trash` answers. */
+export const TRASH = z.object({
+  files: z.array(z.object({ id: z.string(), path: z.string(), deletedAt: z.string() })),
+});
+
+/** What `restore_from_trash` answers. */
+export const UNTRASHED = z.object({ path: z.string(), version: z.string() });

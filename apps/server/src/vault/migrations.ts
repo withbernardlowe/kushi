@@ -90,6 +90,40 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       .toArray();
     for (const { path, text } of notes) indexLinks(sql, path, text);
   },
+  // History (歷史版本) and the trash (垃圾桶). Each file's versions, by `seq`
+  // in the order they started; a version's content is a note's text, or the
+  // hash of an attachment in R2. The device is the OAuth grant that wrote it.
+  // Each file already stored starts with one version, its current content,
+  // saved now.
+  (sql) => {
+    sql.exec(`
+      CREATE TABLE history (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        path TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        saved_at INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        text TEXT
+      )
+    `);
+    sql.exec("CREATE INDEX history_by_path ON history (path, seq)");
+    sql.exec(`
+      CREATE TABLE trash (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        path TEXT NOT NULL,
+        deleted_at INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        text TEXT
+      )
+    `);
+    sql.exec(
+      `INSERT INTO history (path, started_at, saved_at, device, hash, text)
+       SELECT path, ?, ?, '', hash, text FROM files WHERE kind = 'file' ORDER BY path`,
+      Date.now(),
+      Date.now(),
+    );
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

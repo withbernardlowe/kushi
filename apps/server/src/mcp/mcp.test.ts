@@ -14,13 +14,18 @@ import {
   signedInOwner,
 } from "../oauth/testing.ts";
 import {
+  HISTORY,
   LISTING,
   mcpClient,
+  MOVED,
   NOTE,
   parsed,
   registerMcpClient,
   SEARCH,
+  TRASH,
+  UNTRASHED,
   VAULTS,
+  VERSION,
   WRITTEN,
 } from "./testing.ts";
 
@@ -259,6 +264,128 @@ describe("search", () => {
   });
 });
 
+/** The note at `path` as `read_note` gives it. */
+const readNote = async (mcp: Client, vault: string, path: string) =>
+  parsed(await mcp.callTool({ name: "read_note", arguments: { vault, path } }), NOTE);
+
+describe("moving, history and the trash", () => {
+  test("renames a note, and the server rewrites the links to it", async () => {
+    const { vault, mcp } = await agentWith({ "想法.md": "", "日記/a.md": "見 [[想法]]" });
+
+    const moved = await mcp.callTool({
+      name: "move",
+      arguments: { vault, from: "想法.md", to: "舊/靈感.md" },
+    });
+
+    expect(parsed(moved, MOVED)).toEqual({ rewritten: ["日記/a.md"] });
+    expect((await readNote(mcp, vault, "日記/a.md")).content).toBe("見 [[靈感]]");
+    expect((await readNote(mcp, vault, "舊/靈感.md")).content).toBe("");
+  });
+
+  test("moves a folder with everything in it", async () => {
+    const { vault, mcp } = await agentWith({ "日記/a.md": "a", "c.md": "[[日記/a]]" });
+
+    await mcp.callTool({ name: "move", arguments: { vault, from: "日記", to: "週記" } });
+
+    expect((await readNote(mcp, vault, "週記/a.md")).content).toBe("a");
+    expect((await readNote(mcp, vault, "c.md")).content).toBe("[[週記/a]]");
+  });
+
+  test("moving onto a path that is taken is refused, and moves nothing", async () => {
+    const { vault, mcp } = await agentWith({ "a.md": "a", "b.md": "b" });
+
+    const moved = await mcp.callTool({ name: "move", arguments: { vault, from: "a.md", to: "b.md" } });
+
+    expect(moved.isError).toBe(true);
+    expect(moved.structuredContent).toEqual(expect.objectContaining({ error: "already_exists" }));
+    expect((await readNote(mcp, vault, "a.md")).content).toBe("a");
+  });
+
+  test("shows a note's history, reads an older version, and restores it", async () => {
+    const { vault, mcp } = await agentWith({ "a.md": "好的" });
+    const { version } = await readNote(mcp, vault, "a.md");
+    await mcp.callTool({
+      name: "write_note",
+      arguments: { vault, path: "a.md", content: "改壞的", version },
+    });
+
+    const history = parsed(
+      await mcp.callTool({ name: "note_history", arguments: { vault, path: "a.md" } }),
+      HISTORY,
+    );
+    const older = history.versions[1];
+    const read = await mcp.callTool({
+      name: "read_note_version",
+      arguments: { vault, path: "a.md", id: older?.id ?? "" },
+    });
+    const current = await readNote(mcp, vault, "a.md");
+    const restored = await mcp.callTool({
+      name: "restore_note_version",
+      arguments: { vault, path: "a.md", id: older?.id ?? "", version: current.version },
+    });
+
+    // The owner wrote the first version, the agent the second: another device, another version.
+    expect(history.versions).toHaveLength(2);
+    expect(Number.isNaN(Date.parse(older?.savedAt ?? ""))).toBe(false);
+    expect(parsed(read, VERSION)).toEqual({ path: "a.md", id: older?.id, content: "好的" });
+    expect((await readNote(mcp, vault, "a.md")).content).toBe("好的");
+    expect(parsed(restored, WRITTEN).version).toBe((await readNote(mcp, vault, "a.md")).version);
+  });
+
+  test("restoring a version over a note changed since is refused", async () => {
+    const { vault, mcp } = await agentWith({ "a.md": "一" });
+    const { version } = await readNote(mcp, vault, "a.md");
+    const [first] = parsed(
+      await mcp.callTool({ name: "note_history", arguments: { vault, path: "a.md" } }),
+      HISTORY,
+    ).versions;
+    await mcp.callTool({ name: "write_note", arguments: { vault, path: "a.md", content: "二", version } });
+
+    const restored = await mcp.callTool({
+      name: "restore_note_version",
+      arguments: { vault, path: "a.md", id: first?.id ?? "", version },
+    });
+
+    expect(restored.isError).toBe(true);
+    expect(restored.structuredContent).toEqual(
+      expect.objectContaining({ error: "version_conflict" }),
+    );
+    expect((await readNote(mcp, vault, "a.md")).content).toBe("二");
+  });
+
+  test("a deleted note is in the trash, and comes back from it", async () => {
+    const { vault, mcp } = await agentWith({ "日記/a.md": "留著" });
+    const { version } = await readNote(mcp, vault, "日記/a.md");
+    await mcp.callTool({ name: "delete_note", arguments: { vault, path: "日記/a.md", version } });
+
+    const trash = parsed(await mcp.callTool({ name: "list_trash", arguments: { vault } }), TRASH);
+    const restored = await mcp.callTool({
+      name: "restore_from_trash",
+      arguments: { vault, id: trash.files[0]?.id ?? "" },
+    });
+    const again = await mcp.callTool({
+      name: "restore_from_trash",
+      arguments: { vault, id: trash.files[0]?.id ?? "" },
+    });
+
+    expect(trash.files.map((file) => file.path)).toEqual(["日記/a.md"]);
+    expect(parsed(restored, UNTRASHED).path).toBe("日記/a.md");
+    expect((await readNote(mcp, vault, "日記/a.md")).content).toBe("留著");
+    expect(again.isError).toBe(true);
+    expect(again.structuredContent).toEqual({ error: "not_in_trash" });
+  });
+
+  test("with read access, history and the trash can be seen", async () => {
+    const { vault, mcp } = await agentWith({ "a.md": "a" }, "read");
+
+    const history = await mcp.callTool({ name: "note_history", arguments: { vault, path: "a.md" } });
+    const trash = await mcp.callTool({ name: "list_trash", arguments: { vault } });
+
+    expect(parsed(history, HISTORY).versions).toHaveLength(1);
+    expect(parsed(trash, TRASH).files).toEqual([]);
+  });
+});
+
 describe("what the grant allows", () => {
   test("with only read access, every tool that changes notes is refused and changes nothing", async () => {
     const { vault, mcp } = await agentWith({ "keep.md": "as is" }, "read");
@@ -274,6 +401,12 @@ describe("what the grant allows", () => {
       }),
       mcp.callTool({ name: "create_note", arguments: { vault, path: "new.md", content: "x" } }),
       mcp.callTool({ name: "delete_note", arguments: { vault, path: "keep.md", version } }),
+      mcp.callTool({ name: "move", arguments: { vault, from: "keep.md", to: "moved.md" } }),
+      mcp.callTool({
+        name: "restore_note_version",
+        arguments: { vault, path: "keep.md", id: "1", version },
+      }),
+      mcp.callTool({ name: "restore_from_trash", arguments: { vault, id: "1" } }),
     ]);
 
     for (const attempt of attempts) {

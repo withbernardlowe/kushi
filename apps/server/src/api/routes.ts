@@ -14,7 +14,13 @@ import {
 } from "@kushi/core/sync/http-server-vault.ts";
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { accounts } from "../auth/session.ts";
-import { grantedVaults, parseGrantProps, type Scope, vaultAccess } from "../oauth/grant.ts";
+import {
+  grantedVaults,
+  grantIdOf,
+  parseGrantProps,
+  type Scope,
+  vaultAccess,
+} from "../oauth/grant.ts";
 import type { Outcome, VaultObject } from "../vault/vault-object.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -33,6 +39,7 @@ const badRequest = (message: string): Response => reply(400, { error: "invalid_r
 
 const STATUS_OF: Record<ErrorBody["error"], number> = {
   not_found: 404,
+  not_in_trash: 404,
   already_exists: 409,
   folder_not_empty: 409,
   version_conflict: 412,
@@ -50,7 +57,8 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move)$/;
+const VAULT_ROUTE =
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|history|version|trash)$/;
 
 /**
  * What a request needs: reading, or changing something. A ticket for a live
@@ -125,6 +133,11 @@ export class ApiHandler extends WorkerEntrypoint {
     });
   }
 
+  /** The device the request comes from, for the vault's history. */
+  private device(): string {
+    return grantIdOf(this.ctx.auth);
+  }
+
   /** Moves a file or folder: the body is a `MoveBody`. */
   private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
     const body = await fromPromise(
@@ -148,7 +161,9 @@ export class ApiHandler extends WorkerEntrypoint {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options), (moved) => reply(200, moved));
+    return answer(await vault.move(from, to, options, this.device()), (moved) =>
+      reply(200, moved),
+    );
   }
 
   private async vaultRoute(
@@ -173,6 +188,13 @@ export class ApiHandler extends WorkerEntrypoint {
     }
 
     if (route === "POST move") return this.move(request, vault);
+    if (route === "GET trash") return reply(200, { files: await vault.trash() });
+    if (route === "POST trash") {
+      const id = url.searchParams.get("id") ?? "";
+      return answer(await vault.restoreTrashed(id, this.device()), (restored) =>
+        reply(201, restored),
+      );
+    }
 
     const parsedPath = parseNotePath(url.searchParams.get("path") ?? "");
     if (parsedPath._tag === "Err") return badRequest("`path` is not a path in a vault.");
@@ -197,11 +219,40 @@ export class ApiHandler extends WorkerEntrypoint {
       case "PUT files": {
         const content = new Uint8Array(await request.arrayBuffer());
         if (createOnly) {
-          return answer(await vault.create(path, content), (written) => reply(201, written));
+          return answer(await vault.create(path, content, this.device()), (written) =>
+            reply(201, written),
+          );
         }
         if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
-        return answer(await vault.write(path, content, ifMatch), (written) => reply(200, written));
+        return answer(await vault.write(path, content, ifMatch, this.device()), (written) =>
+          reply(200, written),
+        );
       }
+      case "GET history":
+        return answer(await vault.history(path), (versions) => reply(200, { versions }));
+      case "GET version":
+        return answer(
+          await vault.readVersion(path, url.searchParams.get("id") ?? ""),
+          (version) =>
+            new Response(version.content, {
+              headers: {
+                ...NO_STORE,
+                "Content-Type": "application/octet-stream",
+                [HASH_HEADER]: version.hash,
+              },
+            }),
+        );
+      case "POST version":
+        if (ifMatch === null) return badRequest("A restore needs If-Match.");
+        return answer(
+          await vault.restoreVersion(
+            path,
+            url.searchParams.get("id") ?? "",
+            ifMatch,
+            this.device(),
+          ),
+          (written) => reply(200, written),
+        );
       case "DELETE files":
         if (ifMatch === null) return badRequest("A delete needs If-Match.");
         return answer(

@@ -14,6 +14,7 @@ export type {
   VaultAdapter,
 } from "./capabilities.ts";
 export { applyChanges } from "./file-list.ts";
+export { HISTORY_STEP_MS, KEPT_MS, keptSince, startsNewVersion } from "./history.ts";
 export { type FollowOptions, followChanges } from "./follow-changes.ts";
 export {
   createRelinkLog,
@@ -75,14 +76,19 @@ export {
   type ListedFolder,
   type ListEntry,
   type Listing,
+  type HistoryVersion,
   type Moved,
   type MoveOptions,
+  NotInTrash,
   type ReadFile,
   type RequestError,
   type RewrittenNote,
   ServerUnreachable,
   type ServerVault,
   type ServerVersion,
+  type TrashedFile,
+  type Untrashed,
   VersionConflict,
+  type VersionContent,
   type Written,
 } from "./protocol.ts";
