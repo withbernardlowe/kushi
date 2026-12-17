@@ -241,14 +241,9 @@ stage_account() {
   say "Kushi 部署在 Cloudflare Workers，先登入，取得 account ID。"
   open_url "https://dash.cloudflare.com/?to=/:account/workers-and-pages"
   step "登入 Cloudflare（沒有帳號就註冊一個免費帳號），有多個帳號時選要放 Kushi 的那個。"
-  step "第一次進 Workers & Pages 時，會請你選一個 workers.dev 子網域，選好並記下來。"
   step "在 Workers & Pages 頁面的 Account Details 區塊，複製 Account ID。"
   ask CLOUDFLARE_ACCOUNT_ID "貼上 Account ID："
-  ask WORKERS_SUBDOMAIN "workers.dev 子網域（xxx.workers.dev 的 xxx，只用來最後開網址）："
-  # Accept a pasted full domain or URL as well: keep only the subdomain.
-  WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN#*://}"
-  WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%/}"
-  WORKERS_SUBDOMAIN="${WORKERS_SUBDOMAIN%.workers.dev}"
+  note "wrangler.jsonc 把 Worker 掛在 kushi.yurenju.me 與 kushi-preview.yurenju.me，yurenju.me 這個 zone 要在同一個帳號裡。"
 }
 
 stage_token() {
@@ -356,7 +351,7 @@ stage_preview_codes() {
   say "把這兩個值存進密碼管理器（GitHub secret 之後讀不回來，這裡也不會寫進任何檔案）："
   printf '  %sPREVIEW_SETUP_CODE%s     %s\n' "$BOLD" "$RESET" "$setup_code"
   printf '  %sPREVIEW_RECOVERY_CODE%s  %s\n' "$BOLD" "$RESET" "$recovery_code"
-  note "用法：https://pr-<編號>-kushi.<子網域>.workers.dev/setup#<碼>"
+  note "用法：https://pr-<編號>.kushi-preview.yurenju.me/setup#<碼>"
   pause "存好了就按 Enter（下一步會清掉畫面）"
 }
 
@@ -389,9 +384,9 @@ stage_deploy() {
       SKIPPED+=("第一次部署：gh workflow run check.yml --ref main")
     fi
   fi
-  open_url "https://kushi.${WORKERS_SUBDOMAIN}.workers.dev"
+  open_url "https://kushi.yurenju.me"
   step "確認畫面顯示 Kushi 和 main 最新的 commit 短 hash。"
-  note "PR 的預覽網址是 https://pr-<編號>-kushi.${WORKERS_SUBDOMAIN}.workers.dev，CI 會留言在 PR 上。"
+  note "PR 的預覽網址是 https://pr-<編號>.kushi-preview.yurenju.me，CI 會留言在 PR 上。"
   pause "確認好了就按 Enter"
 
   if (( ! WORKER_EXISTS )); then
@@ -408,7 +403,7 @@ stage_deploy() {
 # The production server's owner registration code is not a CI secret: the
 # owner writes it once the Worker is deployed. Listed among what is left to do.
 remind_production_code() {
-  SKIPPED+=("正式版的擁有者：PR 合進 main、CI 部署之後，產生一個隨機碼（例如 node scripts/setup-cloudflare/cli.ts code），用 pnpm exec wrangler secret put SETUP_CODE 寫入，再打開 https://kushi.<子網域>.workers.dev/setup#<碼> 註冊 passkey")
+  SKIPPED+=("正式版的擁有者：PR 合進 main、CI 部署之後，產生一個隨機碼（例如 node scripts/setup-cloudflare/cli.ts code），用 pnpm exec wrangler secret put SETUP_CODE 寫入，再打開 https://kushi.yurenju.me/setup#<碼> 註冊 passkey")
   SKIPPED+=("正式版要救回時：同樣產生新碼，用 pnpm exec wrangler secret put RECOVERY_CODE 寫入，打開 /setup#<碼>")
 }
 
