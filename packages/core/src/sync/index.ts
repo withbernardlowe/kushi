@@ -68,6 +68,7 @@ export {
   checkApiVersion,
   type ContentHash,
   type Cursor,
+  CursorExpired,
   type ErrorCode,
   Forbidden,
   IncompatibleApiVersion,

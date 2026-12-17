@@ -296,6 +296,31 @@ describe("kushi sync", () => {
     expect((await watching).code).toBe(0);
   });
 
+  test("--watch, when the server no longer knows its cursor, syncs from scratch and follows on", async () => {
+    const h = await boundVault({ "a.md": "v0" });
+    const stop = new AbortController();
+    const watching = h.kushi(h.dir, ["sync", "--watch"], {
+      sleep: untilStopped,
+      signal: stop.signal,
+    });
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+
+    h.vault.forgetCursors();
+    await writeOnServer(h.vault, "b.md", "meanwhile");
+    reconnect();
+    await vi.waitFor(async () =>
+      expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "meanwhile" }),
+    );
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+    await writeOnServer(h.vault, "c.md", "after");
+
+    await vi.waitFor(async () =>
+      expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "meanwhile", "c.md": "after" }),
+    );
+    stop.abort();
+    expect((await watching).code).toBe(0);
+  });
+
   test("--watch looks at the local folder every --interval seconds, and sends what changed once it settles", async () => {
     const h = await boundVault({ "a.md": "v0" });
     const stop = new AbortController();

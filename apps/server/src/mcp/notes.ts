@@ -18,7 +18,8 @@ const invalidPath = (raw: string): CallToolResult =>
 export const refusal = (error: ErrorBody, path: string): CallToolResult => {
   const messages: Record<ErrorBody["error"], string> = {
     not_found: `There is no "${path}".`,
-    not_in_trash: "That file is not in the trash: it was put back, or deleted for good after 30 days.",
+    not_in_trash:
+      "That file is not in the trash: it was put back, or deleted for good after 30 days.",
     already_exists: `"${path}" already exists.`,
     version_conflict:
       `"${path}" changed since you read it; it is at version ${error.current ?? "?"} now. ` +
@@ -26,6 +27,7 @@ export const refusal = (error: ErrorBody, path: string): CallToolResult => {
     folder_not_empty: `The folder "${path}" is not empty.`,
     forbidden: "The vault refused.",
     incompatible_api_version: "The vault refused.",
+    cursor_expired: "The vault no longer knows that point in its changes.",
   };
   return failure(error, messages[error.error]);
 };

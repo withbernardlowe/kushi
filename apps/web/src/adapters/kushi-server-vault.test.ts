@@ -63,6 +63,39 @@ describe("watching a vault while this device moves", () => {
   });
 });
 
+describe("a vault whose server no longer knows the cursor", () => {
+  test("is listed again from scratch", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "一" } });
+    const vault = kushiServerVault("筆記", server);
+    await vault.listTree();
+
+    server.forgetCursors();
+    await server.create(notePath("b.md"), encodeUtf8(""));
+    const tree = await vault.listTree();
+
+    expect(tree._tag === "Ok" ? tree.value.map((node) => node.name) : tree).toEqual([
+      "a.md",
+      "b.md",
+    ]);
+  });
+
+  test("is watched again from a new listing", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "一" } });
+    const { capabilities } = kushiServerAdapter("筆記", server, { reconnectWait: async () => {} });
+    const told: string[] = [];
+    const stop = capabilities.watch?.((path) => told.push(path)) ?? panic("no watch");
+    await vi.waitFor(() => expect(server.subscribers()).toBe(1));
+
+    server.forgetCursors();
+    await vi.waitFor(() => expect(server.subscribers()).toBe(1));
+    await server.create(notePath("b.md"), encodeUtf8(""));
+
+    await vi.waitFor(() => expect(told).toContain("b.md"));
+    stop();
+    return undefined;
+  });
+});
+
 describe("the capabilities of a vault on a Kushi server", () => {
   test("include the server's search and history", async () => {
     const server = createMemoryServerVault({ files: { "a.md": "今天天氣很好" } });

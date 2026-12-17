@@ -422,24 +422,29 @@ const syncFolder = async (
   const stopped = () => deps.signal?.aborted === true;
   let pushed = false;
   let refused: RequestError | undefined;
+  /** The server no longer knows the cursor: sync from scratch, then follow from the new one. */
+  let expired = false;
   let wake = () => {};
-  const unfollow = followChanges(
-    vault,
-    state.cursor ?? panic("A sync that worked gives a cursor."),
-    (changes) => {
-      if (changes.changes.length === 0) return;
-      pushed = true;
-      wake();
-    },
-    {
-      wait: (attempt) =>
-        deps.sleep(Math.min(1000 * 2 ** attempt, MAX_RECONNECT_WAIT_MS), deps.signal),
-      failed: (error) => {
-        refused = error;
+  const follow = () =>
+    followChanges(
+      vault,
+      state.cursor ?? panic("A sync that worked gives a cursor."),
+      (changes) => {
+        if (changes.changes.length === 0) return;
+        pushed = true;
         wake();
       },
-    },
-  );
+      {
+        wait: (attempt) =>
+          deps.sleep(Math.min(1000 * 2 ** attempt, MAX_RECONNECT_WAIT_MS), deps.signal),
+        failed: (error) => {
+          if (error._tag === "CursorExpired") expired = true;
+          else refused = error;
+          wake();
+        },
+      },
+    );
+  let unfollow = follow();
   const fingerprint = async (): Promise<string | undefined> => {
     const listed = await local.list();
     if (listed._tag === "Err") return undefined;
@@ -456,7 +461,7 @@ const syncFolder = async (
     let settling: string | undefined;
     let remoteWaiting = false;
     while (!stopped()) {
-      if (!pushed && refused === undefined) {
+      if (!pushed && refused === undefined && !expired) {
         const woken = new AbortController();
         const stop = () => woken.abort();
         wake = stop;
@@ -466,6 +471,15 @@ const syncFolder = async (
       }
       if (stopped()) break;
       if (refused !== undefined) return err(describeRequestError(binding.server, refused));
+      if (expired) {
+        expired = false;
+        const synced = await once();
+        if (synced._tag === "Err") return synced;
+        lastLocal = await fingerprint();
+        unfollow();
+        unfollow = follow();
+        continue;
+      }
       remoteWaiting ||= pushed;
       pushed = false;
       const seen = await fingerprint();

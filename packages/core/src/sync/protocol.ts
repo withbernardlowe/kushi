@@ -124,6 +124,15 @@ export class NotInTrash {
   constructor(readonly id: string) {}
 }
 
+/**
+ * The server does not know this cursor (it never gave it, or the vault was
+ * made anew): the client lists the vault from scratch and follows from there.
+ */
+export class CursorExpired {
+  readonly _tag = "CursorExpired";
+  constructor(readonly cursor: Cursor) {}
+}
+
 /** The access the client was given does not cover this vault or this request. */
 export class Forbidden {
   readonly _tag = "Forbidden";
@@ -211,7 +220,8 @@ export type ErrorCode =
   | "not_in_trash"
   | "folder_not_empty"
   | "forbidden"
-  | "incompatible_api_version";
+  | "incompatible_api_version"
+  | "cursor_expired";
 
 /**
  * One vault on a Kushi server, as the sync protocol offers it. Paths are
@@ -224,7 +234,7 @@ export interface ServerVault {
   /** Every file and folder, and the cursor to follow changes from. */
   readonly list: () => AsyncResult<Listing, RequestError>;
   /** The changes made after `cursor`, which `list` or an earlier call gave. */
-  readonly changesSince: (cursor: Cursor) => AsyncResult<Changes, RequestError>;
+  readonly changesSince: (cursor: Cursor) => AsyncResult<Changes, CursorExpired | RequestError>;
   /**
    * Has the server push the vault's changes as they are made (即時推送):
    * first those after `cursor`, if any, then each new one. Ok once the
@@ -233,7 +243,7 @@ export interface ServerVault {
   readonly subscribe: (
     cursor: Cursor,
     listener: ChangeListener,
-  ) => AsyncResult<Unsubscribe, RequestError>;
+  ) => AsyncResult<Unsubscribe, CursorExpired | RequestError>;
   /** The bytes, version and hash of the file at `path`. FileNotFound: no file is there. */
   readonly read: (path: NotePath) => AsyncResult<ReadFile, FileNotFound | RequestError>;
   /**

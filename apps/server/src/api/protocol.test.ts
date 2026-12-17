@@ -120,14 +120,15 @@ describe("over HTTP", () => {
     );
   });
 
-  test("a cursor this vault never gave is a bad request", async () => {
+  test("a cursor this vault never gave is gone (410, cursor_expired)", async () => {
     const vault = await createVault(token, crypto.randomUUID());
 
     const response = await worker.default.fetch(`${ORIGIN}/api/vaults/${vault}/changes?cursor=99`, {
       headers: { Authorization: `Bearer ${token}`, "Kushi-Api-Version": String(API_VERSION) },
     });
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(410);
+    expect(await response.json()).toEqual({ error: "cursor_expired" });
   });
 });
 

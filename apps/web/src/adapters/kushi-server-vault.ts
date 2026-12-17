@@ -333,7 +333,13 @@ export const kushiServerAdapter = (
       listed = { entries: listing.value.entries, cursor: listing.value.cursor };
     } else {
       const changes = reached(await server.changesSince(listed.cursor));
-      if (changes._tag === "Err") return changes;
+      if (changes._tag === "Err") {
+        const error = changes.error;
+        if (error._tag !== "CursorExpired") return err(error);
+        // The server no longer knows the cursor: list the vault from scratch.
+        listed = undefined;
+        return refresh();
+      }
       listed = {
         entries: relinks.follow(listed.entries, changes.value.changes),
         cursor: changes.value.cursor,
@@ -637,10 +643,34 @@ export const kushiServerAdapter = (
     return listed?.cursor;
   };
 
+  /** The file list as the server last gave it, by path. */
+  const listedByPath = (): Map<NotePath, ListEntry> =>
+    new Map((listed?.entries ?? []).map((entry) => [entry.path, entry]));
+
   const watch = (onChange: (path: NotePath) => void): Unsubscribe => {
     let stopped = false;
     let unfollow: Unsubscribe | undefined;
-    void followFrom().then((cursor) => {
+    /**
+     * The server no longer knows the cursor: list the vault from scratch,
+     * tell of every path that differs from the list held, and follow again.
+     */
+    const relist = async () => {
+      const before = listedByPath();
+      listed = undefined;
+      const cursor = await followFrom();
+      if (stopped) return;
+      const after = listedByPath();
+      for (const path of new Set([...before.keys(), ...after.keys()])) {
+        const was = before.get(path);
+        const is = after.get(path);
+        const same =
+          was?.kind === is?.kind &&
+          (was?.kind !== "file" || is?.kind !== "file" || was.version === is.version);
+        if (!same) onChange(path);
+      }
+      follow(cursor);
+    };
+    const follow = (cursor: Cursor | undefined) => {
       // Not listed: the vault cannot be reached now, and coming back lists it again.
       if (stopped || cursor === undefined) return;
       unfollow = followChanges(
@@ -663,9 +693,15 @@ export const kushiServerAdapter = (
               for (const path of pathsOf(event)) onChange(path);
             }
           }),
-        { wait: options.reconnectWait ?? backOff },
+        {
+          wait: options.reconnectWait ?? backOff,
+          failed: (error) => {
+            if (error._tag === "CursorExpired" && !stopped) void relist();
+          },
+        },
       );
-    });
+    };
+    void followFrom().then(follow);
     return () => {
       stopped = true;
       unfollow?.();

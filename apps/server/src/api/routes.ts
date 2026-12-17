@@ -45,6 +45,7 @@ const STATUS_OF: Record<ErrorBody["error"], number> = {
   version_conflict: 412,
   forbidden: 403,
   incompatible_api_version: 400,
+  cursor_expired: 410,
 };
 
 /** The response for what a vault operation gave. */
@@ -217,13 +218,17 @@ export class ApiHandler extends WorkerEntrypoint {
     const route = `${request.method} ${resource}`;
 
     if (route === "GET list") return reply(200, await vault.list());
-    if (route === "POST live")
+    if (route === "POST live") {
+      // A cursor, when given, is checked now: the WebSocket could only say no without why.
+      const cursor = url.searchParams.get("cursor");
+      if (cursor !== null && (await vault.changesSince(cursor)) === undefined) {
+        return refuse(410, { error: "cursor_expired" });
+      }
       return reply(201, { ticket: await vault.issueTicket(this.device()) });
+    }
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
-      return changes === undefined
-        ? badRequest("This vault never gave that cursor.")
-        : reply(200, changes);
+      return changes === undefined ? refuse(410, { error: "cursor_expired" }) : reply(200, changes);
     }
     if (route === "GET search") {
       return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });

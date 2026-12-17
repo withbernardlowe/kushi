@@ -24,6 +24,7 @@ import {
   API_VERSION,
   type ChangeEvent,
   type Changes,
+  CursorExpired,
   type ErrorCode,
   Forbidden,
   IncompatibleApiVersion,
@@ -75,8 +76,13 @@ const vaultPath = (vault: string) => `/api/vaults/${encodeURIComponent(vault)}`;
 
 /** The URLs of the API, relative to the server's origin. */
 export const apiPaths = {
-  /** POST: a ticket for one live connection (`live`), as `LiveTicket`. */
-  liveTicket: (vault: string) => `${vaultPath(vault)}/live`,
+  /**
+   * POST: a ticket for one live connection (`live`), as `LiveTicket`. With
+   * the cursor the connection will follow from, refused with
+   * cursor_expired when the vault does not know it.
+   */
+  liveTicket: (vault: string, cursor?: string) =>
+    `${vaultPath(vault)}/live${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
   /**
    * The WebSocket that pushes the vault's changes. A browser cannot send a
    * bearer token with a WebSocket, so the socket shows a ticket instead:
@@ -109,8 +115,7 @@ export const apiPaths = {
   /** GET: the files in the trash, as `{ files }`. */
   trash: (vault: string) => `${vaultPath(vault)}/trash`,
   /** POST: puts a file back from the trash, answering an `Untrashed`. */
-  untrash: (vault: string, id: string) =>
-    `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
+  untrash: (vault: string, id: string) => `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
 } as const;
 
 /** The body of a ticket for a live connection. */
@@ -395,6 +400,7 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "folder_not_empty",
   "forbidden",
   "incompatible_api_version",
+  "cursor_expired",
 ];
 const isErrorCode = (value: unknown): value is ErrorCode =>
   ERROR_CODES.some((code) => code === value);
@@ -466,6 +472,7 @@ const moveError = (from: NotePath, body: ErrorBody) => {
     case "folder_not_empty":
     case "forbidden":
     case "incompatible_api_version":
+    case "cursor_expired":
       return unexpected(body);
     default:
       return unreachable(body.error);
@@ -554,6 +561,19 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     return error._tag === "Refusal" ? err(unexpected(error.body)) : err(error);
   };
 
+  /** A request that follows the change log from `cursor`: its one error is CursorExpired. */
+  const followingFrom = <T>(
+    cursor: string,
+    result: Result<T, RequestError | Refusal>,
+  ): Result<T, CursorExpired | RequestError> => {
+    if (result._tag === "Ok") return result;
+    const error = result.error;
+    if (error._tag !== "Refusal") return err(error);
+    return error.body.error === "cursor_expired"
+      ? err(new CursorExpired(cursor))
+      : err(unexpected(error.body));
+  };
+
   /** The body of a successful response, parsed. */
   const parsed = async <T, E>(
     result: Result<HttpResponse, E>,
@@ -584,14 +604,17 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     },
     list: async () => parsed(plain(await request("GET", apiPaths.list(vault))), parseListing),
     changesSince: async (cursor) =>
-      parsed(plain(await request("GET", apiPaths.changes(vault, cursor))), parseChanges),
+      parsed(
+        followingFrom(cursor, await request("GET", apiPaths.changes(vault, cursor))),
+        parseChanges,
+      ),
     subscribe: async (cursor, listener) => {
       const openSocket = options.openSocket;
       if (openSocket === undefined) {
         return err(new ServerUnreachable("This client cannot open a WebSocket."));
       }
       const ticket = await parsed(
-        plain(await request("POST", apiPaths.liveTicket(vault))),
+        followingFrom(cursor, await request("POST", apiPaths.liveTicket(vault, cursor))),
         parseTicket,
       );
       if (ticket._tag === "Err") return ticket;
