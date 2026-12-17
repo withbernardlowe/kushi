@@ -10,6 +10,7 @@ import {
   ok,
   type Result,
   tryCatch,
+  unreachable,
 } from "@kushi/core/lib/result/index.ts";
 import {
   API_VERSION_HEADER,
@@ -32,6 +33,7 @@ import type { DirectoryPicker } from "./local-vault-source.ts";
 import { localCopyAdapter } from "./local-copy.ts";
 import {
   pickLocalCopyFolder,
+  removeLocalState,
   surveyFolder,
   writeBinding,
   writeDefaultIgnore,
@@ -42,8 +44,13 @@ import {
   readLocalCopyRecord,
   writeLocalCopyRecord,
 } from "./local-copy-memory.ts";
-import type { RemoteVault, SyncedAdapter, SyncToFolderOutcome } from "./remote-vault.ts";
-import { SyncToFolderFailed } from "./remote-vault.ts";
+import type {
+  BrowserOfflineAccess,
+  RemoteStatus,
+  SyncedAdapter,
+  SyncToFolderOutcome,
+} from "./remote-vault.ts";
+import { StopSyncFailed, SyncToFolderFailed } from "./remote-vault.ts";
 import {
   ServerRequestFailed,
   type ServerSignIn,
@@ -391,6 +398,27 @@ const permissionOf = async (folder: FileSystemDirectoryHandle): Promise<Permissi
   return asked._tag === "Ok" ? asked.value : "denied";
 };
 
+/** Asks the person for permission to read and write `folder` again; needs a user gesture. */
+const askPermission = async (folder: FileSystemDirectoryHandle): Promise<PermissionState> => {
+  const asked = await fromPromise(
+    async () => (await folder.requestPermission?.({ mode: "readwrite" })) ?? "granted",
+    (cause) => cause,
+  );
+  return asked._tag === "Ok" ? asked.value : "denied";
+};
+
+/** Waits until nothing made on `remote` waits to be sent: all of it is on the server. */
+const allSent = (remote: RemoteStatus): Promise<void> =>
+  new Promise((resolve) => {
+    const check = () => {
+      if (remote.pending() > 0) return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = remote.subscribe(check);
+    check();
+  });
+
 /**
  * `local` with remote mode on a Kushi server added: `start` comes back to
  * the server signed in to last time, or finishes a sign-in the page came
@@ -465,15 +493,36 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const localCopies = options.localCopies ?? indexedDbLocalCopyMemory();
   const showDirectoryPicker = options.picker?.showDirectoryPicker;
 
+  /**
+   * Forgets that `vault` on `server` syncs to a folder, and keeps `access`
+   * from now on: the vault opens from the server again.
+   */
+  const forgetFolder = async (
+    server: string,
+    vault: VaultSummary,
+    access: BrowserOfflineAccess,
+  ) => {
+    // Not forgetting the handle only leaves it unused: the setting no longer says folder.
+    await localCopies.forget(server, vault.id);
+    writeLocalCopyRecord(options.settings, server, vault.id, undefined);
+    offlineAccessSetting(options.settings, server, vault.id).write(access);
+  };
+
   /** `vault` on `server` synced to `folder`, a folder this app may read and write. */
   const localCopyOn = (
     server: string,
     vault: VaultSummary,
     folder: FileSystemDirectoryHandle,
     uploading = false,
-  ): VaultAdapter & { readonly vault: RemoteVault } =>
+  ): SyncedAdapter =>
     localCopyAdapter({
       ...(uploading ? { uploading } : {}),
+      stopSync: async (access) => {
+        const removed = await removeLocalState(folder);
+        if (removed._tag === "Err") return err(new StopSyncFailed(removed.error));
+        await forgetFolder(server, vault, access);
+        return ok(vaultOn(server, vault));
+      },
       name: vault.name,
       vaultId: vault.id,
       folder,
@@ -555,7 +604,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       return ok({ _tag: "Synced", adapter: await startLocalCopy(server, vault, outcome.folder) });
     };
 
-  const vaultOn = (server: string, vault: VaultSummary): VaultAdapter =>
+  const vaultOn = (server: string, vault: VaultSummary): SyncedAdapter =>
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
       server,
@@ -565,10 +614,63 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     });
 
   /**
+   * `vault` on `server`, synced to `folder`, opened from the server while the
+   * browser asks for permission to the folder again (同步暫停：需要許可).
+   * Once it is given, and what was changed meanwhile is on the server, the
+   * vault is read and written in the folder, which the sync brings it into.
+   */
+  const waitingForPermission = (
+    server: string,
+    vault: VaultSummary,
+    folder: FileSystemDirectoryHandle,
+  ): SyncedAdapter => {
+    const adapter = vaultOn(server, vault);
+    const remote = adapter.vault.remote;
+    let waiting = true;
+    const listeners = new Set<() => void>();
+    const stopWaiting = () => {
+      waiting = false;
+      for (const listener of listeners) listener();
+    };
+    return {
+      ...adapter,
+      vault: {
+        ...adapter.vault,
+        remote: {
+          ...remote,
+          localFolder: folder.name,
+          needsPermission: () => waiting,
+          allowFolder: async () => {
+            if ((await askPermission(folder)) !== "granted") return undefined;
+            stopWaiting();
+            await allSent(remote);
+            return localCopyOn(server, vault, folder);
+          },
+          // Without permission `.kushi/local/` stays; the folder is no longer used.
+          stopSync: async (access) => {
+            await forgetFolder(server, vault, access);
+            remote.setOfflineAccess(access);
+            stopWaiting();
+            return ok(adapter);
+          },
+          subscribe: (listener) => {
+            listeners.add(listener);
+            const unsubscribe = remote.subscribe(listener);
+            return () => {
+              listeners.delete(listener);
+              unsubscribe();
+            };
+          },
+        },
+      },
+    };
+  };
+
+  /**
    * `vault` on `server` as this device keeps it: from its folder on this
    * computer when it syncs to one this app may still use, else from the
-   * server. A folder that needs permission again opens from the server too
-   * until it is given (#195).
+   * server. A folder that needs permission again opens from the server until
+   * it is given.
    */
   const openOn = async (server: string, vault: VaultSummary): Promise<VaultAdapter> => {
     if (readOfflineAccess(options.settings, server, vault.id) !== "folder") {
@@ -576,10 +678,18 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     }
     const recalled = await localCopies.recall(server, vault.id);
     const folder = recalled._tag === "Ok" ? recalled.value : undefined;
-    if (folder === undefined || (await permissionOf(folder)) !== "granted") {
-      return vaultOn(server, vault);
+    if (folder === undefined) return vaultOn(server, vault);
+    const permission = await permissionOf(folder);
+    switch (permission) {
+      case "granted":
+        return localCopyOn(server, vault, folder);
+      case "prompt":
+        return waitingForPermission(server, vault, folder);
+      case "denied":
+        return vaultOn(server, vault);
+      default:
+        return unreachable(permission);
     }
-    return localCopyOn(server, vault, folder);
   };
 
   /**

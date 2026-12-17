@@ -56,6 +56,15 @@ export type SyncToFolderOutcome =
     }
   | { readonly _tag: "NotEmpty"; readonly folder: string };
 
+/** 離線存取 other than syncing to a folder on this computer: what a vault keeps once it stops. */
+export type BrowserOfflineAccess = Exclude<OfflineAccess, "folder">;
+
+/** Stopping the sync to the folder on this computer failed: `.kushi/local/` could not be deleted. */
+export class StopSyncFailed {
+  readonly _tag = "StopSyncFailed";
+  constructor(readonly cause: unknown) {}
+}
+
 /** The folder picker or the folder failed. */
 export class SyncToFolderFailed {
   readonly _tag = "SyncToFolderFailed";
@@ -90,6 +99,25 @@ export interface RemoteStatus {
   readonly syncToFolder?: () => AsyncResult<SyncToFolderOutcome, SyncToFolderFailed>;
   /** The name of the folder on this computer the vault syncs to; absent when it syncs to none. */
   readonly localFolder?: string;
+  /**
+   * Whether the folder on this computer the vault syncs to waits for the
+   * browser's permission again (同步暫停：需要許可), as after Chrome
+   * restarts: the vault is read and written on the server meanwhile.
+   */
+  readonly needsPermission?: () => boolean;
+  /**
+   * Asks the browser for the folder again (needs a user gesture); once it is
+   * given and the changes made meanwhile have reached the server, the vault
+   * read and written in the folder (open it in place of the one open now).
+   * Undefined when the person refused.
+   */
+  readonly allowFolder?: () => Promise<SyncedAdapter | undefined>;
+  /**
+   * Stops syncing to the folder on this computer (停止同步): its files stay,
+   * `.kushi/local/` goes, and the vault keeps `access` from now on; gives
+   * the vault as it opens now (open it in place of the one open now).
+   */
+  readonly stopSync?: (access: BrowserOfflineAccess) => AsyncResult<SyncedAdapter, StopSyncFailed>;
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
   /**

@@ -4,6 +4,7 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 import type {
+  BrowserOfflineAccess,
   OfflineAccess,
   SyncedAdapter,
   SyncToFolderFailed,
@@ -19,10 +20,11 @@ import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { MoreMenu } from "./more-menu.tsx";
-import { OfflineAccessDialog } from "./offline-access-dialog.tsx";
+import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher } from "./quick-switcher.tsx";
 import { useGlobalShortcut } from "./shortcuts.ts";
 import { useSidebarOpen } from "./sidebar-open.ts";
+import { StopSyncDialog } from "./stop-sync-dialog.tsx";
 import { SyncStatus } from "./sync-status.tsx";
 
 /**
@@ -49,6 +51,8 @@ export const VaultShell = (props: {
   const [immersed, reveal] = useImmersion(main);
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
+  /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
+  const [stopping, setStopping] = useState<BrowserOfflineAccess | undefined>(undefined);
   const { onSwitch } = props;
   /** A folder picked that is not empty, with how to upload it when it can be; undefined when none. */
   const [nonEmpty, setNonEmpty] = useState<
@@ -81,12 +85,37 @@ export const VaultShell = (props: {
   /** Applies 離線存取: 同步到電腦上的目錄 asks for the folder, then reads and writes the vault there. */
   const applyOfflineAccess = (access: OfflineAccess) => {
     if (remote === undefined) return;
+    // Away from a folder on this computer: 停止同步 asks first.
+    if (access !== "folder" && remote.stopSync !== undefined) {
+      setStopping(access);
+      return;
+    }
     const syncToFolder = remote.syncToFolder;
     if (access !== "folder" || syncToFolder === undefined) {
       remote.setOfflineAccess(access);
       return;
     }
     pickFolder(syncToFolder);
+  };
+  /** Stops syncing to the folder on this computer, and opens the vault as it is kept from now on. */
+  const stopSync = (access: BrowserOfflineAccess) => {
+    void remote?.stopSync?.(access).then((stopped) =>
+      match(stopped, {
+        Ok: ({ value }) => onSwitch?.(value),
+        Err: () =>
+          notices.show({
+            key: "stop-sync-failed",
+            tone: "danger",
+            text: `沒辦法刪掉電腦上的「${remote.localFolder ?? ""}」目錄裡的 .kushi/local/，還在同步。`,
+          }),
+      }),
+    );
+  };
+  /** 繼續使用「〈目錄〉」: asked in the click, so the browser may ask the person. */
+  const allowFolder = () => {
+    void remote?.allowFolder?.().then((adapter?: SyncedAdapter) => {
+      if (adapter !== undefined) onSwitch?.(adapter);
+    });
   };
   // The shell is made again for each vault, so an import belongs to the vault it runs in.
   const [importRun] = useState(createImportRun);
@@ -105,7 +134,13 @@ export const VaultShell = (props: {
               <SidebarIcon />
             </button>
             <Breadcrumb />
-            {remote !== undefined && <SyncStatus vaultName={props.vault.name} remote={remote} />}
+            {remote !== undefined && (
+              <SyncStatus
+                vaultName={props.vault.name}
+                remote={remote}
+                onAllowFolder={allowFolder}
+              />
+            )}
             <MoreMenu
               onOpenOther={props.onOpenOther}
               onQuickSwitcher={openSwitcher}
@@ -131,6 +166,16 @@ export const VaultShell = (props: {
             canSyncToFolder={remote.syncToFolder !== undefined}
             onApply={applyOfflineAccess}
             onClose={() => setSettingOfflineAccess(false)}
+          />
+        )}
+        {remote !== undefined && stopping !== undefined && (
+          <StopSyncDialog
+            folder={remote.localFolder ?? props.vault.name}
+            vaultName={props.vault.name}
+            next={offlineAccessLabel(stopping)}
+            unsent={remote.online ? 0 : remote.pending}
+            onStop={() => stopSync(stopping)}
+            onClose={() => setStopping(undefined)}
           />
         )}
         {nonEmpty !== undefined && (

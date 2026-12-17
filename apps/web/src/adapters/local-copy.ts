@@ -43,7 +43,7 @@ import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
 import { fileSystemVault } from "./file-system-vault.ts";
 import { type DeviceSetting, treeOf } from "./kushi-server-vault.ts";
 import { readSyncState, writeSyncState } from "./local-copy-folder.ts";
-import type { OfflineAccess, Progress, RemoteVault } from "./remote-vault.ts";
+import type { OfflineAccess, Progress, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 export type LocalCopyOptions = {
   /** The vault's name, as the server has it. */
@@ -80,6 +80,11 @@ export type LocalCopyOptions = {
   readonly exclusively?: <T>(sync: () => Promise<T>) => Promise<T>;
   /** Where the browser says it went offline or online; `window` by default. */
   readonly events?: EventTarget;
+  /**
+   * Stops syncing to the folder for good (停止同步), once the sync here has
+   * stopped: what it gives is the vault as it opens from then on.
+   */
+  readonly stopSync?: NonNullable<RemoteStatus["stopSync"]>;
 };
 
 /** How long to wait before following the server again after the connection dropped. */
@@ -179,6 +184,8 @@ export const localCopyAdapter = (
   let again = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let following: Unsubscribe | undefined;
+  /** Whether syncing is stopped (停止同步): nothing syncs from then on. */
+  let stopped = false;
   /** The folder as the last sync left it; a look that sees it otherwise syncs. */
   let lastLocal: string | undefined;
   /** The folder as the last look saw it, changed and maybe still changing. */
@@ -235,7 +242,7 @@ export const localCopyAdapter = (
   };
 
   const follow = (cursor: string) => {
-    if (following !== undefined || watchers.size === 0) return;
+    if (following !== undefined || watchers.size === 0 || stopped) return;
     following = followChanges(server, cursor, () => schedule(0), {
       wait: backOff,
       // The cursor expired or the server refused: the next sync lists from scratch.
@@ -247,6 +254,7 @@ export const localCopyAdapter = (
 
   /** Syncs now, or after the sync running now when one is. */
   const sync = (): Promise<void> => {
+    if (stopped) return Promise.resolve();
     if (running !== undefined) {
       again = true;
       return running;
@@ -283,7 +291,7 @@ export const localCopyAdapter = (
   /** Syncs `delay` ms from now, unless a sync is due sooner. */
   const schedule = (delay: number) => {
     clearTimeout(timer);
-    timer = setTimeout(() => void sync(), delay);
+    if (!stopped) timer = setTimeout(() => void sync(), delay);
   };
 
   events?.addEventListener("online", () => void sync());
@@ -440,6 +448,24 @@ export const localCopyAdapter = (
     removeEmptyFolder: async (path) => changed(path, await files.removeEmptyFolder(path)),
   };
 
+  /** Stops syncing, then `stop`s for good; syncs again where that failed. */
+  const stopSyncWith =
+    (stop: NonNullable<RemoteStatus["stopSync"]>): NonNullable<RemoteStatus["stopSync"]> =>
+    async (access) => {
+      stopped = true;
+      again = false;
+      clearTimeout(timer);
+      following?.();
+      following = undefined;
+      await running;
+      const done = await stop(access);
+      if (done._tag === "Err") {
+        stopped = false;
+        schedule(0);
+      }
+      return done;
+    };
+
   const remoteVault: RemoteVault = {
     ...vault,
     remote: {
@@ -451,11 +477,11 @@ export const localCopyAdapter = (
       localFolder: folder.name,
       download: () => progress,
       offlineAccess: () => "folder",
-      // Stopping the sync (停止同步) with its confirmation comes in #195.
       setOfflineAccess: (access) => {
         options.offlineAccess.write(access);
         notify();
       },
+      ...(options.stopSync === undefined ? {} : { stopSync: stopSyncWith(options.stopSync) }),
       subscribe: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);

@@ -28,6 +28,12 @@ export type RemoteView = {
   readonly localFolder?: string;
   /** How far the first download into that folder has gone, while it goes on. */
   readonly download?: Progress;
+  /** Whether that folder waits for the browser's permission again (同步暫停：需要許可). */
+  readonly needsPermission?: boolean;
+  /** Asks for that folder again; the vault read and written there once allowed. */
+  readonly allowFolder?: NonNullable<RemoteStatus["allowFolder"]>;
+  /** Stops syncing to that folder (停止同步); absent when the vault syncs to none. */
+  readonly stopSync?: NonNullable<RemoteStatus["stopSync"]>;
 };
 
 const noSubscription = () => () => undefined;
@@ -54,6 +60,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
           remote.offlineAccess(),
           remote.download?.()?.done,
           remote.download?.()?.total,
+          remote.needsPermission?.(),
         ].join(" "),
   );
   if (remote === undefined || snapshot === "") return undefined;
@@ -69,6 +76,9 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     ...(remote.syncToFolder === undefined ? {} : { syncToFolder: remote.syncToFolder }),
     ...(remote.localFolder === undefined ? {} : { localFolder: remote.localFolder }),
     ...(download === undefined ? {} : { download }),
+    ...(remote.needsPermission?.() === true ? { needsPermission: true } : {}),
+    ...(remote.allowFolder === undefined ? {} : { allowFolder: remote.allowFolder }),
+    ...(remote.stopSync === undefined ? {} : { stopSync: remote.stopSync }),
   };
 };
 

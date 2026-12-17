@@ -3,8 +3,7 @@ import type { RemoteView } from "../vault/remote-status.ts";
 
 /**
  * Where a remote vault's sync stands, as the top bar's sync status shows it
- * (SyncStatus in docs/design-system.md). Downloading and a folder waiting
- * for permission join this list as they come.
+ * (SyncStatus in docs/design-system.md).
  */
 export type SyncState =
   | { readonly _tag: "Synced" }
@@ -21,7 +20,9 @@ export type SyncState =
       readonly up?: boolean;
     }
   | ({ readonly _tag: "Importing" } & ImportProgress)
-  | { readonly _tag: "Offline"; readonly pending: number };
+  | { readonly _tag: "Offline"; readonly pending: number }
+  /** The folder on this computer the vault syncs to waits for the browser's permission again. */
+  | { readonly _tag: "NeedsPermission" };
 
 /** How far an import into the vault has come (匯入中). */
 export type ImportProgress = {
@@ -39,8 +40,12 @@ export const percentOf = (progress: { readonly done: number; readonly total: num
 /** How a state shows: quiet ones fade with the top bar, `warn` ones stay while immersed. */
 export type SyncTone = "quiet" | "warn";
 
-/** The state `remote` is in, `importing` into it or not; offline wins over everything else. */
+/**
+ * The state `remote` is in, `importing` into it or not: a folder waiting for
+ * permission wins over everything else, then offline.
+ */
 export const syncStateOf = (remote: RemoteView, importing?: ImportProgress): SyncState => {
+  if (remote.needsPermission === true) return { _tag: "NeedsPermission" };
   if (!remote.online) return { _tag: "Offline", pending: remote.pending };
   if (remote.download !== undefined) return { _tag: "Downloading", ...remote.download };
   if (importing !== undefined) return { _tag: "Importing", ...importing };
@@ -61,6 +66,8 @@ export const syncLabel = (state: SyncState): string => {
       return `匯入中 ${percentOf(state)}%`;
     case "Offline":
       return state.pending === 0 ? "離線" : `離線 · ${state.pending} 筆待送`;
+    case "NeedsPermission":
+      return "同步暫停：需要許可";
     default:
       return unreachable(state);
   }
@@ -74,6 +81,7 @@ export const syncTone = (state: SyncState): SyncTone => {
     case "Importing":
       return "quiet";
     case "Offline":
+    case "NeedsPermission":
       return "warn";
     default:
       return unreachable(state);

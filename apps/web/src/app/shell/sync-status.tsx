@@ -16,7 +16,12 @@ import {
  * and a word left of ⋯, for a vault on a server. Quiet states fade with the
  * top bar; `warn` ones stay while immersed. Clicked, it opens the details.
  */
-export const SyncStatus = (props: { readonly vaultName: string; readonly remote: RemoteView }) => {
+export const SyncStatus = (props: {
+  readonly vaultName: string;
+  readonly remote: RemoteView;
+  /** 繼續使用「〈目錄〉」: asks the browser for the folder on the computer again. */
+  readonly onAllowFolder?: () => void;
+}) => {
   const state = syncStateOf(props.remote, useImportProgress());
   const tone = syncTone(state);
   const detailsId = useId();
@@ -64,6 +69,7 @@ export const SyncStatus = (props: { readonly vaultName: string; readonly remote:
             vaultName={props.vaultName}
             remote={props.remote}
             now={openedAt}
+            {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
           />
         )}
       </div>
@@ -77,6 +83,7 @@ const SyncDetails = (props: {
   readonly vaultName: string;
   readonly remote: RemoteView;
   readonly now: Date;
+  readonly onAllowFolder?: () => void;
 }) => {
   const { state, remote } = props;
   if (state._tag === "Importing") return <ImportDetails state={state} />;
@@ -100,6 +107,13 @@ const SyncDetails = (props: {
         </>
       )}
       {noteOf(state, remote.localFolder)}
+      {state._tag === "NeedsPermission" && (
+        <p>
+          <button type="button" className="button" onClick={props.onAllowFolder}>
+            繼續使用「{remote.localFolder ?? props.vaultName}」
+          </button>
+        </p>
+      )}
       {facts.length > 0 && (
         <dl className="sync-details-facts">
           {facts.map(([name, value]) => (
@@ -110,11 +124,13 @@ const SyncDetails = (props: {
           ))}
         </dl>
       )}
-      {remote.localFolder !== undefined && state._tag !== "Downloading" && (
-        <p className="sync-details-aside">
-          Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
-        </p>
-      )}
+      {remote.localFolder !== undefined &&
+        state._tag !== "Downloading" &&
+        state._tag !== "NeedsPermission" && (
+          <p className="sync-details-aside">
+            Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
+          </p>
+        )}
     </>
   );
 };
@@ -186,6 +202,8 @@ const headingOf = (state: SyncState, vaultName: string, folder?: string): string
       return `正在匯入${state.source}`;
     case "Offline":
       return "離線中";
+    case "NeedsPermission":
+      return "同步暫停：需要許可";
     default:
       return unreachable(state);
   }
@@ -219,6 +237,12 @@ const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
             ? "恢復連線後自動同步。"
             : `${state.pending} 筆修改還沒送出，恢復連線後自動送出。`}
           {localFolder === undefined && `${OFFLINE_RENAME}。`}
+        </p>
+      );
+    case "NeedsPermission":
+      return (
+        <p className="sync-details-note">
+          要繼續同步「{localFolder}」，需要瀏覽器的許可。在許可之前，修改會先存在 Kushi 裡。
         </p>
       );
     default:
