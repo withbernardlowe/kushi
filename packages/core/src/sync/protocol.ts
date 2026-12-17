@@ -82,6 +82,14 @@ export type ReadFile = {
   readonly hash: ContentHash;
 };
 
+/** A note as a batch read gives it: its text, version and hash. */
+export type ReadNote = {
+  readonly path: NotePath;
+  readonly text: string;
+  readonly version: ServerVersion;
+  readonly hash: ContentHash;
+};
+
 /** What a write or a create gives: the file's new version and hash. */
 export type Written = {
   readonly version: ServerVersion;
@@ -143,6 +151,12 @@ export interface ServerVault {
   readonly changesSince: (cursor: Cursor) => AsyncResult<Changes, RequestError>;
   /** The bytes, version and hash of the file at `path`. FileNotFound: no file is there. */
   readonly read: (path: NotePath) => AsyncResult<ReadFile, FileNotFound | RequestError>;
+  /**
+   * The text of each note at `paths` (批次讀取), in any order. What is not a
+   * note there (nothing, a folder, an attachment, a note that is not UTF-8)
+   * is left out: read it with `read`.
+   */
+  readonly readMany: (paths: readonly NotePath[]) => AsyncResult<readonly ReadNote[], RequestError>;
   /**
    * Replaces the content of the existing file at `path`, only if it is
    * still at `expected`. FileNotFound: no file is there.

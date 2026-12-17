@@ -15,7 +15,7 @@ import {
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { accounts } from "../auth/session.ts";
 import { grantedVaults, parseGrantProps, type Scope, vaultAccess } from "../oauth/grant.ts";
-import type { Outcome } from "../vault/vault-object.ts";
+import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -50,11 +50,11 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders)$/;
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders|notes)$/;
 
-/** What a method needs: reading, or changing something. */
-const scopeFor = (method: string): Scope =>
-  method === "GET" || method === "HEAD" ? "read" : "write";
+/** What a request needs: reading, or changing something. A batch read is POSTed but only reads. */
+const scopeFor = (method: string, resource: string | undefined): Scope =>
+  method === "GET" || method === "HEAD" || resource === "notes" ? "read" : "write";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -85,7 +85,7 @@ export class ApiHandler extends WorkerEntrypoint {
       return reply(404, { error: "no_such_route" });
     }
     const vaultId = decodeURIComponent(route[1]);
-    const access = await vaultAccess(this.env, auth, props, vaultId, scopeFor(request.method));
+    const access = await vaultAccess(this.env, auth, props, vaultId, scopeFor(request.method, route[2]));
     if (access._tag === "NotGranted") return refuse(403, { error: "forbidden" });
     if (access._tag === "InsufficientScope") {
       // The challenge tells an OAuth client which scope to ask for.
@@ -116,6 +116,46 @@ export class ApiHandler extends WorkerEntrypoint {
     });
   }
 
+  /**
+   * A batch read (批次讀取): the notes among the paths in the body, one JSON
+   * line each, streamed while the vault reads them page by page.
+   */
+  private async readNotes(
+    request: Request,
+    vault: DurableObjectStub<VaultObject>,
+  ): Promise<Response> {
+    const body = await fromPromise(
+      () => request.json<unknown>(),
+      () => undefined,
+    );
+    const raw = body._tag === "Ok" && isRecord(body.value) ? body.value["paths"] : undefined;
+    if (!Array.isArray(raw)) return badRequest("A batch read needs `paths`, an array.");
+    const paths: NotePath[] = [];
+    for (const each of raw) {
+      const parsed = parseNotePath(typeof each === "string" ? each : "");
+      if (parsed._tag === "Err") return badRequest("Every one of `paths` is a path in a vault.");
+      paths.push(parsed.value);
+    }
+    const encoder = new TextEncoder();
+    let next = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (next >= paths.length) {
+          controller.close();
+          return;
+        }
+        const page = paths.slice(next, next + READ_PAGE);
+        next += READ_PAGE;
+        const notes = await vault.readNotes(page);
+        const lines = notes.map((note) => `${JSON.stringify(note)}\n`).join("");
+        controller.enqueue(encoder.encode(lines));
+      },
+    });
+    return new Response(stream, {
+      headers: { ...NO_STORE, "Content-Type": "application/x-ndjson; charset=utf-8" },
+    });
+  }
+
   private async vaultRoute(
     request: Request,
     url: URL,
@@ -132,6 +172,8 @@ export class ApiHandler extends WorkerEntrypoint {
         ? badRequest("This vault never gave that cursor.")
         : reply(200, changes);
     }
+
+    if (route === "POST notes") return this.readNotes(request, vault);
 
     const parsedPath = parseNotePath(url.searchParams.get("path") ?? "");
     if (parsedPath._tag === "Err") return badRequest("`path` is not a path in a vault.");

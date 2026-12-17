@@ -1,11 +1,12 @@
 import { err, gen, match, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
-import { encodeUtf8 } from "../lib/utf8/index.ts";
+import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import {
   AlreadyExists,
   FileNotFound,
   FolderNotEmpty,
   foldersAbove,
+  isNote,
   isWithin,
   type NotePath,
   parseNotePath,
@@ -15,6 +16,7 @@ import {
   type ChangeEvent,
   type ContentHash,
   type ListEntry,
+  type ReadNote,
   type ServerVault,
   type ServerVersion,
   VersionConflict,
@@ -117,6 +119,16 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): ServerVault => 
       if (file === undefined) return err(new FileNotFound(path));
       return ok({ content: file.content.slice(), version: file.version, hash: file.hash });
     },
+    readMany: async (paths) =>
+      ok(
+        paths.flatMap((path): ReadNote[] => {
+          const file = files.get(path);
+          if (file === undefined || !isNote(path)) return [];
+          const text = decodeUtf8(file.content);
+          if (text._tag === "Err") return [];
+          return [{ path, text: text.value, version: file.version, hash: file.hash }];
+        }),
+      ),
     write: async (path, content, expected) => {
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));

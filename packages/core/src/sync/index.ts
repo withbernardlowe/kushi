@@ -59,6 +59,7 @@ export {
   type ListEntry,
   type Listing,
   type ReadFile,
+  type ReadNote,
   type RequestError,
   ServerUnreachable,
   type ServerVault,

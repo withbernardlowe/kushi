@@ -74,6 +74,7 @@ export const createMemoryServers = (): MemoryServers => {
         await readHook(path);
         return vault.read(path);
       },
+      readMany: async (paths) => ((await allowed()) ? vault.readMany(paths) : forbidden),
       write: async (path, content, expected) =>
         (await allowed()) ? vault.write(path, content, expected) : forbidden,
       create: async (path, content) =>

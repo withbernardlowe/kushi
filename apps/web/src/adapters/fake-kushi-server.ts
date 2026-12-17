@@ -166,6 +166,7 @@ export const fakeKushiServer = (options: {
         reads.push(path);
         return inner.read(path);
       }),
+      readMany: guarded(inner.readMany),
       write: guarded(inner.write),
       create: guarded(inner.create),
       createFolder: guarded(inner.createFolder),
