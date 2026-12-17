@@ -1,7 +1,9 @@
 // The server's own pages for passkeys: /setup, /login and /account. Plain
 // HTML from the Worker with a small inline script, so they work without the
 // app's static files (a server deployed without the app has them too).
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
+import { accountGrants, type GrantView } from "../oauth/grants.ts";
 import type { AccountView, PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
 
@@ -78,8 +80,8 @@ input {
 }
 form.inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
 label { display: grid; gap: 4px; font: var(--ui-section); color: var(--ink-muted); }
-ul.passkeys { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
-ul.passkeys li {
+ul.passkeys, ul.grants { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
+ul.passkeys li, ul.grants li {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -87,8 +89,8 @@ ul.passkeys li {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
-.passkey-name { font: var(--ui-body); color: var(--ink); }
-.passkey-meta { font: var(--ui-section); color: var(--ink-muted); }
+.passkey-name, .grant-name { font: var(--ui-body); color: var(--ink); }
+.passkey-meta, .grant-meta { font: var(--ui-section); color: var(--ink-muted); }
 .weak {
   font: var(--ui-section);
   color: var(--warn);
@@ -177,6 +179,14 @@ for (const time of document.querySelectorAll("time[datetime]")) {
 }
 
 const page = document.body.dataset.page;
+// Revoking a client needs no passkey, so it works in any browser.
+for (const button of document.querySelectorAll("[data-revoke-grant]")) {
+  run(button, async () => {
+    const revoked = await post("/auth/grants/" + button.dataset.revokeGrant, undefined, "DELETE");
+    if (!revoked.ok) return say(await problemOf(revoked));
+    location.reload();
+  });
+}
 if (!supported()) {
   for (const button of document.querySelectorAll("[data-passkey]")) button.disabled = true;
   say("這個瀏覽器不支援 passkey。請改用新版的 Chrome、Edge、Safari 或 Firefox。");
@@ -379,13 +389,45 @@ const passkeyItem = (passkey: PasskeySummary, revocable: boolean): string => {
 </li>`;
 };
 
+const grantItem = (grant: GrantView): string => {
+  const access = grant.scope.includes("write") ? "讀寫" : "唯讀";
+  const used =
+    grant.lastUsedAt === undefined
+      ? "還沒有使用紀錄"
+      : `上次使用 <time datetime="${new Date(grant.lastUsedAt).toISOString()}"></time>`;
+  const where = grant.device === undefined ? "" : ` · 在 ${escape(grant.device)} 授權`;
+  return `<li data-grant-id="${escape(grant.id)}">
+<div>
+<div class="grant-name">${escape(grant.clientName)}</div>
+<div class="grant-meta">${access} · 授權於 <time datetime="${new Date(grant.createdAt).toISOString()}"></time>${where}</div>
+<div class="grant-meta">${used}</div>
+</div>
+<button type="button" class="danger" data-revoke-grant="${escape(grant.id)}">撤銷</button>
+</li>`;
+};
+
+const grantsSection = (grants: readonly GrantView[]): string =>
+  `<h2>已授權的 app</h2>
+${
+  grants.length === 0
+    ? `<p class="muted">還沒有授權任何 app。</p>`
+    : `<p class="muted">這些 app 能碰你的筆記庫。撤銷之後，它要重新登入才能再用。</p>
+<ul class="grants">
+${grants.map(grantItem).join("\n")}
+</ul>`
+}`;
+
 const base64url = (text: string): string =>
   btoa(String.fromCodePoint(...new TextEncoder().encode(text)))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
 
-const accountPage = (account: AccountView, rpId: string): Response => {
+const accountPage = (
+  account: AccountView,
+  grants: readonly GrantView[],
+  rpId: string,
+): Response => {
   const only = account.passkeys.length === 1;
   const anyWeak = account.passkeys.some((passkey) => passkey.weak);
   return page(
@@ -408,12 +450,17 @@ ${account.passkeys.map((passkey) => passkeyItem(passkey, !only)).join("\n")}
 </ul>
 ${anyWeak ? `<p class="muted">標成「較弱」的 passkey 用 256-bit 曲線，之後換成較強的 passkey，再撤銷它。</p>` : ""}
 <button type="button" id="add" data-passkey>新增 passkey</button>
+${grantsSection(grants)}
 <footer><button type="button" id="logout">登出</button></footer>`,
   );
 };
 
 /** Answers the request if it is one of the pages. */
-export const authPage = async (request: Request, env: Env): Promise<Response | undefined> => {
+export const authPage = async (
+  request: Request,
+  env: Env,
+  oauth: OAuthHelpers,
+): Promise<Response | undefined> => {
   if (request.method !== "GET") return undefined;
   const url = new URL(request.url);
   switch (url.pathname) {
@@ -424,7 +471,11 @@ export const authPage = async (request: Request, env: Env): Promise<Response | u
     case "/account": {
       const account = await currentAccount(request, env);
       if (account === undefined) return Response.redirect(`${url.origin}/login`, 303);
-      return accountPage(await accounts(env).account(account.id), url.hostname);
+      return accountPage(
+        await accounts(env).account(account.id),
+        await accountGrants(env, oauth, account.id),
+        url.hostname,
+      );
     }
     default:
       return undefined;
