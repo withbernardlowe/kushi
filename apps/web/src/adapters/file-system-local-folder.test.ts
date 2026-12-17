@@ -1,0 +1,128 @@
+import { afterEach, expect, test } from "vitest";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { describeLocalFolderContract } from "@kushi/core/sync/local-folder-contract.ts";
+import { createMemoryServerVault } from "@kushi/core/sync/memory-server.ts";
+import { EMPTY_MIRROR_BASE, type MirrorBase, syncMirror } from "@kushi/core/sync/mirror.ts";
+import type { ServerVault } from "@kushi/core/sync/protocol.ts";
+import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
+
+// The origin private file system gives real FileSystemDirectoryHandles in
+// Chromium and Firefox alike, with no directory picker to click through.
+const SCRATCH = "local-folder-tests";
+const scratch = async (): Promise<FileSystemDirectoryHandle> =>
+  (await navigator.storage.getDirectory()).getDirectoryHandle(SCRATCH, { create: true });
+
+afterEach(async () => {
+  await (await navigator.storage.getDirectory()).removeEntry(SCRATCH, { recursive: true });
+});
+
+const folderAt = async (
+  root: FileSystemDirectoryHandle,
+  segments: readonly string[],
+): Promise<FileSystemDirectoryHandle> => {
+  let folder = root;
+  for (const segment of segments) {
+    folder = await folder.getDirectoryHandle(segment, { create: true });
+  }
+  return folder;
+};
+
+const writeText = async (root: FileSystemDirectoryHandle, path: string, text: string) => {
+  const segments = path.split("/");
+  const name = segments.pop() ?? panic("empty path");
+  const folder = await folderAt(root, segments);
+  const writable = await (await folder.getFileHandle(name, { create: true })).createWritable();
+  await writable.write(text);
+  await writable.close();
+};
+
+/** Every file under `folder` outside `.kushi/local`, as text, by its name as stored. */
+const filesUnder = async (
+  folder: FileSystemDirectoryHandle,
+  prefix = "",
+): Promise<Record<string, string>> => {
+  const found: Record<string, string> = {};
+  for await (const handle of folder.values()) {
+    const path = `${prefix}${handle.name}`;
+    if (path === ".kushi/local") continue;
+    if (handle.kind === "directory") Object.assign(found, await filesUnder(handle, `${path}/`));
+    else found[path] = await (await handle.getFile()).text();
+  }
+  return found;
+};
+
+const seeded = async (files: Readonly<Record<string, string>>, folders: readonly string[] = []) => {
+  const root = await (await scratch()).getDirectoryHandle("vault", { create: true });
+  for (const [path, text] of Object.entries(files)) await writeText(root, path, text);
+  for (const folder of folders) await folderAt(root, folder.split("/"));
+  return root;
+};
+
+const opened = async (root: FileSystemDirectoryHandle) => {
+  const folder = await openFileSystemLocalFolder(root);
+  return folder._tag === "Ok" ? folder.value : panic("cannot open the folder", folder.error);
+};
+
+describeLocalFolderContract(async (seed) => {
+  const root = await seeded(seed.files, seed.folders);
+  return { folder: await opened(root), stored: () => filesUnder(root) };
+});
+
+test("the origin private file system tells names apart by case", async () => {
+  expect((await opened(await seeded({}))).caseSensitive).toBe(true);
+});
+
+test("a new file leaves no temporary file behind in .kushi/local", async () => {
+  const root = await seeded({});
+  const folder = await opened(root);
+  await folder.write(notePath("a.md"), new TextEncoder().encode("a"), undefined);
+  const temp = await (await root.getDirectoryHandle(".kushi")).getDirectoryHandle("local");
+  expect(await filesUnder(await temp.getDirectoryHandle("tmp"))).toEqual({});
+});
+
+/** Every file on `server`, as text, by path. */
+const serverFiles = async (server: ServerVault): Promise<Record<string, string>> => {
+  const listing = await server.list();
+  if (listing._tag === "Err") return panic("list failed", listing.error);
+  const files: Record<string, string> = {};
+  for (const entry of listing.value.entries) {
+    if (entry.kind !== "file") continue;
+    const read = await server.read(entry.path);
+    if (read._tag === "Err") return panic("read failed", read.error);
+    const text = decodeUtf8(read.value.content);
+    files[entry.path] = text._tag === "Ok" ? text.value : panic("not UTF-8");
+  }
+  return files;
+};
+
+test("the mirror syncs a folder in the browser with a vault on a server, both ways", async () => {
+  const server = createMemoryServerVault({
+    files: { "日記/2026-12-10.md": "散步", "img/a.png": "png bytes" },
+  });
+  const root = await seeded({ "只在這台.md": "local" });
+  const local = await opened(root);
+  const sync = async (base: MirrorBase) => {
+    const synced = await syncMirror({ local, remote: server, base, now: () => new Date() });
+    return synced._tag === "Ok" ? synced.value.base : panic("sync failed", synced.error);
+  };
+
+  const base = await sync(EMPTY_MIRROR_BASE);
+  const both = { "日記/2026-12-10.md": "散步", "img/a.png": "png bytes", "只在這台.md": "local" };
+  expect(await filesUnder(root)).toEqual(both);
+  expect(await serverFiles(server)).toEqual(both);
+
+  // Obsidian edits a note; another device deletes the picture.
+  await writeText(root, "日記/2026-12-10.md", "散步，然後下雨");
+  const listed = await server.list();
+  const png =
+    listed._tag === "Ok" ? listed.value.entries.find((e) => e.path === "img/a.png") : undefined;
+  const version = png?.kind === "file" ? png.version : panic("no picture on the server");
+  await server.deleteFile(notePath("img/a.png"), version);
+
+  await sync(base);
+  const after = { "日記/2026-12-10.md": "散步，然後下雨", "只在這台.md": "local" };
+  expect(await filesUnder(root)).toEqual(after);
+  expect(await serverFiles(server)).toEqual(after);
+});
