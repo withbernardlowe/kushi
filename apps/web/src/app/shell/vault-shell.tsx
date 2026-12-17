@@ -24,6 +24,8 @@ export const VaultShell = (props: {
   readonly vault: Vault;
   /** Asks for another folder and opens it as the vault, from 開啟其他目錄. */
   readonly onOpenOther: () => void;
+  /** Shows the vault list, from 切換筆記庫…. */
+  readonly onSwitchVault: () => void;
 }) => {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
@@ -57,6 +59,7 @@ export const VaultShell = (props: {
             <MoreMenu
               onOpenOther={props.onOpenOther}
               onQuickSwitcher={openSwitcher}
+              onSwitchVault={props.onSwitchVault}
               {...(remote === undefined
                 ? {}
                 : { onOfflineAccess: () => setSettingOfflineAccess(true) })}

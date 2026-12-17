@@ -65,7 +65,7 @@ const visit = (
     readonly reconnectWait?: (attempt: number) => Promise<void>;
   } = {},
 ): VaultSource =>
-  withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
+  withKushiServer(fakeVaultSource({}), {
     appOrigin: APP_ORIGIN,
     fetch:
       options.requests === undefined ? server.fetch : loggingFetch(server.fetch, options.requests),
@@ -85,7 +85,7 @@ const editorText = () =>
 const editor = () =>
   document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
 
-/** Fills in the server's address on the empty screen and signs in; returns where the browser was sent. */
+/** Fills in the server's address on the vault list and signs in. */
 const askToSignIn = async (address: string, source: VaultSource) => {
   await renderApp("/", source);
   await userEvent.click(page.getByRole("button", { name: "連到 Kushi 伺服器" }));
@@ -94,7 +94,7 @@ const askToSignIn = async (address: string, source: VaultSource) => {
 };
 
 /**
- * Signs in to `server` as a person would: the empty screen, the server's
+ * Signs in to `server` as a person would: the vault list, the server's
  * address, the server's sign-in page approved, back to the app.
  */
 const signIn = async (
@@ -192,6 +192,7 @@ describe("signing in to a Kushi server", () => {
   test("with no vault on the server yet, the person creates one", async () => {
     const server = fakeKushiServer({ vaults: {} });
     await signIn(server);
+    await userEvent.click(page.getByRole("button", { name: "在伺服器建立筆記庫…" }));
     await userEvent.fill(page.getByRole("textbox", { name: "筆記庫名稱" }), "我的筆記");
     await userEvent.click(page.getByRole("button", { name: "建立筆記庫" }));
     // An empty vault: its name stands where a note's would.

@@ -51,7 +51,7 @@ const visit = (
   device: Device,
   options: { readonly callback?: string; readonly redirects?: string[] } = {},
 ): VaultSource =>
-  withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
+  withKushiServer(fakeVaultSource({}), {
     appOrigin: APP_ORIGIN,
     fetch: server.fetch,
     openVault: server.openVault,

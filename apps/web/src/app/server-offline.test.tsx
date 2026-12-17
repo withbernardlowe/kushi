@@ -57,7 +57,7 @@ const visit = (
     readonly requests?: string[];
   } = {},
 ): VaultSource =>
-  withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
+  withKushiServer(fakeVaultSource({}), {
     appOrigin: APP_ORIGIN,
     fetch:
       options.requests === undefined ? server.fetch : loggingFetch(server.fetch, options.requests),
@@ -243,6 +243,13 @@ describe("離線存取", () => {
     await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
   };
 
+  /** Switches to `vault` from the vault list. */
+  const switchVault = async (vault: string) => {
+    await userEvent.click(page.getByRole("button", { name: "更多" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await userEvent.click(page.getByRole("button", { name: vault }));
+  };
+
   /** Signs in on `device` and picks `vault` among the server's vaults. */
   const signInTo = async (server: FakeKushiServer, device: Device, vault: string) => {
     const app = await signIn(server, device);
@@ -287,19 +294,14 @@ describe("離線存取", () => {
       .toEqual(["a.md", "專案/路線圖.md"]);
     expect(server.reads()).toEqual([]);
 
-    // Signed in again, as the vault list (#189) will let one switch, to the other vault.
-    device.settings.write("kushi-server", undefined);
-    unmountApps();
-    await signInTo(server, device, "日常");
+    await switchVault("日常");
     await expect.element(row("b.md")).toBeVisible();
     await openOfflineAccess();
     await expect.element(option(KEEP_OPENED)).toBeChecked();
     await userEvent.click(page.getByRole("button", { name: "取消" }));
     expect(server.batchReads().flat()).not.toContain("b.md");
 
-    device.settings.write("kushi-server", undefined);
-    unmountApps();
-    await signInTo(server, device, "工作");
+    await switchVault("工作");
     await expect.element(row("a.md")).toBeVisible();
     server.setOffline(true);
     await comeBack(server, device, "/n/專案/路線圖.md");
