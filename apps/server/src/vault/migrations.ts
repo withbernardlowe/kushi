@@ -31,6 +31,37 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     sql.exec("ALTER TABLE files ADD COLUMN text TEXT");
     sql.exec("CREATE TABLE changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL)");
   },
+  // The search index: every note's text in an FTS5 trigram index, for
+  // substring queries of three characters or more. Kept by triggers, so any
+  // change to `files` (a write, a delete, a path that moves) reaches it.
+  // Keyed by path rather than rowid: `files` has no INTEGER PRIMARY KEY, so
+  // its rowids may change. INSERT OR REPLACE fires no delete trigger, hence
+  // the delete in the insert trigger.
+  (sql) => {
+    sql.exec(
+      "CREATE VIRTUAL TABLE note_search USING fts5(path UNINDEXED, text, tokenize = 'trigram')",
+    );
+    sql.exec(`
+      CREATE TRIGGER note_search_insert AFTER INSERT ON files BEGIN
+        DELETE FROM note_search WHERE path = new.path;
+        INSERT INTO note_search (path, text) SELECT new.path, new.text WHERE new.text IS NOT NULL;
+      END
+    `);
+    sql.exec(`
+      CREATE TRIGGER note_search_update AFTER UPDATE ON files BEGIN
+        DELETE FROM note_search WHERE path = old.path;
+        INSERT INTO note_search (path, text) SELECT new.path, new.text WHERE new.text IS NOT NULL;
+      END
+    `);
+    sql.exec(`
+      CREATE TRIGGER note_search_delete AFTER DELETE ON files BEGIN
+        DELETE FROM note_search WHERE path = old.path;
+      END
+    `);
+    sql.exec(
+      "INSERT INTO note_search (path, text) SELECT path, text FROM files WHERE text IS NOT NULL",
+    );
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

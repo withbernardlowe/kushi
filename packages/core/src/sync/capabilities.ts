@@ -7,6 +7,7 @@
 // implements one may refine its signature; what stays is that each is
 // optional and looked up by name.
 import type { AsyncResult } from "../lib/result/index.ts";
+import type { SearchHit } from "./search.ts";
 import type {
   AlreadyExists,
   ChangedOutside,
@@ -41,11 +42,7 @@ export type BatchNote = {
 /** A note's past version, kept by the server. */
 export type HistoryEntry = { readonly id: string; readonly savedAt: number };
 
-/** A note that matched a search: its path and the lines that matched, with what is around them. */
-export type SearchHit = {
-  readonly path: NotePath;
-  readonly matches: readonly { readonly line: number; readonly text: string }[];
-};
+export type { SearchHit } from "./search.ts";
 
 /** Stops what a subscription started. */
 export type Unsubscribe = () => void;

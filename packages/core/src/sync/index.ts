@@ -30,6 +30,8 @@ export {
 } from "./local-folder.ts";
 export { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 export { createMemoryServerVault, type MemoryServerSeed } from "./memory-server.ts";
+export { MAX_MATCHES_PER_NOTE, MAX_SEARCH_HITS, type SearchMatch, searchNotes } from "./search.ts";
+export { serverCapabilities } from "./server-capabilities.ts";
 export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
