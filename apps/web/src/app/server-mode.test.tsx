@@ -219,3 +219,68 @@ describe("a vault on a Kushi server", () => {
     await expect.poll(editorText).toBe("# 散步\n在手機寫的\n");
   });
 });
+
+describe("renaming on a Kushi server", () => {
+  const linked: Readonly<Record<string, MemoryServerSeed>> = {
+    筆記庫: {
+      files: {
+        "想法.md": "# 想法\n",
+        "a.md": "見 [[想法]]\n",
+        "日記/b.md": "[說明](../想法.md)\n",
+      },
+    },
+  };
+
+  /** Starts renaming the row named `name` from its menu (右鍵選單). */
+  const renameFromMenu = async (name: string) => {
+    await userEvent.click(row(name), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+  };
+
+  /** Every path in the vault on the server. */
+  const pathsOn = async (server: FakeKushiServer) => {
+    const listed = await server.vault("筆記庫").list();
+    return listed._tag === "Ok" ? listed.value.entries.map((entry) => entry.path) : [];
+  };
+
+  test("the server rewrites the links in the other notes, none of them downloaded", async () => {
+    const server = fakeKushiServer({ vaults: linked });
+    await signIn(server);
+    await renameFromMenu("想法.md");
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.poll(() => textOn(server, "筆記庫", "a.md")).toBe("見 [[靈感]]\n");
+    expect(await textOn(server, "筆記庫", "日記/b.md")).toBe("[說明](../靈感.md)\n");
+    await expect.element(row("靈感.md")).toBeVisible();
+    expect(server.reads()).toEqual([]);
+  });
+
+  test("an edit not yet sent, to a note another device's rename rewrote, is sent with the rewrite, not kept twice", async () => {
+    const server = fakeKushiServer({ vaults: linked });
+    const { clock } = await signIn(server, memorySettings(), "/n/a.md");
+    await expect.poll(editorText).toBe("見 [[想法]]\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}新");
+    await server
+      .vault("筆記庫")
+      .move(notePath("想法.md"), notePath("靈感.md"), { links: "rewrite" });
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "筆記庫", "a.md")).toBe("見 [[靈感]]\n新");
+    expect((await pathsOn(server)).filter((path) => path.includes("衝突"))).toEqual([]);
+  });
+
+  test("an edit not yet sent, to a note open while renaming here, is saved with the rewrite, not kept twice", async () => {
+    const server = fakeKushiServer({ vaults: linked });
+    const { clock } = await signIn(server, memorySettings(), "/n/a.md");
+    await expect.poll(editorText).toBe("見 [[想法]]\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}新");
+    await renameFromMenu("想法.md");
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.poll(editorText).toBe("見 [[靈感]]\n新");
+    editor().focus();
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}字");
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "筆記庫", "a.md")).toBe("見 [[靈感]]\n新字");
+    expect((await pathsOn(server)).filter((path) => path.includes("衝突"))).toEqual([]);
+  });
+});

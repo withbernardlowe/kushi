@@ -1,8 +1,8 @@
 // The Kushi server adapter (Kushi 伺服器轉接器): a vault on a Kushi server, read
 // and written through the sync protocol. Only the file list is kept on the
 // device; a note's text is downloaded when it is opened, an attachment's
-// bytes when they are used. What lies beyond the `Vault` minimum (moving a
-// folder in one step, renaming with links) comes as capabilities later.
+// bytes when they are used. Beyond the `Vault` minimum it offers moving a
+// folder in one step and renaming with links, done by the server.
 import {
   AlreadyExists,
   ChangedOutside,
@@ -22,12 +22,16 @@ import {
 import { type AsyncResult, err, ok, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
-  applyChanges,
+  type Capabilities,
+  createRelinkLog,
   type Cursor,
   type ListEntry,
+  type MoveOptions,
   type RequestError,
   type ServerVault,
+  type VaultAdapter,
   type VersionConflict,
+  writeRedoingRelinks,
 } from "@kushi/core/sync/index.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
@@ -87,13 +91,20 @@ const writeError = (error: VersionConflict | FileNotFound | RequestError) => {
 const createError = (error: AlreadyExists | FileNotFound | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
 
+/** A move's own refusal, as the vault names it. */
+const moveError = (error: VersionConflict | AlreadyExists | FileNotFound | RequestError) =>
+  error._tag === "AlreadyExists" ? error : writeError(error);
+
 /**
- * The vault `name` on a Kushi server, through `server`. The file list stays
- * on the device and is brought up to date from the server's change log each
- * time the vault is listed.
+ * The vault `name` on a Kushi server, through `server`, with the
+ * capabilities the server adds. The file list stays on the device and is
+ * brought up to date from the server's change log each time the vault is
+ * listed. A write that finds the note changed only by the server rewriting
+ * its links for a rename makes the same rewrites and is sent again.
  */
-export const kushiServerVault = (name: string, server: ServerVault): Vault => {
+export const kushiServerVault = (name: string, server: ServerVault): VaultAdapter => {
   let listed: { entries: ListEntry[]; cursor: Cursor } | undefined;
+  const relinks = createRelinkLog();
 
   /** The file list as the server holds it now: listed the first time, followed by changes after. */
   const refresh = async (): AsyncResult<readonly ListEntry[], VaultAccessFailed> => {
@@ -106,7 +117,7 @@ export const kushiServerVault = (name: string, server: ServerVault): Vault => {
     const changes = await server.changesSince(listed.cursor);
     if (changes._tag === "Err") return err(accessFailed(changes.error));
     listed = {
-      entries: applyChanges(listed.entries, changes.value.changes),
+      entries: relinks.follow(listed.entries, changes.value.changes),
       cursor: changes.value.cursor,
     };
     return ok(listed.entries);
@@ -118,7 +129,25 @@ export const kushiServerVault = (name: string, server: ServerVault): Vault => {
     return err(read.error._tag === "FileNotFound" ? read.error : accessFailed(read.error));
   };
 
-  return {
+  const move = async (from: NotePath, to: NotePath, options: MoveOptions) => {
+    const moved = await server.move(from, to, options);
+    return moved._tag === "Err" ? err(moveError(moved.error)) : moved;
+  };
+
+  const capabilities: Capabilities = {
+    moveFolder: async (from, to) => {
+      const moved = await move(from, to, { links: "keep" });
+      return moved._tag === "Err" ? moved : ok(undefined);
+    },
+    renameWithLinks: async (from, to) => {
+      const moved = await move(from, to, { links: "rewrite" });
+      return moved._tag === "Err"
+        ? moved
+        : ok({ rewritten: moved.value.rewritten.map((note) => note.path) });
+    },
+  };
+
+  const vault: Vault = {
     name,
     listTree: async () => {
       const entries = await refresh();
@@ -136,7 +165,11 @@ export const kushiServerVault = (name: string, server: ServerVault): Vault => {
       return read._tag === "Err" ? read : ok(read.value.content);
     },
     writeNote: async (path, text, expected) => {
-      const written = await server.write(path, encodeUtf8(text), expected.token);
+      const written = await writeRedoingRelinks(server, relinks, refresh, {
+        path,
+        text,
+        expected: expected.token,
+      });
       return written._tag === "Err"
         ? err(writeError(written.error))
         : ok(versionOf(written.value.version));
@@ -153,20 +186,9 @@ export const kushiServerVault = (name: string, server: ServerVault): Vault => {
       const entry = entries.value.find((listedEntry) => listedEntry.path === path);
       return entry?.kind === "file" ? ok(versionOf(entry.version)) : err(new FileNotFound(path));
     },
-    // The protocol has no move yet: the file is copied, then the original
-    // deleted only if it is still the version copied. Moving on the server
-    // in one step comes with the extended capabilities.
     moveFile: async (from, to, expected) => {
-      const read = await readFile(from);
-      if (read._tag === "Err") return read;
-      if (read.value.version !== expected.token) return err(new ChangedOutside(from));
-      const created = await server.create(to, read.value.content);
-      if (created._tag === "Err") return err(createError(created.error));
-      const deleted = await server.deleteFile(from, read.value.version);
-      if (deleted._tag === "Ok") return ok(undefined);
-      // The original changed or went in the meantime: the copy goes, the move did not happen.
-      await server.deleteFile(to, created.value.version);
-      return err(writeError(deleted.error));
+      const moved = await move(from, to, { links: "keep", expected: expected.token });
+      return moved._tag === "Err" ? moved : ok(undefined);
     },
     createFolder: async (path) => {
       const created = await server.createFolder(path);
@@ -183,4 +205,5 @@ export const kushiServerVault = (name: string, server: ServerVault): Vault => {
       );
     },
   };
+  return { vault, capabilities };
 };

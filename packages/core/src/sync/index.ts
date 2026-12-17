@@ -7,6 +7,7 @@ export type {
   CommitChange,
   ExtendedCapabilities,
   HistoryEntry,
+  Relinked,
   SearchHit,
   ServerMoveError,
   Unsubscribe,

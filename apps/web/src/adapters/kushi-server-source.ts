@@ -21,6 +21,7 @@ import {
 } from "@kushi/core/sync/http-server-vault.ts";
 import { API_VERSION, checkApiVersion, type ServerVault } from "@kushi/core/sync/index.ts";
 import { kushiServerVault } from "./kushi-server-vault.ts";
+import { vaultOf } from "./vault-capabilities.ts";
 import {
   ServerRequestFailed,
   type ServerSignIn,
@@ -376,7 +377,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   };
 
   const vaultOn = (server: string, vault: VaultSummary): Vault =>
-    kushiServerVault(vault.name, openVault({ server, vault: vault.id, accessToken }));
+    vaultOf(kushiServerVault(vault.name, openVault({ server, vault: vault.id, accessToken })));
 
   /** Exchanges the code the server sent back for tokens, and keeps them. */
   const finishSignIn = async (query: string): Promise<VaultStart | undefined> => {
