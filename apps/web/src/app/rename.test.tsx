@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
@@ -11,7 +12,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const ready = (vault: MemoryVault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
+const ready = (vault: Vault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
+
+/** A wait that holds the first call until `release`; later calls go through. */
+const heldOnce = () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held: () => gate, release: () => release() };
+};
 
 const notes = () =>
   createMemoryVault({
@@ -130,6 +140,27 @@ describe("renaming a file in the file tree", () => {
     await userEvent.click(row("想法.md"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(focusedRow).toBe("靈感.md");
+  });
+
+  test("focus moved to the editor before the renamed row shows stays there, so typing goes on in the note", async () => {
+    const vault = notes();
+    const move = heldOnce();
+    const slow: Vault = {
+      ...vault,
+      moveFile: async (...args) => {
+        await move.held();
+        return vault.moveFile(...args);
+      },
+    };
+    await renderApp("/n/寫作.md", ready(slow));
+    await expect.poll(editorText).toBe("# 寫作\n");
+    await renameFromMenu("想法.md");
+    await userEvent.keyboard("靈感{Enter}");
+    await userEvent.click(editor());
+    move.release();
+    await expect.element(row("靈感.md")).toBeVisible();
+    await userEvent.keyboard("{Control>}{End}{/Control}字");
+    await expect.poll(editorText).toBe("# 寫作\n字");
   });
 
   test("Esc leaves the name as it was, and focus on the row", async () => {
