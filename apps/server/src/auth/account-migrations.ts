@@ -51,4 +51,17 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
       )
     `);
   },
+  (sql) => {
+    // The vaults each account owns. Their content is in a Durable Object of
+    // their own (VaultObject), named by the vault's ID.
+    sql.exec(`
+      CREATE TABLE vaults (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id),
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (account_id, name)
+      )
+    `);
+  },
 ];

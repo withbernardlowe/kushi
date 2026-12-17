@@ -1,12 +1,255 @@
 import { DurableObject } from "cloudflare:workers";
+import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import {
+  foldersAbove,
+  isNote,
+  type NotePath,
+  parseNotePath,
+} from "@kushi/core/core/vault/index.ts";
+import { type ErrorBody, parseChangeEvent } from "@kushi/core/sync/http-server-vault.ts";
+import type {
+  ChangeEvent,
+  Changes,
+  ContentHash,
+  ListEntry,
+  Listing,
+  ServerVersion,
+  Written,
+} from "@kushi/core/sync/protocol.ts";
 import { migrate, VAULT_MIGRATIONS } from "./migrations.ts";
 
-/** One vault: its files, history, and change log, in the object's SQLite. */
+/**
+ * What a vault operation gives. Plain objects, as outcomes cross the RPC
+ * boundary: the error is already the body the API answers with.
+ */
+export type Outcome<T> =
+  | { readonly _tag: "Ok"; readonly value: T }
+  | { readonly _tag: "Err"; readonly error: ErrorBody };
+
+/** A file as read: its bytes, version and hash. */
+export type StoredRead = {
+  readonly content: Uint8Array<ArrayBuffer>;
+  readonly version: ServerVersion;
+  readonly hash: ContentHash;
+};
+
+type FileRow = {
+  path: string;
+  kind: "file" | "directory";
+  version: string;
+  hash: string | null;
+  text: string | null;
+};
+
+/** A path as the database holds it: only ever one a request brought in, parsed. */
+const storedPath = (raw: string): NotePath => {
+  const parsed = parseNotePath(raw);
+  return parsed._tag === "Ok"
+    ? parsed.value
+    : panic(`The vault holds "${raw}", which is not a note path.`);
+};
+
+const done = <T>(value: T): Outcome<T> => ({ _tag: "Ok", value });
+const refused = (error: ErrorBody["error"], extra: Partial<ErrorBody> = {}): Outcome<never> => ({
+  _tag: "Err",
+  error: { error, ...extra },
+});
+
+const sha256Hex = async (content: Uint8Array<ArrayBuffer>): Promise<ContentHash> => {
+  const digest = await crypto.subtle.digest("SHA-256", content);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * One vault: its file list, the notes' text, and the change log, in the
+ * object's SQLite. Notes (`.md` in UTF-8) keep their text here; every other
+ * file is an attachment in R2 under its SHA-256, so the same content is
+ * stored once.
+ */
 export class VaultObject extends DurableObject {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
     // Nothing reaches the object before its schema is current. If a
     // migration throws, the object resets and the next request tries again.
     void ctx.blockConcurrencyWhile(async () => migrate(ctx.storage, VAULT_MIGRATIONS));
+  }
+
+  private get sql(): SqlStorage {
+    return this.ctx.storage.sql;
+  }
+
+  private row(path: string): FileRow | undefined {
+    return this.sql.exec<FileRow>("SELECT * FROM files WHERE path = ?", path).toArray()[0];
+  }
+
+  private cursor(): string {
+    const row = this.sql.exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM changes").one();
+    return String(row.seq ?? 0);
+  }
+
+  private log(event: ChangeEvent): void {
+    this.sql.exec("INSERT INTO changes (event) VALUES (?)", JSON.stringify(event));
+  }
+
+  /**
+   * Gets the content ready to store, before any check: a note's text, or an
+   * attachment put into R2 (content addressed, so putting it twice is the
+   * same object). The check and the write that follow run without a gap.
+   */
+  private async prepare(
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+  ): Promise<{ hash: ContentHash; text: string | null }> {
+    const hash = await sha256Hex(content);
+    if (isNote(path)) {
+      const text = decodeUtf8(content);
+      if (text._tag === "Ok") return { hash, text: text.value };
+    }
+    const bucket = this.env.ATTACHMENTS;
+    if ((await bucket.head(hash)) === null) await bucket.put(hash, content);
+    return { hash, text: null };
+  }
+
+  /**
+   * The folders above `path` that are missing, when nothing is at `path` and
+   * no file stands where one of those folders should be.
+   */
+  private placeFor(path: NotePath): Outcome<NotePath[]> {
+    if (this.row(path) !== undefined) return refused("already_exists");
+    const above = foldersAbove(path);
+    const rows = above.map((folder) => this.row(folder));
+    if (rows.some((row) => row?.kind === "file")) return refused("not_found");
+    return done(above.filter((_, index) => rows[index] === undefined));
+  }
+
+  private addFolders(missing: readonly NotePath[]): void {
+    for (const path of missing) {
+      this.sql.exec(
+        "INSERT INTO files (path, kind, version, hash, text) VALUES (?, 'directory', '', NULL, NULL)",
+        path,
+      );
+      this.log({ type: "create", entry: { kind: "folder", path } });
+    }
+  }
+
+  private storeFile(path: NotePath, hash: ContentHash, text: string | null): ServerVersion {
+    const version = crypto.randomUUID();
+    this.sql.exec(
+      "INSERT OR REPLACE INTO files (path, kind, version, hash, text) VALUES (?, 'file', ?, ?, ?)",
+      path,
+      version,
+      hash,
+      text,
+    );
+    return version;
+  }
+
+  list(): Listing {
+    const entries = this.sql
+      .exec<FileRow>("SELECT path, kind, version, hash FROM files ORDER BY path")
+      .toArray()
+      .map((row): ListEntry =>
+        row.kind === "directory"
+          ? { kind: "folder", path: storedPath(row.path) }
+          : {
+              kind: "file",
+              path: storedPath(row.path),
+              version: row.version,
+              hash: row.hash ?? "",
+            },
+      );
+    return { entries, cursor: this.cursor() };
+  }
+
+  /** The changes after `cursor`; undefined when this vault never gave that cursor. */
+  changesSince(cursor: string): Changes | undefined {
+    const seen = Number(cursor);
+    const last = Number(this.cursor());
+    if (!/^\d+$/.test(cursor) || seen > last) return undefined;
+    const changes = this.sql
+      .exec<{ event: string }>("SELECT event FROM changes WHERE seq > ? ORDER BY seq", seen)
+      .toArray()
+      .map(
+        (row): ChangeEvent =>
+          parseChangeEvent(JSON.parse(row.event)) ??
+          panic(`A logged change is broken: ${row.event}`),
+      );
+    return { changes, cursor: String(last) };
+  }
+
+  async read(path: NotePath): Promise<Outcome<StoredRead>> {
+    const row = this.row(path);
+    if (row?.kind !== "file" || row.hash === null) return refused("not_found");
+    if (row.text !== null) {
+      return done({ content: encodeUtf8(row.text), version: row.version, hash: row.hash });
+    }
+    const object = await this.env.ATTACHMENTS.get(row.hash);
+    if (object === null) return panic(`The attachment ${row.hash} of ${path} is missing.`);
+    const content = new Uint8Array(await object.arrayBuffer());
+    return done({ content, version: row.version, hash: row.hash });
+  }
+
+  async write(
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+    expected: ServerVersion,
+  ): Promise<Outcome<Written>> {
+    const { hash, text } = await this.prepare(path, content);
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(path);
+      if (row?.kind !== "file") return refused("not_found");
+      if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      const version = this.storeFile(path, hash, text);
+      this.log({ type: "write", path, version, hash, reason: "edit" });
+      return done({ version, hash });
+    });
+  }
+
+  async create(path: NotePath, content: Uint8Array<ArrayBuffer>): Promise<Outcome<Written>> {
+    const { hash, text } = await this.prepare(path, content);
+    return this.ctx.storage.transactionSync(() => {
+      const place = this.placeFor(path);
+      if (place._tag === "Err") return place;
+      this.addFolders(place.value);
+      const version = this.storeFile(path, hash, text);
+      this.log({ type: "create", entry: { kind: "file", path, version, hash } });
+      return done({ version, hash });
+    });
+  }
+
+  createFolder(path: NotePath): Outcome<null> {
+    return this.ctx.storage.transactionSync(() => {
+      const place = this.placeFor(path);
+      if (place._tag === "Err") return place;
+      this.addFolders([...place.value, path]);
+      return done(null);
+    });
+  }
+
+  deleteFile(path: NotePath, expected: ServerVersion): Outcome<null> {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(path);
+      if (row?.kind !== "file") return refused("not_found");
+      if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      this.sql.exec("DELETE FROM files WHERE path = ?", path);
+      this.log({ type: "delete", path });
+      return done(null);
+    });
+  }
+
+  deleteFolder(path: NotePath): Outcome<null> {
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.row(path);
+      if (row?.kind !== "directory") return refused("not_found");
+      // Everything inside sorts between "<path>/" and "<path>0" ('0' follows '/').
+      const inside = this.sql
+        .exec("SELECT 1 FROM files WHERE path > ? AND path < ? LIMIT 1", `${path}/`, `${path}0`)
+        .toArray();
+      if (inside.length > 0) return refused("folder_not_empty");
+      this.sql.exec("DELETE FROM files WHERE path = ?", path);
+      this.log({ type: "delete", path });
+      return done(null);
+    });
   }
 }

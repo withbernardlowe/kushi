@@ -15,6 +15,10 @@ declare global {
       readonly VAULT: DurableObjectNamespace<VaultObject>;
       /** The server's accounts and their passkeys, in one Durable Object. */
       readonly ACCOUNTS: DurableObjectNamespace<AccountObject>;
+      /** OAuth clients, grants and tokens, kept by @cloudflare/workers-oauth-provider. */
+      readonly OAUTH_KV: KVNamespace;
+      /** Attachments, one object per content, keyed by its SHA-256. */
+      readonly ATTACHMENTS: R2Bucket;
       /**
        * The "set up the owner" registration code (`wrangler secret put
        * SETUP_CODE`), from /setup#<code>. Works once, while no owner exists.

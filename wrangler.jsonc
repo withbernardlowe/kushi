@@ -6,7 +6,9 @@
   "compatibility_date": "2026-12-10",
   // ML-DSA in Web Crypto, to verify post-quantum passkeys (ADR 0012).
   // Experimental: if its API changes, only the ML-DSA path is affected.
-  "compatibility_flags": ["webcrypto_modern_algorithms"],
+  // global_fetch_strictly_public: the OAuth provider fetches client ID
+  // metadata documents only with it, over the public internet.
+  "compatibility_flags": ["webcrypto_modern_algorithms", "global_fetch_strictly_public"],
   "assets": {
     "directory": "./apps/web/dist",
     "binding": "ASSETS",
@@ -14,7 +16,16 @@
     "not_found_handling": "single-page-application",
     // Paths the server answers. Without this the SPA fallback would hand
     // index.html to a browser that opens them. Add each new server route here.
-    "run_worker_first": ["/.well-known/*", "/auth/*", "/setup", "/login", "/account"],
+    "run_worker_first": [
+      "/.well-known/*",
+      "/auth/*",
+      "/setup",
+      "/login",
+      "/account",
+      "/authorize",
+      "/oauth/*",
+      "/api/*",
+    ],
   },
   // One SQLite-backed Durable Object per vault, and one for the accounts and
   // their passkeys. These migrations declare the classes; each object's own
@@ -25,6 +36,12 @@
       { "name": "ACCOUNTS", "class_name": "AccountObject" },
     ],
   },
+  // OAuth state (clients, grants, tokens) lives in KV, as
+  // @cloudflare/workers-oauth-provider requires; attachments live in R2 by
+  // their SHA-256. No ids: `wrangler deploy` creates the namespace and the
+  // bucket on the first deploy and reuses them after (see docs/deploy.md).
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  "r2_buckets": [{ "binding": "ATTACHMENTS" }],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["VaultObject"] },
     { "tag": "v2", "new_sqlite_classes": ["AccountObject"] },
@@ -41,6 +58,11 @@
         { "name": "ACCOUNTS", "class_name": "AccountObject" },
       ],
     },
+    // TODO(owner): OAUTH_KV and ATTACHMENTS for previews. `wrangler preview`
+    // does not create resources, so they need ids of a preview-only KV
+    // namespace and R2 bucket:
+    //   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<preview namespace id>" }],
+    //   "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
   },
   // Served at kushi.<subdomain>.workers.dev until there is a custom domain.
   "workers_dev": true,

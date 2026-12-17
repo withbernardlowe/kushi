@@ -1,0 +1,179 @@
+// The API under /api/: vaults and the sync protocol over HTTP, in the wire
+// format of @kushi/core/sync/http-server-vault.ts. The OAuth provider has
+// checked the bearer token before a request gets here and answers CORS for
+// any origin; this checks the protocol version, the vault and the scope.
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { insufficientScope, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
+import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
+import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
+import {
+  API_VERSION_HEADER,
+  type ErrorBody,
+  HASH_HEADER,
+  VERSION_HEADER,
+} from "@kushi/core/sync/http-server-vault.ts";
+import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import { accounts } from "../auth/session.ts";
+import { grantedVaults, parseGrantProps, type Scope, vaultAccess } from "../oauth/grant.ts";
+import type { Outcome } from "../vault/vault-object.ts";
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+const reply = (status: number, body: unknown, headers: HeadersInit = {}): Response => {
+  const response = Response.json(body, { status, headers });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+};
+
+const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
+  reply(status, body, headers);
+
+/** A request that does not fit the API at all: a client defect, not a protocol answer. */
+const badRequest = (message: string): Response => reply(400, { error: "invalid_request", message });
+
+const STATUS_OF: Record<ErrorBody["error"], number> = {
+  not_found: 404,
+  already_exists: 409,
+  folder_not_empty: 409,
+  version_conflict: 412,
+  forbidden: 403,
+  incompatible_api_version: 400,
+};
+
+/** The response for what a vault operation gave. */
+const answer = <T>(outcome: Outcome<T>, ok: (value: T) => Response): Response =>
+  outcome._tag === "Ok" ? ok(outcome.value) : refuse(STATUS_OF[outcome.error.error], outcome.error);
+
+/** Whether the client speaks a protocol version this server does. */
+const speaksOurVersion = (request: Request): boolean => {
+  const claimed = Number(request.headers.get(API_VERSION_HEADER) ?? "");
+  return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
+};
+
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders)$/;
+
+/** What a method needs: reading, or changing something. */
+const scopeFor = (method: string): Scope =>
+  method === "GET" || method === "HEAD" ? "read" : "write";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The API's handler, behind the OAuth provider. */
+export class ApiHandler extends WorkerEntrypoint {
+  declare readonly ctx: OAuthResourceContext<Record<string, unknown>>;
+
+  override async fetch(request: Request): Promise<Response> {
+    if (!speaksOurVersion(request)) {
+      return refuse(400, { error: "incompatible_api_version", server: API_VERSION });
+    }
+    const props = parseGrantProps(this.ctx.props);
+    if (props === undefined) return refuse(403, { error: "forbidden" });
+    const auth = this.ctx.auth;
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api/vaults") {
+      if (request.method === "GET") {
+        return reply(200, { vaults: await grantedVaults(this.env, auth, props) });
+      }
+      if (request.method === "POST") return this.createVault(request, props.vaults === "all");
+      return reply(405, { error: "method_not_allowed" }, { Allow: "GET, POST" });
+    }
+
+    const route = VAULT_ROUTE.exec(url.pathname);
+    if (route?.[1] === undefined || route[2] === undefined) {
+      return reply(404, { error: "no_such_route" });
+    }
+    const vaultId = decodeURIComponent(route[1]);
+    const access = await vaultAccess(this.env, auth, props, vaultId, scopeFor(request.method));
+    if (access._tag === "NotGranted") return refuse(403, { error: "forbidden" });
+    if (access._tag === "InsufficientScope") {
+      // The challenge tells an OAuth client which scope to ask for.
+      const challenge = insufficientScope(auth, [...access.needed]);
+      return refuse(403, { error: "forbidden" }, challenge.headers);
+    }
+    return this.vaultRoute(request, url, vaultId, route[2]);
+  }
+
+  /** Creates a vault: only for a grant that can write to every vault, as the new one is among them. */
+  private async createVault(request: Request, allVaults: boolean): Promise<Response> {
+    const auth = this.ctx.auth;
+    if (!allVaults || !auth.scope.includes("write") || auth.userId === undefined) {
+      const challenge = insufficientScope(auth, ["read", "write"]);
+      return refuse(403, { error: "forbidden" }, challenge.headers);
+    }
+    const body = await fromPromise(
+      () => request.json<unknown>(),
+      () => undefined,
+    );
+    const name = body._tag === "Ok" && isRecord(body.value) ? body.value["name"] : undefined;
+    if (typeof name !== "string") return badRequest("A vault needs a name.");
+    const created = await accounts(this.env).createVault(auth.userId, name);
+    return match(created, {
+      Created: ({ vault }) => reply(201, vault),
+      NameTaken: () => refuse(409, { error: "already_exists" }),
+      InvalidName: () => badRequest("A vault's name is 1 to 64 characters."),
+    });
+  }
+
+  private async vaultRoute(
+    request: Request,
+    url: URL,
+    vaultId: string,
+    resource: string,
+  ): Promise<Response> {
+    const vault = this.env.VAULT.get(this.env.VAULT.idFromName(vaultId));
+    const route = `${request.method} ${resource}`;
+
+    if (route === "GET list") return reply(200, await vault.list());
+    if (route === "GET changes") {
+      const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
+      return changes === undefined
+        ? badRequest("This vault never gave that cursor.")
+        : reply(200, changes);
+    }
+
+    const parsedPath = parseNotePath(url.searchParams.get("path") ?? "");
+    if (parsedPath._tag === "Err") return badRequest("`path` is not a path in a vault.");
+    const path: NotePath = parsedPath.value;
+    const ifMatch = request.headers.get("If-Match");
+    const createOnly = request.headers.get("If-None-Match") === "*";
+
+    switch (route) {
+      case "GET files":
+        return answer(
+          await vault.read(path),
+          (file) =>
+            new Response(file.content, {
+              headers: {
+                ...NO_STORE,
+                "Content-Type": "application/octet-stream",
+                [VERSION_HEADER]: file.version,
+                [HASH_HEADER]: file.hash,
+              },
+            }),
+        );
+      case "PUT files": {
+        const content = new Uint8Array(await request.arrayBuffer());
+        if (createOnly) {
+          return answer(await vault.create(path, content), (written) => reply(201, written));
+        }
+        if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
+        return answer(await vault.write(path, content, ifMatch), (written) => reply(200, written));
+      }
+      case "DELETE files":
+        if (ifMatch === null) return badRequest("A delete needs If-Match.");
+        return answer(
+          await vault.deleteFile(path, ifMatch),
+          () => new Response(null, { status: 204 }),
+        );
+      case "PUT folders":
+        if (!createOnly) return badRequest("A folder is created with If-None-Match: *.");
+        return answer(await vault.createFolder(path), () => new Response(null, { status: 201 }));
+      case "DELETE folders":
+        return answer(await vault.deleteFolder(path), () => new Response(null, { status: 204 }));
+      default:
+        return reply(405, { error: "method_not_allowed" });
+    }
+  }
+}

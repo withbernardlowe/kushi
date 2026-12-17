@@ -1,6 +1,7 @@
 // TypeScript misreads `exports.default` (it looks like CommonJS), so the
 // Worker's exports are imported under another name.
 import { env, exports as worker } from "cloudflare:workers";
+import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, test } from "vitest";
 import handler from "./index.ts";
 
@@ -17,14 +18,22 @@ describe("deployed without the app", () => {
   const { ASSETS: _assets, ...serverOnly } = env;
 
   test("the sign-in pages still work", async () => {
-    const response = await handler.fetch(new Request("https://kushi.test/login"), serverOnly);
+    const response = await handler.fetch(
+      new Request("https://kushi.test/login"),
+      serverOnly,
+      createExecutionContext(),
+    );
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/html");
   });
 
   test("an app path is not found", async () => {
-    const response = await handler.fetch(new Request("https://kushi.test/notes/a"), serverOnly);
+    const response = await handler.fetch(
+      new Request("https://kushi.test/notes/a"),
+      serverOnly,
+      createExecutionContext(),
+    );
 
     expect(response.status).toBe(404);
   });

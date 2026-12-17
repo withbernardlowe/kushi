@@ -5,7 +5,8 @@ import type { Env } from "../env.ts";
 import type { AccountView, PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
 
-const escape = (text: string): string =>
+/** `text` safe inside HTML text and attribute values. */
+export const escape = (text: string): string =>
   text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -108,6 +109,12 @@ ul.passkeys li {
 [role="status"]:empty { display: none; }
 [role="status"] { font: var(--ui-body); color: var(--ink-quote); margin: 16px 0 0; }
 footer { margin-top: 48px; }
+fieldset { border: 0; padding: 0; margin: 0 0 24px; display: grid; gap: 8px; }
+legend { font: var(--ui-section); color: var(--ink-muted); padding: 0; margin-bottom: 8px; }
+label.choice { display: flex; gap: 8px; align-items: center; font: var(--ui-body); color: var(--ink); }
+label.choice.nested { padding-inline-start: 24px; }
+input[type="radio"], input[type="checkbox"] { accent-color: var(--ink); min-height: auto; }
+.actions { display: flex; gap: 8px; }
 `;
 
 // Browser code shared by the three pages. Plain JavaScript in a string: the
@@ -261,7 +268,28 @@ if (!supported()) {
 }
 `;
 
-const page = (title: string, bodyAttributes: Record<string, string>, content: string): Response => {
+/** What a page may need beyond the shared look. */
+export type PageOptions = {
+  readonly status?: number;
+  /** Headers to add, such as the OAuth consent helpers' cookie and anti-framing headers. */
+  readonly headers?: Headers;
+  /**
+   * Origins a form on the page may send to, besides the server's own. A form
+   * whose answer redirects elsewhere needs the target here too: browsers hold
+   * the redirect to `form-action`.
+   */
+  readonly formTargets?: readonly string[];
+  /** Whether the page runs the passkey script; only the passkey pages need it. */
+  readonly script?: boolean;
+};
+
+/** A page of the server's own, in the design system's look. */
+export const page = (
+  title: string,
+  bodyAttributes: Record<string, string>,
+  content: string,
+  options: PageOptions = {},
+): Response => {
   const nonce = crypto.randomUUID();
   const attributes = Object.entries(bodyAttributes)
     .map(([name, value]) => ` data-${name}="${escape(value)}"`)
@@ -280,26 +308,27 @@ const page = (title: string, bodyAttributes: Record<string, string>, content: st
 ${content}
 <p role="status"></p>
 </main>
-<script type="module" nonce="${nonce}">${SCRIPT}</script>
+${options.script === false ? "" : `<script type="module" nonce="${nonce}">${SCRIPT}</script>`}
 </body>
 </html>`;
-  return new Response(html, {
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Content-Security-Policy": [
-        "default-src 'none'",
-        `script-src 'nonce-${nonce}'`,
-        `style-src 'nonce-${nonce}'`,
-        "connect-src 'self'",
-        "base-uri 'none'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-      ].join("; "),
-      "X-Frame-Options": "DENY",
-      "Referrer-Policy": "no-referrer",
-    },
-  });
+  const headers = new Headers(options.headers);
+  const own: Record<string, string> = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": [
+      "default-src 'none'",
+      `script-src 'nonce-${nonce}'`,
+      `style-src 'nonce-${nonce}'`,
+      "connect-src 'self'",
+      "base-uri 'none'",
+      ["form-action 'self'", ...(options.formTargets ?? [])].join(" "),
+      "frame-ancestors 'none'",
+    ].join("; "),
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+  };
+  for (const [name, value] of Object.entries(own)) headers.set(name, value);
+  return new Response(html, { status: options.status ?? 200, headers });
 };
 
 const setupPage = (): Response =>

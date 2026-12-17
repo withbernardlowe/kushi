@@ -67,6 +67,16 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - 註冊碼（registration code）是 Worker 的 secret：`SETUP_CODE` 是「建立擁有者」碼（`/setup#<碼>`，伺服器還沒有擁有者時能用一次），`RECOVERY_CODE` 是「救回」碼（在擁有者的帳號上加一把 passkey，用一次就失效，每次救回都寫入新的）。用 `wrangler secret put` 寫入；在本機用 `wrangler dev --env-file <檔案>` 給。
 - ML-DSA 的 passkey 要 `webcrypto_modern_algorithms` 這個 compatibility flag（見 [ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)）。
 
+### OAuth、API 與它們的 KV、R2
+
+伺服器自己是 OAuth 2.1 authorization server（`@cloudflare/workers-oauth-provider`），API 在 `/api/`，只收 bearer token。
+
+- 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 與 CLI 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`、`/oauth/clients/cli.json`。這些路徑都列在 `run_worker_first`。
+- token 綁定的 resource 是請求的 origin，所以同一個 Worker 在正式網址和每個 PR 的預覽網址各自發自己的 token。
+- client ID metadata document 要 `global_fetch_strictly_public` 這個 compatibility flag：元件用它從公開網路抓描述檔。
+- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡這兩個 binding 沒有寫 id。自架時部署精靈建立它們，把 id 寫進 `wrangler.self-host.json`；kushi repo 自己的 `deploy` job 直接用 `wrangler.jsonc`，由 `wrangler deploy` 在第一次部署時自動建立 KV namespace 和 R2 bucket，之後沿用同一組，所以 CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
+- `wrangler preview` 不會自動建立資源，PR 預覽要的 KV 和 R2 得先手動建好，把 id 和 bucket 名稱寫進 `wrangler.jsonc` 的 `previews` 區塊（那裡有 TODO）。在那之前，預覽上的 OAuth 和 API 用不了。
+
 ### PR 預覽：Worker Previews
 
 PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>-kushi.<子網域>.workers.dev`。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。
