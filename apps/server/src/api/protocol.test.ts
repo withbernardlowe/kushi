@@ -1,0 +1,106 @@
+// The sync protocol against the real Worker, over HTTP: the same contract
+// the in-memory server passes, through the client the app and the CLI use.
+// Plus what only HTTP has: the protocol version each request claims, and
+// attachments stored in R2 once per content.
+import { exports as worker, env } from "cloudflare:workers";
+import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { createHttpServerVault } from "@kushi/core/sync/http-server-vault.ts";
+import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
+import {
+  API_VERSION,
+  IncompatibleApiVersion,
+  type ServerVault,
+} from "@kushi/core/sync/protocol.ts";
+import {
+  authorize,
+  createVault,
+  ORIGIN,
+  routeFetchToWorker,
+  signedInOwner,
+} from "../oauth/testing.ts";
+
+let token = "";
+
+beforeAll(async () => {
+  routeFetchToWorker();
+  const owner = await signedInOwner();
+  token = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
+});
+
+beforeEach(() => {
+  routeFetchToWorker();
+});
+
+const client = (vault: string, apiVersion?: number): ServerVault =>
+  createHttpServerVault({
+    server: ORIGIN,
+    vault,
+    accessToken: async () => token,
+    fetch: async (url, init) => worker.default.fetch(url, init),
+    ...(apiVersion === undefined ? {} : { apiVersion }),
+  });
+
+const must = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
+  result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
+
+const bytes = (content: string | Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> =>
+  typeof content === "string" ? encodeUtf8(content) : content;
+
+/** A fresh vault holding `seed`, put there through the API itself. */
+const open = async (seed: ProtocolSeed): Promise<ServerVault> => {
+  const server = client(await createVault(token, crypto.randomUUID()));
+  for (const folder of seed.folders ?? []) must(await server.createFolder(notePath(folder)));
+  for (const [path, content] of Object.entries(seed.files)) {
+    must(await server.create(notePath(path), bytes(content)));
+  }
+  return server;
+};
+
+describeProtocolContract(open);
+
+describe("over HTTP", () => {
+  test("a client speaking a protocol version this server does not is refused, with the server's version", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const listed = await client(vault, API_VERSION + 1).list();
+
+    expect(listed._tag === "Err" ? listed.error : undefined).toEqual(
+      new IncompatibleApiVersion(API_VERSION, API_VERSION + 1),
+    );
+  });
+
+  test("a cursor this vault never gave is a bad request", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await worker.default.fetch(`${ORIGIN}/api/vaults/${vault}/changes?cursor=99`, {
+      headers: { Authorization: `Bearer ${token}`, "Kushi-Api-Version": String(API_VERSION) },
+    });
+
+    expect(response.status).toBe(400);
+  });
+});
+
+describe("attachments", () => {
+  test("go to R2 once per content, however many files hold it, and read back the same", async () => {
+    const image = crypto.getRandomValues(new Uint8Array(4096));
+    const server = await open({ files: {} });
+    const before = (await env.ATTACHMENTS.list()).objects.length;
+
+    const first = must(await server.create(notePath("附件/a.png"), image));
+    must(await server.create(notePath("另一個/a 的副本.png"), image.slice()));
+
+    expect((await env.ATTACHMENTS.list()).objects.length).toBe(before + 1);
+    expect(await env.ATTACHMENTS.head(first.hash)).not.toBeNull();
+    expect(must(await server.read(notePath("另一個/a 的副本.png"))).content).toEqual(image);
+  });
+
+  test("a note that is not UTF-8 is kept byte for byte", async () => {
+    const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9]);
+    const server = await open({ files: { "latin1.md": latin1 } });
+
+    expect(must(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
+  });
+});

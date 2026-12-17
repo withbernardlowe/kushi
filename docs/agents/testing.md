@@ -26,6 +26,7 @@
 - `exports` 碰不到靜態檔（Workers Static Assets），所以「其他路徑交給 app 的靜態檔」不在這裡測。
 - 外掛會自動打開 `nodejs_compat`，所以測試裡能用的 Node API，部署後不一定有；伺服器的程式碼不要用 Node API。
 - passkey 從 HTTP 這一層測：`apps/server/src/auth/testing.ts` 的 `softwarePasskey(alg)` 用 Web Crypto 在測試裡產生金鑰（含 ML-DSA），回應伺服器的 WebAuthn options，也能故意謊報 `alg` 或曲線。伺服器的程式碼沒有任何測試用的後門。註冊碼的測試值寫在 `vitest.config.ts` 的 `miniflare.bindings`。
+- OAuth 與 API 從 HTTP 這一層測：`apps/server/src/oauth/testing.ts` 的 `signedInOwner()` 建好擁有者並登入，`authorize(owner, { access, vaults })` 走完授權頁和 PKCE 換 token，`api(token, …)` 呼叫 API。元件會從 client ID metadata document 的網址抓描述檔，而那份檔案就在這台伺服器上：在 `beforeEach` 呼叫 `routeFetchToWorker()`，把 Worker 對自己網域發出的 `fetch` 轉回 Worker。同步協定的合約（`describeProtocolContract`）透過 `@kushi/core/sync/http-server-vault.ts` 的 HTTP client 對 Worker 跑，見 `apps/server/src/api/protocol.test.ts`。
 
 ## 瀏覽器（Vitest browser mode + Playwright）
 

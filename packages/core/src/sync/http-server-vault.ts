@@ -1,0 +1,390 @@
+// The sync protocol over HTTP: a `ServerVault` that talks to a Kushi server's
+// API with a bearer token. The app and the CLI use it, and the server's tests
+// run the protocol contract through it against the real Worker. The wire
+// format (paths, headers, error bodies) is defined here, next to the client,
+// so the server answers in the shape this code reads.
+import { type AsyncResult, err, fromPromise, ok, type Result } from "../lib/result/index.ts";
+import {
+  AlreadyExists,
+  FileNotFound,
+  FolderNotEmpty,
+  type NotePath,
+  parseNotePath,
+} from "../core/vault/index.ts";
+import {
+  API_VERSION,
+  type ChangeEvent,
+  type Changes,
+  type ErrorCode,
+  Forbidden,
+  IncompatibleApiVersion,
+  type ListEntry,
+  type Listing,
+  type RequestError,
+  ServerUnreachable,
+  type ServerVault,
+  VersionConflict,
+  type Written,
+} from "./protocol.ts";
+
+/** The request header naming the protocol version the client speaks. */
+export const API_VERSION_HEADER = "Kushi-Api-Version";
+/** The response headers of a read: the file's version and content hash. */
+export const VERSION_HEADER = "Kushi-Version";
+export const HASH_HEADER = "Kushi-Hash";
+
+/** The body of an error response. */
+export type ErrorBody = {
+  readonly error: ErrorCode;
+  /** version_conflict: the version the file is at now. */
+  readonly current?: string;
+  /** incompatible_api_version: the version the server speaks. */
+  readonly server?: number;
+};
+
+/** A vault on a server, as `GET /api/vaults` lists it. */
+export type VaultSummary = { readonly id: string; readonly name: string };
+
+const vaultPath = (vault: string) => `/api/vaults/${encodeURIComponent(vault)}`;
+
+/** The URLs of the API, relative to the server's origin. */
+export const apiPaths = {
+  vaults: "/api/vaults",
+  list: (vault: string) => `${vaultPath(vault)}/list`,
+  changes: (vault: string, cursor: string) =>
+    `${vaultPath(vault)}/changes?cursor=${encodeURIComponent(cursor)}`,
+  file: (vault: string, path: string) =>
+    `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}`,
+  folder: (vault: string, path: string) =>
+    `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
+} as const;
+
+// `fetch` as this client uses it. @kushi/core has no DOM or Workers types, so
+// the shape is spelled out; the global `fetch` of a browser, Node or a Worker
+// fits it.
+export type HttpInit = {
+  readonly method: string;
+  readonly headers: Record<string, string>;
+  readonly body?: Uint8Array<ArrayBuffer> | string;
+};
+export type HttpResponse = {
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  arrayBuffer(): Promise<ArrayBuffer>;
+  json(): Promise<unknown>;
+};
+export type Fetch = (url: string, init: HttpInit) => Promise<HttpResponse>;
+
+export type HttpServerVaultOptions = {
+  /** The server's origin, such as `https://kushi.example.com`. */
+  readonly server: string;
+  /** The vault's ID on that server. */
+  readonly vault: string;
+  /** The access token to send; called before each request, so it may refresh. */
+  readonly accessToken: () => Promise<string>;
+  readonly fetch: Fetch;
+  /** The protocol version to claim; tests set another to see the server refuse it. */
+  readonly apiVersion?: number;
+};
+
+// Parsing what the server sends --------------------------------------------
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const stringAt = (record: Record<string, unknown>, key: string): string | undefined => {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+};
+
+const pathAt = (record: Record<string, unknown>, key: string): NotePath | undefined => {
+  const raw = stringAt(record, key);
+  if (raw === undefined) return undefined;
+  const parsed = parseNotePath(raw);
+  return parsed._tag === "Ok" ? parsed.value : undefined;
+};
+
+const parseEntry = (value: unknown): ListEntry | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  if (path === undefined) return undefined;
+  if (value["kind"] === "folder") return { kind: "folder", path };
+  const version = stringAt(value, "version");
+  const hash = stringAt(value, "hash");
+  if (value["kind"] !== "file" || version === undefined || hash === undefined) return undefined;
+  return { kind: "file", path, version, hash };
+};
+
+const parseEntries = (value: unknown): ListEntry[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.map(parseEntry);
+  return entries.every((entry) => entry !== undefined) ? entries : undefined;
+};
+
+const parseWritten = (value: unknown): Written | undefined => {
+  if (!isRecord(value)) return undefined;
+  const version = stringAt(value, "version");
+  const hash = stringAt(value, "hash");
+  return version === undefined || hash === undefined ? undefined : { version, hash };
+};
+
+/** A change event as JSON gives it back; undefined when it is not one. */
+export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["type"]) {
+    case "write": {
+      const path = pathAt(value, "path");
+      const written = parseWritten(value);
+      const reason = value["reason"];
+      if (path === undefined || written === undefined) return undefined;
+      if (reason !== "edit" && reason !== "renameLinks") return undefined;
+      return { type: "write", path, ...written, reason };
+    }
+    case "create": {
+      const entry = parseEntry(value["entry"]);
+      return entry === undefined ? undefined : { type: "create", entry };
+    }
+    case "delete": {
+      const path = pathAt(value, "path");
+      return path === undefined ? undefined : { type: "delete", path };
+    }
+    case "moveFile":
+    case "moveFolder": {
+      const from = pathAt(value, "from");
+      const to = pathAt(value, "to");
+      if (from === undefined || to === undefined) return undefined;
+      return { type: value["type"], from, to };
+    }
+    default:
+      return undefined;
+  }
+};
+
+const parseListing = (value: unknown): Listing | undefined => {
+  if (!isRecord(value)) return undefined;
+  const entries = parseEntries(value["entries"]);
+  const cursor = stringAt(value, "cursor");
+  return entries === undefined || cursor === undefined ? undefined : { entries, cursor };
+};
+
+const parseChanges = (value: unknown): Changes | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["changes"])) return undefined;
+  const changes = value["changes"].map(parseChangeEvent);
+  const cursor = stringAt(value, "cursor");
+  if (cursor === undefined || !changes.every((event) => event !== undefined)) return undefined;
+  return { changes, cursor };
+};
+
+const ERROR_CODES: readonly ErrorCode[] = [
+  "version_conflict",
+  "already_exists",
+  "not_found",
+  "folder_not_empty",
+  "forbidden",
+  "incompatible_api_version",
+];
+const isErrorCode = (value: unknown): value is ErrorCode =>
+  ERROR_CODES.some((code) => code === value);
+
+const parseErrorBody = (value: unknown): ErrorBody | undefined => {
+  if (!isRecord(value) || !isErrorCode(value["error"])) return undefined;
+  const current = stringAt(value, "current");
+  const server = value["server"];
+  return {
+    error: value["error"],
+    ...(current === undefined ? {} : { current }),
+    ...(typeof server === "number" ? { server } : {}),
+  };
+};
+
+/** The JSON body of a response, parsed by `parse`; ServerUnreachable when it is not that. */
+const bodyOf = async <T>(
+  response: HttpResponse,
+  parse: (value: unknown) => T | undefined,
+): AsyncResult<T, ServerUnreachable> => {
+  const json = await fromPromise(
+    () => response.json(),
+    (cause) => new ServerUnreachable(cause),
+  );
+  if (json._tag === "Err") return json;
+  const parsed = parse(json.value);
+  return parsed === undefined
+    ? err(new ServerUnreachable(`Not the protocol: ${JSON.stringify(json.value)}`))
+    : ok(parsed);
+};
+
+// The client ---------------------------------------------------------------
+
+/** An error response whose code is particular to the request. */
+type Refusal = { readonly _tag: "Refusal"; readonly body: ErrorBody };
+
+/** An error code the request at hand cannot have: the server broke the protocol. */
+const unexpected = (body: ErrorBody) => new ServerUnreachable(`Unexpected error: ${body.error}`);
+
+// What an error body stands for, request by request, for the file or folder at `path`.
+const readError = (path: NotePath, body: ErrorBody) =>
+  body.error === "not_found" ? new FileNotFound(path) : unexpected(body);
+const writeError = (path: NotePath, body: ErrorBody) =>
+  body.error === "version_conflict"
+    ? new VersionConflict(path, body.current ?? "")
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+const createError = (path: NotePath, body: ErrorBody) =>
+  body.error === "already_exists"
+    ? new AlreadyExists(path)
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+const deleteFolderError = (path: NotePath, body: ErrorBody) =>
+  body.error === "folder_not_empty"
+    ? new FolderNotEmpty(path)
+    : body.error === "not_found"
+      ? new FileNotFound(path)
+      : unexpected(body);
+
+/**
+ * A vault on a Kushi server, over its HTTP API. Every request carries the
+ * bearer token and the protocol version; a failure to reach the server, or
+ * an answer that is not the protocol, is ServerUnreachable.
+ */
+export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVault => {
+  const client = options.apiVersion ?? API_VERSION;
+  const vault = options.vault;
+
+  /**
+   * Sends a request. Ok with the response when it succeeded; the errors any
+   * request can have as RequestError; any other error response as a Refusal.
+   */
+  const request = async (
+    method: string,
+    url: string,
+    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> } = {},
+  ): AsyncResult<HttpResponse, RequestError | Refusal> => {
+    const token = await options.accessToken();
+    const sent = await fromPromise(
+      () =>
+        options.fetch(`${options.server}${url}`, {
+          method,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            [API_VERSION_HEADER]: String(client),
+            ...extra.headers,
+          },
+          ...(extra.body === undefined ? {} : { body: extra.body }),
+        }),
+      (cause) => new ServerUnreachable(cause),
+    );
+    if (sent._tag === "Err") return sent;
+    const response = sent.value;
+    if (response.status >= 200 && response.status < 300) return ok(response);
+    // A token that is missing, expired or revoked.
+    if (response.status === 401) return err(new Forbidden());
+    const body = await bodyOf(response, parseErrorBody);
+    if (body._tag === "Err") return body;
+    const code = body.value.error;
+    if (code === "forbidden") return err(new Forbidden());
+    if (code === "incompatible_api_version") {
+      return err(new IncompatibleApiVersion(body.value.server ?? 0, client));
+    }
+    return err({ _tag: "Refusal", body: body.value });
+  };
+
+  /** A request's own errors, as `map` reads them for `path`. */
+  const about = <T, E>(
+    path: NotePath,
+    result: Result<T, RequestError | Refusal>,
+    map: (path: NotePath, body: ErrorBody) => E,
+  ): Result<T, RequestError | E> => {
+    if (result._tag === "Ok") return result;
+    const error = result.error;
+    return error._tag === "Refusal" ? err(map(path, error.body)) : err(error);
+  };
+
+  /** A request that has no errors of its own: a Refusal is not the protocol. */
+  const plain = <T>(result: Result<T, RequestError | Refusal>): Result<T, RequestError> => {
+    if (result._tag === "Ok") return result;
+    const error = result.error;
+    return error._tag === "Refusal" ? err(unexpected(error.body)) : err(error);
+  };
+
+  /** The body of a successful response, parsed. */
+  const parsed = async <T, E>(
+    result: Result<HttpResponse, E>,
+    parse: (value: unknown) => T | undefined,
+  ): AsyncResult<T, E | ServerUnreachable> =>
+    result._tag === "Err" ? result : bodyOf(result.value, parse);
+
+  /** Sends a request about the file or folder at `path`. */
+  const send = async <E>(
+    method: string,
+    url: string,
+    path: NotePath,
+    map: (path: NotePath, body: ErrorBody) => E,
+    extra: { headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer> } = {},
+  ) => about(path, await request(method, url, extra), map);
+
+  return {
+    apiVersion: async () => {
+      const sent = await fromPromise(
+        () => options.fetch(`${options.server}/.well-known/kushi`, { method: "GET", headers: {} }),
+        (cause) => new ServerUnreachable(cause),
+      );
+      if (sent._tag === "Err") return sent;
+      return bodyOf(sent.value, (value) => {
+        const version = isRecord(value) ? value["apiVersion"] : undefined;
+        return typeof version === "number" ? version : undefined;
+      });
+    },
+    list: async () => parsed(plain(await request("GET", apiPaths.list(vault))), parseListing),
+    changesSince: async (cursor) =>
+      parsed(plain(await request("GET", apiPaths.changes(vault, cursor))), parseChanges),
+    read: async (path) => {
+      const response = await send("GET", apiPaths.file(vault, path), path, readError);
+      if (response._tag === "Err") return response;
+      const version = response.value.headers.get(VERSION_HEADER);
+      const hash = response.value.headers.get(HASH_HEADER);
+      if (version === null || hash === null) {
+        return err(new ServerUnreachable("A read came without its version and hash."));
+      }
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      if (bytes._tag === "Err") return bytes;
+      return ok({ content: new Uint8Array(bytes.value), version, hash });
+    },
+    write: async (path, content, expected) =>
+      parsed(
+        await send("PUT", apiPaths.file(vault, path), path, writeError, {
+          headers: { "If-Match": expected },
+          body: content,
+        }),
+        parseWritten,
+      ),
+    create: async (path, content) =>
+      parsed(
+        await send("PUT", apiPaths.file(vault, path), path, createError, {
+          headers: { "If-None-Match": "*" },
+          body: content,
+        }),
+        parseWritten,
+      ),
+    createFolder: async (path) => {
+      const response = await send("PUT", apiPaths.folder(vault, path), path, createError, {
+        headers: { "If-None-Match": "*" },
+      });
+      return response._tag === "Err" ? response : ok(undefined);
+    },
+    deleteFile: async (path, expected) => {
+      const response = await send("DELETE", apiPaths.file(vault, path), path, writeError, {
+        headers: { "If-Match": expected },
+      });
+      return response._tag === "Err" ? response : ok(undefined);
+    },
+    deleteFolder: async (path) => {
+      const response = await send("DELETE", apiPaths.folder(vault, path), path, deleteFolderError);
+      return response._tag === "Err" ? response : ok(undefined);
+    },
+  };
+};

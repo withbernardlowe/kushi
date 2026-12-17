@@ -14,6 +14,7 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { fromPromise } from "@kushi/core/lib/result/index.ts";
+import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import { migrate } from "../vault/migrations.ts";
 import {
   acceptedAlgorithm,
@@ -76,6 +77,11 @@ export type Revoked =
   | { readonly _tag: "Revoked" }
   | { readonly _tag: "NotFound" }
   | { readonly _tag: "LastPasskey" };
+
+export type VaultCreated =
+  | { readonly _tag: "Created"; readonly vault: VaultSummary }
+  | { readonly _tag: "NameTaken" }
+  | { readonly _tag: "InvalidName" };
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -522,5 +528,36 @@ export class AccountObject extends DurableObject {
     if (passkeys.length === 1) return { _tag: "LastPasskey" };
     this.sql.exec("DELETE FROM passkeys WHERE id = ?", passkeyId);
     return { _tag: "Revoked" };
+  }
+
+  // Vaults ---------------------------------------------------------------
+
+  /** Creates a vault the account owns. Names are unique within the account. */
+  createVault(accountId: string, name: string): VaultCreated {
+    const trimmed = name.trim();
+    if (trimmed === "" || trimmed.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const taken = this.sql
+      .exec("SELECT 1 FROM vaults WHERE account_id = ? AND name = ?", accountId, trimmed)
+      .toArray();
+    if (taken.length > 0) return { _tag: "NameTaken" };
+    const vault = { id: crypto.randomUUID(), name: trimmed };
+    this.sql.exec(
+      "INSERT INTO vaults (id, account_id, name, created_at) VALUES (?, ?, ?, ?)",
+      vault.id,
+      accountId,
+      vault.name,
+      Date.now(),
+    );
+    return { _tag: "Created", vault };
+  }
+
+  /** The account's vaults, oldest first. */
+  vaults(accountId: string): VaultSummary[] {
+    return this.sql
+      .exec<VaultSummary>(
+        "SELECT id, name FROM vaults WHERE account_id = ? ORDER BY created_at, name",
+        accountId,
+      )
+      .toArray();
   }
 }

@@ -25,6 +25,12 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       )
     `);
   },
+  // A note's current text (NULL for attachments, which live in R2 by their
+  // hash, and for directories), and the change log a cursor counts into.
+  (sql) => {
+    sql.exec("ALTER TABLE files ADD COLUMN text TEXT");
+    sql.exec("CREATE TABLE changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL)");
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.
