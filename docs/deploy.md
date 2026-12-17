@@ -119,7 +119,9 @@ scripts/setup-cloudflare.sh storage
 
 它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth-kv`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth-kv`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
 
-需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。
+需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。環境變數裡有 `GH_TOKEN`（或 `GITHUB_TOKEN`）時，`gh` 會用它而不是你登入的帳號；它沒有寫入 secrets 的權限時 `gh secret set` 會回 403，精靈會說明並給出 repo 的 secrets 頁面（`https://github.com/<owner>/<repo>/settings/secrets/actions/new`），可以在那裡手動新增，或用 `env -u GH_TOKEN gh auth login` 之後重跑。
+
+精靈只設定 PR 預覽的註冊碼。正式版的「建立擁有者」碼不經過 CI：PR 合進 `main`、CI 部署之後，產生一個隨機碼（例如 `node scripts/setup-cloudflare/cli.ts code`），用 `pnpm exec wrangler secret put SETUP_CODE` 寫入，再打開 `https://kushi.<子網域>.workers.dev/setup#<碼>` 註冊第一把 passkey。passkey 全部遺失時，同樣產生新碼，用 `pnpm exec wrangler secret put RECOVERY_CODE` 寫入，打開 `/setup#<碼>`。精靈結束時會把這兩件事列在「還要手動做的事」裡。
 
 API token 的權限：Developer Platform 底下的 Workers（舊版介面的 Workers Scripts: Edit 已標為 Legacy），Workers KV Storage: Edit、Workers R2 Storage: Edit（帳號層級），另加 Account Settings: Read，範圍只限 Kushi 用的帳號。Workers 這一項分兩個階段：
 

@@ -223,6 +223,8 @@ decide() { node scripts/setup-cloudflare/cli.ts "$@"; }
 wrangler() { pnpm exec wrangler "$@"; }
 # kv_namespace and r2_bucket, shared with scripts/deploy-kushi.sh.
 source scripts/cloudflare-resources.sh
+# repo_secret: like the library's set_secret, but says why gh failed and where to set it by hand.
+source scripts/github-secrets.sh
 
 # Production and preview-only resources. Previews never touch production data.
 # Named <worker>-<binding>, as the self-host wizard (scripts/self-host
@@ -275,8 +277,8 @@ stage_secrets() {
   stage "寫入 GitHub secrets"
   say "把 token 和 account ID 存成 GitHub Actions 的 secrets，check.yml 的 deploy 和 preview job 會讀它們。"
   if confirm "要寫入（或覆蓋）CLOUDFLARE_API_TOKEN 和 CLOUDFLARE_ACCOUNT_ID 嗎？"; then
-    set_secret CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
-    set_secret CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+    repo_secret CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
+    repo_secret CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
   else
     SKIPPED+=("GitHub secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID")
   fi
@@ -348,8 +350,8 @@ stage_preview_codes() {
   local setup_code recovery_code
   setup_code=$(decide code)
   recovery_code=$(decide code)
-  set_secret PREVIEW_SETUP_CODE "$setup_code"
-  set_secret PREVIEW_RECOVERY_CODE "$recovery_code"
+  repo_secret PREVIEW_SETUP_CODE "$setup_code"
+  repo_secret PREVIEW_RECOVERY_CODE "$recovery_code"
   printf '\n'
   say "把這兩個值存進密碼管理器（GitHub secret 之後讀不回來，這裡也不會寫進任何檔案）："
   printf '  %sPREVIEW_SETUP_CODE%s     %s\n' "$BOLD" "$RESET" "$setup_code"
@@ -403,12 +405,20 @@ stage_deploy() {
   fi
 }
 
+# The production server's owner registration code is not a CI secret: the
+# owner writes it once the Worker is deployed. Listed among what is left to do.
+remind_production_code() {
+  SKIPPED+=("正式版的擁有者：PR 合進 main、CI 部署之後，產生一個隨機碼（例如 node scripts/setup-cloudflare/cli.ts code），用 pnpm exec wrangler secret put SETUP_CODE 寫入，再打開 https://kushi.<子網域>.workers.dev/setup#<碼> 註冊 passkey")
+  SKIPPED+=("正式版要救回時：同樣產生新碼，用 pnpm exec wrangler secret put RECOVERY_CODE 寫入，打開 /setup#<碼>")
+}
+
 if [[ "$mode" == storage ]]; then
   TOTAL_STAGES=3
   banner "Kushi：建立 CI 用的 KV、R2 與預覽註冊碼"
   stage_storage
   stage_token_storage
   stage_preview_codes
+  remind_production_code
 else
   TOTAL_STAGES=6
   banner "Kushi：設定 Cloudflare 部署"
@@ -418,6 +428,7 @@ else
   stage_storage
   stage_preview_codes
   stage_deploy
+  remind_production_code
 fi
 
 finish
