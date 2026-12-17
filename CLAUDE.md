@@ -12,7 +12,7 @@ Start with `docs/overview.md` (goal, principles, roadmap, M1 scope), then `GLOSS
 
 ## Checks
 
-`pnpm check` is the one check command: type check, lint, all tests (Node and browser). It must pass before you push or open a PR, and CI runs it too. Its error messages say how to fix each problem; follow them.
+`pnpm check` is the one check command: type check, format check, lint, all tests (Node and browser). It must pass before you push or open a PR, and CI runs it too. Its error messages say how to fix each problem; follow them.
 
 `pnpm check:fast` is the same minus the browser tests, meant to stay within about five seconds. The Stop hook runs it at the end of each turn, but only when the working tree changed. It blocks you once when your change breaks it; if you are blocked once and still cannot make it pass, say plainly in your report what fails. If it already failed when the session started, the hook only reminds: mention it, and fix it only if asked.
 
