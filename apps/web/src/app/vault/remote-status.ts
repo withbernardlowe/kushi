@@ -1,13 +1,13 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
-import { remoteOf, type RemoteStatus } from "../../adapters/remote-vault.ts";
+import { type OfflineAccess, remoteOf, type RemoteStatus } from "../../adapters/remote-vault.ts";
 import { useVault } from "./vault-context.ts";
 
-/** What the screen shows of a remote vault: the connection, and 離線也能打開全部筆記. */
+/** What the screen shows of a remote vault: the connection, and 離線存取 on this device. */
 export type RemoteView = {
   readonly online: boolean;
-  readonly offlineAll: boolean;
-  readonly setOfflineAll: (on: boolean) => void;
+  readonly offlineAccess: OfflineAccess;
+  readonly setOfflineAccess: (access: OfflineAccess) => void;
 };
 
 const noSubscription = () => () => undefined;
@@ -24,13 +24,13 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
   );
   // One string, so the snapshot compares equal while nothing changed.
   const snapshot = useSyncExternalStore(subscribe, () =>
-    remote === undefined ? "" : `${remote.online()} ${remote.offlineAll()}`,
+    remote === undefined ? "" : `${remote.online()} ${remote.offlineAccess()}`,
   );
   if (remote === undefined || snapshot === "") return undefined;
   return {
     online: remote.online(),
-    offlineAll: remote.offlineAll(),
-    setOfflineAll: remote.setOfflineAll,
+    offlineAccess: remote.offlineAccess(),
+    setOfflineAccess: remote.setOfflineAccess,
   };
 };
 
