@@ -1,0 +1,523 @@
+// Remote mode on a Kushi server: signing in with OAuth 2.1 and PKCE, the app
+// identified by its client ID metadata document, then opening a vault on the
+// server through the Kushi server adapter. An app on the server's own origin
+// and one on another origin sign in the same way (ADR 0012).
+import type { Vault } from "@kushi/core/core/vault/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  match,
+  ok,
+  type Result,
+  tryCatch,
+} from "@kushi/core/lib/result/index.ts";
+import {
+  API_VERSION_HEADER,
+  createHttpServerVault,
+  type Fetch,
+  type HttpResponse,
+  type VaultSummary,
+} from "@kushi/core/sync/http-server-vault.ts";
+import { API_VERSION, checkApiVersion, type ServerVault } from "@kushi/core/sync/index.ts";
+import { kushiServerVault } from "./kushi-server-vault.ts";
+import {
+  ServerRequestFailed,
+  type ServerSignIn,
+  type ServerTrouble,
+  SignInFailed,
+  type VaultSource,
+  type VaultStart,
+} from "./vault-source.ts";
+
+/** Where the app's client ID metadata document is, on the app's origin (the server's oauth/clients.ts serves it). */
+export const APP_CLIENT_PATH = "/oauth/clients/app.json";
+/** Where the server sends the browser back with the authorization code: a path of the app. */
+export const OAUTH_CALLBACK_PATH = "/oauth-callback";
+
+/** Settings kept across visits; reading or writing one never fails. */
+export type SettingStore = {
+  readonly read: (key: string) => string | undefined;
+  readonly write: (key: string, value: string | undefined) => void;
+};
+
+/** Opens a vault on a server over the protocol. */
+export type OpenServerVault = (options: {
+  readonly server: string;
+  readonly vault: string;
+  readonly accessToken: () => Promise<string>;
+}) => ServerVault;
+
+export type KushiServerOptions = {
+  /** The origin this app is served from: its client ID and redirect URI are there. */
+  readonly appOrigin: string;
+  readonly fetch: Fetch;
+  readonly settings: SettingStore;
+  /** Leaves the app for `url`, the server's sign-in page. */
+  readonly redirect: (url: string) => void;
+  /** The query the page was opened with at OAUTH_CALLBACK_PATH, coming back from signing in. */
+  readonly callback?: string | undefined;
+  /** A vault on the server; by default over HTTP, tests pass the in-memory server. */
+  readonly openVault?: OpenServerVault;
+  /** The time now, in milliseconds. */
+  readonly now?: () => number;
+  /** Runs a token refresh alone; by default under a Web Lock shared by every tab. */
+  readonly exclusively?: <T>(refresh: () => Promise<T>) => Promise<T>;
+};
+
+const CONNECTION_KEY = "kushi-server";
+const SIGN_IN_KEY = "kushi-server-sign-in";
+/** A token this close to expiring is refreshed before it is used. */
+const EXPIRY_MARGIN_MS = 60_000;
+
+type Tokens = { readonly access: string; readonly refresh: string; readonly expiresAt: number };
+type Connection = {
+  readonly server: string;
+  readonly tokenEndpoint: string;
+  readonly tokens: Tokens;
+  readonly vault?: VaultSummary;
+};
+type PendingSignIn = {
+  readonly server: string;
+  readonly tokenEndpoint: string;
+  readonly verifier: string;
+  readonly state: string;
+};
+
+// Parsing what storage and the server give ----------------------------------
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const stringAt = (record: Record<string, unknown>, key: string): string | undefined => {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+};
+
+/** JSON.parse threw: the text is not JSON. */
+class NotJson {
+  readonly _tag = "NotJson";
+  constructor(readonly cause: unknown) {}
+}
+
+/** `text` parsed as JSON; undefined when there is none or it is not JSON. */
+const parseJson = (text: string | undefined): unknown =>
+  text === undefined
+    ? undefined
+    : match(
+        tryCatch(
+          (): unknown => JSON.parse(text),
+          (cause) => new NotJson(cause),
+        ),
+        { Ok: ({ value }) => value, Err: () => undefined },
+      );
+
+const parseVaultSummary = (value: unknown): VaultSummary | undefined => {
+  if (!isRecord(value)) return undefined;
+  const id = stringAt(value, "id");
+  const name = stringAt(value, "name");
+  return id === undefined || name === undefined ? undefined : { id, name };
+};
+
+const parseTokens = (value: unknown): Tokens | undefined => {
+  if (!isRecord(value)) return undefined;
+  const access = stringAt(value, "access");
+  const refresh = stringAt(value, "refresh");
+  const expiresAt = value["expiresAt"];
+  if (access === undefined || refresh === undefined || typeof expiresAt !== "number") {
+    return undefined;
+  }
+  return { access, refresh, expiresAt };
+};
+
+const parseConnection = (value: unknown): Connection | undefined => {
+  if (!isRecord(value)) return undefined;
+  const server = stringAt(value, "server");
+  const tokenEndpoint = stringAt(value, "tokenEndpoint");
+  const tokens = parseTokens(value["tokens"]);
+  if (server === undefined || tokenEndpoint === undefined || tokens === undefined) {
+    return undefined;
+  }
+  const vault = parseVaultSummary(value["vault"]);
+  return { server, tokenEndpoint, tokens, ...(vault === undefined ? {} : { vault }) };
+};
+
+const parsePending = (value: unknown): PendingSignIn | undefined => {
+  if (!isRecord(value)) return undefined;
+  const server = stringAt(value, "server");
+  const tokenEndpoint = stringAt(value, "tokenEndpoint");
+  const verifier = stringAt(value, "verifier");
+  const state = stringAt(value, "state");
+  if (
+    server === undefined ||
+    tokenEndpoint === undefined ||
+    verifier === undefined ||
+    state === undefined
+  ) {
+    return undefined;
+  }
+  return { server, tokenEndpoint, verifier, state };
+};
+
+/** What the token endpoint answers, as tokens that expire `expires_in` seconds from `now`. */
+const parseTokenResponse = (value: unknown, now: number): Tokens | undefined => {
+  if (!isRecord(value)) return undefined;
+  const access = stringAt(value, "access_token");
+  const refresh = stringAt(value, "refresh_token");
+  const expiresIn = value["expires_in"];
+  if (access === undefined || refresh === undefined) return undefined;
+  return {
+    access,
+    refresh,
+    expiresAt: now + (typeof expiresIn === "number" ? expiresIn : 3600) * 1000,
+  };
+};
+
+// PKCE ----------------------------------------------------------------------
+
+const base64Url = (bytes: Uint8Array): string =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+
+const randomString = (): string => base64Url(crypto.getRandomValues(new Uint8Array(32)));
+
+/** The S256 code challenge of `verifier` (RFC 7636). */
+const challengeOf = async (verifier: string): Promise<string> =>
+  base64Url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
+  );
+
+// The server ----------------------------------------------------------------
+
+/** The request failed, or the answer was not what the server should say. */
+class BadAnswer {
+  readonly _tag = "BadAnswer";
+  constructor(readonly cause: unknown) {}
+}
+
+/** `address` as a server's origin: `kushi.example.com` is taken as https. */
+const originOf = (address: string): string | undefined => {
+  const trimmed = address.trim();
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (!URL.canParse(withScheme)) return undefined;
+  const url = new URL(withScheme);
+  return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined;
+};
+
+/**
+ * A Kushi server, spoken to with `fetch`: its version, its authorization
+ * server's endpoints, its token endpoint and its list of vaults.
+ */
+const serverAt = (server: string, fetch: Fetch) => {
+  const send = async (
+    url: string,
+    init: Parameters<Fetch>[1],
+  ): AsyncResult<HttpResponse, BadAnswer> =>
+    fromPromise(
+      () => fetch(url, init),
+      (cause) => new BadAnswer(cause),
+    );
+
+  const json = async (response: HttpResponse): AsyncResult<unknown, BadAnswer> =>
+    fromPromise(
+      () => response.json(),
+      (cause) => new BadAnswer(cause),
+    );
+
+  /** The body of a successful response to `url`, parsed by `parse`. */
+  const answer = async <T>(
+    url: string,
+    init: Parameters<Fetch>[1],
+    parse: (value: unknown) => T | undefined,
+  ): AsyncResult<T, BadAnswer | { readonly _tag: "Refused"; readonly status: number }> => {
+    const response = await send(url, init);
+    if (response._tag === "Err") return response;
+    if (response.value.status < 200 || response.value.status >= 300) {
+      return err({ _tag: "Refused", status: response.value.status } as const);
+    }
+    const body = await json(response.value);
+    if (body._tag === "Err") return body;
+    const parsed = parse(body.value);
+    return parsed === undefined ? err(new BadAnswer(body.value)) : ok(parsed);
+  };
+
+  return {
+    /** Whether this app can talk to the server: the trouble when it cannot. */
+    compatibility: async (): Promise<ServerTrouble | undefined> => {
+      const version = await answer(
+        `${server}/.well-known/kushi`,
+        { method: "GET", headers: {} },
+        (value) =>
+          isRecord(value) && typeof value["apiVersion"] === "number"
+            ? value["apiVersion"]
+            : undefined,
+      );
+      if (version._tag === "Err") return "unreachable";
+      return match(checkApiVersion(version.value), {
+        Ok: () => undefined,
+        Err: ({ error }) => (error.server < error.client ? "outdatedServer" : "outdatedApp"),
+      });
+    },
+    /** The authorization server's endpoints (RFC 8414). */
+    endpoints: () =>
+      answer(
+        `${server}/.well-known/oauth-authorization-server`,
+        { method: "GET", headers: {} },
+        (value) => {
+          if (!isRecord(value)) return undefined;
+          const authorize = stringAt(value, "authorization_endpoint");
+          const token = stringAt(value, "token_endpoint");
+          return authorize === undefined || token === undefined ? undefined : { authorize, token };
+        },
+      ),
+    /** Asks the token endpoint for tokens with the form `fields`. */
+    tokens: (tokenEndpoint: string, fields: Record<string, string>, now: number) =>
+      answer(
+        tokenEndpoint,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams(fields).toString(),
+        },
+        (value) => parseTokenResponse(value, now),
+      ),
+    /** The vaults the token may reach. */
+    vaults: (token: string) =>
+      answer(
+        `${server}/api/vaults`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}`, [API_VERSION_HEADER]: String(API_VERSION) },
+        },
+        (value) => {
+          if (!isRecord(value) || !Array.isArray(value["vaults"])) return undefined;
+          const vaults = value["vaults"].map(parseVaultSummary);
+          return vaults.every((vault) => vault !== undefined) ? vaults : undefined;
+        },
+      ),
+    /** Creates a vault named `name`. */
+    createVault: (token: string, name: string) =>
+      answer(
+        `${server}/api/vaults`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            [API_VERSION_HEADER]: String(API_VERSION),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name }),
+        },
+        parseVaultSummary,
+      ),
+  };
+};
+
+// The source ----------------------------------------------------------------
+
+/**
+ * `local` with remote mode on a Kushi server added: `start` comes back to
+ * the server signed in to last time, or finishes a sign-in the page came
+ * back from, and goes to `local` otherwise.
+ */
+export const withKushiServer = (local: VaultSource, options: KushiServerOptions): VaultSource => {
+  const now = options.now ?? Date.now;
+  const clientId = `${options.appOrigin}${APP_CLIENT_PATH}`;
+  const redirectUri = `${options.appOrigin}${OAUTH_CALLBACK_PATH}`;
+  const openVault: OpenServerVault =
+    options.openVault ?? ((vault) => createHttpServerVault({ ...vault, fetch: options.fetch }));
+
+  const loadConnection = () => parseConnection(parseJson(options.settings.read(CONNECTION_KEY)));
+  const saveConnection = (connection: Connection | undefined) =>
+    options.settings.write(
+      CONNECTION_KEY,
+      connection === undefined ? undefined : JSON.stringify(connection),
+    );
+
+  /**
+   * Runs `refresh` holding a lock every tab of this app shares, so a refresh
+   * token is never sent twice: the server takes a refresh token used again
+   * as stolen and revokes the whole grant.
+   */
+  const exclusively =
+    options.exclusively ??
+    (<T,>(refresh: () => Promise<T>): Promise<T> =>
+      navigator.locks.request("kushi-server-token", refresh));
+
+  /**
+   * The access token of the connection, refreshed first when it is about to
+   * expire. A refresh that fails gives the old token, which the server then
+   * refuses: the request fails as any refused request does.
+   */
+  const accessToken = async (): Promise<string> => {
+    const fresh = (connection: Connection | undefined) =>
+      connection === undefined || connection.tokens.expiresAt - EXPIRY_MARGIN_MS > now();
+    const known = loadConnection();
+    if (fresh(known)) return known?.tokens.access ?? "";
+    return exclusively(async () => {
+      // Another tab, or another request here, may have refreshed it meanwhile.
+      const connection = loadConnection();
+      if (connection === undefined || fresh(connection)) return connection?.tokens.access ?? "";
+      const refreshed = await serverAt(connection.server, options.fetch).tokens(
+        connection.tokenEndpoint,
+        {
+          grant_type: "refresh_token",
+          refresh_token: connection.tokens.refresh,
+          client_id: clientId,
+          resource: connection.server,
+        },
+        now(),
+      );
+      if (refreshed._tag === "Err") return connection.tokens.access;
+      saveConnection({ ...connection, tokens: refreshed.value });
+      return refreshed.value.access;
+    });
+  };
+
+  const vaultOn = (server: string, vault: VaultSummary): Vault =>
+    kushiServerVault(vault.name, openVault({ server, vault: vault.id, accessToken }));
+
+  /** Exchanges the code the server sent back for tokens, and keeps them. */
+  const finishSignIn = async (query: string): Promise<VaultStart | undefined> => {
+    const pending = parsePending(parseJson(options.settings.read(SIGN_IN_KEY)));
+    options.settings.write(SIGN_IN_KEY, undefined);
+    const params = new URLSearchParams(query);
+    const code = params.get("code");
+    // Not a sign-in this app started: as if the page opened anywhere else.
+    if (pending === undefined || params.get("state") !== pending.state) return undefined;
+    if (code === null)
+      return { _tag: "ServerTrouble", server: pending.server, trouble: "signedOut" };
+    const tokens = await serverAt(pending.server, options.fetch).tokens(
+      pending.tokenEndpoint,
+      {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: pending.verifier,
+        resource: pending.server,
+      },
+      now(),
+    );
+    if (tokens._tag === "Err") {
+      return { _tag: "ServerTrouble", server: pending.server, trouble: "signedOut" };
+    }
+    saveConnection({
+      server: pending.server,
+      tokenEndpoint: pending.tokenEndpoint,
+      tokens: tokens.value,
+    });
+    return undefined;
+  };
+
+  /** Where the app stands on the server signed in to; undefined when none is. */
+  const startOnServer = async (): Promise<VaultStart | undefined> => {
+    const connection = loadConnection();
+    if (connection === undefined) return undefined;
+    const server = connection.server;
+    const trouble = await serverAt(server, options.fetch).compatibility();
+    if (trouble !== undefined) return { _tag: "ServerTrouble", server, trouble };
+    // Listing the vaults also finds out whether the server still accepts this sign-in.
+    const vaults = await serverAt(server, options.fetch).vaults(await accessToken());
+    if (vaults._tag === "Err") {
+      const signedOut = vaults.error._tag === "Refused" && vaults.error.status === 401;
+      return { _tag: "ServerTrouble", server, trouble: signedOut ? "signedOut" : "unreachable" };
+    }
+    const chosen = vaults.value.find((vault) => vault.id === connection.vault?.id);
+    if (chosen !== undefined) return { _tag: "Ready", vault: vaultOn(server, chosen) };
+    const [only, ...others] = vaults.value;
+    if (only !== undefined && others.length === 0) {
+      saveConnection({ ...connection, vault: only });
+      return { _tag: "Ready", vault: vaultOn(server, only) };
+    }
+    return { _tag: "ChooseServerVault", server, vaults: vaults.value };
+  };
+
+  let callback = options.callback;
+  /**
+   * Finishing the sign-in the page came back from, shared by every start:
+   * React's StrictMode starts twice at once, and a code is exchanged once.
+   */
+  let signingIn: Promise<VaultStart | undefined> | undefined;
+
+  const signIn = async (address: string): AsyncResult<void, SignInFailed> => {
+    const server = originOf(address);
+    if (server === undefined) return err(new SignInFailed("invalidAddress"));
+    const at = serverAt(server, options.fetch);
+    const trouble = await at.compatibility();
+    if (trouble !== undefined && trouble !== "signedOut") return err(new SignInFailed(trouble));
+    const endpoints = await at.endpoints();
+    if (endpoints._tag === "Err") return err(new SignInFailed("unreachable"));
+    const verifier = randomString();
+    const state = randomString();
+    options.settings.write(
+      SIGN_IN_KEY,
+      JSON.stringify({ server, tokenEndpoint: endpoints.value.token, verifier, state }),
+    );
+    const url = new URL(endpoints.value.authorize);
+    url.search = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      scope: "read write",
+      state,
+      code_challenge: await challengeOf(verifier),
+      code_challenge_method: "S256",
+      resource: server,
+    }).toString();
+    options.redirect(url.toString());
+    return ok(undefined);
+  };
+
+  const signedInServer = (): Result<Connection, ServerRequestFailed> => {
+    const connection = loadConnection();
+    return connection === undefined
+      ? err(new ServerRequestFailed("Not signed in to a Kushi server."))
+      : ok(connection);
+  };
+
+  const server: ServerSignIn = {
+    suggestedAddress: options.appOrigin,
+    signIn,
+    choose: (vault) => {
+      const connection = loadConnection();
+      if (connection !== undefined) saveConnection({ ...connection, vault });
+      return vaultOn(connection?.server ?? "", vault);
+    },
+    create: async (name) => {
+      const connection = signedInServer();
+      if (connection._tag === "Err") return connection;
+      const created = await serverAt(connection.value.server, options.fetch).createVault(
+        await accessToken(),
+        name,
+      );
+      if (created._tag === "Err") return err(new ServerRequestFailed(created.error));
+      saveConnection({ ...connection.value, vault: created.value });
+      return ok(vaultOn(connection.value.server, created.value));
+    },
+    forget: () => saveConnection(undefined),
+  };
+
+  return {
+    start: async () => {
+      if (callback !== undefined) {
+        signingIn = finishSignIn(callback);
+        callback = undefined;
+      }
+      const finished = await signingIn;
+      return finished ?? (await startOnServer()) ?? local.start();
+    },
+    open: async () => {
+      const opened = await local.open();
+      if (opened._tag === "Ok" && opened.value._tag === "Opened") server.forget();
+      return opened;
+    },
+    resume: async () => {
+      const resumed = await local.resume();
+      if (resumed._tag === "Resumed") server.forget();
+      return resumed;
+    },
+    server,
+  };
+};

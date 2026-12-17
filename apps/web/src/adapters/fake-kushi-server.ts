@@ -1,0 +1,212 @@
+// A Kushi server for the app's tests: its OAuth endpoints, its list of
+// vaults and the vaults themselves, in memory. It checks what a real server
+// checks of a sign-in (the PKCE verifier, the client, the redirect URI), so
+// a test that signs in proves the app sends what a server needs.
+import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { err, panic, type Result } from "@kushi/core/lib/result/index.ts";
+import type { Fetch, HttpResponse } from "@kushi/core/sync/http-server-vault.ts";
+import {
+  createMemoryServerVault,
+  Forbidden,
+  type MemoryServerSeed,
+  type ServerVault,
+} from "@kushi/core/sync/index.ts";
+import type { OpenServerVault } from "./kushi-server-source.ts";
+
+const response = (status: number, body: unknown): HttpResponse => ({
+  status,
+  headers: { get: () => null },
+  arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(body)).buffer,
+  json: async () => body,
+});
+
+const base64Url = (bytes: Uint8Array): string =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+
+const s256 = async (verifier: string): Promise<string> =>
+  base64Url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
+  );
+
+type Issued = {
+  readonly challenge: string;
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly resource: string;
+};
+
+export type FakeKushiServer = ReturnType<typeof fakeKushiServer>;
+
+/**
+ * A Kushi server at `origin` holding `vaults` (seeds by vault name),
+ * speaking protocol version `apiVersion`. Its tokens last an hour.
+ */
+export const fakeKushiServer = (options: {
+  readonly origin?: string;
+  readonly apiVersion?: number;
+  readonly vaults: Readonly<Record<string, MemoryServerSeed>>;
+}) => {
+  const origin = options.origin ?? "https://kushi.test";
+  const vaults = new Map<string, { name: string; vault: ServerVault }>();
+  const addVault = (name: string, seed: MemoryServerSeed) => {
+    const id = `vault-${vaults.size + 1}`;
+    vaults.set(id, { name, vault: createMemoryServerVault(seed) });
+    return { id, name };
+  };
+  for (const [name, seed] of Object.entries(options.vaults)) addVault(name, seed);
+
+  const codes = new Map<string, Issued>();
+  const accessTokens = new Set<string>();
+  const refreshTokens = new Set<string>();
+  /** Every file read from a vault, by path, oldest first. */
+  const reads: NotePath[] = [];
+  let issued = 0;
+
+  const newTokens = () => {
+    issued += 1;
+    const access = `access-${issued}`;
+    const refresh = `refresh-${issued}`;
+    accessTokens.add(access);
+    refreshTokens.add(refresh);
+    return { access_token: access, refresh_token: refresh, expires_in: 3600, token_type: "bearer" };
+  };
+
+  const signedIn = (headers: Record<string, string>) =>
+    accessTokens.has((headers["Authorization"] ?? "").replace(/^Bearer /, ""));
+
+  const token = async (body: string): Promise<HttpResponse> => {
+    const form = new URLSearchParams(body);
+    if (form.get("grant_type") === "refresh_token") {
+      const refresh = form.get("refresh_token") ?? "";
+      if (!refreshTokens.delete(refresh)) return response(400, { error: "invalid_grant" });
+      return response(200, newTokens());
+    }
+    const issuedFor = codes.get(form.get("code") ?? "");
+    codes.delete(form.get("code") ?? "");
+    if (
+      issuedFor === undefined ||
+      issuedFor.clientId !== form.get("client_id") ||
+      issuedFor.redirectUri !== form.get("redirect_uri") ||
+      issuedFor.resource !== form.get("resource") ||
+      issuedFor.challenge !== (await s256(form.get("code_verifier") ?? ""))
+    ) {
+      return response(400, { error: "invalid_grant" });
+    }
+    return response(200, newTokens());
+  };
+
+  const fetch: Fetch = async (url, init) => {
+    if (!url.startsWith(origin)) return panic(`The fake server is at ${origin}, not ${url}`);
+    const path = url.slice(origin.length);
+    const route = `${init.method} ${path}`;
+    if (route === "GET /.well-known/kushi") {
+      return response(200, { apiVersion: options.apiVersion ?? 1 });
+    }
+    if (route === "GET /.well-known/oauth-authorization-server") {
+      return response(200, {
+        issuer: origin,
+        authorization_endpoint: `${origin}/authorize`,
+        token_endpoint: `${origin}/oauth/token`,
+      });
+    }
+    if (route === "POST /oauth/token") {
+      return token(typeof init.body === "string" ? init.body : "");
+    }
+    if (path === "/api/vaults") {
+      if (!signedIn(init.headers)) return response(401, { error: "invalid_token" });
+      if (init.method === "GET") {
+        return response(200, {
+          vaults: [...vaults].map(([id, { name }]) => ({ id, name })),
+        });
+      }
+      const name: unknown = JSON.parse(typeof init.body === "string" ? init.body : "{}");
+      return response(
+        201,
+        addVault(
+          typeof name === "object" &&
+            name !== null &&
+            "name" in name &&
+            typeof name.name === "string"
+            ? name.name
+            : "",
+          { files: {} },
+        ),
+      );
+    }
+    return response(404, { error: "no_such_route" });
+  };
+
+  /** The vault named `name`, to change it as another device would. */
+  const vault = (name: string): ServerVault =>
+    [...vaults.values()].find((entry) => entry.name === name)?.vault ??
+    panic(`The fake server has no vault named ${name}`);
+
+  /**
+   * Opens a vault as the app would over HTTP: each request is refused
+   * without a token the server gave and still accepts, and each file read
+   * is recorded.
+   */
+  const openVault: OpenServerVault = ({ vault: id, accessToken }) => {
+    const found = vaults.get(id) ?? panic(`The fake server has no vault ${id}`);
+    const inner = found.vault;
+    const guarded =
+      <A extends unknown[], T>(
+        call: (...args: A) => Promise<T>,
+      ): ((...args: A) => Promise<T | Result<never, Forbidden>>) =>
+      async (...args) =>
+        accessTokens.has(await accessToken()) ? call(...args) : err(new Forbidden());
+    return {
+      apiVersion: guarded(inner.apiVersion),
+      list: guarded(inner.list),
+      changesSince: guarded(inner.changesSince),
+      read: guarded(async (path: NotePath) => {
+        reads.push(path);
+        return inner.read(path);
+      }),
+      write: guarded(inner.write),
+      create: guarded(inner.create),
+      createFolder: guarded(inner.createFolder),
+      deleteFile: guarded(inner.deleteFile),
+      deleteFolder: guarded(inner.deleteFolder),
+    };
+  };
+
+  return {
+    origin,
+    fetch,
+    openVault,
+    vault,
+    /** The paths of the files the app has read, oldest first. */
+    reads: (): readonly string[] => [...reads],
+    /**
+     * The person approves the sign-in the app sent the browser to at
+     * `authorizeUrl`: the query the server sends the browser back with.
+     */
+    approve: (authorizeUrl: string): string => {
+      const url = new URL(authorizeUrl);
+      const params = url.searchParams;
+      if (url.origin + url.pathname !== `${origin}/authorize`) {
+        return panic(`Not this server's sign-in page: ${authorizeUrl}`);
+      }
+      if (params.get("code_challenge_method") !== "S256") return panic("PKCE must use S256");
+      const code = `code-${codes.size + 1}-${Math.random()}`;
+      codes.set(code, {
+        challenge: params.get("code_challenge") ?? "",
+        clientId: params.get("client_id") ?? "",
+        redirectUri: params.get("redirect_uri") ?? "",
+        resource: params.get("resource") ?? "",
+      });
+      return `?${new URLSearchParams({ code, state: params.get("state") ?? "" }).toString()}`;
+    },
+    /** Every access token given so far expires; refresh tokens still work. */
+    expireAccessTokens: () => accessTokens.clear(),
+    /** Takes back every token, as revoking the app's access would. */
+    revokeAll: () => {
+      accessTokens.clear();
+      refreshTokens.clear();
+    },
+  };
+};

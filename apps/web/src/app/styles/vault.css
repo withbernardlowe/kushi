@@ -192,6 +192,42 @@
   }
 }
 
+/* 連到 Kushi 伺服器 and 建立筆記庫: a label, a TextField and the button
+   under it, the same width, in the middle of EmptyVault. */
+.server-connect {
+  display: grid;
+  gap: var(--space-2);
+  inline-size: min(100%, 22rem);
+  text-align: start;
+
+  & label {
+    font: var(--ui-section);
+    color: var(--ink-meta);
+  }
+
+  & .button {
+    justify-self: center;
+  }
+}
+
+/* Why the server cannot be used, under the form. */
+.server-connect-problem {
+  font: var(--ui-section);
+  color: var(--danger);
+  text-align: center;
+}
+
+/* The vaults on the server, one button each. */
+.server-vaults {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* 搬移到…: the folders listed as LinkSuggest lists files, the chosen one on
    the label tint; one that already has the name is faint. */
 .move-dialog[open] {

@@ -1,5 +1,6 @@
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
+import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 
 /**
  * Where the app stands when it starts. The app shows only these; how a
@@ -16,7 +17,54 @@ export type VaultStart =
    */
   | { readonly _tag: "NeedsPermission"; readonly name: string }
   /** A vault ready to read. */
-  | { readonly _tag: "Ready"; readonly vault: Vault };
+  | { readonly _tag: "Ready"; readonly vault: Vault }
+  /** Signed in to a Kushi server, but no vault on it chosen yet. */
+  | {
+      readonly _tag: "ChooseServerVault";
+      readonly server: string;
+      readonly vaults: readonly VaultSummary[];
+    }
+  /** Connected to a Kushi server last time, and it cannot be used now. */
+  | { readonly _tag: "ServerTrouble"; readonly server: string; readonly trouble: ServerTrouble };
+
+/**
+ * Why a Kushi server cannot be used: it speaks an older protocol than this
+ * Kushi (outdatedServer) or a newer one (outdatedApp), it cannot be reached,
+ * or it no longer accepts this device's sign-in.
+ */
+export type ServerTrouble = "outdatedServer" | "outdatedApp" | "unreachable" | "signedOut";
+
+/** What stopped a sign-in before it left for the server. */
+export class SignInFailed {
+  readonly _tag = "SignInFailed";
+  constructor(readonly reason: "invalidAddress" | Exclude<ServerTrouble, "signedOut">) {}
+}
+
+/** A request to the Kushi server failed while choosing or creating a vault. */
+export class ServerRequestFailed {
+  readonly _tag = "ServerRequestFailed";
+  constructor(readonly cause: unknown) {}
+}
+
+/**
+ * Remote mode on a Kushi server (遠端模式): signing in, then choosing the
+ * vault. `start` comes back to the server signed in to last time.
+ */
+export interface ServerSignIn {
+  /** The address the sign-in form starts with: this app's own origin, which may be a server too. */
+  readonly suggestedAddress: string;
+  /**
+   * Checks the server at `address` and sends the browser to its sign-in
+   * page; the page comes back to the app, and `start` finishes the sign-in.
+   */
+  readonly signIn: (address: string) => AsyncResult<void, SignInFailed>;
+  /** Opens `vault` on the server signed in to, and remembers it for next time. */
+  readonly choose: (vault: VaultSummary) => Vault;
+  /** Creates a vault named `name` on the server and opens it. */
+  readonly create: (name: string) => AsyncResult<Vault, ServerRequestFailed>;
+  /** Forgets the server, so the next start is in local mode: a local folder was opened. */
+  readonly forget: () => void;
+}
 
 /** What came of asking for a folder. Cancelling the picker is not an error. */
 export type OpenOutcome =
@@ -50,4 +98,6 @@ export interface VaultSource {
    * for. Needs a user gesture.
    */
   readonly resume: () => Promise<ResumeOutcome>;
+  /** Connecting to a Kushi server, where this app offers it. */
+  readonly server?: ServerSignIn;
 }

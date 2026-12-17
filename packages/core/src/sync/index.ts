@@ -12,6 +12,7 @@ export type {
   Unsubscribe,
   VaultAdapter,
 } from "./capabilities.ts";
+export { applyChanges } from "./file-list.ts";
 export {
   DEFAULT_IGNORE_TEXT,
   type EntryKind,

@@ -12,6 +12,14 @@ test("/.well-known/kushi reports the API version", async () => {
   expect(await response.json()).toEqual({ apiVersion: 1 });
 });
 
+test("/.well-known/kushi can be read by a Kushi app on another origin", async () => {
+  const response = await worker.default.fetch("https://kushi.test/.well-known/kushi", {
+    headers: { Origin: "https://app.example.com" },
+  });
+
+  expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+});
+
 // The deploy wizard's "server only" choice deploys without the app's static
 // files, so there is no ASSETS binding.
 describe("deployed without the app", () => {
