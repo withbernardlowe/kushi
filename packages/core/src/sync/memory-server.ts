@@ -23,13 +23,16 @@ import {
   type ChangeEvent,
   type ChangeListener,
   type ContentHash,
+  type HistoryVersion,
   type ListEntry,
   type ReadNote,
   type RewrittenNote,
   type ServerVault,
   type ServerVersion,
+  NotInTrash,
   VersionConflict,
 } from "./protocol.ts";
+import { keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
 
@@ -51,8 +54,32 @@ const parsePath = (raw: string): NotePath =>
     Err: () => panic(`"${raw}" is not a path a memory server can hold`),
   });
 
+/** A version in a file's history. */
+type StoredVersion = {
+  readonly id: string;
+  readonly startedAt: number;
+  readonly savedAt: number;
+  readonly device: string;
+  readonly content: Uint8Array<ArrayBuffer>;
+  readonly hash: ContentHash;
+};
+
+/** A deleted file in the trash. */
+type TrashedEntry = {
+  readonly id: string;
+  readonly path: NotePath;
+  readonly deletedAt: number;
+  readonly content: Uint8Array<ArrayBuffer>;
+  readonly hash: ContentHash;
+};
+
+/** The device a vault of the memory server writes as, unless opened with `asDevice`. */
+const THIS_DEVICE = "memory";
+
 /** A vault on the memory server: the sync protocol, and what tests do to the server itself. */
 export type MemoryServerVault = ServerVault & {
+  /** The same vault, written to by the device `device`, as its history tells writes apart. */
+  readonly asDevice: (device: string) => ServerVault;
   /** Drops every subscription's connection, as a network outage would: each is told it is lost. */
   readonly dropConnections: () => void;
   /** How many subscriptions are in place. */
@@ -71,6 +98,15 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
   const folders = new Set<NotePath>();
   /** The change log; a cursor is how many of its events a client has seen. */
   const log: ChangeEvent[] = [];
+  /** Each file's history, oldest version first, by path. */
+  const history = new Map<NotePath, StoredVersion[]>();
+  /** The deleted files, oldest first. */
+  let trash: TrashedEntry[] = [];
+  let lastId = 0;
+  const newId = () => {
+    lastId += 1;
+    return `h${lastId}`;
+  };
   /** Each subscription, and how many events of the log it has been given. */
   const subscribers = new Map<ChangeListener, { seen: number }>();
 
@@ -99,7 +135,49 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       : panic(`"${cursor}" is not a cursor this memory server gave`);
   };
 
-  const store = (path: NotePath, content: Uint8Array<ArrayBuffer>): StoredFile => {
+  /** Keeps `file`, just written at `path` by `device`, in the history: see `startsNewVersion`. */
+  const remember = (path: NotePath, file: StoredFile, device: string, fresh: boolean) => {
+    const now = Date.now();
+    const versions = history.get(path) ?? [];
+    const newest = versions.at(-1);
+    const saved = { savedAt: now, content: file.content, hash: file.hash };
+    if (fresh || newest === undefined || startsNewVersion(newest, device, now)) {
+      versions.push({ id: newId(), startedAt: now, device, ...saved });
+    } else {
+      versions[versions.length - 1] = { ...newest, ...saved };
+    }
+    history.set(path, versions);
+  };
+
+  /** Whether the server would keep `content` at `path` as a note's text: a `.md` file in UTF-8. */
+  const isText = (path: NotePath, content: Uint8Array<ArrayBuffer>) =>
+    isNote(path) && decodeUtf8(content)._tag === "Ok";
+
+  /** Forgets what is kept no longer: the trash and attachments' old versions past 30 days. */
+  const purge = () => {
+    const since = keptSince(Date.now());
+    trash = trash.filter((entry) => entry.deletedAt >= since);
+    for (const [path, versions] of history) {
+      if (versions.length === 0 || isText(path, versions.at(-1)?.content ?? new Uint8Array())) {
+        continue;
+      }
+      history.set(
+        path,
+        versions.filter((version, index) => index === versions.length - 1 || version.savedAt >= since),
+      );
+    }
+  };
+
+  /**
+   * Stores `content` at `path` as written by `device`; `fresh` starts a new
+   * history version whatever the rule says.
+   */
+  const store = (
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+    device: string,
+    fresh = false,
+  ): StoredFile => {
     lastVersion += 1;
     // Copied, so a caller changing its array later does not change the file.
     const file = {
@@ -108,13 +186,14 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       hash: sha256Hex(content),
     };
     files.set(path, file);
+    remember(path, file, device, fresh);
     return file;
   };
 
   for (const [raw, content] of Object.entries(seed.files)) {
     const path = parsePath(raw);
     for (const folder of foldersAbove(path)) folders.add(folder);
-    store(path, typeof content === "string" ? encodeUtf8(content) : content);
+    store(path, typeof content === "string" ? encodeUtf8(content) : content, "seed", true);
   }
   for (const raw of seed.folders ?? []) {
     const path = parsePath(raw);
@@ -173,6 +252,10 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       folders.delete(path);
       folders.add(movedAlong(path, from, to));
     }
+    for (const [path, versions] of [...history].filter(([each]) => isWithin(each, from))) {
+      history.delete(path);
+      history.set(movedAlong(path, from, to), versions);
+    }
     logged({ type: folder ? "moveFolder" : "moveFile", from, to });
   };
 
@@ -186,7 +269,8 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
     })),
   ];
 
-  return {
+  /** The vault as the device `device` uses it. */
+  const vaultAs = (device: string): ServerVault => ({
     apiVersion: async () => ok(API_VERSION),
     list: async () => ok({ entries: entries(), cursor: String(log.length) }),
     changesSince: async (cursor) => {
@@ -217,14 +301,14 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
       if (file.version !== expected) return err(new VersionConflict(path, file.version));
-      const { version, hash } = store(path, content);
+      const { version, hash } = store(path, content, device);
       logged({ type: "write", path, version, hash, reason: "edit" });
       return ok({ version, hash });
     },
     create: async (path, content) =>
       gen(function* () {
         addFolders(yield* placeFor(path));
-        const { version, hash } = store(path, content);
+        const { version, hash } = store(path, content, device, true);
         logged({ type: "create", entry: { kind: "file", path, version, hash } });
         return { version, hash };
       }),
@@ -237,6 +321,7 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       if (file === undefined) return err(new FileNotFound(path));
       if (file.version !== expected) return err(new VersionConflict(path, file.version));
       files.delete(path);
+      trash.push({ id: newId(), path, deletedAt: Date.now(), content: file.content, hash: file.hash });
       logged({ type: "delete", path });
       return ok(undefined);
     },
@@ -262,17 +347,11 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       moveEntries(from, to, folder);
       const rewritten = rewriteLinks(plan, toCheck).map((rewrite): RewrittenNote => {
         const path = plan.moves.get(rewrite.path) ?? rewrite.path;
-        const { version, hash } = store(path, encodeUtf8(rewrite.text));
+        const { version, hash } = store(path, encodeUtf8(rewrite.text), device);
         logged({ type: "write", path, version, hash, reason: "renameLinks" });
         return { path, version, hash };
       });
       return ok({ rewritten });
-    },
-    subscribers: () => subscribers.size,
-    dropConnections: () => {
-      const dropped = [...subscribers.keys()];
-      subscribers.clear();
-      for (const listener of dropped) listener.lost();
     },
     deleteFolder: async (path) => {
       if (!folders.has(path)) return err(new FileNotFound(path));
@@ -290,6 +369,60 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
         return text._tag === "Ok" ? [{ path, text: text.value }] : [];
       });
       return ok(searchNotes(notes, query));
+    },
+    history: async (path) => {
+      if (!files.has(path)) return err(new FileNotFound(path));
+      purge();
+      return ok(
+        (history.get(path) ?? [])
+          .map(({ id, savedAt, hash }): HistoryVersion => ({ id, savedAt, hash }))
+          .toReversed(),
+      );
+    },
+    readVersion: async (path, id) => {
+      purge();
+      const found = files.has(path) ? history.get(path)?.find((each) => each.id === id) : undefined;
+      if (found === undefined) return err(new FileNotFound(path));
+      return ok({ content: found.content.slice(), hash: found.hash });
+    },
+    restoreVersion: async (path, id, expected) => {
+      purge();
+      const file = files.get(path);
+      const found = history.get(path)?.find((each) => each.id === id);
+      if (file === undefined || found === undefined) return err(new FileNotFound(path));
+      if (file.version !== expected) return err(new VersionConflict(path, file.version));
+      const { version, hash } = store(path, found.content, device, true);
+      logged({ type: "write", path, version, hash, reason: "edit" });
+      return ok({ version, hash });
+    },
+    trash: async () => {
+      purge();
+      return ok(
+        trash.map(({ id, path, deletedAt, hash }) => ({ id, path, deletedAt, hash })).toReversed(),
+      );
+    },
+    restoreTrashed: async (id) => {
+      purge();
+      const entry = trash.find((each) => each.id === id);
+      if (entry === undefined) return err(new NotInTrash(id));
+      const place = placeFor(entry.path);
+      if (place._tag === "Err") return place;
+      addFolders(place.value);
+      trash = trash.filter((each) => each !== entry);
+      const { version, hash } = store(entry.path, entry.content, device, true);
+      logged({ type: "create", entry: { kind: "file", path: entry.path, version, hash } });
+      return ok({ path: entry.path, version, hash });
+    },
+  });
+
+  return {
+    ...vaultAs(THIS_DEVICE),
+    asDevice: vaultAs,
+    subscribers: () => subscribers.size,
+    dropConnections: () => {
+      const dropped = [...subscribers.keys()];
+      subscribers.clear();
+      for (const listener of dropped) listener.lost();
     },
   };
 };

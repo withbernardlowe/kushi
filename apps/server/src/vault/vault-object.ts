@@ -11,10 +11,12 @@ import {
 import { type MovePlan, type NoteToCheck, rewriteLinks } from "@kushi/core/editor/core/index.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "@kushi/core/sync/server-move.ts";
 import { type ErrorBody, parseChangeEvent } from "@kushi/core/sync/http-server-vault.ts";
+import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
 import type {
   ChangeEvent,
   Changes,
   ContentHash,
+  HistoryVersion,
   ListEntry,
   Listing,
   ReadNote,
@@ -22,6 +24,9 @@ import type {
   MoveOptions,
   RewrittenNote,
   ServerVersion,
+  TrashedFile,
+  Untrashed,
+  VersionContent,
   Written,
 } from "@kushi/core/sync/protocol.ts";
 import {
@@ -52,6 +57,24 @@ type FileRow = {
   kind: "file" | "directory";
   version: string;
   hash: string | null;
+  text: string | null;
+};
+
+type HistoryRow = {
+  seq: number;
+  path: string;
+  started_at: number;
+  saved_at: number;
+  device: string;
+  hash: string;
+  text: string | null;
+};
+
+type TrashRow = {
+  seq: number;
+  path: string;
+  deleted_at: number;
+  hash: string;
   text: string | null;
 };
 
@@ -256,7 +279,18 @@ export class VaultObject extends DurableObject {
     }
   }
 
-  private storeFile(path: NotePath, hash: ContentHash, text: string | null): ServerVersion {
+  /**
+   * Stores the content at `path` as written by `device`, and keeps it in the
+   * file's history (see `startsNewVersion`); `fresh` starts a new history
+   * version whatever the rule says.
+   */
+  private storeFile(
+    path: NotePath,
+    hash: ContentHash,
+    text: string | null,
+    device: string,
+    fresh = false,
+  ): ServerVersion {
     const version = crypto.randomUUID();
     this.sql.exec(
       "INSERT OR REPLACE INTO files (path, kind, version, hash, text) VALUES (?, 'file', ?, ?, ?)",
@@ -266,7 +300,76 @@ export class VaultObject extends DurableObject {
       text,
     );
     indexLinks(this.sql, path, text ?? "");
+    this.remember(path, hash, text, device, fresh);
     return version;
+  }
+
+  private remember(
+    path: NotePath,
+    hash: ContentHash,
+    text: string | null,
+    device: string,
+    fresh: boolean,
+  ): void {
+    const now = Date.now();
+    const newest = this.sql
+      .exec<HistoryRow>("SELECT * FROM history WHERE path = ? ORDER BY seq DESC LIMIT 1", path)
+      .toArray()[0];
+    if (
+      fresh ||
+      newest === undefined ||
+      startsNewVersion({ startedAt: newest.started_at, device: newest.device }, device, now)
+    ) {
+      this.sql.exec(
+        "INSERT INTO history (path, started_at, saved_at, device, hash, text) VALUES (?, ?, ?, ?, ?, ?)",
+        path,
+        now,
+        now,
+        device,
+        hash,
+        text,
+      );
+    } else {
+      this.sql.exec(
+        "UPDATE history SET saved_at = ?, hash = ?, text = ? WHERE seq = ?",
+        now,
+        hash,
+        text,
+        newest.seq,
+      );
+    }
+  }
+
+  /**
+   * Forgets what is kept no longer: files in the trash for 30 days, and an
+   * attachment's versions saved 30 days ago, except its newest. A note's
+   * versions stay for good. Attachments themselves stay in R2, which every
+   * vault shares by content.
+   */
+  private purge(): void {
+    const since = keptSince(Date.now());
+    this.sql.exec("DELETE FROM trash WHERE deleted_at < ?", since);
+    this.sql.exec(
+      `DELETE FROM history WHERE text IS NULL AND saved_at < ?
+       AND seq NOT IN (SELECT MAX(seq) FROM history GROUP BY path)`,
+      since,
+    );
+  }
+
+  /** The version `id` of the file at `path`, when there is such a file and version. */
+  private versionRow(path: NotePath, id: string): HistoryRow | undefined {
+    if (this.row(path)?.kind !== "file" || !/^\d+$/.test(id)) return undefined;
+    return this.sql
+      .exec<HistoryRow>("SELECT * FROM history WHERE seq = ? AND path = ?", Number(id), path)
+      .toArray()[0];
+  }
+
+  /** The bytes of a note's text, or of an attachment in R2. */
+  private async contentOf(path: string, hash: string, text: string | null) {
+    if (text !== null) return encodeUtf8(text);
+    const object = await this.env.ATTACHMENTS.get(hash);
+    if (object === null) return panic(`The attachment ${hash} of ${path} is missing.`);
+    return new Uint8Array(await object.arrayBuffer());
   }
 
   /** Every file's path. */
@@ -308,6 +411,7 @@ export class VaultObject extends DurableObject {
     for (const [table, column] of [
       ["files", "path"],
       ["links", "source"],
+      ["history", "path"],
     ] as const) {
       this.sql.exec(
         `UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1)
@@ -386,13 +490,82 @@ export class VaultObject extends DurableObject {
   async read(path: NotePath): Promise<Outcome<StoredRead>> {
     const row = this.row(path);
     if (row?.kind !== "file" || row.hash === null) return refused("not_found");
-    if (row.text !== null) {
-      return done({ content: encodeUtf8(row.text), version: row.version, hash: row.hash });
-    }
-    const object = await this.env.ATTACHMENTS.get(row.hash);
-    if (object === null) return panic(`The attachment ${row.hash} of ${path} is missing.`);
-    const content = new Uint8Array(await object.arrayBuffer());
+    const content = await this.contentOf(path, row.hash, row.text);
     return done({ content, version: row.version, hash: row.hash });
+  }
+
+  /** The history of the file at `path`, newest first. */
+  history(path: NotePath): Outcome<HistoryVersion[]> {
+    if (this.row(path)?.kind !== "file") return refused("not_found");
+    this.purge();
+    const versions = this.sql
+      .exec<HistoryRow>(
+        "SELECT seq, saved_at, hash FROM history WHERE path = ? ORDER BY seq DESC",
+        path,
+      )
+      .toArray()
+      .map((row) => ({ id: String(row.seq), savedAt: row.saved_at, hash: row.hash }));
+    return done(versions);
+  }
+
+  /** The bytes of the version `id` of the file at `path`. */
+  async readVersion(path: NotePath, id: string): Promise<Outcome<VersionContent>> {
+    this.purge();
+    const row = this.versionRow(path, id);
+    if (row === undefined) return refused("not_found");
+    return done({ content: await this.contentOf(path, row.hash, row.text), hash: row.hash });
+  }
+
+  /** Puts the version `id` back as the content of the file at `path`, if it is still at `expected`. */
+  restoreVersion(
+    path: NotePath,
+    id: string,
+    expected: ServerVersion,
+    device = "",
+  ): Outcome<Written> {
+    return this.ctx.storage.transactionSync(() => {
+      this.purge();
+      const restored = this.versionRow(path, id);
+      const row = this.row(path);
+      if (restored === undefined || row === undefined) return refused("not_found");
+      if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      const version = this.storeFile(path, restored.hash, restored.text, device, true);
+      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" });
+      return done({ version, hash: restored.hash });
+    });
+  }
+
+  /** The files in the trash, the most recently deleted first. */
+  trash(): TrashedFile[] {
+    this.purge();
+    return this.sql
+      .exec<TrashRow>("SELECT seq, path, deleted_at, hash FROM trash ORDER BY seq DESC")
+      .toArray()
+      .map((row) => ({
+        id: String(row.seq),
+        path: storedPath(row.path),
+        deletedAt: row.deleted_at,
+        hash: row.hash,
+      }));
+  }
+
+  /** Puts the file `id` back from the trash where it was. */
+  restoreTrashed(id: string, device = ""): Outcome<Untrashed> {
+    return this.ctx.storage.transactionSync(() => {
+      this.purge();
+      const trashed = /^\d+$/.test(id)
+        ? this.sql.exec<TrashRow>("SELECT * FROM trash WHERE seq = ?", Number(id)).toArray()[0]
+        : undefined;
+      if (trashed === undefined) return refused("not_in_trash");
+      const path = storedPath(trashed.path);
+      const place = this.placeFor(path);
+      if (place._tag === "Err") return refused(place.error.error, { path });
+      this.addFolders(place.value);
+      this.sql.exec("DELETE FROM trash WHERE seq = ?", trashed.seq);
+      const version = this.storeFile(path, trashed.hash, trashed.text, device, true);
+      this.log({ type: "create", entry: { kind: "file", path, version, hash: trashed.hash } });
+      return done({ path, version, hash: trashed.hash });
+    });
   }
 
   /**
@@ -422,25 +595,30 @@ export class VaultObject extends DurableObject {
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
     expected: ServerVersion,
+    device = "",
   ): Promise<Outcome<Written>> {
     const { hash, text } = await this.prepare(path, content);
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "file") return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
-      const version = this.storeFile(path, hash, text);
+      const version = this.storeFile(path, hash, text, device);
       this.log({ type: "write", path, version, hash, reason: "edit" });
       return done({ version, hash });
     });
   }
 
-  async create(path: NotePath, content: Uint8Array<ArrayBuffer>): Promise<Outcome<Written>> {
+  async create(
+    path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
+    device = "",
+  ): Promise<Outcome<Written>> {
     const { hash, text } = await this.prepare(path, content);
     return this.ctx.storage.transactionSync(() => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
       this.addFolders(place.value);
-      const version = this.storeFile(path, hash, text);
+      const version = this.storeFile(path, hash, text, device, true);
       this.log({ type: "create", entry: { kind: "file", path, version, hash } });
       return done({ version, hash });
     });
@@ -455,11 +633,20 @@ export class VaultObject extends DurableObject {
     });
   }
 
+  /** Deletes the file at `path`, if it is still at `expected`, into the trash. */
   deleteFile(path: NotePath, expected: ServerVersion): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
-      if (row?.kind !== "file") return refused("not_found");
+      if (row?.kind !== "file" || row.hash === null) return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
+      this.purge();
+      this.sql.exec(
+        "INSERT INTO trash (path, deleted_at, hash, text) VALUES (?, ?, ?, ?)",
+        path,
+        Date.now(),
+        row.hash,
+        row.text,
+      );
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
       this.sql.exec("DELETE FROM links WHERE source = ?", path);
       this.log({ type: "delete", path });
@@ -471,7 +658,7 @@ export class VaultObject extends DurableObject {
    * Moves the file or folder at `from` to `to`, and with `links: "rewrite"`
    * rewrites the links the move changes, all in one transaction.
    */
-  move(from: NotePath, to: NotePath, options: MoveOptions): Outcome<Moved> {
+  move(from: NotePath, to: NotePath, options: MoveOptions, device = ""): Outcome<Moved> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(from);
       if (row === undefined) return refused("not_found", { path: from });
@@ -492,7 +679,7 @@ export class VaultObject extends DurableObject {
       const rewritten = rewrites.map((rewrite): RewrittenNote => {
         const path = plan.moves.get(rewrite.path) ?? rewrite.path;
         const hash = sha256HexNow(encodeUtf8(rewrite.text));
-        const version = this.storeFile(path, hash, rewrite.text);
+        const version = this.storeFile(path, hash, rewrite.text, device);
         this.log({ type: "write", path, version, hash, reason: "renameLinks" });
         return { path, version, hash };
       });

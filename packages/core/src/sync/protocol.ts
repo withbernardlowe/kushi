@@ -118,6 +118,12 @@ export class VersionConflict {
   ) {}
 }
 
+/** Nothing in the trash has this ID: never there, put back, or kept past 30 days. */
+export class NotInTrash {
+  readonly _tag = "NotInTrash";
+  constructor(readonly id: string) {}
+}
+
 /** The access the client was given does not cover this vault or this request. */
 export class Forbidden {
   readonly _tag = "Forbidden";
@@ -164,11 +170,45 @@ export type RewrittenNote = {
 /** What a move gives: the notes whose links it rewrote. */
 export type Moved = { readonly rewritten: readonly RewrittenNote[] };
 
+/**
+ * A version of a file the server keeps in its history (歷史版本). Writes from
+ * one device within ten minutes share a version (see `startsNewVersion`), so
+ * the newest one holds the file's current content.
+ */
+export type HistoryVersion = {
+  /** Opaque: the server makes it, and a client only sends it back. */
+  readonly id: string;
+  /** When the version was last saved, in milliseconds since the epoch. */
+  readonly savedAt: number;
+  readonly hash: ContentHash;
+};
+
+/** A past version's bytes. */
+export type VersionContent = {
+  readonly content: Uint8Array<ArrayBuffer>;
+  readonly hash: ContentHash;
+};
+
+/** A deleted file, kept in the trash (垃圾桶) for 30 days. */
+export type TrashedFile = {
+  /** Opaque: the server makes it, and a client only sends it back. */
+  readonly id: string;
+  /** Where the file was. */
+  readonly path: NotePath;
+  /** When it was deleted, in milliseconds since the epoch. */
+  readonly deletedAt: number;
+  readonly hash: ContentHash;
+};
+
+/** What putting a file back from the trash gives: where it is, its new version and hash. */
+export type Untrashed = Written & { readonly path: NotePath };
+
 /** The error codes as they travel over the wire. */
 export type ErrorCode =
   | "version_conflict"
   | "already_exists"
   | "not_found"
+  | "not_in_trash"
   | "folder_not_empty"
   | "forbidden"
   | "incompatible_api_version";
@@ -252,6 +292,42 @@ export interface ServerVault {
    * are not searched. The most hits first; see `searchNotes`.
    */
   readonly search: (query: string) => AsyncResult<readonly SearchHit[], RequestError>;
+  /**
+   * The history of the file at `path`, newest first: the newest holds its
+   * current content. A note's versions are kept for good, an attachment's
+   * older ones for 30 days. A file keeps its history when it moves.
+   * FileNotFound: no file is there.
+   */
+  readonly history: (
+    path: NotePath,
+  ) => AsyncResult<readonly HistoryVersion[], FileNotFound | RequestError>;
+  /** The bytes of the version `id` of the file at `path`. FileNotFound: no such file or version. */
+  readonly readVersion: (
+    path: NotePath,
+    id: string,
+  ) => AsyncResult<VersionContent, FileNotFound | RequestError>;
+  /**
+   * Puts the content of the version `id` back as the file's current content,
+   * only if the file is still at `expected`: a write, logged as an edit,
+   * that always starts a new history version, so the restore can be undone.
+   * FileNotFound: no such file or version.
+   */
+  readonly restoreVersion: (
+    path: NotePath,
+    id: string,
+    expected: ServerVersion,
+  ) => AsyncResult<Written, VersionConflict | FileNotFound | RequestError>;
+  /** The deleted files still in the trash, the most recently deleted first. */
+  readonly trash: () => AsyncResult<readonly TrashedFile[], RequestError>;
+  /**
+   * Puts the file `id` back from the trash where it was, with the folders
+   * above it that are missing, logged as created. NotInTrash: no such file
+   * in the trash; AlreadyExists: something is at its path now; FileNotFound:
+   * a file stands where a folder above it should be.
+   */
+  readonly restoreTrashed: (
+    id: string,
+  ) => AsyncResult<Untrashed, NotInTrash | AlreadyExists | FileNotFound | RequestError>;
 }
 
 /** The oldest server version this client still speaks: the one before the current. */

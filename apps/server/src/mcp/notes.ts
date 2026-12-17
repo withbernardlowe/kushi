@@ -5,19 +5,20 @@ import { z } from "zod";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ErrorBody } from "@kushi/core/sync/http-server-vault.ts";
-import { grantedVaults, type Scope } from "../oauth/grant.ts";
+import { grantedVaults, grantIdOf, type Scope } from "../oauth/grant.ts";
 import { failure, type McpGrant, openVault, success, type VaultStub } from "./grant.ts";
 
-const VAULT_ID = z.string().describe("The vault's ID, from list_vaults.");
-const PATH = z.string().describe('The path in the vault, e.g. "projects/kushi.md".');
+export const VAULT_ID = z.string().describe("The vault's ID, from list_vaults.");
+export const PATH = z.string().describe('The path in the vault, e.g. "projects/kushi.md".');
 
 const invalidPath = (raw: string): CallToolResult =>
   failure({ error: "invalid_path" }, `"${raw}" is not a path in a vault.`);
 
 /** What a vault refused, for the file at `path`, as a tool's answer. */
-const refusal = (error: ErrorBody, path: string): CallToolResult => {
+export const refusal = (error: ErrorBody, path: string): CallToolResult => {
   const messages: Record<ErrorBody["error"], string> = {
     not_found: `There is no "${path}".`,
+    not_in_trash: "That file is not in the trash: it was put back, or deleted for good after 30 days.",
     already_exists: `"${path}" already exists.`,
     version_conflict:
       `"${path}" changed since you read it; it is at version ${error.current ?? "?"} now. ` +
@@ -30,10 +31,10 @@ const refusal = (error: ErrorBody, path: string): CallToolResult => {
 };
 
 const CONTENT = z.string().describe("The note's whole text.");
-const VERSION = z.string().describe("The version you read the note at.");
+export const VERSION = z.string().describe("The version you read the note at.");
 
 /** Runs `run` on the note at `raw` in vault `id`, when it is a path and the grant allows `need`. */
-const atNote = async (
+export const atNote = async (
   grant: McpGrant,
   id: string,
   raw: string,
@@ -117,7 +118,12 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     },
     async ({ vault: id, path: raw, content, version }) =>
       atNote(grant, id, raw, "write", async (vault, path) => {
-        const written = await vault.write(path, encodeUtf8(content), version);
+        const written = await vault.write(
+          path,
+          encodeUtf8(content),
+          version,
+          grantIdOf(grant.auth),
+        );
         return written._tag === "Ok"
           ? success({ version: written.value.version })
           : refusal(written.error, raw);
@@ -135,7 +141,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     },
     async ({ vault: id, path: raw, content }) =>
       atNote(grant, id, raw, "write", async (vault, path) => {
-        const created = await vault.create(path, encodeUtf8(content));
+        const created = await vault.create(path, encodeUtf8(content), grantIdOf(grant.auth));
         return created._tag === "Ok"
           ? success({ version: created.value.version })
           : refusal(created.error, raw);

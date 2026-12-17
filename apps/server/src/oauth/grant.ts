@@ -6,6 +6,7 @@ import type { OAuthResourceAuth } from "@cloudflare/workers-oauth-provider";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { Env } from "../env.ts";
 import { accounts } from "../auth/session.ts";
+import { grantOf } from "./grants.ts";
 
 /** The scopes there are. `write` comes with `read`. */
 export const SCOPES = ["read", "write"] as const;
@@ -42,6 +43,12 @@ export const grantedVaults = async (
   const owned = await accounts(env).vaults(auth.userId);
   return owned.filter((vault) => covers(props, vault.id));
 };
+
+/**
+ * The grant a request's token belongs to. A vault's history tells devices
+ * apart by it, as each client on each device signs in on its own.
+ */
+export const grantIdOf = (auth: OAuthResourceAuth): string => grantOf(auth.token)?.id ?? "";
 
 export type VaultAccess =
   | { readonly _tag: "Allowed" }

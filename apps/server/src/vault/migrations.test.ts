@@ -145,3 +145,28 @@ describe("the link index", () => {
     expect(text).toBe("見 [[靈感]]");
   });
 });
+
+describe("history", () => {
+  test("a file a vault held before history existed starts with one version, its content", async () => {
+    const vault = newVault();
+    await runInDurableObject(vault, (_vault, state) => {
+      wipe(state.storage);
+      // The steps before history, and a note stored as they stored it.
+      migrate(state.storage, VAULT_MIGRATIONS.slice(0, 4));
+      state.storage.sql.exec(
+        "INSERT INTO files (path, kind, version, hash, text) VALUES ('舊.md', 'file', 'v1', 'h', '以前寫的')",
+      );
+    });
+    await evictDurableObject(vault);
+
+    const text = await runInDurableObject(vault, async (object) => {
+      const history = object.history(notePath("舊.md"));
+      const [only] = history._tag === "Ok" ? history.value : [];
+      expect(history._tag === "Ok" ? history.value : []).toHaveLength(1);
+      const read = await object.readVersion(notePath("舊.md"), only?.id ?? "");
+      return read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : undefined;
+    });
+
+    expect(text).toBe("以前寫的");
+  });
+});

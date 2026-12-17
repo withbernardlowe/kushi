@@ -92,6 +92,13 @@ export const createMemoryServers = (): MemoryServers => {
       move: async (from, to, options) =>
         (await allowed()) ? vault.move(from, to, options) : forbidden,
       search: async (query) => ((await allowed()) ? vault.search(query) : forbidden),
+      history: async (path) => ((await allowed()) ? vault.history(path) : forbidden),
+      readVersion: async (path, id) =>
+        (await allowed()) ? vault.readVersion(path, id) : forbidden,
+      restoreVersion: async (path, id, expected) =>
+        (await allowed()) ? vault.restoreVersion(path, id, expected) : forbidden,
+      trash: async () => ((await allowed()) ? vault.trash() : forbidden),
+      restoreTrashed: async (id) => ((await allowed()) ? vault.restoreTrashed(id) : forbidden),
     };
     return checked;
   };

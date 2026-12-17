@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
@@ -23,6 +23,16 @@ export type ProtocolSeed = {
  * in-memory server, or a client talking HTTP to the real Worker.
  */
 export type OpenServerVault = (seed: ProtocolSeed) => Promise<ServerVault>;
+
+/**
+ * What the contract needs beyond opening a vault, to see history kept per
+ * device. The history tests fake `Date` and move it forward by up to a
+ * month: an opener whose access tokens expire must get new ones.
+ */
+export type ProtocolHooks = {
+  /** The same vault as `server`, opened by another device. */
+  readonly anotherDevice: (server: ServerVault) => Promise<ServerVault>;
+};
 
 const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
   result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
@@ -82,7 +92,7 @@ const HASH_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20
  * HTTP client against the real Worker, so the fake and the real one are
  * held to the same rules.
  */
-export const describeProtocolContract = (open: OpenServerVault): void => {
+export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolHooks): void => {
   describe("the sync protocol", () => {
     test("speaks this API version", async () => {
       const server = await open({ files: {} });
@@ -725,6 +735,213 @@ export const describeProtocolContract = (open: OpenServerVault): void => {
         rewritten: [],
       });
       expect(unwrap(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
+    });
+  });
+
+  describe("history (歷史版本) and the trash (垃圾桶)", () => {
+    const MINUTE = 60 * 1000;
+    const DAY = 24 * 60 * MINUTE;
+
+    beforeEach(() => {
+      // From now: a server may hold tokens issued at the real time.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    /** The text of every version of the file at `raw`, newest first. */
+    const versionTexts = async (server: ServerVault, raw: string): Promise<string[]> =>
+      Promise.all(
+        unwrap(await server.history(notePath(raw))).map(async (version) =>
+          unwrap(decodeUtf8(unwrap(await server.readVersion(notePath(raw), version.id)).content)),
+        ),
+      );
+
+    const writeText = async (server: ServerVault, raw: string, text: string) =>
+      unwrap(await server.write(notePath(raw), bytes(text), await versionAt(server, raw)));
+
+    test("a new file's history is one version, its content, saved when it was created", async () => {
+      const server = await open({ files: {} });
+      const created = unwrap(await server.create(notePath("a.md"), bytes("abc")));
+      expect(
+        unwrap(await server.history(notePath("a.md"))).map(({ savedAt, hash }) => ({
+          savedAt,
+          hash,
+        })),
+      ).toEqual([{ savedAt: Date.now(), hash: created.hash }]);
+      expect(await versionTexts(server, "a.md")).toEqual(["abc"]);
+    });
+
+    test("writes from one device within ten minutes of a version's start replace it; later ones start a new one", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      await later(4 * MINUTE);
+      await writeText(server, "a.md", "二");
+      await later(5 * MINUTE);
+      await writeText(server, "a.md", "三");
+      expect(await versionTexts(server, "a.md")).toEqual(["三"]);
+      expect(unwrap(await server.history(notePath("a.md")))[0]?.savedAt).toBe(Date.now());
+      // Ten minutes after the version started, though only one after the last write.
+      await later(1 * MINUTE);
+      await writeText(server, "a.md", "四");
+      expect(await versionTexts(server, "a.md")).toEqual(["四", "三"]);
+    });
+
+    test("a write from another device starts a new version at once", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      await writeText(other, "a.md", "二");
+      await writeText(other, "a.md", "三");
+      await writeText(server, "a.md", "四");
+      expect(await versionTexts(server, "a.md")).toEqual(["四", "三", "一"]);
+    });
+
+    test("a file keeps its history when it moves, and a note whose links a move rewrote has the rewrite in its history", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(notePath("想法.md"), bytes("一")));
+      unwrap(await server.create(notePath("a.md"), bytes("[[想法]]")));
+      await later(11 * MINUTE);
+      await writeText(server, "想法.md", "二");
+      unwrap(await other.move(notePath("想法.md"), notePath("舊/靈感.md"), { links: "rewrite" }));
+      expect(await versionTexts(server, "舊/靈感.md")).toEqual(["二", "一"]);
+      expect(await versionTexts(server, "a.md")).toEqual(["[[靈感]]", "[[想法]]"]);
+      expect(failure(await server.history(notePath("想法.md")))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "想法.md" }),
+      );
+    });
+
+    test("history and reading a version fail with FileNotFound when there is no such file or version", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      expect(failure(await server.history(notePath("missing.md")))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "missing.md" }),
+      );
+      expect(failure(await server.readVersion(notePath("a.md"), "no-such-version"))).toEqual(
+        expect.objectContaining({ _tag: "FileNotFound", path: "a.md" }),
+      );
+    });
+
+    test("restoring a version writes its content back as an edit, in a new version of its own", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.md"), bytes("好的")));
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "改壞的");
+      const { cursor } = unwrap(await server.list());
+      const [, good] = unwrap(await server.history(notePath("a.md")));
+      const written = unwrap(
+        await server.restoreVersion(
+          notePath("a.md"),
+          good?.id ?? panic("no older version"),
+          await versionAt(server, "a.md"),
+        ),
+      );
+      expect(await textAt(server, "a.md")).toBe("好的");
+      expect(await versionAt(server, "a.md")).toBe(written.version);
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "write", path: "a.md", ...written, reason: "edit" },
+      ]);
+      // Within ten minutes, yet the version restored over stays.
+      expect(await versionTexts(server, "a.md")).toEqual(["好的", "改壞的", "好的"]);
+    });
+
+    test("restoring a version over a file no longer at the version expected fails with VersionConflict, and writes nothing", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const stale = await versionAt(server, "a.md");
+      const [first] = unwrap(await server.history(notePath("a.md")));
+      const current = unwrap(await server.write(notePath("a.md"), bytes("二"), stale)).version;
+      expect(
+        failure(await server.restoreVersion(notePath("a.md"), first?.id ?? panic("none"), stale)),
+      ).toEqual(expect.objectContaining({ _tag: "VersionConflict", path: "a.md", current }));
+      expect(await textAt(server, "a.md")).toBe("二");
+    });
+
+    test("a deleted file goes to the trash, and comes back where it was, with its folders, logged as created", async () => {
+      const server = await open({ files: { "日記/a.md": "abc", "b.md": "" } });
+      unwrap(await server.deleteFile(notePath("日記/a.md"), await versionAt(server, "日記/a.md")));
+      unwrap(await server.deleteFolder(notePath("日記")));
+      const deletedAt = Date.now();
+      await later(1 * MINUTE);
+      unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+      const trashed = unwrap(await server.trash());
+      expect(trashed.map((file) => [file.path, file.deletedAt, file.hash])).toEqual([
+        ["b.md", Date.now(), HASH_OF_EMPTY],
+        ["日記/a.md", deletedAt, HASH_OF_ABC],
+      ]);
+      const { cursor } = unwrap(await server.list());
+      const restored = unwrap(await server.restoreTrashed(trashed[1]?.id ?? panic("none")));
+      expect(restored).toEqual(expect.objectContaining({ path: "日記/a.md", hash: HASH_OF_ABC }));
+      expect(await textAt(server, "日記/a.md")).toBe("abc");
+      expect(unwrap(await server.changesSince(cursor)).changes).toEqual([
+        { type: "create", entry: { kind: "folder", path: "日記" } },
+        {
+          type: "create",
+          entry: { kind: "file", path: "日記/a.md", version: restored.version, hash: HASH_OF_ABC },
+        },
+      ]);
+      expect(unwrap(await server.trash()).map((file) => file.path)).toEqual(["b.md"]);
+      expect(await versionTexts(server, "日記/a.md")).toContain("abc");
+    });
+
+    test("an attachment comes back from the trash byte for byte", async () => {
+      const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]);
+      const server = await open({ files: { "a.png": image } });
+      unwrap(await server.deleteFile(notePath("a.png"), await versionAt(server, "a.png")));
+      const [trashed] = unwrap(await server.trash());
+      unwrap(await server.restoreTrashed(trashed?.id ?? panic("none")));
+      expect(unwrap(await server.read(notePath("a.png"))).content).toEqual(image);
+    });
+
+    test("putting a file back where something now stands fails with AlreadyExists, and it stays in the trash", async () => {
+      const server = await open({ files: { "a.md": "舊的" } });
+      unwrap(await server.deleteFile(notePath("a.md"), await versionAt(server, "a.md")));
+      unwrap(await server.create(notePath("a.md"), bytes("新的")));
+      const [trashed] = unwrap(await server.trash());
+      expect(failure(await server.restoreTrashed(trashed?.id ?? panic("none")))).toEqual(
+        expect.objectContaining({ _tag: "AlreadyExists", path: "a.md" }),
+      );
+      expect(unwrap(await server.trash())).toHaveLength(1);
+      expect(await textAt(server, "a.md")).toBe("新的");
+    });
+
+    test("putting back what is not in the trash fails with NotInTrash", async () => {
+      const server = await open({ files: {} });
+      expect(failure(await server.restoreTrashed("no-such-file"))).toEqual(
+        expect.objectContaining({ _tag: "NotInTrash", id: "no-such-file" }),
+      );
+    });
+
+    test("the trash keeps a deleted file for 30 days", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      unwrap(await server.deleteFile(notePath("a.md"), await versionAt(server, "a.md")));
+      const [trashed] = unwrap(await server.trash());
+      await later(29 * DAY);
+      expect(unwrap(await server.trash())).toHaveLength(1);
+      await later(1 * DAY + MINUTE);
+      expect(unwrap(await server.trash())).toEqual([]);
+      expect(failure(await server.restoreTrashed(trashed?.id ?? panic("none")))).toEqual(
+        expect.objectContaining({ _tag: "NotInTrash" }),
+      );
+    });
+
+    test("a note's versions are kept for good, an attachment's older ones for 30 days", async () => {
+      const server = await open({ files: { "a.md": "一", "a.png": new Uint8Array([1]) } });
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "二");
+      const png = await versionAt(server, "a.png");
+      const written = unwrap(await server.write(notePath("a.png"), new Uint8Array([2]), png));
+      await later(29 * DAY);
+      expect(unwrap(await server.history(notePath("a.png")))).toHaveLength(2);
+      await later(1 * DAY + MINUTE);
+      expect(unwrap(await server.history(notePath("a.png"))).map(({ hash }) => hash)).toEqual([
+        written.hash,
+      ]);
+      expect(await versionTexts(server, "a.md")).toEqual(["二", "一"]);
     });
   });
 };

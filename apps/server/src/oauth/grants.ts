@@ -18,7 +18,7 @@ const sha256Hex = async (text: string): Promise<string> => {
  * The grant a token belongs to. The provider writes every token as
  * `userId:grantId:secret`, and account IDs have no ':'.
  */
-const grantOf = (token: string): { id: string; accountId: string } | undefined => {
+export const grantOf = (token: string): { id: string; accountId: string } | undefined => {
   const [accountId, id, secret, ...rest] = token.split(":");
   if (accountId === undefined || id === undefined || secret === undefined) return undefined;
   return rest.length === 0 ? { id, accountId } : undefined;

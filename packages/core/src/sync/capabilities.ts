@@ -73,15 +73,20 @@ export type ExtendedCapabilities = {
   ) => AsyncResult<readonly BatchNote[], VaultAccessFailed>;
   /** Calls `onChange` with each path another device changed, as it happens (即時推送). */
   readonly watch: (onChange: (path: NotePath) => void) => Unsubscribe;
-  /** The past versions of a note, and putting one of them back (歷史和還原). */
+  /** The past versions of a note, newest first, and putting one of them back (歷史和還原). */
   readonly history: {
     readonly list: (
       path: NotePath,
     ) => AsyncResult<readonly HistoryEntry[], FileNotFound | VaultAccessFailed>;
+    /**
+     * Puts the version `id` back as the note's content, only if the note is
+     * still at `expected`; gives its new version.
+     */
     readonly restore: (
       path: NotePath,
       id: string,
-    ) => AsyncResult<FileVersion, FileNotFound | VaultAccessFailed>;
+      expected: FileVersion,
+    ) => AsyncResult<FileVersion, ChangedOutside | FileNotFound | VaultAccessFailed>;
   };
   /** Searches the text of every note on the server (搜尋). */
   readonly search: (query: string) => AsyncResult<readonly SearchHit[], VaultAccessFailed>;

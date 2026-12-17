@@ -188,6 +188,11 @@ export const fakeKushiServer = (options: {
       deleteFolder: guarded(inner.deleteFolder),
       move: guarded(inner.move),
       search: guarded(inner.search),
+      history: guarded(inner.history),
+      readVersion: guarded(inner.readVersion),
+      restoreVersion: guarded(inner.restoreVersion),
+      trash: guarded(inner.trash),
+      restoreTrashed: guarded(inner.restoreTrashed),
     };
   };
 
