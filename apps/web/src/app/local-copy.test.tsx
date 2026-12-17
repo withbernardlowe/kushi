@@ -48,20 +48,30 @@ afterEach(async () => {
   // The folders the file tree keeps open, by vault.
   localStorage.clear();
   await Promise.all(databases.splice(0).map(deleteDatabase));
-  // A sync of the app just unmounted may still be writing: try until it is done.
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const removed = await (
+  // A sync of the app just unmounted may still be writing. Each runs under
+  // its vault's Web Lock: holding them all waits for it to end, and keeps
+  // another from starting until the folders are gone.
+  await holdingAll(syncLocks.splice(0), async () => {
+    await (
       await navigator.storage.getDirectory()
     )
       .removeEntry(SCRATCH, { recursive: true })
-      .then(
-        () => true,
-        (cause: unknown) => cause instanceof DOMException && cause.name === "NotFoundError",
-      );
-    if (removed) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+      .catch((cause: unknown) => {
+        if (!(cause instanceof DOMException && cause.name === "NotFoundError")) {
+          panic("the test folders could not be removed", cause);
+        }
+      });
+  });
 });
+
+/** The Web Locks the tests' Local Copies sync under, one per vault on each server made. */
+const syncLocks: string[] = [];
+
+/** Runs `run` holding every lock in `names`. */
+const holdingAll = (names: readonly string[], run: () => Promise<void>): Promise<void> => {
+  const [name, ...others] = names;
+  return name === undefined ? run() : navigator.locks.request(name, () => holdingAll(others, run));
+};
 
 const memorySettings = (): SettingStore => {
   const stored = new Map<string, string>();
@@ -310,8 +320,16 @@ const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
  * A server of its own for each test: a Local Copy syncs under a lock named
  * after its server and vault, and an app a test unmounted may still hold it.
  */
-const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) =>
-  fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
+const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) => {
+  const server = fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
+  // The fake server numbers its vaults vault-1, vault-2… in the order given.
+  syncLocks.push(
+    ...Object.keys(vaults).map(
+      (_, index) => `kushi-local-copy ${server.origin} vault-${index + 1}`,
+    ),
+  );
+  return server;
+};
 
 const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
 const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
