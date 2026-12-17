@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { err, gen, ok, type Result } from "./index.ts";
+import { err, fail, gen, ok, type Result } from "./index.ts";
 
 class TooSmall {
   readonly _tag = "TooSmall";
@@ -35,6 +35,16 @@ describe("gen", () => {
     });
     expect(result).toEqual(err(new TooSmall(-1)));
     expect(visited).toEqual(["first"]);
+  });
+
+  test("fail ends the block with its error, as a step that failed would", () => {
+    const halve = (n: number): Result<number, TooSmall> =>
+      gen(function* () {
+        if (n % 2 !== 0) return yield* fail(new TooSmall(n));
+        return n / 2;
+      });
+    expect(halve(4)).toEqual(ok(2));
+    expect(halve(3)).toEqual(err(new TooSmall(3)));
   });
 
   test("closes the generator at an Err so its finally blocks run", () => {

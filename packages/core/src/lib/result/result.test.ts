@@ -1,5 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { err, match, ok, Panic, panic, type Result, tryCatch, unreachable } from "./index.ts";
+import {
+  err,
+  mapError,
+  match,
+  ok,
+  Panic,
+  panic,
+  type Result,
+  tryCatch,
+  unreachable,
+} from "./index.ts";
 
 class FileNotFound {
   readonly _tag = "FileNotFound";
@@ -109,5 +119,28 @@ describe("tryCatch", () => {
         () => "mapped",
       ),
     ).toThrow(Panic);
+  });
+});
+
+class NoteUnreadable {
+  readonly _tag = "NoteUnreadable";
+  constructor(
+    readonly note: string,
+    readonly path: string,
+  ) {}
+}
+
+describe("mapError", () => {
+  const readNote = (result: Result<string, FileNotFound>): Result<string, NoteUnreadable> =>
+    mapError(result, (error) => new NoteUnreadable("Inbox", error.path));
+
+  test("turns the error of an Err into another", () => {
+    expect(readNote(err(new FileNotFound("a.md")))).toEqual(
+      err(new NoteUnreadable("Inbox", "a.md")),
+    );
+  });
+
+  test("leaves an Ok as it is", () => {
+    expect(readNote(ok("text"))).toEqual(ok("text"));
   });
 });

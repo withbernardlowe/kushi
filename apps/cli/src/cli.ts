@@ -7,7 +7,9 @@ import { parseArgs } from "node:util";
 import {
   type AsyncResult,
   err,
+  fail,
   gen,
+  mapError,
   ok,
   panic,
   type Result,
@@ -33,6 +35,7 @@ import {
   fromLoginError,
   fromMirrorError,
   fromRequestError,
+  fromRevokeError,
   Incompatible,
   MissingArgument,
   NoVaultChosen,
@@ -41,14 +44,15 @@ import {
   NotBound,
   NotRevoked,
   NotSignedIn,
+  type RevokeFailure,
   TokensUnreadable,
   UnknownCommand,
   VaultNameExists,
   VaultNotFound,
 } from "./errors.ts";
 import type { OpenFolder } from "./node-folder.ts";
-import type { AuthError, Authenticator, OpenServer, ServerClient, Tokens } from "./server.ts";
-import type { Binding, CliStore, StoreFailed, SyncState } from "./store.ts";
+import type { Authenticator, OpenServer, ServerClient, Tokens } from "./server.ts";
+import type { Binding, CliStore, SyncState } from "./store.ts";
 
 export type CliDeps = {
   /** The folder the command runs in. */
@@ -94,13 +98,6 @@ const USAGE = `用法：
   3  要重新登入或重新授權
   4  連不上伺服器，可以稍後重試
   5  版本不相容，要更新 kushi 或伺服器`;
-
-/** Ends a `gen` block with `error` (`yield* fail(error)`). */
-const fail = <E>(error: E): Result<never, E> => err(error);
-
-/** `result`, its error turned into another by `convert`. */
-const mapError = <T, E, F>(result: Result<T, E>, convert: (error: E) => F): Result<T, F> =>
-  result._tag === "Ok" ? result : err(convert(result.error));
 
 const originOf = (url: string | undefined): Result<string, MissingArgument | NotAUrl> => {
   if (url === undefined) return err(new MissingArgument("serverUrl"));
@@ -218,12 +215,14 @@ const logout = (deps: CliDeps, url: string | undefined): AsyncResult<void, CliEr
       return;
     }
     // Unreadable tokens are deleted all the same; only the server can't be told.
-    const revoked: Result<unknown, StoreFailed | AuthError> =
+    const revoked: Result<unknown, RevokeFailure> =
       loaded._tag === "Err" || loaded.value === undefined
         ? loaded
-        : await deps.auth.revoke(origin, loaded.value);
+        : mapError(await deps.auth.revoke(origin, loaded.value), (error) =>
+            fromRevokeError(origin, error),
+          );
     yield* await deps.store.deleteTokens(origin);
-    yield* mapError(revoked, (error) => new NotRevoked(origin, error));
+    yield* mapError(revoked, (reason) => new NotRevoked(origin, reason));
     deps.stdout(`已登出 ${origin}，授權已撤銷`);
   });
 

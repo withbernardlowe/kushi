@@ -1,13 +1,14 @@
 // What can go wrong running a `kushi` command, as one flat union. Errors from
-// core and from signing in carry no server origin; `fromRequestError` and
-// `fromLoginError` turn them into these classes where the CLI calls them. Only
+// core and from signing in carry no server origin; `fromRequestError`,
+// `fromLoginError` and `fromRevokeError` turn them into these classes where
+// the CLI calls them. Only
 // `describe`, at the very end of a command, turns one into words and an exit
 // code: the exit codes are a promise to the scripts calling `kushi`.
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalFolderFailed } from "@kushi/core/sync/local-folder.ts";
 import type { MirrorError } from "@kushi/core/sync/mirror.ts";
 import { API_VERSION, type RequestError } from "@kushi/core/sync/protocol.ts";
-import type { AuthError, LoginError, LoopbackUnavailable } from "./server.ts";
+import type { LoginError, LoopbackUnavailable, RevokeError } from "./server.ts";
 import type { StoreFailed } from "./store.ts";
 
 // Usage (exit code 2) ----------------------------------------------------------
@@ -118,16 +119,29 @@ export class TokenExchangeFailed {
   ) {}
 }
 
+/** The server answered the request to revoke a grant with HTTP `status`, not a confirmation. */
+export class RevocationRefused {
+  readonly _tag = "RevocationRefused";
+  constructor(
+    readonly origin: string,
+    readonly status: number,
+  ) {}
+}
+
+/** Why the server could not be told to revoke a grant. */
+export type RevokeFailure = NotAKushiServer | RevocationRefused | StoreFailed | Unreachable;
+
 /**
  * `kushi logout` deleted the local tokens, but the server did not confirm
  * revoking the grant: `reason` is why, the tokens unreadable or the server's
- * answer.
+ * answer. Exit code 1 whatever the reason: the tokens are gone, so trying
+ * again cannot help; the account page can still revoke the grant.
  */
 export class NotRevoked {
   readonly _tag = "NotRevoked";
   constructor(
     readonly origin: string,
-    readonly reason: StoreFailed | AuthError,
+    readonly reason: RevokeFailure,
   ) {}
 }
 
@@ -200,6 +214,7 @@ export type CliError =
   | NotBound
   | NotRevoked
   | NotSignedIn
+  | RevocationRefused
   | SignInDenied
   | SignInExpired
   | SignInMismatched
@@ -258,29 +273,18 @@ export const fromLoginError = (origin: string, error: LoginError): CliError => {
   }
 };
 
-/** Why revoking or signing in did not work, as a clause inside a longer message. */
-const authReason = (origin: string, error: AuthError): string => {
+/** Revoking the grant on the server at `origin` failed. */
+export const fromRevokeError = (
+  origin: string,
+  error: RevokeError,
+): NotAKushiServer | RevocationRefused | Unreachable => {
   switch (error._tag) {
-    case "AuthorizationDenied":
-      return error.error ?? "瀏覽器沒有帶回授權碼";
-    case "LoginTimedOut":
-      return "等太久，登入沒有完成";
-    case "LoopbackUnavailable":
-      return `開不了本機的連接埠（${String(error.cause)}）`;
-    case "NoRefreshToken":
-      return "沒有 refresh token";
     case "NotKushiServer":
-      return error.status === undefined
-        ? `${origin} 的 OAuth 設定讀不懂`
-        : `${origin} 不像是 Kushi 伺服器（HTTP ${error.status}）`;
+      return new NotAKushiServer(origin, error.status);
     case "RevocationFailed":
-      return `撤銷失敗（HTTP ${error.status}）`;
+      return new RevocationRefused(origin, error.status);
     case "ServerUnreachable":
-      return `連不到 ${origin}（${String(error.cause)}）`;
-    case "StateMismatch":
-      return "瀏覽器帶回的 state 不對";
-    case "TokenRequestFailed":
-      return `換不到 token（HTTP ${error.status} ${error.error ?? ""}）`;
+      return new Unreachable(origin, error.cause);
     default:
       return unreachable(error);
   }
@@ -296,102 +300,115 @@ const MISSING: Record<MissingArgument["what"], string> = {
 /** An exit code: what a script calling `kushi` should do next. See the usage text. */
 export type ExitCode = 1 | 2 | 3 | 4 | 5;
 
+/** The message to print for an error, and the exit code to end with. */
+export type Described = { readonly message: string; readonly code: ExitCode };
+
+/** How to describe each kind of `CliError`: leaving one out fails type checking. */
+export type Descriptions = {
+  readonly [K in CliError["_tag"]]: (error: Extract<CliError, { readonly _tag: K }>) => Described;
+};
+
+const DESCRIPTIONS: Descriptions = {
+  MissingArgument: ({ what }) => ({ message: MISSING[what], code: 2 }),
+  NotAUrl: ({ url }) => ({ message: `「${url}」不是網址。`, code: 2 }),
+  BadOptions: ({ cause }) => ({
+    message: cause instanceof Error ? cause.message : String(cause),
+    code: 2,
+  }),
+  BadInterval: ({ value }) => ({ message: `--interval 要是正數秒，不是「${value}」。`, code: 2 }),
+  UnknownCommand: ({ command }) => ({ message: `沒有「${command}」這個指令。`, code: 2 }),
+
+  VaultNotFound: ({ origin, vault }) => ({
+    message: `${origin} 上找不到筆記庫「${vault}」，或這個授權碰不到它。`,
+    code: 1,
+  }),
+  NoVaults: ({ origin }) => ({ message: `這個授權在 ${origin} 上碰不到任何筆記庫。`, code: 1 }),
+  VaultNameExists: ({ origin, name }) => ({
+    message: `${origin} 上已經有叫「${name}」的筆記庫。`,
+    code: 1,
+  }),
+  NoVaultChosen: () => ({ message: "沒有選筆記庫。", code: 1 }),
+  NotBound: ({ folder }) => ({
+    message: `${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`,
+    code: 1,
+  }),
+  StoreFailed: ({ file, cause }) => ({ message: `讀寫 ${file} 失敗：${String(cause)}`, code: 1 }),
+  LocalFolderFailed: ({ path, cause }) => ({
+    message: `讀寫本機的 ${path} 失敗：${String(cause)}`,
+    code: 1,
+  }),
+  SignInTimedOut: ({ origin }) => ({
+    message: `等太久，登入 ${origin} 沒有完成。可以再執行一次 kushi login ${origin}`,
+    code: 1,
+  }),
+  NotAKushiServer: ({ origin, status }) => ({
+    message:
+      status === undefined
+        ? `${origin} 不像是 Kushi 伺服器：它的 OAuth 設定讀不懂。`
+        : `${origin} 不像是 Kushi 伺服器：讀不到它的 OAuth 設定（HTTP ${status}）。`,
+    code: 1,
+  }),
+  SignInDenied: ({ origin, error: code }) => ({
+    message: `登入 ${origin} 的授權被拒絕了${code === undefined ? "" : `（${code}）`}。`,
+    code: 1,
+  }),
+  SignInMismatched: ({ origin }) => ({
+    message: `登入 ${origin} 失敗：瀏覽器帶回的不是這次登入的回應。可以再執行一次 kushi login ${origin}`,
+    code: 1,
+  }),
+  TokenExchangeFailed: ({ origin, status, error: code }) => ({
+    message: `登入 ${origin} 失敗：換不到 token（HTTP ${status}${code === undefined ? "" : ` ${code}`}）。`,
+    code: 1,
+  }),
+  LoopbackUnavailable: ({ cause }) => ({
+    message: `登入失敗：開不了本機的連接埠讓瀏覽器回來（${String(cause)}）。`,
+    code: 1,
+  }),
+  RevocationRefused: ({ origin, status }) => ({
+    message: `${origin} 沒有確認撤銷授權（HTTP ${status}）。`,
+    code: 1,
+  }),
+  NotRevoked: ({ origin, reason }) => ({
+    message:
+      `已刪除本機的 token，但沒能請 ${origin} 撤銷授權：${describe(reason).message}\n` +
+      `可以到 ${origin} 的帳號頁撤銷這個授權。`,
+    code: 1,
+  }),
+
+  NotSignedIn: ({ origin }) => ({
+    message: `還沒登入 ${origin}，請先執行 kushi login ${origin}`,
+    code: 3,
+  }),
+  TokensUnreadable: ({ origin, file, cause }) => ({
+    message: `讀不了 ${origin} 的 token 檔 ${file}（${String(cause)}），請重新執行 kushi login ${origin}`,
+    code: 3,
+  }),
+  SignInExpired: ({ origin }) => ({
+    message: `${origin} 的登入已失效（過期或已撤銷），請重新執行 kushi login ${origin}`,
+    code: 3,
+  }),
+  GrantRefused: ({ origin, vault }) => ({
+    message:
+      vault === undefined
+        ? `這個授權在 ${origin} 上沒有需要的權限。請重新執行 kushi login ${origin}，授予需要的權限。`
+        : `這個授權碰不到 ${origin} 上的筆記庫 ${vault}，或沒有這個權限。` +
+          `請重新執行 kushi login ${origin}，並在授權頁勾選這個筆記庫。`,
+    code: 3,
+  }),
+
+  Unreachable: ({ origin, cause }) => ({
+    message: `連不到 ${origin}（${String(cause)}），可以稍後再試。`,
+    code: 4,
+  }),
+
+  Incompatible: ({ origin, server }) => ({
+    message:
+      server > API_VERSION
+        ? `${origin} 的 API 版本是 ${server}，這個 kushi 只支援到 ${API_VERSION}。請更新 kushi。`
+        : `${origin} 的 API 版本是 ${server}，太舊了，這個 kushi 需要 ${API_VERSION}。請更新伺服器。`,
+    code: 5,
+  }),
+};
+
 /** The message to print for `error`, and the exit code to end with. */
-export const describe = (error: CliError): { readonly message: string; readonly code: ExitCode } =>
-  match<CliError, { message: string; code: ExitCode }>(error, {
-    MissingArgument: ({ what }) => ({ message: MISSING[what], code: 2 }),
-    NotAUrl: ({ url }) => ({ message: `「${url}」不是網址。`, code: 2 }),
-    BadOptions: ({ cause }) => ({
-      message: cause instanceof Error ? cause.message : String(cause),
-      code: 2,
-    }),
-    BadInterval: ({ value }) => ({ message: `--interval 要是正數秒，不是「${value}」。`, code: 2 }),
-    UnknownCommand: ({ command }) => ({ message: `沒有「${command}」這個指令。`, code: 2 }),
-
-    VaultNotFound: ({ origin, vault }) => ({
-      message: `${origin} 上找不到筆記庫「${vault}」，或這個授權碰不到它。`,
-      code: 1,
-    }),
-    NoVaults: ({ origin }) => ({ message: `這個授權在 ${origin} 上碰不到任何筆記庫。`, code: 1 }),
-    VaultNameExists: ({ origin, name }) => ({
-      message: `${origin} 上已經有叫「${name}」的筆記庫。`,
-      code: 1,
-    }),
-    NoVaultChosen: () => ({ message: "沒有選筆記庫。", code: 1 }),
-    NotBound: ({ folder }) => ({
-      message: `${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`,
-      code: 1,
-    }),
-    StoreFailed: ({ file, cause }) => ({ message: `讀寫 ${file} 失敗：${String(cause)}`, code: 1 }),
-    LocalFolderFailed: ({ path, cause }) => ({
-      message: `讀寫本機的 ${path} 失敗：${String(cause)}`,
-      code: 1,
-    }),
-    SignInTimedOut: ({ origin }) => ({
-      message: `等太久，登入 ${origin} 沒有完成。可以再執行一次 kushi login ${origin}`,
-      code: 1,
-    }),
-    NotAKushiServer: ({ origin, status }) => ({
-      message:
-        status === undefined
-          ? `${origin} 不像是 Kushi 伺服器：它的 OAuth 設定讀不懂。`
-          : `${origin} 不像是 Kushi 伺服器：讀不到它的 OAuth 設定（HTTP ${status}）。`,
-      code: 1,
-    }),
-    SignInDenied: ({ origin, error: code }) => ({
-      message: `登入 ${origin} 的授權被拒絕了${code === undefined ? "" : `（${code}）`}。`,
-      code: 1,
-    }),
-    SignInMismatched: ({ origin }) => ({
-      message: `登入 ${origin} 失敗：瀏覽器帶回的不是這次登入的回應。可以再執行一次 kushi login ${origin}`,
-      code: 1,
-    }),
-    TokenExchangeFailed: ({ origin, status, error: code }) => ({
-      message: `登入 ${origin} 失敗：換不到 token（HTTP ${status}${code === undefined ? "" : ` ${code}`}）。`,
-      code: 1,
-    }),
-    LoopbackUnavailable: ({ cause }) => ({
-      message: `登入失敗：開不了本機的連接埠讓瀏覽器回來（${String(cause)}）。`,
-      code: 1,
-    }),
-    NotRevoked: ({ origin, reason }) => ({
-      message: `已刪除本機的 token，但伺服器沒有確認撤銷（${
-        reason._tag === "StoreFailed"
-          ? `讀不了 token 檔 ${reason.file}：${String(reason.cause)}`
-          : authReason(origin, reason)
-      }）。可以在帳號頁撤銷這個授權。`,
-      code: 1,
-    }),
-
-    NotSignedIn: ({ origin }) => ({
-      message: `還沒登入 ${origin}，請先執行 kushi login ${origin}`,
-      code: 3,
-    }),
-    TokensUnreadable: ({ origin, file, cause }) => ({
-      message: `讀不了 ${origin} 的 token 檔 ${file}（${String(cause)}），請重新執行 kushi login ${origin}`,
-      code: 3,
-    }),
-    SignInExpired: ({ origin }) => ({
-      message: `${origin} 的登入已失效（過期或已撤銷），請重新執行 kushi login ${origin}`,
-      code: 3,
-    }),
-    GrantRefused: ({ origin, vault }) => ({
-      message:
-        `這個授權碰不到 ${origin} 上的${vault === undefined ? "這個" : `筆記庫 ${vault}，或沒有這個`}權限。` +
-        `請重新執行 kushi login ${origin}，並在授權頁勾選這個筆記庫。`,
-      code: 3,
-    }),
-
-    Unreachable: ({ origin, cause }) => ({
-      message: `連不到 ${origin}（${String(cause)}），可以稍後再試。`,
-      code: 4,
-    }),
-
-    Incompatible: ({ origin, server }) => ({
-      message:
-        server > API_VERSION
-          ? `${origin} 的 API 版本是 ${server}，這個 kushi 只支援到 ${API_VERSION}。請更新 kushi。`
-          : `${origin} 的 API 版本是 ${server}，太舊了，這個 kushi 需要 ${API_VERSION}。請更新伺服器。`,
-      code: 5,
-    }),
-  });
+export const describe = (error: CliError): Described => match(error, DESCRIPTIONS);
