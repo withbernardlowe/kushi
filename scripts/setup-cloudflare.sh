@@ -299,7 +299,8 @@ stage_storage() {
   stage "建立 KV namespace 與 R2 bucket"
   say "伺服器的 OAuth 狀態放 KV、附件放 R2；PR 預覽用另一組，碰不到正式資料。"
   say "這一步用你本機的 wrangler 登入建立，已經存在的就直接沿用，不會刪掉任何東西。"
-  if ! wrangler whoami </dev/null >/dev/null 2>&1; then
+  # `wrangler whoami` exits 0 even when logged out; only its output tells.
+  if wrangler whoami </dev/null 2>&1 | grep -q "not authenticated"; then
     say "接下來會打開瀏覽器，請登入 Cloudflare 並允許 wrangler 存取。"
     wrangler login
   fi
