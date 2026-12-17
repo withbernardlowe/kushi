@@ -16,6 +16,7 @@ import {
 import {
   type AsyncResult,
   err,
+  fail,
   fromPromise,
   gen,
   ok,
@@ -211,6 +212,31 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
         () => replaceBytes(handle, new TextEncoder().encode(text)),
         accessFailed,
       );
+      return versionOf(yield* await fromPromise(() => handle.getFile(), accessFailed));
+    }),
+  createFile: (path, bytes) =>
+    gen(async function* () {
+      const { folder, name } = yield* await parentOf(root, path, { create: true });
+      yield* nothingAt(path, yield* await fromPromise(() => holds(folder, name), accessFailed));
+      // Written whole under a dot name the vault does not list, then renamed:
+      // an import cut short never leaves a partial file at `path`.
+      const temporary = `.${name}.kushi-${crypto.randomUUID()}`;
+      const handle = yield* await fromPromise(
+        () => folder.getFileHandle(temporary, { create: true }),
+        accessFailed,
+      );
+      const moved = await gen(async function* () {
+        yield* await fromPromise(() => replaceBytes(handle, bytes), accessFailed);
+        // `move` may write over a file, so the name is checked again right before.
+        yield* nothingAt(path, yield* await fromPromise(() => holds(folder, name), accessFailed));
+        yield* await fromPromise(() => handle.move(folder, name), accessFailed);
+        return undefined;
+      });
+      if (moved._tag === "Err") {
+        // Whether the leftover goes or not, the vault does not list it.
+        await fromPromise(() => folder.removeEntry(temporary), accessFailed);
+        return yield* fail(moved.error);
+      }
       return versionOf(yield* await fromPromise(() => handle.getFile(), accessFailed));
     }),
   readVersion: (path) =>

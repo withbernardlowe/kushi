@@ -1,0 +1,491 @@
+// The local side of the mirror (鏡像) in the browser: a folder on this
+// computer, picked through File System Access, that holds every file of a
+// remote vault (the Local Copy, 本機副本). It behaves as the CLI's folder on
+// disk does (apps/cli/src/node-folder.ts), so the two can take turns on the
+// same folder:
+//
+// - Another program (Obsidian, git) may have the folder open, so no write
+//   leaves half a file. A new file is written in `.kushi/local/tmp` and moved
+//   into place; a file already there is replaced through `createWritable`,
+//   which writes to a swap file and swaps it in only when closed. The browser
+//   offers no rename onto an existing file, and this is the equivalent.
+// - Paths are compared in NFC; a name stored in NFD (as macOS may store it)
+//   keeps its own spelling on disk.
+// - `.kushi/local/`, the device's own state, is never listed.
+import {
+  FileNotFound,
+  FolderNotEmpty,
+  type NotePath,
+  parseNotePath,
+} from "@kushi/core/core/vault/index.ts";
+import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
+import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
+import {
+  CannotHoldName,
+  type LocalEntry,
+  type LocalFolder,
+  LocalChanged,
+  LocalFolderFailed,
+} from "@kushi/core/sync/local-folder.ts";
+import type { ContentHash } from "@kushi/core/sync/protocol.ts";
+
+/** Where temporary files wait before they are moved into place. */
+const TEMP_FOLDER = `${LOCAL_STATE_FOLDER}/tmp`;
+
+/** What `currentHash` gives for a folder: a value no hash can be. */
+const FOLDER_HASH = "(a folder)";
+
+/** What File System Access throws when a path is missing or names the wrong kind of entry. */
+const isMissing = (cause: unknown): boolean =>
+  cause instanceof DOMException &&
+  (cause.name === "NotFoundError" || cause.name === "TypeMismatchError");
+
+/** What File System Access throws for a name it will not create (`..`, a name the OS refuses). */
+const isBadName = (cause: unknown): boolean => cause instanceof TypeError;
+
+const failed = (path: string) => (cause: unknown) => new LocalFolderFailed(path, cause);
+
+/** A file or folder handle found at a path. */
+type Found =
+  | { readonly kind: "file"; readonly handle: FileSystemFileHandle }
+  | { readonly kind: "folder"; readonly handle: FileSystemDirectoryHandle };
+
+/** Chromium can move folders too; the standard moves files only. */
+type MovableFolder = FileSystemDirectoryHandle & {
+  readonly move?: (folder: FileSystemDirectoryHandle, name: string) => Promise<void>;
+};
+
+const bytesOf = async (handle: FileSystemFileHandle): Promise<Uint8Array<ArrayBuffer>> =>
+  new Uint8Array(await (await handle.getFile()).arrayBuffer());
+
+/** Every file and folder directly in `folder`. */
+const handlesIn = async (
+  folder: FileSystemDirectoryHandle,
+): Promise<(FileSystemDirectoryHandle | FileSystemFileHandle)[]> => {
+  const handles: (FileSystemDirectoryHandle | FileSystemFileHandle)[] = [];
+  for await (const handle of folder.values()) handles.push(handle);
+  return handles;
+};
+
+/** Copies the folder `source` into `target`, with everything inside it. */
+const copyFolder = async (
+  source: FileSystemDirectoryHandle,
+  target: FileSystemDirectoryHandle,
+): Promise<void> => {
+  for await (const handle of source.values()) {
+    if (handle.kind === "directory") {
+      await copyFolder(handle, await target.getDirectoryHandle(handle.name, { create: true }));
+    } else {
+      const copy = await target.getFileHandle(handle.name, { create: true });
+      const writable = await copy.createWritable();
+      await writable.write(await bytesOf(handle));
+      await writable.close();
+    }
+  }
+};
+
+/**
+ * The folder `root` as the local side of a mirror. Whether it tells names
+ * apart by case is probed by writing a file in its state folder.
+ */
+export const openFileSystemLocalFolder = async (
+  root: FileSystemDirectoryHandle,
+): AsyncResult<LocalFolder, LocalFolderFailed> => {
+  /** Each path as listed (NFC) → its spelling on disk. */
+  const onDisk = new Map<string, string>();
+
+  /** The path on disk for `path`: its listed spelling, or its folder's spelling plus the name. */
+  const diskPath = (path: string): string => {
+    const known = onDisk.get(path);
+    if (known !== undefined) return known;
+    const slash = path.lastIndexOf("/");
+    return slash === -1 ? path : `${diskPath(path.slice(0, slash))}${path.slice(slash)}`;
+  };
+  const segmentsOf = (path: string): string[] => diskPath(path).split("/");
+
+  /**
+   * The folder at `segments` from the root; undefined when it is missing.
+   * With `create`, makes the folders on the way; a file in the way is CannotHoldName.
+   */
+  const folderAt = async (
+    path: NotePath,
+    segments: readonly string[],
+    create: boolean,
+  ): AsyncResult<FileSystemDirectoryHandle | undefined, CannotHoldName | LocalFolderFailed> => {
+    let folder = root;
+    for (const segment of segments) {
+      const next = await fromPromise(
+        () => folder.getDirectoryHandle(segment, { create }),
+        (cause) => cause,
+      );
+      if (next._tag === "Ok") {
+        folder = next.value;
+        continue;
+      }
+      if (create && isMissing(next.error)) {
+        return err(new CannotHoldName(path, "上層有同名的檔案"));
+      }
+      if (create && isBadName(next.error)) {
+        return err(new CannotHoldName(path, `這個系統建立不了這個名稱（${segment}）`));
+      }
+      if (isMissing(next.error)) return ok(undefined);
+      return err(new LocalFolderFailed(path, next.error));
+    }
+    return ok(folder);
+  };
+
+  /** The folder holding `path` (undefined when missing) and the name `path` has in it. */
+  const parentOf = async (path: NotePath, create: boolean) => {
+    const segments = segmentsOf(path);
+    const name = segments.pop() ?? "";
+    const folder = await folderAt(path, segments, create);
+    return folder._tag === "Err" ? folder : ok({ folder: folder.value, name });
+  };
+
+  /** What is at `path`: a file, a folder, or nothing. */
+  const entryAt = async (path: NotePath): AsyncResult<Found | undefined, LocalFolderFailed> => {
+    const parent = await parentOf(path, false);
+    if (parent._tag === "Err") return err(new LocalFolderFailed(path, parent.error));
+    const { folder, name } = parent.value;
+    if (folder === undefined) return ok(undefined);
+    const file = await fromPromise(
+      () => folder.getFileHandle(name),
+      (cause) => cause,
+    );
+    if (file._tag === "Ok") return ok({ kind: "file", handle: file.value });
+    if (!isMissing(file.error)) return err(new LocalFolderFailed(path, file.error));
+    const dir = await fromPromise(
+      () => folder.getDirectoryHandle(name),
+      (cause) => cause,
+    );
+    if (dir._tag === "Ok") return ok({ kind: "folder", handle: dir.value });
+    if (isMissing(dir.error)) return ok(undefined);
+    return err(new LocalFolderFailed(path, dir.error));
+  };
+
+  /** The hash of the file at `path`; undefined when nothing is there, FOLDER_HASH for a folder. */
+  const currentHash = async (
+    path: NotePath,
+  ): AsyncResult<ContentHash | undefined, LocalFolderFailed> => {
+    const found = await entryAt(path);
+    if (found._tag === "Err") return found;
+    if (found.value === undefined) return ok(undefined);
+    if (found.value.kind === "folder") return ok(FOLDER_HASH);
+    const { handle } = found.value;
+    const content = await fromPromise(
+      () => bytesOf(handle),
+      (cause) => cause,
+    );
+    if (content._tag === "Ok") return ok(sha256Hex(content.value));
+    return isMissing(content.error)
+      ? ok(undefined)
+      : err(new LocalFolderFailed(path, content.error));
+  };
+
+  const tempFolder = () =>
+    fromPromise(async () => {
+      let folder = root;
+      for (const segment of TEMP_FOLDER.split("/")) {
+        folder = await folder.getDirectoryHandle(segment, { create: true });
+      }
+      return folder;
+    }, failed(TEMP_FOLDER));
+
+  /** Writes `content` to a new file in the state folder, ready to be moved into place. */
+  const writeTemp = async (
+    content: Uint8Array<ArrayBuffer>,
+  ): AsyncResult<
+    { readonly handle: FileSystemFileHandle; readonly remove: () => Promise<unknown> },
+    LocalFolderFailed
+  > => {
+    const folder = await tempFolder();
+    if (folder._tag === "Err") return folder;
+    const name = crypto.randomUUID();
+    return fromPromise(async () => {
+      const handle = await folder.value.getFileHandle(name, { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      const remove = () => folder.value.removeEntry(name).catch(() => undefined);
+      return { handle, remove };
+    }, failed(TEMP_FOLDER));
+  };
+
+  const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
+    onDisk.clear();
+    const entries: LocalEntry[] = [];
+    const walk = async (
+      folder: FileSystemDirectoryHandle,
+      relative: string,
+    ): AsyncResult<void, LocalFolderFailed> => {
+      const handles = await fromPromise(() => handlesIn(folder), failed(relative));
+      if (handles._tag === "Err") return handles;
+      for (const handle of handles.value) {
+        const spelled = relative === "" ? handle.name : `${relative}/${handle.name}`;
+        if (spelled === LOCAL_STATE_FOLDER) continue;
+        const parsed = parseNotePath(spelled.normalize("NFC"));
+        if (parsed._tag === "Err") continue;
+        const path = parsed.value;
+        if (handle.kind === "directory") {
+          onDisk.set(path, spelled);
+          entries.push({ kind: "folder", path });
+          const inner = await walk(handle, spelled);
+          if (inner._tag === "Err") return inner;
+        } else {
+          const content = await fromPromise(
+            () => bytesOf(handle),
+            (cause) => cause,
+          );
+          if (content._tag === "Err") {
+            // Gone since the listing: as if it was never there.
+            if (isMissing(content.error)) continue;
+            return err(new LocalFolderFailed(spelled, content.error));
+          }
+          onDisk.set(path, spelled);
+          entries.push({ kind: "file", path, hash: sha256Hex(content.value) });
+        }
+      }
+      return ok(undefined);
+    };
+    const walked = await walk(root, "");
+    return walked._tag === "Err" ? walked : ok(entries);
+  };
+
+  const write: LocalFolder["write"] = async (path, content, expected) => {
+    const before = await currentHash(path);
+    if (before._tag === "Err") return before;
+    if (before.value !== expected) return err(new LocalChanged(path));
+    const parent = await parentOf(path, true);
+    if (parent._tag === "Err") return parent;
+    const { folder, name } = parent.value;
+    if (folder === undefined) return err(new LocalFolderFailed(path, "no parent folder"));
+
+    if (expected === undefined) {
+      // A new file: written aside and moved in whole, so no program sees it half written.
+      const temp = await writeTemp(content);
+      if (temp._tag === "Err") return temp;
+      const again = await currentHash(path);
+      if (again._tag === "Err" || again.value !== undefined) {
+        await fromPromise(
+          () => temp.value.remove(),
+          () => undefined,
+        );
+        return again._tag === "Err" ? again : err(new LocalChanged(path));
+      }
+      const moved = await fromPromise(
+        () => temp.value.handle.move(folder, name),
+        (cause) => cause,
+      );
+      if (moved._tag === "Err") {
+        await fromPromise(
+          () => temp.value.remove(),
+          () => undefined,
+        );
+        if (isBadName(moved.error)) {
+          return err(new CannotHoldName(path, `這個系統建立不了這個名稱（${name}）`));
+        }
+        return err(new LocalFolderFailed(path, moved.error));
+      }
+    } else {
+      // A file already there: the browser writes a swap file and swaps it in on close.
+      const opened = await fromPromise(
+        async () => (await folder.getFileHandle(name)).createWritable(),
+        failed(path),
+      );
+      if (opened._tag === "Err") return opened;
+      const writable = opened.value;
+      const written = await fromPromise(() => writable.write(content), failed(path));
+      // Another program may have written the file meanwhile; look again right before the swap.
+      const again = written._tag === "Err" ? written : await currentHash(path);
+      if (again._tag === "Err" || again.value !== expected) {
+        await fromPromise(
+          () => writable.abort(),
+          () => undefined,
+        );
+        return again._tag === "Err" ? again : err(new LocalChanged(path));
+      }
+      const closed = await fromPromise(() => writable.close(), failed(path));
+      if (closed._tag === "Err") return closed;
+    }
+    if (!onDisk.has(path)) onDisk.set(path, diskPath(path));
+    return ok(undefined);
+  };
+
+  const deleteFile: LocalFolder["deleteFile"] = async (path, expected) => {
+    const current = await currentHash(path);
+    if (current._tag === "Err") return current;
+    if (current.value === undefined) return ok(undefined);
+    if (current.value !== expected) return err(new LocalChanged(path));
+    const parent = await parentOf(path, false);
+    if (parent._tag === "Err") return err(new LocalFolderFailed(path, parent.error));
+    const { folder, name } = parent.value;
+    if (folder === undefined) return ok(undefined);
+    const removed = await fromPromise(
+      () => folder.removeEntry(name),
+      (cause) => cause,
+    );
+    if (removed._tag === "Err" && !isMissing(removed.error)) {
+      return err(new LocalFolderFailed(path, removed.error));
+    }
+    onDisk.delete(path);
+    return ok(undefined);
+  };
+
+  const rename: LocalFolder["rename"] = async (from, to, expected) => {
+    const found = await entryAt(from);
+    if (found._tag === "Err") return found;
+    const source = found.value;
+    if (expected === undefined) {
+      if (source?.kind !== "folder") return err(new LocalChanged(from));
+    } else {
+      const current = await currentHash(from);
+      if (current._tag === "Err") return current;
+      if (source?.kind !== "file" || current.value !== expected) {
+        return err(new LocalChanged(from));
+      }
+    }
+    const there = await entryAt(to);
+    if (there._tag === "Err") return there;
+    if (there.value !== undefined) return err(new LocalChanged(to));
+    const parent = await parentOf(to, true);
+    if (parent._tag === "Err") return parent;
+    const { folder, name } = parent.value;
+    if (folder === undefined) return err(new LocalFolderFailed(to, "no parent folder"));
+
+    const moved =
+      source.kind === "file"
+        ? await fromPromise(
+            () => source.handle.move(folder, name),
+            (cause) => cause,
+          )
+        : await moveFolder(from, source.handle, folder, name);
+    if (moved._tag === "Err") {
+      if (isMissing(moved.error)) return err(new LocalChanged(from));
+      if (isBadName(moved.error)) {
+        return err(new CannotHoldName(to, `這個系統建立不了這個名稱（${name}）`));
+      }
+      return err(new LocalFolderFailed(to, moved.error));
+    }
+    // What was inside keeps its spelling on disk, under the new name.
+    const spelledFrom = diskPath(from);
+    const spelledTo = diskPath(to);
+    for (const [path, spelled] of [...onDisk]) {
+      if (path !== from && !path.startsWith(`${from}/`)) continue;
+      onDisk.delete(path);
+      onDisk.set(
+        `${to}${path.slice(from.length)}`,
+        `${spelledTo}${spelled.slice(spelledFrom.length)}`,
+      );
+    }
+    onDisk.set(to, spelledTo);
+    return ok(undefined);
+  };
+
+  /**
+   * Moves a folder: in one step where the browser can (Chromium); elsewhere
+   * by copying it and then removing the original, which another program may
+   * see halfway.
+   */
+  const moveFolder = async (
+    from: NotePath,
+    handle: MovableFolder,
+    target: FileSystemDirectoryHandle,
+    name: string,
+  ) => {
+    const { move } = handle;
+    if (move !== undefined)
+      return fromPromise(
+        () => move.call(handle, target, name),
+        (c) => c,
+      );
+    return fromPromise(
+      async () => {
+        await copyFolder(handle, await target.getDirectoryHandle(name, { create: true }));
+        const segments = segmentsOf(from);
+        const last = segments.pop() ?? "";
+        let parent = root;
+        for (const segment of segments) parent = await parent.getDirectoryHandle(segment);
+        await parent.removeEntry(last, { recursive: true });
+      },
+      (cause) => cause,
+    );
+  };
+
+  const createFolder: LocalFolder["createFolder"] = async (path) => {
+    const made = await folderAt(path, segmentsOf(path), true);
+    return made._tag === "Err" ? made : ok(undefined);
+  };
+
+  const deleteFolder: LocalFolder["deleteFolder"] = async (path) => {
+    const parent = await parentOf(path, false);
+    if (parent._tag === "Err") return err(new LocalFolderFailed(path, parent.error));
+    const { folder, name } = parent.value;
+    if (folder === undefined) return ok(undefined);
+    const removed = await fromPromise(
+      () => folder.removeEntry(name),
+      (cause) => cause,
+    );
+    if (removed._tag === "Ok") {
+      onDisk.delete(path);
+      return ok(undefined);
+    }
+    if (isMissing(removed.error)) return ok(undefined);
+    // Without `recursive`, removing a folder with anything in it is refused.
+    if (
+      removed.error instanceof DOMException &&
+      removed.error.name === "InvalidModificationError"
+    ) {
+      return err(new FolderNotEmpty(path));
+    }
+    return err(new LocalFolderFailed(path, removed.error));
+  };
+
+  const caseSensitive = await probeCaseSensitive(tempFolder);
+  if (caseSensitive._tag === "Err") return caseSensitive;
+  return ok({
+    caseSensitive: caseSensitive.value,
+    list,
+    read: async (path) => {
+      const found = await entryAt(path);
+      if (found._tag === "Err") return found;
+      if (found.value?.kind !== "file") return err(new FileNotFound(path));
+      const { handle } = found.value;
+      const content = await fromPromise(
+        () => bytesOf(handle),
+        (cause) => cause,
+      );
+      if (content._tag === "Ok") return ok(content.value);
+      return isMissing(content.error)
+        ? err(new FileNotFound(path))
+        : err(new LocalFolderFailed(path, content.error));
+    },
+    write,
+    deleteFile,
+    rename,
+    createFolder,
+    deleteFolder,
+  });
+};
+
+/**
+ * Whether the folder tells names apart by case: writes a probe file in the
+ * device's state folder and looks for it in upper case.
+ */
+const probeCaseSensitive = async (
+  tempFolder: () => AsyncResult<FileSystemDirectoryHandle, LocalFolderFailed>,
+): AsyncResult<boolean, LocalFolderFailed> => {
+  const folder = await tempFolder();
+  if (folder._tag === "Err") return folder;
+  const dir = folder.value;
+  const name = `case-probe-${crypto.randomUUID()}`;
+  return fromPromise(async () => {
+    await dir.getFileHandle(name, { create: true });
+    const found = await dir.getFileHandle(name.toUpperCase()).then(
+      () => true,
+      () => false,
+    );
+    await dir.removeEntry(name);
+    return !found;
+  }, failed(TEMP_FOLDER));
+};

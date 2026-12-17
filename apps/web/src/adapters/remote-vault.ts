@@ -1,7 +1,7 @@
 // What a vault in remote mode (遠端模式) tells the app beyond the `Vault`
-// minimum: whether its server can be reached now, and how much of it this
-// device keeps (離線存取). The app asks for it by its presence, never by the
-// kind of adapter.
+// minimum: whether its server can be reached now, how its sync stands, and
+// how much of it this device keeps (離線存取). The app asks for it by its
+// presence, never by the kind of adapter.
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 
 /** Stops what a subscription started. */
@@ -22,11 +22,19 @@ export interface RemoteStatus {
    * Offline, the vault is still read and written; renaming and moving wait.
    */
   readonly online: () => boolean;
+  /** How many changes made here wait to be sent to the server (待送). */
+  readonly pending: () => number;
+  /** Whether changes are being sent or the file list brought up to date now. */
+  readonly syncing: () => boolean;
+  /** When the vault last matched the server with nothing waiting; undefined before that. */
+  readonly lastSynced: () => Date | undefined;
+  /** The server's origin, where it is known. */
+  readonly server: string | undefined;
   /** How much of the vault this device keeps, for opening notes offline. */
   readonly offlineAccess: () => OfflineAccess;
   /** Sets how much of the vault this device keeps, and keeps that much from now on. */
   readonly setOfflineAccess: (access: OfflineAccess) => void;
-  /** Calls `listener` whenever `online` or `offlineAccess` may have changed. */
+  /** Calls `listener` whenever anything above may have changed. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
 }
 

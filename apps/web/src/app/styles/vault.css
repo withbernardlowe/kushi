@@ -225,8 +225,40 @@
 }
 
 .file-tree {
+  position: relative;
+  /* The whole sidebar takes a drop: below the last row is the root. */
+  min-block-size: 100%;
   font: var(--ui-body);
   color: var(--ink-muted);
+}
+
+/* Files dragged in from the computer: the folder that would take them, its
+   row and everything shown inside it, or the whole tree for the root. */
+.file-tree-drop-target,
+.file-tree[data-drop-target] {
+  border-radius: var(--radius-item);
+  background: var(--label);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.file-tree-drop-target .file-tree-row,
+.file-tree[data-drop-target] .file-tree-row {
+  color: var(--ink);
+}
+
+/* 匯入到「〈目錄〉」, at the end of the folder's row. */
+.file-tree-drop-label {
+  position: absolute;
+  inset-inline-end: var(--space-1);
+  margin-block-start: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-item);
+  background: var(--ink);
+  font: var(--ui-section);
+  color: var(--paper);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .file-tree-level {
@@ -407,4 +439,75 @@
   margin: var(--space-2) 0 0;
   font: var(--ui-section);
   color: var(--danger);
+}
+
+/* The confirmation before an import: what goes where, as label and value rows. */
+.import-dialog-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-quote);
+
+  & > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  & dd {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    color: var(--ink);
+    text-align: end;
+  }
+}
+
+/* 更改: a quiet link-like button beside where the import goes. */
+.import-dialog-change {
+  padding: 0;
+  border: none;
+  background: none;
+  font: var(--ui-section);
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+}
+
+.import-dialog-folder {
+  max-inline-size: 240px;
+  min-block-size: var(--control-height);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  font: var(--ui-body);
+  color: var(--ink);
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+}
+
+/* The names left out, as the rules match them. */
+.import-dialog-left-out {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+  font: var(--ui-url);
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
 }
