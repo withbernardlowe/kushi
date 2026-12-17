@@ -9,6 +9,7 @@ import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { MoreMenu } from "./more-menu.tsx";
+import { OfflineAccessDialog } from "./offline-access-dialog.tsx";
 import { QuickSwitcher } from "./quick-switcher.tsx";
 import { useGlobalShortcut } from "./shortcuts.ts";
 import { useSidebarOpen } from "./sidebar-open.ts";
@@ -33,6 +34,7 @@ export const VaultShell = (props: {
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   const remote = useRemoteStatus(props.vault);
+  const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
   return (
     <VaultContext value={props.vault}>
       <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
@@ -53,7 +55,7 @@ export const VaultShell = (props: {
             onQuickSwitcher={openSwitcher}
             {...(remote === undefined
               ? {}
-              : { offlineAll: { on: remote.offlineAll, set: remote.setOfflineAll } })}
+              : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
           />
         </header>
         <aside className="sidebar" hidden={!sidebarOpen}>
@@ -65,6 +67,14 @@ export const VaultShell = (props: {
       </div>
       <NoticeArea notices={notices} immersed={immersed} />
       <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
+      {remote !== undefined && settingOfflineAccess && (
+        <OfflineAccessDialog
+          vaultName={props.vault.name}
+          current={remote.offlineAccess}
+          onApply={remote.setOfflineAccess}
+          onClose={() => setSettingOfflineAccess(false)}
+        />
+      )}
     </VaultContext>
   );
 };

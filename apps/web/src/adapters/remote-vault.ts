@@ -1,13 +1,20 @@
 // What a vault in remote mode (遠端模式) tells the app beyond the `Vault`
 // minimum: whether its server can be reached now, how its sync stands, and
-// the device's switch 離線也能打開全部筆記. The app asks for it by its
+// how much of it this device keeps (離線存取). The app asks for it by its
 // presence, never by the kind of adapter.
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 
 /** Stops what a subscription started. */
 export type Unsubscribe = () => void;
 
-/** How a remote vault stands with its server, and the switches it offers. */
+/**
+ * Offline Access (離線存取): how much of a remote vault this device keeps.
+ * `opened`, the notes opened (the local cache, 本機快取), is the default;
+ * `browser` keeps every note's text in this browser.
+ */
+export type OfflineAccess = "opened" | "browser";
+
+/** How a remote vault stands with its server, and the settings it offers. */
 export interface RemoteStatus {
   /**
    * Whether the server can be reached, as far as the vault knows: its last
@@ -23,10 +30,10 @@ export interface RemoteStatus {
   readonly lastSynced: () => Date | undefined;
   /** The server's origin, where it is known. */
   readonly server: string | undefined;
-  /** Whether this device keeps every note's text, so any opens offline (預設關閉). */
-  readonly offlineAll: () => boolean;
-  /** Turns 離線也能打開全部筆記 on or off for this device. */
-  readonly setOfflineAll: (on: boolean) => void;
+  /** How much of the vault this device keeps, for opening notes offline. */
+  readonly offlineAccess: () => OfflineAccess;
+  /** Sets how much of the vault this device keeps, and keeps that much from now on. */
+  readonly setOfflineAccess: (access: OfflineAccess) => void;
   /** Calls `listener` whenever anything above may have changed. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
 }

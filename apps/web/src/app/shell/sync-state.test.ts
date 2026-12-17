@@ -8,8 +8,8 @@ const remote = (overrides: Partial<RemoteView>): RemoteView => ({
   syncing: false,
   lastSynced: undefined,
   server: undefined,
-  offlineAll: false,
-  setOfflineAll: () => undefined,
+  offlineAccess: "opened",
+  setOfflineAccess: () => undefined,
   ...overrides,
 });
 
