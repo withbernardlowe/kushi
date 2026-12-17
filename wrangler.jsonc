@@ -45,8 +45,9 @@
   },
   // OAuth state (clients, grants, tokens) lives in KV, as
   // @cloudflare/workers-oauth-provider requires; attachments live in R2 by
-  // their SHA-256. No ids: `wrangler deploy` creates the namespace and the
-  // bucket on the first deploy and reuses them after (see docs/deploy.md).
+  // their SHA-256. The ids are the kushi repo's own, written by
+  // `scripts/setup-cloudflare.sh storage`; a self-hosted deploy swaps in its
+  // own (see docs/deploy.md).
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "r2_buckets": [{ "binding": "ATTACHMENTS" }],
   "migrations": [
@@ -66,8 +67,8 @@
       ],
     },
     // TODO(owner): OAUTH_KV and ATTACHMENTS for previews. `wrangler preview`
-    // does not create resources, so they need ids of a preview-only KV
-    // namespace and R2 bucket:
+    // does not create resources: run `scripts/setup-cloudflare.sh storage`,
+    // which creates a preview-only KV namespace and R2 bucket and writes:
     //   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<preview namespace id>" }],
     //   "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
   },
