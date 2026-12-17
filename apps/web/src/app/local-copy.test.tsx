@@ -103,7 +103,7 @@ const visit = (
     readonly openVault?: OpenServerVault;
   } = {},
 ): VaultSource =>
-  withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
+  withKushiServer(fakeVaultSource({}), {
     appOrigin: APP_ORIGIN,
     fetch: server.fetch,
     openVault: options.openVault ?? server.openVault,
@@ -301,6 +301,26 @@ describe("同步到電腦上的目錄", () => {
 
     await expect.poll(detailsText).toContain("電腦上的目錄「日記本」");
     expect(detailsText()).toContain("Kushi 關著時不同步，要一直同步，用 kushi sync --watch。");
+  });
+
+  test("the vault list says which folder the vault syncs to, and when it last synced", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    await userEvent.click(page.getByRole("button", { name: "更多" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+
+    await expect
+      .element(page.getByRole("button", { name: "日記本" }))
+      .toHaveAccessibleDescription("同步到電腦上的「日記本」目錄 · 剛剛同步");
+    // Opened from the list, it is read and written in the folder again.
+    await userEvent.click(page.getByRole("button", { name: "日記本" }));
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await userEvent.click(page.getByRole("button", { name: "已同步" }));
+    await expect.poll(detailsText).toContain("電腦上的目錄「日記本」");
   });
 
   test("a note changed in Kushi goes to the folder and to the server", async () => {

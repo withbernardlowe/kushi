@@ -6,7 +6,7 @@ import "../styles/base.css";
 import "../styles/vault.css";
 import "../styles/notice.css";
 import "../styles/shell.css";
-import type { VaultStart } from "../../adapters/vault-source.ts";
+import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
 import {
   type AutosaveGroup,
   type Clock,
@@ -24,9 +24,7 @@ import { UpdaterContext } from "../update/update-context.ts";
 import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
-import { EmptyVault } from "../vault/empty-vault.tsx";
 import { CapabilitiesContext } from "../vault/vault-context.ts";
-import { ChooseServerVault, ServerConnect, troubleText } from "../vault/server-sign-in.tsx";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
   createRecentNotes,
@@ -34,6 +32,7 @@ import {
   type RecentNotesStore,
 } from "../vault/recent-notes.ts";
 import { SavingContext } from "../vault/saving-context.ts";
+import { VaultListScreen } from "../vault/vault-list.tsx";
 import {
   createVaultListing,
   type VaultListing,
@@ -64,11 +63,15 @@ type OpenVault = {
   readonly recentNotes: RecentNotesStore;
 };
 
+/** The vault list, and what went wrong opening a vault from it, if anything. */
+type ListShown = {
+  readonly _tag: "List";
+  readonly list: VaultList;
+  readonly problem?: string | undefined;
+};
+
 /** Until the source has answered, nothing is shown. */
-type VaultState =
-  | Exclude<VaultStart, { readonly _tag: "Ready" }>
-  | OpenVault
-  | { readonly _tag: "Starting" };
+type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
 const openVault = (vault: Vault, clock: Clock, capabilities: Capabilities = {}): OpenVault => ({
   _tag: "Ready",
@@ -81,6 +84,10 @@ const openVault = (vault: Vault, clock: Clock, capabilities: Capabilities = {}):
   openNotes: createOpenNotes(),
   recentNotes: createRecentNotes(vault.name),
 });
+
+/** Where the source starts: the vault opened last time, or the list. */
+const shown = (start: VaultStart, clock: Clock): VaultState =>
+  start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start;
 
 /**
  * Writes the open vault's notes at once when the page is hidden, and has
@@ -179,7 +186,7 @@ const useRecentListed = (
   }, [listing, recentNotes]);
 };
 
-/** The writing screen once a vault is open, or EmptyVault until then. */
+/** The writing screen once a vault is open, or the vault list until then. */
 const Workspace = () => {
   const { vaultSource, clock } = Route.useRouteContext();
   const navigate = useNavigate();
@@ -197,10 +204,7 @@ const Workspace = () => {
   useEffect(() => {
     let live = true;
     void vaultSource.start().then((start) => {
-      if (live)
-        setState(
-          start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start,
-        );
+      if (live) setState(shown(start, clock));
     });
     return () => {
       live = false;
@@ -208,10 +212,10 @@ const Workspace = () => {
   }, [vaultSource, clock]);
   const server = vaultSource.server;
 
-  /** Starts over: a Kushi server that could not be used is tried again. */
-  const startAgain = async () => {
-    const start = await vaultSource.start();
-    setState(start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start);
+  /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
+  const showList = async (problem?: string) => {
+    const list = await vaultSource.list();
+    setState({ _tag: "List", list, problem });
   };
 
   /**
@@ -222,8 +226,8 @@ const Workspace = () => {
    */
   const switchTo = async (
     vault: Vault,
-    beforeSwitch?: () => Promise<void>,
     capabilities?: Capabilities,
+    beforeSwitch?: () => Promise<void>,
   ) => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
@@ -236,7 +240,7 @@ const Workspace = () => {
     const opened = await vaultSource.open();
     await match(opened, {
       Ok: async ({ value }) => {
-        if (value._tag === "Opened") await switchTo(value.vault, beforeSwitch);
+        if (value._tag === "Opened") await switchTo(value.vault, undefined, beforeSwitch);
       },
       // The picker could not open; the screen stays as it was, to try again.
       Err: async () => undefined,
@@ -246,91 +250,68 @@ const Workspace = () => {
   /** 開啟其他目錄: the new vault opens at `/`, since its notes are not the last one's. */
   const openOther = () => open(() => navigate({ to: "/" }));
 
-  const resume = async () => {
-    const resumed = await vaultSource.resume();
-    switch (resumed._tag) {
+  /**
+   * 切換筆記庫…: the list, once every change in the vault open now is
+   * written, at `/`, since the next vault's notes are not this one's.
+   */
+  const switchVault = async () => {
+    await autosaves?.flush();
+    if (autosaves?.pending() === true) return;
+    await navigate({ to: "/" });
+    await showList();
+  };
+
+  const openFolder = async (list: VaultList, id: string) => {
+    const opened = await vaultSource.openFolder(id);
+    switch (opened._tag) {
       case "Resumed":
-        setState(openVault(resumed.vault, clock));
+        await switchTo(opened.vault);
         return;
       // Refused: the screen stays as it was, to ask again.
       case "Denied":
         return;
-      case "Gone":
-        setState({ _tag: "NoVault" });
+      case "Gone": {
+        const name = list.folders.find((folder) => folder.id === id)?.name ?? "";
+        await showList(`找不到電腦上的「${name}」目錄，可能已經被刪除或搬走。`);
         return;
+      }
       default:
-        unreachable(resumed);
+        unreachable(opened);
     }
   };
-
-  const connect = server === undefined ? undefined : <ServerConnect server={server} />;
 
   switch (state._tag) {
     case "Starting":
       return null;
-    case "Unsupported":
-      return <EmptyVault kind="unsupported" connect={connect} />;
-    case "NoVault":
-      return <EmptyVault kind="open" onOpen={() => void open()} connect={connect} />;
-    case "NeedsPermission":
+    case "List":
       return (
-        <EmptyVault
-          kind="resume"
-          name={state.name}
-          onResume={() => void resume()}
-          onOpen={() => void open()}
-          connect={connect}
-        />
-      );
-    case "ChooseServerVault":
-      return (
-        <EmptyVault
-          kind="other"
-          content={
-            server !== undefined && (
-              <ChooseServerVault
-                server={state.server}
-                vaults={state.vaults}
-                onChoose={(summary) => {
-                  const { vault, capabilities } = server.choose(summary);
-                  setState(openVault(vault, clock, capabilities));
-                }}
-                onCreate={async (name) => {
-                  const created = await server.create(name);
-                  if (created._tag === "Err") return false;
-                  setState(openVault(created.value.vault, clock, created.value.capabilities));
-                  return true;
-                }}
-              />
-            )
-          }
-        />
-      );
-    case "ServerTrouble":
-      return (
-        <EmptyVault
-          kind="other"
-          content={
-            <>
-              <p>{troubleText(state.server, state.trouble)}</p>
-              {state.trouble === "signedOut" ? (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => void server?.signIn(state.server)}
-                >
-                  登入
-                </button>
-              ) : (
-                <button type="button" className="button" onClick={() => void startAgain()}>
-                  再試一次
-                </button>
-              )}
-              <button type="button" className="empty-vault-other" onClick={() => void open()}>
-                開啟目錄
-              </button>
-            </>
-          }
+        <VaultListScreen
+          list={state.list}
+          problem={state.problem}
+          onOpenFolder={(id) => void openFolder(state.list, id)}
+          onPickFolder={() => void open()}
+          {...(server === undefined
+            ? {}
+            : {
+                server: {
+                  signIn: server,
+                  onChoose: (summary) =>
+                    void server
+                      .choose(summary)
+                      .then(({ vault, capabilities }) => switchTo(vault, capabilities)),
+                  onCreate: async (name) => {
+                    const created = await server.create(name);
+                    if (created._tag === "Err") return false;
+                    await switchTo(created.value.vault, created.value.capabilities);
+                    return true;
+                  },
+                  onSetOfflineAccess: (vault, access) => {
+                    server.setOfflineAccess(vault, access);
+                    void showList();
+                  },
+                  onRetry: () => void showList(),
+                },
+              })}
         />
       );
     case "Ready":
@@ -345,9 +326,8 @@ const Workspace = () => {
                       key={generation}
                       vault={state.vault}
                       onOpenOther={() => void openOther()}
-                      onSwitch={(adapter) =>
-                        void switchTo(adapter.vault, undefined, adapter.capabilities)
-                      }
+                      onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
+                      onSwitchVault={() => void switchVault()}
                     />
                   </CapabilitiesContext>
                 </RecentNotesContext>

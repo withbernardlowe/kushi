@@ -16,12 +16,9 @@ afterEach(() => {
 });
 
 const noVault = (pick?: "sample") =>
-  fakeVaultSource({
-    start: { _tag: "NoVault" },
-    ...(pick === "sample" && {
-      pick: () => ({ _tag: "Opened", vault: createSampleVault() }),
-    }),
-  });
+  fakeVaultSource(
+    pick === "sample" ? { pick: () => ({ _tag: "Opened", vault: createSampleVault() }) } : {},
+  );
 const sampleReady = (vault = createSampleVault()) =>
   fakeVaultSource({ start: { _tag: "Ready", vault } });
 
@@ -37,42 +34,43 @@ const rowNames = () =>
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 
+const openFolderButton = () => page.getByRole("button", { name: "開啟電腦上的目錄" });
+
 describe("before a vault is open", () => {
-  test("the whole screen is one sentence and 開啟目錄, with no sidebar", async () => {
+  test("with no vault yet, the vault list says what to do and offers 開啟電腦上的目錄, with no sidebar", async () => {
     await renderApp("/", noVault());
     await expect.element(page.getByText("選一個裝 Markdown 檔案的目錄當作筆記庫。")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "開啟目錄" })).toBeVisible();
+    await expect.element(openFolderButton()).toBeVisible();
     expect(sidebar().query()).toBeNull();
   });
 
   test("cancelling the folder picker leaves the screen as it was", async () => {
     await renderApp("/", noVault());
-    await userEvent.click(page.getByRole("button", { name: "開啟目錄" }));
-    await expect.element(page.getByRole("button", { name: "開啟目錄" })).toBeVisible();
+    await userEvent.click(openFolderButton());
+    await expect.element(openFolderButton()).toBeVisible();
     expect(sidebar().query()).toBeNull();
   });
 
-  test("a browser that cannot open folders says so, and offers nothing to click", async () => {
-    await renderApp("/", fakeVaultSource({ start: { _tag: "Unsupported" } }));
+  test("a browser that cannot open folders says so, and offers no folder to open", async () => {
+    await renderApp("/", fakeVaultSource({ canOpenFolders: false }));
     await expect
       .element(page.getByText("這個瀏覽器不能開啟電腦上的目錄。請改用 Chrome 或 Edge。"))
       .toBeVisible();
-    expect(page.getByRole("button", { name: "開啟目錄" }).query()).toBeNull();
+    expect(openFolderButton().query()).toBeNull();
     expect(sidebar().query()).toBeNull();
   });
 });
 
 describe("coming back to the vault opened last time", () => {
-  const needsPermission = (resume?: () => ResumeOutcome) =>
+  const needsPermission = (open?: () => ResumeOutcome) =>
     fakeVaultSource({
-      start: { _tag: "NeedsPermission", name: "我的筆記" },
+      folders: [{ name: "我的筆記", ...(open !== undefined && { open }) }],
       pick: () => ({
         _tag: "Opened",
         vault: createMemoryVault({ name: "別的", files: { "別的.md": "" } }),
       }),
-      ...(resume !== undefined && { resume }),
     });
-  const continueButton = () => page.getByRole("button", { name: "繼續使用「我的筆記」" });
+  const folderRow = () => page.getByRole("button", { name: "我的筆記" });
 
   test("still allowed, it shows the file tree straight away and opens the note in the address", async () => {
     await renderApp("/n/日記/2026-12-10.md", sampleReady());
@@ -80,22 +78,20 @@ describe("coming back to the vault opened last time", () => {
     await expect.poll(editorText).toBe("# 2026-12-10\n\n今天把側欄做出來了。\n");
   });
 
-  test("needing the browser's permission again, the whole screen asks to continue", async () => {
+  test("needing the browser's permission again, the vault list shows the folder, in local mode", async () => {
     await renderApp("/", needsPermission());
-    await expect
-      .element(page.getByText("要繼續讀寫「我的筆記」，需要瀏覽器的許可。"))
-      .toBeVisible();
-    await expect.element(continueButton()).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "開啟其他目錄" })).toBeVisible();
+    await expect.element(folderRow()).toBeVisible();
+    await expect.element(folderRow()).toHaveAccessibleDescription("本機模式");
+    await expect.element(openFolderButton()).toBeVisible();
     expect(sidebar().query()).toBeNull();
   });
 
-  test("continuing and being allowed opens the vault, at the address it was opened at", async () => {
+  test("opening the folder and being allowed opens the vault, at the address it was opened at", async () => {
     const { router } = await renderApp(
       "/n/日記/2026-12-10.md",
       needsPermission(() => ({ _tag: "Resumed", vault: createSampleVault() })),
     );
-    await userEvent.click(continueButton());
+    await userEvent.click(folderRow());
     await expect.element(tree()).toBeVisible();
     await expect.poll(editorText).toBe("# 2026-12-10\n\n今天把側欄做出來了。\n");
     expect(addressOf(router)).toBe("/n/日記/2026-12-10.md");
@@ -110,51 +106,45 @@ describe("coming back to the vault opened last time", () => {
         return { _tag: "Denied" };
       }),
     );
-    await userEvent.click(continueButton());
+    await userEvent.click(folderRow());
     await expect.poll(() => asked).toBe(1);
-    await expect.element(continueButton()).toBeVisible();
-    await userEvent.click(continueButton());
+    await userEvent.click(folderRow());
     await expect.poll(() => asked).toBe(2);
     expect(sidebar().query()).toBeNull();
   });
 
-  test("a folder gone by the time permission is given goes back to 開啟目錄", async () => {
+  test("a folder gone by the time it is opened leaves the list, saying so", async () => {
     await renderApp(
       "/",
       needsPermission(() => ({ _tag: "Gone" })),
     );
-    await userEvent.click(continueButton());
-    await expect.element(page.getByRole("button", { name: "開啟目錄" })).toBeVisible();
-    expect(continueButton().query()).toBeNull();
+    await userEvent.click(folderRow());
+    await expect
+      .element(page.getByText("找不到電腦上的「我的筆記」目錄，可能已經被刪除或搬走。"))
+      .toBeVisible();
+    expect(folderRow().query()).toBeNull();
   });
 
-  test("開啟其他目錄 opens the folder picked instead", async () => {
+  test("開啟電腦上的目錄 opens the folder picked instead", async () => {
     await renderApp("/", needsPermission());
-    await userEvent.click(page.getByRole("button", { name: "開啟其他目錄" }));
+    await userEvent.click(openFolderButton());
     await expect.element(tree()).toBeVisible();
     await expect.element(row("別的.md")).toBeVisible();
-  });
-
-  test("cancelling the picker from 開啟其他目錄 leaves the screen as it was", async () => {
-    await renderApp("/", fakeVaultSource({ start: { _tag: "NeedsPermission", name: "我的筆記" } }));
-    await userEvent.click(page.getByRole("button", { name: "開啟其他目錄" }));
-    await expect.element(continueButton()).toBeVisible();
-    expect(sidebar().query()).toBeNull();
   });
 });
 
 describe("opening a vault", () => {
   test("shows the sidebar with the file tree, and asks to pick a note", async () => {
     await renderApp("/", noVault("sample"));
-    await userEvent.click(page.getByRole("button", { name: "開啟目錄" }));
+    await userEvent.click(openFolderButton());
     await expect.element(tree()).toBeVisible();
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
-    expect(page.getByRole("button", { name: "開啟目錄" }).query()).toBeNull();
+    expect(openFolderButton().query()).toBeNull();
   });
 
   test("keeps the address it was opened at, so a note in it opens", async () => {
     const { router } = await renderApp("/n/日記/2026-12-10.md", noVault("sample"));
-    await userEvent.click(page.getByRole("button", { name: "開啟目錄" }));
+    await userEvent.click(openFolderButton());
     await expect.poll(editorText).toBe("# 2026-12-10\n\n今天把側欄做出來了。\n");
     expect(addressOf(router)).toBe("/n/日記/2026-12-10.md");
   });

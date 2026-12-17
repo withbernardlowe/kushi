@@ -7,6 +7,7 @@ import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
+import { createImportRun, ImportRunContext } from "../vault/import-progress.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
@@ -28,6 +29,8 @@ export const VaultShell = (props: {
   readonly onOpenOther: () => void;
   /** Opens `adapter` in place of the vault open now: the same vault, read and written elsewhere. */
   readonly onSwitch?: (adapter: VaultAdapter) => void;
+  /** Shows the vault list, from 切換筆記庫…. */
+  readonly onSwitchVault: () => void;
 }) => {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
@@ -71,47 +74,52 @@ export const VaultShell = (props: {
       }),
     );
   };
+  // The shell is made again for each vault, so an import belongs to the vault it runs in.
+  const [importRun] = useState(createImportRun);
   return (
     <VaultContext value={props.vault}>
-      <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
-        <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
-          <button
-            type="button"
-            className="top-bar-button"
-            aria-label="側欄"
-            aria-expanded={sidebarOpen}
-            onClick={toggleSidebar}
-          >
-            <SidebarIcon />
-          </button>
-          <Breadcrumb />
-          {remote !== undefined && <SyncStatus vaultName={props.vault.name} remote={remote} />}
-          <MoreMenu
-            onOpenOther={props.onOpenOther}
-            onQuickSwitcher={openSwitcher}
-            {...(remote === undefined
-              ? {}
-              : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+      <ImportRunContext value={importRun}>
+        <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
+          <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
+            <button
+              type="button"
+              className="top-bar-button"
+              aria-label="側欄"
+              aria-expanded={sidebarOpen}
+              onClick={toggleSidebar}
+            >
+              <SidebarIcon />
+            </button>
+            <Breadcrumb />
+            {remote !== undefined && <SyncStatus vaultName={props.vault.name} remote={remote} />}
+            <MoreMenu
+              onOpenOther={props.onOpenOther}
+              onQuickSwitcher={openSwitcher}
+              onSwitchVault={props.onSwitchVault}
+              {...(remote === undefined
+                ? {}
+                : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+            />
+          </header>
+          <aside className="sidebar" hidden={!sidebarOpen}>
+            <FileTree />
+          </aside>
+          <main ref={main} className="app-main">
+            <Outlet />
+          </main>
+        </div>
+        <NoticeArea notices={notices} immersed={immersed} />
+        <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
+        {remote !== undefined && settingOfflineAccess && (
+          <OfflineAccessDialog
+            vaultName={props.vault.name}
+            current={remote.offlineAccess}
+            canSyncToFolder={remote.syncToFolder !== undefined}
+            onApply={applyOfflineAccess}
+            onClose={() => setSettingOfflineAccess(false)}
           />
-        </header>
-        <aside className="sidebar" hidden={!sidebarOpen}>
-          <FileTree />
-        </aside>
-        <main ref={main} className="app-main">
-          <Outlet />
-        </main>
-      </div>
-      <NoticeArea notices={notices} immersed={immersed} />
-      <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
-      {remote !== undefined && settingOfflineAccess && (
-        <OfflineAccessDialog
-          vaultName={props.vault.name}
-          current={remote.offlineAccess}
-          canSyncToFolder={remote.syncToFolder !== undefined}
-          onApply={applyOfflineAccess}
-          onClose={() => setSettingOfflineAccess(false)}
-        />
-      )}
+        )}
+      </ImportRunContext>
     </VaultContext>
   );
 };

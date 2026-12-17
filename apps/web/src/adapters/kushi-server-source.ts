@@ -27,7 +27,7 @@ import {
 } from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
-import { offlineAccessSetting, readOfflineAccess } from "./offline-access.ts";
+import { offlineAccessSetting, readOfflineAccess, writeOfflineAccess } from "./offline-access.ts";
 import type { DirectoryPicker } from "./local-vault-source.ts";
 import { localCopyAdapter } from "./local-copy.ts";
 import { pickLocalCopyFolder } from "./local-copy-folder.ts";
@@ -43,7 +43,9 @@ import {
   ServerRequestFailed,
   type ServerSignIn,
   type ServerTrouble,
+  type ServerVaults,
   SignInFailed,
+  type VaultList,
   type VaultSource,
   type VaultStart,
 } from "./vault-source.ts";
@@ -98,6 +100,8 @@ export type KushiServerOptions = {
 };
 
 const CONNECTION_KEY = "kushi-server";
+/** The vault opened last, a folder on this computer or a vault on the server. */
+const LAST_VAULT_KEY = "kushi-last-vault";
 const SIGN_IN_KEY = "kushi-server-sign-in";
 const CACHE_DATABASE = "kushi-cache";
 /** A token this close to expiring is refreshed before it is used. */
@@ -108,8 +112,19 @@ type Connection = {
   readonly server: string;
   readonly tokenEndpoint: string;
   readonly tokens: Tokens;
+  /**
+   * The vault opened last, as an older Kushi kept it with the sign-in;
+   * now kept on its own (LastVault), and read only where that is not set.
+   */
   readonly vault?: VaultSummary;
 };
+/**
+ * The vault opened last: a folder on this computer (which one, local mode
+ * remembers) or a vault on the server signed in to.
+ */
+type LastVault =
+  | { readonly kind: "local" }
+  | { readonly kind: "server"; readonly vault: VaultSummary };
 type PendingSignIn = {
   readonly server: string;
   readonly tokenEndpoint: string;
@@ -170,6 +185,13 @@ const parseConnection = (value: unknown): Connection | undefined => {
   }
   const vault = parseVaultSummary(value["vault"]);
   return { server, tokenEndpoint, tokens, ...(vault === undefined ? {} : { vault }) };
+};
+
+const parseLastVault = (value: unknown): LastVault | undefined => {
+  if (!isRecord(value)) return undefined;
+  if (value["kind"] === "local") return { kind: "local" };
+  const vault = parseVaultSummary(value["vault"]);
+  return value["kind"] === "server" && vault !== undefined ? { kind: "server", vault } : undefined;
 };
 
 const parsePending = (value: unknown): PendingSignIn | undefined => {
@@ -386,6 +408,9 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       CONNECTION_KEY,
       connection === undefined ? undefined : JSON.stringify(connection),
     );
+  const loadLast = () => parseLastVault(parseJson(options.settings.read(LAST_VAULT_KEY)));
+  const saveLast = (last: LastVault | undefined) =>
+    options.settings.write(LAST_VAULT_KEY, last === undefined ? undefined : JSON.stringify(last));
 
   /**
    * Runs `refresh` holding a lock every tab of this app shares, so a refresh
@@ -507,16 +532,19 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     return localCopyOn(server, vault, folder);
   };
 
-  /** Exchanges the code the server sent back for tokens, and keeps them. */
-  const finishSignIn = async (query: string): Promise<VaultStart | undefined> => {
+  /**
+   * Exchanges the code the server sent back for tokens, and keeps them;
+   * the server, with why it cannot be used, when that failed.
+   */
+  const finishSignIn = async (query: string): Promise<ServerVaults | undefined> => {
     const pending = parsePending(parseJson(options.settings.read(SIGN_IN_KEY)));
     options.settings.write(SIGN_IN_KEY, undefined);
     const params = new URLSearchParams(query);
     const code = params.get("code");
     // Not a sign-in this app started: as if the page opened anywhere else.
     if (pending === undefined || params.get("state") !== pending.state) return undefined;
-    if (code === null)
-      return { _tag: "ServerTrouble", server: pending.server, trouble: "signedOut" };
+    const signedOut = { _tag: "Trouble", server: pending.server, trouble: "signedOut" } as const;
+    if (code === null) return signedOut;
     const tokens = await serverAt(pending.server, options.fetch).tokens(
       pending.tokenEndpoint,
       {
@@ -529,49 +557,80 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       },
       now(),
     );
-    if (tokens._tag === "Err") {
-      return { _tag: "ServerTrouble", server: pending.server, trouble: "signedOut" };
-    }
+    if (tokens._tag === "Err") return signedOut;
     saveConnection({
       server: pending.server,
       tokenEndpoint: pending.tokenEndpoint,
       tokens: tokens.value,
     });
+    // Just signed in: the next start goes to the server, not the folder opened last.
+    saveLast(undefined);
     return undefined;
   };
 
-  /** Where the app stands on the server signed in to; undefined when none is. */
-  const startOnServer = async (): Promise<VaultStart | undefined> => {
-    const connection = loadConnection();
-    if (connection === undefined) return undefined;
+  /** The Local Copy of `vault` on `server`, for its row; nothing when it syncs to no folder. */
+  const localCopyOf = (server: string, vault: string) => {
+    if (readOfflineAccess(options.settings, server, vault) !== "folder") return {};
+    const record = readLocalCopyRecord(options.settings, server, vault);
+    return record === undefined ? {} : { localCopy: record };
+  };
+
+  /** The vaults on the server signed in to, or why it cannot be used now. */
+  const askServer = async (connection: Connection): Promise<ServerVaults> => {
     const server = connection.server;
     const trouble = await serverAt(server, options.fetch).compatibility();
-    // Offline, the vault chosen last time opens from the local cache.
-    if (trouble === "unreachable" && connection.vault !== undefined) {
-      return { _tag: "Ready", ...(await openOn(server, connection.vault)) };
-    }
-    if (trouble !== undefined) return { _tag: "ServerTrouble", server, trouble };
+    if (trouble !== undefined) return { _tag: "Trouble", server, trouble };
     // Listing the vaults also finds out whether the server still accepts this sign-in.
     const vaults = await serverAt(server, options.fetch).vaults(await accessToken());
-    if (
-      vaults._tag === "Err" &&
-      vaults.error._tag === "BadAnswer" &&
-      connection.vault !== undefined
-    ) {
-      return { _tag: "Ready", ...(await openOn(server, connection.vault)) };
-    }
     if (vaults._tag === "Err") {
       const signedOut = vaults.error._tag === "Refused" && vaults.error.status === 401;
-      return { _tag: "ServerTrouble", server, trouble: signedOut ? "signedOut" : "unreachable" };
+      return { _tag: "Trouble", server, trouble: signedOut ? "signedOut" : "unreachable" };
     }
-    const chosen = vaults.value.find((vault) => vault.id === connection.vault?.id);
-    if (chosen !== undefined) return { _tag: "Ready", ...(await openOn(server, chosen)) };
-    const [only, ...others] = vaults.value;
-    if (only !== undefined && others.length === 0) {
-      saveConnection({ ...connection, vault: only });
-      return { _tag: "Ready", ...(await openOn(server, only)) };
+    return {
+      _tag: "SignedIn",
+      server,
+      vaults: vaults.value.map((vault) => ({
+        ...vault,
+        offlineAccess: readOfflineAccess(options.settings, server, vault.id),
+        ...localCopyOf(server, vault.id),
+      })),
+    };
+  };
+
+  /** Opens `vault` on the server, remembering it as the vault opened last. */
+  const openOnServer = (server: string, vault: VaultSummary): Promise<VaultAdapter> => {
+    saveLast({ kind: "server", vault: { id: vault.id, name: vault.name } });
+    return openOn(server, vault);
+  };
+
+  /**
+   * Where the app stands on the server signed in to, which the vault opened
+   * last is on, or was when nothing says otherwise: that vault, from the
+   * local cache when the server cannot be reached; the only vault on the
+   * server when there is nothing else to choose; else the list.
+   */
+  const startOnServer = async (connection: Connection, last: VaultSummary | undefined) => {
+    const server = connection.server;
+    const answer = await askServer(connection);
+    if (answer._tag === "Trouble" && answer.trouble === "unreachable" && last !== undefined) {
+      return { _tag: "Ready", ...(await openOn(server, last)) } as const;
     }
-    return { _tag: "ChooseServerVault", server, vaults: vaults.value };
+    const vaults = answer._tag === "SignedIn" ? answer.vaults : [];
+    const chosen = vaults.find((vault) => vault.id === last?.id);
+    if (chosen !== undefined) return { _tag: "Ready", ...(await openOn(server, chosen)) } as const;
+    const list: VaultList = { ...(await local.list()), server: answer };
+    const [only, ...others] = vaults;
+    if (only !== undefined && others.length === 0 && list.folders.length === 0) {
+      return { _tag: "Ready", ...(await openOnServer(server, only)) } as const;
+    }
+    return { _tag: "List", list } as const;
+  };
+
+  /** Every vault this device knows of: the folders, and the server's vaults. */
+  const listAll = async (): Promise<VaultList> => {
+    const connection = loadConnection();
+    const folders = await local.list();
+    return connection === undefined ? folders : { ...folders, server: await askServer(connection) };
   };
 
   let callback = options.callback;
@@ -579,7 +638,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
    * Finishing the sign-in the page came back from, shared by every start:
    * React's StrictMode starts twice at once, and a code is exchanged once.
    */
-  let signingIn: Promise<VaultStart | undefined> | undefined;
+  let signingIn: Promise<ServerVaults | undefined> | undefined;
 
   const signIn = async (address: string): AsyncResult<void, SignInFailed> => {
     const server = originOf(address);
@@ -620,11 +679,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const server: ServerSignIn = {
     suggestedAddress: options.appOrigin,
     signIn,
-    choose: (vault) => {
-      const connection = loadConnection();
-      if (connection !== undefined) saveConnection({ ...connection, vault });
-      return vaultOn(connection?.server ?? "", vault);
-    },
+    choose: (vault) => openOnServer(loadConnection()?.server ?? "", vault),
     create: async (name) => {
       const connection = signedInServer();
       if (connection._tag === "Err") return connection;
@@ -633,30 +688,44 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
         name,
       );
       if (created._tag === "Err") return err(new ServerRequestFailed(created.error));
-      saveConnection({ ...connection.value, vault: created.value });
-      return ok(vaultOn(connection.value.server, created.value));
+      return ok(await openOnServer(connection.value.server, created.value));
     },
-    forget: () => saveConnection(undefined),
+    setOfflineAccess: (vault, access) => {
+      const connection = loadConnection();
+      if (connection !== undefined) {
+        writeOfflineAccess(options.settings, connection.server, vault.id, access);
+      }
+    },
   };
 
   return {
-    start: async () => {
+    start: async (): Promise<VaultStart> => {
       if (callback !== undefined) {
         signingIn = finishSignIn(callback);
         callback = undefined;
       }
-      const finished = await signingIn;
-      return finished ?? (await startOnServer()) ?? local.start();
+      const failed = await signingIn;
+      if (failed !== undefined)
+        return { _tag: "List", list: { ...(await local.list()), server: failed } };
+      const connection = loadConnection();
+      const last = loadLast();
+      if (connection !== undefined && last?.kind !== "local") {
+        return startOnServer(connection, last?.vault ?? connection.vault);
+      }
+      const started = await local.start();
+      if (started._tag === "Ready" || connection === undefined) return started;
+      return { _tag: "List", list: { ...started.list, server: await askServer(connection) } };
     },
+    list: listAll,
     open: async () => {
       const opened = await local.open();
-      if (opened._tag === "Ok" && opened.value._tag === "Opened") server.forget();
+      if (opened._tag === "Ok" && opened.value._tag === "Opened") saveLast({ kind: "local" });
       return opened;
     },
-    resume: async () => {
-      const resumed = await local.resume();
-      if (resumed._tag === "Resumed") server.forget();
-      return resumed;
+    openFolder: async (id) => {
+      const opened = await local.openFolder(id);
+      if (opened._tag === "Resumed") saveLast({ kind: "local" });
+      return opened;
     },
     server,
   };

@@ -939,6 +939,13 @@ export const kushiServerAdapter = (
       syncing: () => sending !== undefined || refreshing > 0,
       lastSynced: () => lastSynced,
       server: options.server,
+      hashes: () =>
+        new Map(
+          [...localEntries().values()].flatMap((entry): [NotePath, string][] =>
+            // A change waiting to be sent has no hash yet.
+            entry.kind === "file" && entry.hash !== "" ? [[entry.path, entry.hash]] : [],
+          ),
+        ),
       offlineAccess: () => offlineAccess,
       setOfflineAccess: (access) => {
         if (access === offlineAccess) return;

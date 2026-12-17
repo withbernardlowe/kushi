@@ -1,6 +1,5 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ServerSignIn, ServerTrouble, SignInFailed } from "../../adapters/vault-source.ts";
-import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 
 /** A server's address as people write it: its host, without the scheme. */
@@ -25,25 +24,26 @@ export const troubleText = (server: string, trouble: ServerTrouble | "invalidAdd
   }
 };
 
+/** Moves focus into `form`'s first field as it shows: the person just asked for it. */
+const useFocusFirstField = () => {
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    form.current?.querySelector("input")?.focus();
+  }, []);
+  return form;
+};
+
 /**
- * 連到 Kushi 伺服器 on the empty screen: a quiet link that opens a form for
- * the server's address. Signing in leaves the app for the server's sign-in
- * page; a server that cannot be used says why, here, before that.
+ * 連到 Kushi 伺服器 on the vault list: a form for the server's address.
+ * Signing in leaves the app for the server's sign-in page; a server that
+ * cannot be used says why, here, before that.
  */
 export const ServerConnect = ({ server }: { readonly server: ServerSignIn }) => {
-  const [open, setOpen] = useState(false);
   const [address, setAddress] = useState(server.suggestedAddress);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const fieldId = useId();
-
-  if (!open) {
-    return (
-      <button type="button" className="empty-vault-other" onClick={() => setOpen(true)}>
-        連到 Kushi 伺服器
-      </button>
-    );
-  }
+  const form = useFocusFirstField();
 
   const signIn = async () => {
     setBusy(true);
@@ -59,6 +59,7 @@ export const ServerConnect = ({ server }: { readonly server: ServerSignIn }) => 
 
   return (
     <form
+      ref={form}
       className="server-connect"
       onSubmit={(event) => {
         event.preventDefault();
@@ -89,59 +90,40 @@ export const ServerConnect = ({ server }: { readonly server: ServerSignIn }) => 
   );
 };
 
-/** Picking a vault on the server signed in to, or creating the first. */
-export const ChooseServerVault = (props: {
-  readonly server: string;
-  readonly vaults: readonly VaultSummary[];
-  readonly onChoose: (vault: VaultSummary) => void;
+/** 在伺服器建立筆記庫… on the vault list: a form for the new vault's name. */
+export const CreateServerVault = (props: {
   readonly onCreate: (name: string) => Promise<boolean>;
 }) => {
   const [name, setName] = useState("");
   const [failed, setFailed] = useState(false);
   const fieldId = useId();
+  const form = useFocusFirstField();
   return (
-    <>
-      {props.vaults.length === 0 ? (
-        <p>{hostOf(props.server)} 上還沒有筆記庫。</p>
-      ) : (
-        <>
-          <p>要打開 {hostOf(props.server)} 上的哪個筆記庫？</p>
-          <ul className="server-vaults">
-            {props.vaults.map((vault) => (
-              <li key={vault.id}>
-                <button type="button" className="button" onClick={() => props.onChoose(vault)}>
-                  {vault.name}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
+    <form
+      ref={form}
+      className="server-connect"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void props.onCreate(name.trim()).then((created) => setFailed(!created));
+      }}
+    >
+      <label htmlFor={fieldId}>筆記庫名稱</label>
+      <input
+        id={fieldId}
+        className="text-field"
+        required
+        maxLength={64}
+        value={name}
+        onChange={(event) => setName(event.currentTarget.value)}
+      />
+      <button type="submit" className="button">
+        建立筆記庫
+      </button>
+      {failed && (
+        <p className="server-connect-problem" role="alert">
+          建立不了這個筆記庫，可能已經有同名的筆記庫。
+        </p>
       )}
-      <form
-        className="server-connect"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void props.onCreate(name.trim()).then((created) => setFailed(!created));
-        }}
-      >
-        <label htmlFor={fieldId}>筆記庫名稱</label>
-        <input
-          id={fieldId}
-          className="text-field"
-          required
-          maxLength={64}
-          value={name}
-          onChange={(event) => setName(event.currentTarget.value)}
-        />
-        <button type="submit" className="button">
-          建立筆記庫
-        </button>
-        {failed && (
-          <p className="server-connect-problem" role="alert">
-            建立不了這個筆記庫，可能已經有同名的筆記庫。
-          </p>
-        )}
-      </form>
-    </>
+    </form>
   );
 };

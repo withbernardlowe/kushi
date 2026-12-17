@@ -27,13 +27,16 @@ import { type DroppedEntry, isDroppedEntry } from "../../adapters/dropped-entrie
 import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
+import { remoteOf } from "../../adapters/remote-vault.ts";
 import { ImportDialog } from "./import-dialog.tsx";
+import { useImportRun } from "./import-progress.ts";
 import {
   importInto,
   importNotice,
   type PendingImport,
   readDrop,
   shownFolder,
+  sourceText,
 } from "./importing.ts";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
 import { MoveDialog } from "./move-dialog.tsx";
@@ -259,6 +262,9 @@ type Opened = {
  * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
+/** How many files an import into a vault on a server sends at once. */
+const SERVER_IMPORT_CONCURRENCY = 4;
+
 export const FileTree = () => {
   const vault = useVault();
   const listing = useVaultListing();
@@ -331,6 +337,7 @@ export const FileTree = () => {
   const [importing, setImporting] = useState<
     { readonly pending: PendingImport; readonly target: NotePath | undefined } | undefined
   >(undefined);
+  const importRun = useImportRun();
 
   useEffect(() => {
     storeExpandedFolders(opened.vault.name, opened.folders);
@@ -501,20 +508,40 @@ export const FileTree = () => {
     );
   };
 
-  /** Imports the confirmed drop into `target`; the folder opens, so what came in is on screen. */
+  /**
+   * Imports the confirmed drop into `target` in the background, the sync
+   * status telling how far it has come. The folder opens at once and the
+   * tree is listed again as files come in, so what came in is on screen.
+   */
   const startImport = (target: NotePath | undefined) => {
     const confirmed = importing;
     setImporting(undefined);
     if (confirmed === undefined) return;
     const at = clock.now();
-    void importInto(vault, confirmed.pending, target, at).then(async (done) => {
+    if (target !== undefined) {
+      setOpened((state) => ({
+        ...state,
+        folders: new Set([...state.folders, ...foldersAbove(target), target]),
+      }));
+    }
+    const source = sourceText(confirmed.pending);
+    // One listing at a time while files come in; the last one comes after the import.
+    let listingNow = false;
+    const onProgress = (done: number, total: number) => {
+      importRun.set({ source, done, total });
+      if (done === 0 || listingNow) return;
+      listingNow = true;
+      void listing.list().finally(() => {
+        listingNow = false;
+      });
+    };
+    void importInto(vault, confirmed.pending, target, at, {
+      // On a server each file is a request: a few at a time.
+      concurrency: remoteOf(vault) === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
+      onProgress,
+    }).then(async (done) => {
       await listing.list();
-      if (target !== undefined) {
-        setOpened((state) => ({
-          ...state,
-          folders: new Set([...state.folders, ...foldersAbove(target), target]),
-        }));
-      }
+      importRun.set(undefined);
       notices.show(
         importNotice(done, shownFolder(vault.name, target), stampOf(at), () =>
           notices.dismiss("import-done"),

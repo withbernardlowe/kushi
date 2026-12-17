@@ -22,6 +22,7 @@ import {
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { type AsyncResult, err, fromPromise, ok, panic } from "@kushi/core/lib/result/index.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import {
   DEFAULT_IGNORE_TEXT,
   type ExcludedPaths,
@@ -34,6 +35,7 @@ import {
   type DropReadFailed,
   readDropped,
 } from "../../adapters/dropped-entries.ts";
+import { remoteOf } from "../../adapters/remote-vault.ts";
 import type { Notice } from "../notice/notices.ts";
 
 /** A drop read and waiting for its confirmation. */
@@ -125,16 +127,35 @@ export const summaryOf = (plan: ImportPlan): ImportSummary => {
   };
 };
 
-/** Whether the dropped `file` holds the same bytes as the vault's file at `path`. */
-const sameContent = async (vault: Vault, file: File, path: NotePath): Promise<boolean> => {
+/** How the title and the sync status name what was dropped: `「aaa」`, or `「aaa」等 3 項`. */
+export const sourceText = (pending: PendingImport): string => {
+  const [first] = pending.dropped.source;
+  const count = pending.dropped.source.length;
+  return count === 1
+    ? `「${first?.name ?? ""}」`
+    : `「${first?.name ?? ""}」等 ${counted(count)} 項`;
+};
+
+/**
+ * Whether the dropped `file` holds the same bytes as the vault's file at
+ * `path`: by the hash the vault knows for it (`known`), or else by reading it.
+ */
+const sameContent = async (
+  vault: Vault,
+  file: File,
+  path: NotePath,
+  known: string | undefined,
+): Promise<boolean> => {
   const [mine, theirs] = await Promise.all([
     fromPromise(
       async () => new Uint8Array(await file.arrayBuffer()),
       (cause) => cause,
     ),
-    vault.readBytes(path),
+    known === undefined ? vault.readBytes(path) : undefined,
   ]);
-  if (mine._tag === "Err" || theirs._tag === "Err") return false;
+  if (mine._tag === "Err") return false;
+  if (theirs === undefined) return sha256Hex(mine.value) === known;
+  if (theirs._tag === "Err") return false;
   const a = mine.value;
   const b = theirs.value;
   return a.length === b.length && a.every((byte, index) => byte === b[index]);
@@ -152,13 +173,18 @@ export type ImportDone = { readonly plan: ImportPlan; readonly outcome: ImportOu
 /**
  * Copies the drop into `target`: compares the files that land on a file the
  * vault has (the same content is skipped), plans again with the vault as it
- * is now, and writes the plan into `vault`.
+ * is now, and writes the plan into `vault`, `concurrency` files at a time,
+ * calling `onProgress` once the plan is made and after each file.
  */
 export const importInto = async (
   vault: Vault,
   pending: PendingImport,
   target: NotePath | undefined,
   at: Date,
+  options: {
+    readonly concurrency?: number;
+    readonly onProgress?: (done: number, total: number) => void;
+  } = {},
 ): Promise<ImportDone> => {
   const listed = await vault.listTree();
   const base: Omit<ImportInput, "identical"> = {
@@ -168,14 +194,19 @@ export const importInto = async (
     existing: existingIn(listed._tag === "Ok" ? listed.value : []),
     at,
   };
+  const hashes = remoteOf(vault)?.hashes?.();
   const identical = new Set<string>();
   for (const { from, to } of filesToCompare(base)) {
     const file = pending.dropped.files.get(from);
-    if (file !== undefined && (await sameContent(vault, file, to))) identical.add(from);
+    if (file !== undefined && (await sameContent(vault, file, to, hashes?.get(to)))) {
+      identical.add(from);
+    }
   }
   const plan = planImport({ ...base, identical });
+  options.onProgress?.(0, plan.files.length);
   const outcome = await runImport(plan, {
     writer: vault,
+    ...options,
     read: async (from) => {
       const file = pending.dropped.files.get(from);
       if (file === undefined) return err(new DroppedFileUnreadable(from));

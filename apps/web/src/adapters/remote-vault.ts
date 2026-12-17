@@ -2,7 +2,7 @@
 // minimum: whether its server can be reached now, how its sync stands, and
 // how much of it this device keeps (離線存取). The app asks for it by its
 // presence, never by the kind of adapter.
-import type { Vault } from "@kushi/core/core/vault/index.ts";
+import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 
@@ -66,6 +66,12 @@ export interface RemoteStatus {
   readonly localFolder?: string;
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
+  /**
+   * The SHA-256 (lowercase hex) of each file as the server last listed it,
+   * by path; a file not listed yet, or with a change waiting to be sent, is
+   * left out. Lets an import tell the same content without downloading.
+   */
+  readonly hashes?: () => ReadonlyMap<NotePath, string>;
   /** Calls `listener` whenever anything above may have changed. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
 }

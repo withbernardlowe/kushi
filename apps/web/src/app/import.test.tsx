@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { DroppedEntry } from "../adapters/dropped-entries.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import type { VaultEntry } from "@kushi/core/core/vault/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
+import {
+  blankOfTree,
+  dragEvent,
+  drop,
+  droppedFile,
+  droppedFolder,
+  rowElement,
+} from "./drop-testing.ts";
 import { renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
@@ -14,68 +21,9 @@ afterEach(() => {
 
 const ready = (vault: MemoryVault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
 
-/** A file dropped from the computer, as `webkitGetAsEntry()` gives one. */
-const droppedFile = (name: string, content = ""): DroppedEntry => ({
-  isFile: true,
-  isDirectory: false,
-  name,
-  file: (success) => success(new File([content], name)),
-});
-
-/** A folder dropped from the computer; its reader gives everything, then nothing. */
-const droppedFolder = (name: string, children: readonly DroppedEntry[]): DroppedEntry => ({
-  isFile: false,
-  isDirectory: true,
-  name,
-  createReader: () => {
-    let given = false;
-    return {
-      readEntries: (success) => {
-        const batch = given ? [] : [...children];
-        given = true;
-        setTimeout(() => success(batch), 0);
-      },
-    };
-  },
-});
-
 /** `aaa/` holding an empty `bbb/` and `ccc.md`. */
 const aaa = () =>
   droppedFolder("aaa", [droppedFolder("bbb", []), droppedFile("ccc.md", "# ccc\n")]);
-
-/**
- * A drag event as the browser sends one for files from Finder: its
- * DataTransfer says `Files`, and each item gives its entry.
- */
-const dragEvent = (
-  type: "dragenter" | "dragover" | "dragleave" | "drop",
-  entries: readonly DroppedEntry[],
-  types: readonly string[] = ["Files"],
-) => {
-  const event = new DragEvent(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "dataTransfer", {
-    value: {
-      types,
-      dropEffect: "none",
-      items: entries.map((entry) => ({ kind: "file", webkitGetAsEntry: () => entry })),
-    },
-  });
-  return event;
-};
-
-const rowElement = (name: string): Element =>
-  Array.from(document.querySelectorAll("[data-entry-path]")).find(
-    (element) => element.getAttribute("title") === name,
-  ) ?? panic(`no row named ${name}`);
-
-const blankOfTree = (): Element => document.querySelector(".file-tree") ?? panic("no file tree");
-
-/** Drags `entries` over `target` and drops them there. */
-const drop = (target: Element, entries: readonly DroppedEntry[]) => {
-  target.dispatchEvent(dragEvent("dragenter", entries));
-  target.dispatchEvent(dragEvent("dragover", entries));
-  target.dispatchEvent(dragEvent("drop", entries));
-};
 
 /** Every folder and file of `vault`, one path each, folders ending in `/`, sorted. */
 const paths = async (vault: MemoryVault): Promise<string[]> => {

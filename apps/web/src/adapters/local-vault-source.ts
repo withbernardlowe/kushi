@@ -1,17 +1,11 @@
-import {
-  type AsyncResult,
-  err,
-  fromPromise,
-  match,
-  ok,
-  unreachable,
-} from "@kushi/core/lib/result/index.ts";
+import { type AsyncResult, err, fromPromise, match, ok } from "@kushi/core/lib/result/index.ts";
 import { fileSystemVault } from "./file-system-vault.ts";
-import type { HandleMemory } from "./handle-memory.ts";
+import type { HandleMemory, Remembered } from "./handle-memory.ts";
 import {
   type OpenOutcome,
   OpenFailed,
   type ResumeOutcome,
+  type VaultList,
   type VaultSource,
   type VaultStart,
 } from "./vault-source.ts";
@@ -86,47 +80,55 @@ const isThere = async (handle: FileSystemDirectoryHandle): Promise<boolean> =>
     { Ok: () => true, Err: () => false },
   );
 
+/** What the memory recalls; storage that will not answer is as if nothing was remembered. */
+const recallFrom = async (memory: HandleMemory): Promise<Remembered> =>
+  match(await memory.recall(), {
+    Ok: ({ value }) => value,
+    Err: () => ({ folders: [], last: undefined }),
+  });
+
 /**
- * Local mode (本機模式): a folder on this computer, picked through File
- * System Access, and remembered in `memory` so the next visit comes back
- * to it. Whether it is possible is decided by the feature, never by the
+ * Local mode (本機模式): folders on this computer, picked through File
+ * System Access, and remembered in `memory` so later visits come back to
+ * them. Whether it is possible is decided by the feature, never by the
  * browser's name, so a Chromium with it switched off (Brave) is
  * unsupported too.
  */
 export const localVaultSource = (picker: DirectoryPicker, memory: HandleMemory): VaultSource => {
-  /** The folder `start` found waiting for permission, for `resume`. */
-  let waiting: FileSystemDirectoryHandle | undefined;
+  const canOpenFolders = picker.showDirectoryPicker !== undefined;
+
+  const listOf = (remembered: Remembered): VaultList => ({
+    canOpenFolders,
+    folders: remembered.folders.map(({ id, handle }) => ({ id, name: handle.name })),
+  });
 
   return {
     start: async (): Promise<VaultStart> => {
-      if (picker.showDirectoryPicker === undefined) return { _tag: "Unsupported" };
-      const recalled = await memory.recall();
-      // Storage that will not answer is as if nothing was remembered.
-      const handle = recalled._tag === "Ok" ? recalled.value : undefined;
-      if (handle === undefined) return { _tag: "NoVault" };
-      const access = await permission(() => handle.queryPermission?.(READ_WRITE));
-      switch (access) {
-        case "granted":
-          return (await isThere(handle))
-            ? { _tag: "Ready", vault: fileSystemVault(handle) }
-            : { _tag: "NoVault" };
-        case "prompt":
-          waiting = handle;
-          return { _tag: "NeedsPermission", name: handle.name };
-        case "denied":
-          return { _tag: "NoVault" };
-        default:
-          return unreachable(access);
+      const remembered = await recallFrom(memory);
+      const handle = remembered.folders.find((folder) => folder.id === remembered.last)?.handle;
+      if (canOpenFolders && handle !== undefined) {
+        const access = await permission(() => handle.queryPermission?.(READ_WRITE));
+        if (access === "granted" && (await isThere(handle))) {
+          return { _tag: "Ready", vault: fileSystemVault(handle) };
+        }
       }
+      return { _tag: "List", list: listOf(remembered) };
     },
-    resume: async (): Promise<ResumeOutcome> => {
-      const handle = waiting;
+    list: async () => listOf(await recallFrom(memory)),
+    openFolder: async (id): Promise<ResumeOutcome> => {
+      const handle = (await recallFrom(memory)).folders.find((folder) => folder.id === id)?.handle;
       if (handle === undefined) return { _tag: "Gone" };
       // Chrome asks only inside a user gesture; without one it throws.
-      const asked = await permission(() => handle.requestPermission?.(READ_WRITE));
-      if (asked !== "granted") return { _tag: "Denied" };
-      if (!(await isThere(handle))) return { _tag: "Gone" };
-      waiting = undefined;
+      const allowed =
+        (await permission(() => handle.queryPermission?.(READ_WRITE))) === "granted" ||
+        (await permission(() => handle.requestPermission?.(READ_WRITE))) === "granted";
+      if (!allowed) return { _tag: "Denied" };
+      if (!(await isThere(handle))) {
+        await memory.forget(id);
+        return { _tag: "Gone" };
+      }
+      // Not remembering only costs starting on the list next time: the folder still opens.
+      await memory.remember(handle);
       return { _tag: "Resumed", vault: fileSystemVault(handle) };
     },
     open: async (): AsyncResult<OpenOutcome, OpenFailed> => {
@@ -141,7 +143,7 @@ export const localVaultSource = (picker: DirectoryPicker, memory: HandleMemory):
       );
       return match(picked, {
         Ok: async ({ value: handle }) => {
-          // Not remembering only costs picking it again next time: the folder still opens.
+          // Not remembering only costs picking it again: the folder still opens.
           await memory.remember(handle);
           return ok({ _tag: "Opened", vault: fileSystemVault(handle) } as const);
         },

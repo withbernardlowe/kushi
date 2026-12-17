@@ -138,8 +138,7 @@
   background: var(--ok);
 
   /* Sending or receiving: a ring, not yet the ok dot. */
-  [data-state="Syncing"] > &,
-  [data-state="Downloading"] > & {
+  [data-state="Syncing"] > & {
     border: 1.5px solid var(--ink-muted);
     background: none;
   }
@@ -194,9 +193,10 @@
   color: var(--ink-meta);
 }
 
-/* The download's progress: a thin bar, its track the label tone. */
+/* An import's or a download's progress: a thin bar, the files done below it. */
 .sync-details-progress {
   appearance: none;
+  display: block;
   inline-size: 100%;
   block-size: 4px;
   border: none;
@@ -209,12 +209,23 @@
   }
 
   &::-webkit-progress-value {
+    border-radius: var(--radius-full);
     background: var(--ink-muted);
   }
 
   &::-moz-progress-bar {
+    border-radius: var(--radius-full);
     background: var(--ink-muted);
   }
+}
+
+.sync-details-count {
+  color: var(--ink-quote);
+}
+
+.sync-status-icon {
+  inline-size: 14px;
+  block-size: 14px;
 }
 
 .sync-details-facts {
