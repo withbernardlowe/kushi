@@ -1,7 +1,7 @@
 // Writes the kushi repo's own KV namespace and R2 bucket into wrangler.jsonc,
 // for the CI setup wizard (scripts/setup-cloudflare.sh, see docs/deploy.md).
 // A line edit rather than a JSON rewrite, so the file's comments survive.
-import { parseJsonc } from "../self-host/self-host.ts";
+import { parseJsonc } from "../jsonc.ts";
 import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 
 export type StorageIds = {

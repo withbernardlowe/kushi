@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { deployConfig, parseJsonc } from "../self-host/self-host.ts";
+import { parseJsonc } from "../jsonc.ts";
+import { deployConfig } from "../self-host/self-host.ts";
 import { type StorageIds, withStorage } from "./storage.ts";
 
 const ids: StorageIds = {
