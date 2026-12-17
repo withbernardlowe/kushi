@@ -22,6 +22,7 @@ import {
   vaultAccess,
 } from "../oauth/grant.ts";
 import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -70,9 +71,6 @@ const scopeFor = (method: string, resource: string): Scope =>
   method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
     ? "read"
     : "write";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The API's handler, behind the OAuth provider. */
 export class ApiHandler extends WorkerEntrypoint {

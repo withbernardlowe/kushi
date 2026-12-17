@@ -10,6 +10,7 @@ import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, type SkippedPath } from "@kushi/core/sync/mirror.ts";
 import { codeOf } from "./node-folder.ts";
 import type { Tokens } from "./server.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** Reading or writing the CLI's own files failed. */
 export class StoreFailed {
@@ -19,9 +20,6 @@ export class StoreFailed {
     readonly cause: unknown,
   ) {}
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The JSON in `file`; undefined when there is no such file. */
 const readJson = async (file: string): AsyncResult<unknown, StoreFailed> => {

@@ -1,3 +1,4 @@
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 // The deploy wizard's decisions (scripts/deploy-kushi.sh, see docs/deploy.md),
 // kept apart from the shell and from wrangler so they can be tested. The
 // wizard reaches them through scripts/self-host/cli.ts.
@@ -72,9 +73,6 @@ export const domainWarning = (previous: Domain | undefined, next: Domain): strin
     "部署後要用救回碼重新註冊；Kushi app、CLI、MCP client 也都要重新授權。"
   );
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const records = (value: unknown): readonly Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter(isRecord) : [];

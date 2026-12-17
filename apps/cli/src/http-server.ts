@@ -17,9 +17,7 @@ import {
   type VaultSummary,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { type OpenServer, VaultNameTaken } from "./server.ts";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 const parseSummary = (value: unknown): VaultSummary | undefined =>
   isRecord(value) && typeof value["id"] === "string" && typeof value["name"] === "string"

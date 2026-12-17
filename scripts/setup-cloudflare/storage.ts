@@ -2,6 +2,7 @@
 // for the CI setup wizard (scripts/setup-cloudflare.sh, see docs/deploy.md).
 // A line edit rather than a JSON rewrite, so the file's comments survive.
 import { parseJsonc } from "../self-host/self-host.ts";
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 
 export type StorageIds = {
   /** Production OAUTH_KV namespace id. */
@@ -33,9 +34,6 @@ const PREVIEW_COMMENT = [
   `${INNER}// Preview-only resources, shared by every PR's Preview, never the`,
   `${INNER}// production ones. Written by scripts/setup-cloudflare.sh storage.`,
 ];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 

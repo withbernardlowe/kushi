@@ -43,6 +43,7 @@ import {
   type Written,
 } from "./protocol.ts";
 import type { SearchHit, SearchMatch } from "./search.ts";
+import { isRecord } from "../lib/record/index.ts";
 
 /** The request header naming the protocol version the client speaks. */
 export const API_VERSION_HEADER = "Kushi-Api-Version";
@@ -194,9 +195,6 @@ export type HttpServerVaultOptions = {
 };
 
 // Parsing what the server sends --------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const stringAt = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];

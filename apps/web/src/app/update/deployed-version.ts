@@ -7,9 +7,7 @@ import {
   type Result,
 } from "@kushi/core/lib/result/index.ts";
 import { LatestVersionUnreachable } from "./updater.ts";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 const okResponse = (response: Response): Result<Response, LatestVersionUnreachable> =>
   response.ok ? ok(response) : err(new LatestVersionUnreachable(response.status));

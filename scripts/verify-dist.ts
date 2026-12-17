@@ -8,6 +8,7 @@
 // checked by hand (see issue #7).
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { isRecord } from "../packages/core/src/lib/record/index.ts";
 
 /** Files in the build output: path relative to `apps/web/dist/` → contents as text. */
 export type DistFiles = ReadonlyMap<string, string>;
@@ -15,9 +16,6 @@ export type DistFiles = ReadonlyMap<string, string>;
 const MANIFEST = "manifest.webmanifest";
 const VERSION = "version.json";
 const REQUIRED_ICON_SIZES = ["192x192", "512x512"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const parseJson = (text: string): unknown => {
   try {

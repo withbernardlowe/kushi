@@ -7,6 +7,7 @@ import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { Env } from "../env.ts";
 import { accounts } from "../auth/session.ts";
 import { grantOf } from "./grants.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** The scopes there are. `write` comes with `read`. */
 export const SCOPES = ["read", "write"] as const;
@@ -14,9 +15,6 @@ export type Scope = (typeof SCOPES)[number];
 
 /** The props of a grant: the vaults it covers; "all" includes vaults made later. */
 export type GrantProps = { readonly vaults: "all" | readonly string[] };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** A grant's props as stored; undefined when they are not a grant of this server. */
 export const parseGrantProps = (value: unknown): GrantProps | undefined => {

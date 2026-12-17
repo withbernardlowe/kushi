@@ -35,6 +35,7 @@ import {
   type VaultSource,
   type VaultStart,
 } from "./vault-source.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** Where the app's client ID metadata document is, on the app's origin (the server's oauth/clients.ts serves it). */
 export const APP_CLIENT_PATH = "/oauth/clients/app.json";
@@ -99,8 +100,6 @@ type PendingSignIn = {
 
 // Parsing what storage and the server give ----------------------------------
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const stringAt = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
   return typeof value === "string" ? value : undefined;

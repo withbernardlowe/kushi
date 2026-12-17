@@ -7,6 +7,7 @@ import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { parseListEntry } from "@kushi/core/sync/http-server-vault.ts";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import type { ContentHash, Cursor, ListEntry, ServerVersion } from "@kushi/core/sync/index.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** A note as last downloaded or sent: its text, and the server's version of it. */
 export type CachedNote = {
@@ -117,9 +118,6 @@ const openDatabase = (name: string): Promise<IDBDatabase> => {
   });
   return settled(request);
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 const pathOf = (value: unknown): NotePath | undefined => {
   if (typeof value !== "string") return undefined;

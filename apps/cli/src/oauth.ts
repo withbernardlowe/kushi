@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { type Authenticator, AuthFailed, type Tokens } from "./server.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** Where the CLI's client metadata document is on every Kushi server. */
 export const CLI_CLIENT_PATH = "/oauth/clients/cli.json";
@@ -28,9 +29,6 @@ type Endpoints = {
   readonly token: string;
   readonly revocation: string;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const base64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
 

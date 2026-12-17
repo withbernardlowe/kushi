@@ -6,9 +6,7 @@ import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import type { Env } from "../env.ts";
 import { revokeGrant } from "../oauth/grants.ts";
 import { accounts, currentAccount, endSession, relyingParty, sessionCookie } from "./session.ts";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 const string = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
