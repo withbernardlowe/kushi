@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { match, panic, unreachable } from "@kushi/core/lib/result/index.ts";
+import { err, match, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
 import { type CliDeps, runCli } from "./cli.ts";
+import { StoreFailed } from "./store.ts";
 import {
   createMemoryFolders,
   createMemoryServers,
@@ -679,5 +680,51 @@ describe("signing in to servers", () => {
     const synced = await h.kushi(h.dir, ["sync"]);
     expect(synced.code).not.toBe(0);
     expect(synced.err).toContain("kushi login");
+  });
+});
+
+describe("refreshing tokens", () => {
+  const TOKENS_FILE = "/home/someone/.config/kushi/tokens.json";
+
+  /** A harness bound to a vault whose access token is about to expire. */
+  const expiring = async (seed: Record<string, string>) => {
+    const h = await boundVault(seed);
+    const tokens = h.store.tokens().get(SERVER) ?? panic("not signed in");
+    await h.store.saveTokens(SERVER, { ...tokens, expiresAt: AT.getTime() + 10_000 });
+    /** The server hands out a new access token and stops accepting the old one. */
+    const rotating: CliDeps["auth"] = {
+      ...h.servers.auth,
+      refresh: async (origin, current) => {
+        const fresh = await h.servers.auth.login(origin);
+        await h.servers.auth.revoke(origin, current);
+        return fresh;
+      },
+    };
+    return { ...h, rotating };
+  };
+
+  test("a refreshed token that cannot be saved is used anyway, with a warning naming the file", async () => {
+    const h = await expiring({ "a.md": "a" });
+    const unsaved: MemoryStore = {
+      ...h.store,
+      saveTokens: async () => err(new StoreFailed(TOKENS_FILE, new Error("EACCES"))),
+    };
+
+    const synced = await h.kushi(h.dir, ["sync"], { auth: h.rotating, store: unsaved });
+
+    expect(synced.code).toBe(0);
+    expect(await readTree(h.dir)).toEqual({ "a.md": "a" });
+    expect(synced.err).toContain(TOKENS_FILE);
+  });
+
+  test("a refreshed token that is saved gives no warning", async () => {
+    const h = await expiring({ "a.md": "a" });
+    const before = h.store.tokens().get(SERVER)?.accessToken;
+
+    const synced = await h.kushi(h.dir, ["sync"], { auth: h.rotating });
+
+    expect(synced.code).toBe(0);
+    expect(synced.err).toBe("");
+    expect(h.store.tokens().get(SERVER)?.accessToken).not.toBe(before);
   });
 });
