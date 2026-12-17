@@ -4,6 +4,7 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
+import { createImportRun, ImportRunContext } from "../vault/import-progress.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
@@ -37,47 +38,51 @@ export const VaultShell = (props: {
   const [immersed, reveal] = useImmersion(main);
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
+  // The shell is made again for each vault, so an import belongs to the vault it runs in.
+  const [importRun] = useState(createImportRun);
   return (
     <VaultContext value={props.vault}>
-      <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
-        <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
-          <button
-            type="button"
-            className="top-bar-button"
-            aria-label="側欄"
-            aria-expanded={sidebarOpen}
-            onClick={toggleSidebar}
-          >
-            <SidebarIcon />
-          </button>
-          <Breadcrumb />
-          {remote !== undefined && <SyncStatus vaultName={props.vault.name} remote={remote} />}
-          <MoreMenu
-            onOpenOther={props.onOpenOther}
-            onQuickSwitcher={openSwitcher}
-            onSwitchVault={props.onSwitchVault}
-            {...(remote === undefined
-              ? {}
-              : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+      <ImportRunContext value={importRun}>
+        <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
+          <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
+            <button
+              type="button"
+              className="top-bar-button"
+              aria-label="側欄"
+              aria-expanded={sidebarOpen}
+              onClick={toggleSidebar}
+            >
+              <SidebarIcon />
+            </button>
+            <Breadcrumb />
+            {remote !== undefined && <SyncStatus vaultName={props.vault.name} remote={remote} />}
+            <MoreMenu
+              onOpenOther={props.onOpenOther}
+              onQuickSwitcher={openSwitcher}
+              onSwitchVault={props.onSwitchVault}
+              {...(remote === undefined
+                ? {}
+                : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+            />
+          </header>
+          <aside className="sidebar" hidden={!sidebarOpen}>
+            <FileTree />
+          </aside>
+          <main ref={main} className="app-main">
+            <Outlet />
+          </main>
+        </div>
+        <NoticeArea notices={notices} immersed={immersed} />
+        <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
+        {remote !== undefined && settingOfflineAccess && (
+          <OfflineAccessDialog
+            vaultName={props.vault.name}
+            current={remote.offlineAccess}
+            onApply={remote.setOfflineAccess}
+            onClose={() => setSettingOfflineAccess(false)}
           />
-        </header>
-        <aside className="sidebar" hidden={!sidebarOpen}>
-          <FileTree />
-        </aside>
-        <main ref={main} className="app-main">
-          <Outlet />
-        </main>
-      </div>
-      <NoticeArea notices={notices} immersed={immersed} />
-      <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
-      {remote !== undefined && settingOfflineAccess && (
-        <OfflineAccessDialog
-          vaultName={props.vault.name}
-          current={remote.offlineAccess}
-          onApply={remote.setOfflineAccess}
-          onClose={() => setSettingOfflineAccess(false)}
-        />
-      )}
+        )}
+      </ImportRunContext>
     </VaultContext>
   );
 };

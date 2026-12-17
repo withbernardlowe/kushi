@@ -187,6 +187,41 @@
   color: var(--ink-quote);
 }
 
+/* An import's progress: a thin bar, the files done below it. */
+.sync-details-progress {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 4px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--label);
+  overflow: hidden;
+
+  &::-webkit-progress-bar {
+    background: var(--label);
+  }
+
+  &::-webkit-progress-value {
+    border-radius: var(--radius-full);
+    background: var(--ink-muted);
+  }
+
+  &::-moz-progress-bar {
+    border-radius: var(--radius-full);
+    background: var(--ink-muted);
+  }
+}
+
+.sync-details-count {
+  color: var(--ink-quote);
+}
+
+.sync-status-icon {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
 .sync-details-facts {
   display: grid;
   gap: var(--space-1);

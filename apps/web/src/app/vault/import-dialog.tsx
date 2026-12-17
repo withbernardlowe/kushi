@@ -1,6 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { type NotePath, parseNotePath, type VaultEntry } from "@kushi/core/core/vault/index.ts";
-import { type PendingImport, previewImport, shownFolder, summaryOf } from "./importing.ts";
+import {
+  type PendingImport,
+  previewImport,
+  shownFolder,
+  sourceText,
+  summaryOf,
+} from "./importing.ts";
 
 /** A size in bytes as people read it: `6 B`, `12 KB`, `1.5 MB`. */
 const sizeText = (bytes: number): string => {
@@ -22,15 +28,6 @@ const foldersIn = (entries: readonly VaultEntry[]): NotePath[] =>
   entries.flatMap((entry) =>
     entry.kind === "folder" ? [entry.path, ...foldersIn(entry.children)] : [],
   );
-
-/** How the title names what was dropped: `「aaa」`, or `「aaa」等 3 項`. */
-const sourceText = (pending: PendingImport): string => {
-  const [first] = pending.dropped.source;
-  const count = pending.dropped.source.length;
-  return count === 1
-    ? `「${first?.name ?? ""}」`
-    : `「${first?.name ?? ""}」等 ${counted(count)} 項`;
-};
 
 /** What stays on the computer, in the sentence about the one-time copy. */
 const leftBehindText = (pending: PendingImport): string => {

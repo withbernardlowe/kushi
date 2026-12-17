@@ -1,5 +1,6 @@
 import { type ReactNode, type ToggleEvent, useId, useState } from "react";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
+import { useImportProgress } from "../vault/import-progress.ts";
 import { OFFLINE_RENAME, type RemoteView } from "../vault/remote-status.ts";
 import {
   agoLabel,
@@ -16,7 +17,7 @@ import {
  * top bar; `warn` ones stay while immersed. Clicked, it opens the details.
  */
 export const SyncStatus = (props: { readonly vaultName: string; readonly remote: RemoteView }) => {
-  const state = syncStateOf(props.remote);
+  const state = syncStateOf(props.remote, useImportProgress());
   const tone = syncTone(state);
   const detailsId = useId();
   const [open, setOpen] = useState(false);
@@ -40,7 +41,11 @@ export const SyncStatus = (props: { readonly vaultName: string; readonly remote:
         commandfor={detailsId}
         command="toggle-popover"
       >
-        <span className="sync-status-dot" aria-hidden="true" />
+        {state._tag === "Importing" ? (
+          <ImportIcon />
+        ) : (
+          <span className="sync-status-dot" aria-hidden="true" />
+        )}
         {syncLabel(state)}
       </button>
       <div
@@ -72,6 +77,7 @@ const SyncDetails = (props: {
   readonly now: Date;
 }) => {
   const { state, remote } = props;
+  if (state._tag === "Importing") return <ImportDetails state={state} />;
   const facts: (readonly [string, string])[] = [];
   if (remote.lastSynced !== undefined) {
     facts.push(["上次同步", agoLabel(remote.lastSynced, props.now)]);
@@ -95,12 +101,49 @@ const SyncDetails = (props: {
   );
 };
 
+/** ↑ into the vault: an arrow up, 14px, 1.5 stroke with round caps. */
+const ImportIcon = () => (
+  <svg
+    className="sync-status-icon"
+    viewBox="0 0 16 16"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+  >
+    <path
+      d="M8 12V4M4.5 7.5 8 4l3.5 3.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const counted = (count: number): string => count.toLocaleString("zh-TW");
+
+/** An import's details: what is imported, a progress bar, the files done, and how to go on after closing. */
+const ImportDetails = (props: { readonly state: Extract<SyncState, { _tag: "Importing" }> }) => {
+  const { state } = props;
+  return (
+    <>
+      <p className="sync-details-heading">{headingOf(state, "")}</p>
+      <progress className="sync-details-progress" value={state.done} max={state.total} />
+      <p className="sync-details-count">
+        {counted(state.done)} / {counted(state.total)} 個檔案
+      </p>
+      {noteOf(state)}
+    </>
+  );
+};
+
 const headingOf = (state: SyncState, vaultName: string): string => {
   switch (state._tag) {
     case "Synced":
       return `「${vaultName}」已同步`;
     case "Syncing":
       return `「${vaultName}」同步中`;
+    case "Importing":
+      return `正在匯入${state.source}`;
     case "Offline":
       return "離線中";
     default:
@@ -113,6 +156,13 @@ const noteOf = (state: SyncState): ReactNode => {
     case "Synced":
     case "Syncing":
       return null;
+    case "Importing":
+      return (
+        <p className="sync-details-note">
+          已經匯入的筆記馬上出現在目錄樹裡。關掉 Kushi
+          時暫停，下次打開，再拖一次同一個目錄就接著匯入。
+        </p>
+      );
     case "Offline":
       return (
         <p className="sync-details-note">
