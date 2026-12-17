@@ -24,6 +24,7 @@ import {
   type PasskeyAlgorithm,
 } from "./algorithms.ts";
 import { ACCOUNT_MIGRATIONS } from "./account-migrations.ts";
+import { sha256Hex } from "../sha256.ts";
 
 /** Where the passkeys are bound: the server's hostname, and its origin. */
 export type RelyingParty = { readonly id: string; readonly origin: string };
@@ -107,11 +108,6 @@ type PasskeyRow = {
   transports: string;
   created_at: number;
   last_used_at: number | null;
-};
-
-const sha256Hex = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
 
 const randomToken = (): string =>

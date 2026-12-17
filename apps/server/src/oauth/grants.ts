@@ -10,11 +10,7 @@ import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/i
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { accounts } from "../auth/session.ts";
 import { OAUTH_ROUTES } from "./provider.ts";
-
-const sha256Hex = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-};
+import { sha256Hex } from "../sha256.ts";
 
 /**
  * The grant a token belongs to. The provider writes every token as

@@ -36,6 +36,7 @@ import {
   TRIGRAM_LENGTH,
 } from "@kushi/core/sync/search.ts";
 import { indexLinks, migrate, VAULT_MIGRATIONS } from "./migrations.ts";
+import { sha256Hex } from "../sha256.ts";
 
 /**
  * What a vault operation gives. Plain objects, as outcomes cross the RPC
@@ -135,11 +136,6 @@ const randomTicket = (): string =>
   [...crypto.getRandomValues(new Uint8Array(32))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
-
-const sha256Hex = async (content: Uint8Array<ArrayBuffer>): Promise<ContentHash> => {
-  const digest = await crypto.subtle.digest("SHA-256", content);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-};
 
 /**
  * One vault: its file list, the notes' text, and the change log, in the
