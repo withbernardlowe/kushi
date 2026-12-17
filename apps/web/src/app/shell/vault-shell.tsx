@@ -134,13 +134,7 @@ export const VaultShell = (props: {
               <SidebarIcon />
             </button>
             <Breadcrumb />
-            {remote !== undefined && (
-              <SyncStatus
-                vaultName={props.vault.name}
-                remote={remote}
-                onAllowFolder={allowFolder}
-              />
-            )}
+            <SyncStatus vaultName={props.vault.name} remote={remote} onAllowFolder={allowFolder} />
             <MoreMenu
               onOpenOther={props.onOpenOther}
               onQuickSwitcher={openSwitcher}
