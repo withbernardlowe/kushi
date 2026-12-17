@@ -55,7 +55,6 @@ test("the version is the file's modification time and size", async () => {
   const file = await (await root.getFileHandle("a.md")).getFile();
   const result = await fileSystemVault(root).readNote(notePath("a.md"));
   expect(result._tag === "Ok" && result.value.version).toEqual({
-    modifiedAt: file.lastModified,
-    size: 3,
+    token: `${file.lastModified}:3`,
   });
 });

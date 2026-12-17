@@ -114,10 +114,9 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       );
     });
 
-    test("gives the size in bytes, and the same version when nothing changed", async () => {
+    test("gives the same version when nothing changed", async () => {
       const vault = await open({ name: "v", files: { "a.md": "中文ab" } });
       const first = unwrap(await vault.readNote(notePath("a.md")));
-      expect(first.version.size).toBe(8);
       const again = unwrap(await vault.readNote(notePath("a.md")));
       expect(again.version).toEqual(first.version);
     });
@@ -271,14 +270,14 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
     test("gives the version of a note, the one reading it gives", async () => {
       const vault = await open({ name: "v", files: { "a.md": "\uFEFF# 筆記\r\n" } });
       const version = unwrap(await vault.readVersion(notePath("a.md")));
-      expect(version.size).toBe(13);
       expect(version).toEqual(unwrap(await vault.readNote(notePath("a.md"))).version);
     });
 
-    test("gives the version of an image, its size in bytes", async () => {
+    test("gives the version of an image, the same each time while it is unchanged", async () => {
       const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
       const vault = await open({ name: "v", files: { "附件/咖啡豆.png": bytes } });
-      expect(unwrap(await vault.readVersion(notePath("附件/咖啡豆.png"))).size).toBe(8);
+      const version = unwrap(await vault.readVersion(notePath("附件/咖啡豆.png")));
+      expect(unwrap(await vault.readVersion(notePath("附件/咖啡豆.png")))).toEqual(version);
     });
 
     test.each([
