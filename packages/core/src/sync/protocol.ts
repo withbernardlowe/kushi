@@ -5,6 +5,8 @@
 import type { AsyncResult, Result } from "../lib/result/index.ts";
 import { err, ok } from "../lib/result/index.ts";
 import type { AlreadyExists, FileNotFound, FolderNotEmpty, NotePath } from "../core/vault/index.ts";
+import type { Unsubscribe } from "./capabilities.ts";
+import type { SearchHit } from "./search.ts";
 
 /** The protocol version this code speaks. A server reports its own at `/.well-known`. */
 export const API_VERSION = 1;
@@ -73,6 +75,17 @@ export type Listing = {
 export type Changes = {
   readonly changes: readonly ChangeEvent[];
   readonly cursor: Cursor;
+};
+
+/** What a subscription to a vault's changes calls. */
+export type ChangeListener = {
+  /** Each batch of changes as the server pushes it, oldest first, with the cursor after it. */
+  readonly changes: (changes: Changes) => void;
+  /**
+   * The connection is gone, and no more changes come. Not called after the
+   * subscription is stopped. Subscribing again from the last cursor catches up.
+   */
+  readonly lost: () => void;
 };
 
 /** A file as read: its bytes as they are, its version and hash. */
@@ -149,6 +162,15 @@ export interface ServerVault {
   readonly list: () => AsyncResult<Listing, RequestError>;
   /** The changes made after `cursor`, which `list` or an earlier call gave. */
   readonly changesSince: (cursor: Cursor) => AsyncResult<Changes, RequestError>;
+  /**
+   * Has the server push the vault's changes as they are made (即時推送):
+   * first those after `cursor`, if any, then each new one. Ok once the
+   * subscription is in place, with a function that stops it.
+   */
+  readonly subscribe: (
+    cursor: Cursor,
+    listener: ChangeListener,
+  ) => AsyncResult<Unsubscribe, RequestError>;
   /** The bytes, version and hash of the file at `path`. FileNotFound: no file is there. */
   readonly read: (path: NotePath) => AsyncResult<ReadFile, FileNotFound | RequestError>;
   /**
@@ -188,6 +210,11 @@ export interface ServerVault {
   readonly deleteFolder: (
     path: NotePath,
   ) => AsyncResult<void, FolderNotEmpty | FileNotFound | RequestError>;
+  /**
+   * The notes whose current text holds `query`, ignoring case: attachments
+   * are not searched. The most hits first; see `searchNotes`.
+   */
+  readonly search: (query: string) => AsyncResult<readonly SearchHit[], RequestError>;
 }
 
 /** The oldest server version this client still speaks: the one before the current. */

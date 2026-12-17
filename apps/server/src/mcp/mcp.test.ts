@@ -13,7 +13,16 @@ import {
   routeFetchToWorker,
   signedInOwner,
 } from "../oauth/testing.ts";
-import { LISTING, mcpClient, NOTE, parsed, registerMcpClient, VAULTS, WRITTEN } from "./testing.ts";
+import {
+  LISTING,
+  mcpClient,
+  NOTE,
+  parsed,
+  registerMcpClient,
+  SEARCH,
+  VAULTS,
+  WRITTEN,
+} from "./testing.ts";
 
 let owner: Browser;
 /** A token that may do anything, to set vaults up through the API. */
@@ -200,6 +209,53 @@ describe("notes", () => {
     expect(deleted.isError).toBeFalsy();
     const listed = await mcp.callTool({ name: "list_notes", arguments: { vault } });
     expect(parsed(listed, LISTING).entries).toEqual([]);
+  });
+});
+
+describe("search", () => {
+  test("an agent with read access finds notes by a substring, a two-character Chinese word too, with the lines", async () => {
+    const { vault, mcp } = await agentWith(
+      {
+        "日記/今天.md": "# 今天\n天氣很好\n明天也是好天氣",
+        "專案/kushi.md": "Kushi Server 的搜尋",
+        "附件.txt": "天氣",
+      },
+      "read",
+    );
+
+    const chinese = await mcp.callTool({ name: "search", arguments: { vault, query: "天氣" } });
+    const english = await mcp.callTool({
+      name: "search",
+      arguments: { vault, query: "kushi server" },
+    });
+
+    expect(chinese.isError).toBeFalsy();
+    expect(parsed(chinese, SEARCH)).toEqual({
+      hits: [
+        {
+          path: "日記/今天.md",
+          count: 2,
+          matches: [
+            { line: 2, text: "天氣很好" },
+            { line: 3, text: "明天也是好天氣" },
+          ],
+        },
+      ],
+    });
+    expect(parsed(english, SEARCH).hits.map((hit) => hit.path)).toEqual(["專案/kushi.md"]);
+  });
+
+  test("a vault the grant does not list cannot be searched", async () => {
+    const { mcp } = await agentWith({ "a.md": "天氣" }, "read");
+    const other = await createVault(ownerToken, crypto.randomUUID());
+
+    const answer = await mcp.callTool({
+      name: "search",
+      arguments: { vault: other, query: "天氣" },
+    });
+
+    expect(answer.isError).toBe(true);
+    expect(answer.structuredContent).toEqual({ error: "not_found" });
   });
 });
 

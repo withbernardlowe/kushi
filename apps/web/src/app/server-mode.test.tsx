@@ -11,7 +11,33 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { renderApp, unmountApps } from "./testing.tsx";
 
-afterEach(unmountApps);
+/**
+ * Each device's local cache, an IndexedDB database of its own, by the
+ * device's settings: every fake server is at the same address with the
+ * same vault IDs, so devices sharing a cache would see each other's.
+ */
+const caches = new Map<SettingStore, string>();
+const cacheOf = (settings: SettingStore): string => {
+  const known = caches.get(settings);
+  if (known !== undefined) return known;
+  const name = `kushi-cache-test-${crypto.randomUUID()}`;
+  caches.set(settings, name);
+  return name;
+};
+
+afterEach(async () => {
+  unmountApps();
+  const names = [...caches.values()];
+  caches.clear();
+  await Promise.all(
+    names.map(
+      (name) =>
+        new Promise((resolve) => {
+          indexedDB.deleteDatabase(name).onsuccess = resolve;
+        }),
+    ),
+  );
+});
 
 const APP_ORIGIN = "https://app.kushi.test";
 
@@ -35,6 +61,7 @@ const visit = (
     readonly callback?: string;
     readonly redirects?: string[];
     readonly now?: () => number;
+    readonly reconnectWait?: (attempt: number) => Promise<void>;
   } = {},
 ): VaultSource =>
   withKushiServer(fakeVaultSource({ start: { _tag: "NoVault" } }), {
@@ -42,9 +69,11 @@ const visit = (
     fetch: server.fetch,
     openVault: server.openVault,
     settings,
+    cache: cacheOf(settings),
     redirect: (url) => options.redirects?.push(url),
     callback: options.callback,
     ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
   });
 
 const tree = () => page.getByRole("navigation", { name: "目錄樹" });
@@ -66,14 +95,19 @@ const askToSignIn = async (address: string, source: VaultSource) => {
  * Signs in to `server` as a person would: the empty screen, the server's
  * address, the server's sign-in page approved, back to the app.
  */
-const signIn = async (server: FakeKushiServer, settings = memorySettings(), path = "/") => {
+const signIn = async (
+  server: FakeKushiServer,
+  settings = memorySettings(),
+  path = "/",
+  options: { readonly reconnectWait?: (attempt: number) => Promise<void> } = {},
+) => {
   const redirects: string[] = [];
   await askToSignIn(server.origin, visit(server, settings, { redirects }));
   await expect.poll(() => redirects.length).toBe(1);
   const callback = server.approve(redirects[0] ?? "");
   unmountApps();
   const clock = createManualClock();
-  const app = await renderApp(path, visit(server, settings, { callback }), { clock });
+  const app = await renderApp(path, visit(server, settings, { callback, ...options }), { clock });
   return { ...app, clock, settings };
 };
 
@@ -81,6 +115,25 @@ const diary: Readonly<Record<string, MemoryServerSeed>> = {
   日記本: {
     files: { "a.md": "# 甲\n", "日記/散步.md": "# 散步\n", "日記/b.md": "# 乙\n" },
   },
+};
+
+/** Writes `text` to the note at `path` on the server, as another device would. */
+const writeOnOtherDevice = async (server: FakeKushiServer, path: string, text: string) => {
+  const vault = server.vault("日記本");
+  const read = await vault.read(notePath(path));
+  const version = read._tag === "Ok" ? read.value.version : panic(`no ${path} on the server`);
+  const written = await vault.write(notePath(path), encodeUtf8(text), version);
+  if (written._tag === "Err") panic("the write failed", written.error);
+};
+
+/** A wait before connecting again that the test ends when it chooses. */
+const heldWait = () => {
+  const waiting: (() => void)[] = [];
+  return {
+    wait: () => new Promise<void>((resolve) => waiting.push(resolve)),
+    waiting: () => waiting.length,
+    release: () => waiting.splice(0).forEach((resolve) => resolve()),
+  };
 };
 
 const textOn = async (server: FakeKushiServer, vault: string, path: string) => {
@@ -200,21 +253,55 @@ describe("a vault on a Kushi server", () => {
     await expect.poll(() => textOn(server, "日記本", "a.md")).toBe("# 新甲\n");
   });
 
-  test("a note changed on another device keeps both: a conflict copy gets this one's edit", async () => {
+  test("a note changed on another device while this one has an edit not yet written keeps both", async () => {
     const server = fakeKushiServer({ vaults: diary });
     const { clock } = await signIn(server, memorySettings(), "/n/日記/散步.md");
     await expect.poll(editorText).toBe("# 散步\n");
-    const read = await server.vault("日記本").read(notePath("日記/散步.md"));
-    const version = read._tag === "Ok" ? read.value.version : panic("the note is not on the server");
-    await server
-      .vault("日記本")
-      .write(notePath("日記/散步.md"), encodeUtf8("# 散步\n在手機寫的\n"), version);
     await userEvent.click(editor());
     await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    await expect.poll(editorText).toBe("# 新散步\n");
+    await writeOnOtherDevice(server, "日記/散步.md", "# 散步\n在手機寫的\n");
     clock.advance(1000);
     const copy = "日記/散步（Kushi 衝突 12-10 09.05）.md";
     await expect.poll(() => textOn(server, "日記本", copy)).toBe("# 新散步\n");
     expect(await textOn(server, "日記本", "日記/散步.md")).toBe("# 散步\n在手機寫的\n");
     await expect.poll(editorText).toBe("# 散步\n在手機寫的\n");
+  });
+});
+
+describe("changes another device makes (即時推送)", () => {
+  test("a note another device creates shows in the file tree without reloading", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server);
+    await expect.element(row("a.md")).toBeVisible();
+
+    await server.vault("日記本").create(notePath("手機上寫的.md"), encodeUtf8("# 手機\n"));
+
+    await expect.element(row("手機上寫的.md")).toBeVisible();
+  });
+
+  test("the open note shows what another device wrote", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, memorySettings(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+
+    await writeOnOtherDevice(server, "a.md", "# 甲\n在手機寫的\n");
+
+    await expect.poll(editorText).toBe("# 甲\n在手機寫的\n");
+  });
+
+  test("after the connection drops, what changed meanwhile shows once it is back", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const reconnect = heldWait();
+    await signIn(server, memorySettings(), "/", { reconnectWait: reconnect.wait });
+    await expect.element(row("a.md")).toBeVisible();
+    await expect.poll(() => server.vault("日記本").subscribers()).toBe(1);
+
+    server.vault("日記本").dropConnections();
+    await server.vault("日記本").create(notePath("斷線時寫的.md"), encodeUtf8(""));
+    await expect.poll(reconnect.waiting).toBe(1);
+    reconnect.release();
+
+    await expect.element(row("斷線時寫的.md")).toBeVisible();
   });
 });

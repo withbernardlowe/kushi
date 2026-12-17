@@ -9,8 +9,8 @@ import {
   createMemoryServerVault,
   Forbidden,
   type MemoryServerSeed,
+  type MemoryServerVault,
   ServerUnreachable,
-  type ServerVault,
 } from "@kushi/core/sync/index.ts";
 import type { OpenServerVault } from "./kushi-server-source.ts";
 
@@ -51,7 +51,7 @@ export const fakeKushiServer = (options: {
   readonly vaults: Readonly<Record<string, MemoryServerSeed>>;
 }) => {
   const origin = options.origin ?? "https://kushi.test";
-  const vaults = new Map<string, { name: string; vault: ServerVault }>();
+  const vaults = new Map<string, { name: string; vault: MemoryServerVault }>();
   const addVault = (name: string, seed: MemoryServerSeed) => {
     const id = `vault-${vaults.size + 1}`;
     vaults.set(id, { name, vault: createMemoryServerVault(seed) });
@@ -147,7 +147,7 @@ export const fakeKushiServer = (options: {
   };
 
   /** The vault named `name`, to change it as another device would. */
-  const vault = (name: string): ServerVault =>
+  const vault = (name: string): MemoryServerVault =>
     [...vaults.values()].find((entry) => entry.name === name)?.vault ??
     panic(`The fake server has no vault named ${name}`);
 
@@ -172,6 +172,7 @@ export const fakeKushiServer = (options: {
       apiVersion: guarded(inner.apiVersion),
       list: guarded(inner.list),
       changesSince: guarded(inner.changesSince),
+      subscribe: guarded(inner.subscribe),
       read: guarded(async (path: NotePath) => {
         reads.push(path);
         return inner.read(path);
@@ -185,6 +186,7 @@ export const fakeKushiServer = (options: {
       createFolder: guarded(inner.createFolder),
       deleteFile: guarded(inner.deleteFile),
       deleteFolder: guarded(inner.deleteFolder),
+      search: guarded(inner.search),
     };
   };
 

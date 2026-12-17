@@ -50,11 +50,17 @@ const speaksOurVersion = (request: Request): boolean => {
   return Number.isInteger(claimed) && checkApiVersion(claimed)._tag === "Ok";
 };
 
-const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|files|folders|notes)$/;
+const VAULT_ROUTE = /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|notes)$/;
 
-/** What a request needs: reading, or changing something. A batch read is POSTed but only reads. */
-const scopeFor = (method: string, resource: string | undefined): Scope =>
-  method === "GET" || method === "HEAD" || resource === "notes" ? "read" : "write";
+/**
+ * What a request needs: reading, or changing something. A ticket for a live
+ * connection only lets the client follow the changes, and a batch read is
+ * POSTed but only reads: both are reading.
+ */
+const scopeFor = (method: string, resource: string): Scope =>
+  method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
+    ? "read"
+    : "write";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -172,11 +178,15 @@ export class ApiHandler extends WorkerEntrypoint {
     const route = `${request.method} ${resource}`;
 
     if (route === "GET list") return reply(200, await vault.list());
+    if (route === "POST live") return reply(201, { ticket: await vault.issueTicket() });
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
       return changes === undefined
         ? badRequest("This vault never gave that cursor.")
         : reply(200, changes);
+    }
+    if (route === "GET search") {
+      return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });
     }
 
     if (route === "POST notes") return this.readNotes(request, vault);

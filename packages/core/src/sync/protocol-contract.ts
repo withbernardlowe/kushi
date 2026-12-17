@@ -1,8 +1,14 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
-import { API_VERSION, type ListEntry, type ServerVault } from "./protocol.ts";
+import {
+  API_VERSION,
+  type ChangeEvent,
+  type Cursor,
+  type ListEntry,
+  type ServerVault,
+} from "./protocol.ts";
 
 /** What a vault on the server holds before a contract test: files and empty folders. */
 export type ProtocolSeed = {
@@ -44,6 +50,22 @@ const listedAt = async (server: ServerVault, raw: string): Promise<ListEntry | u
 const versionAt = async (server: ServerVault, raw: string): Promise<string> => {
   const entry = await listedAt(server, raw);
   return entry?.kind === "file" ? entry.version : panic(`no file at ${raw}`);
+};
+
+/** A subscription from `cursor`, collecting every change pushed to it. */
+const subscribed = async (server: ServerVault, cursor: Cursor) => {
+  const pushed: ChangeEvent[] = [];
+  let last = cursor;
+  const stop = unwrap(
+    await server.subscribe(cursor, {
+      changes: (changes) => {
+        pushed.push(...changes.changes);
+        last = changes.cursor;
+      },
+      lost: () => undefined,
+    }),
+  );
+  return { pushed, cursor: () => last, stop };
 };
 
 /** The error of a result that must have failed. */
@@ -325,6 +347,172 @@ export const describeProtocolContract = (open: OpenServerVault): void => {
       const server = await open({ files: { "a.md": "" } });
       expect(failure(await server.deleteFolder(notePath(raw)))).toEqual(
         expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+      );
+    });
+    describe("pushing changes (即時推送)", () => {
+      test("pushes each change to a subscriber as it is made, with the cursor after it", async () => {
+        const server = await open({ files: { "a.md": "一" } });
+        const { cursor } = unwrap(await server.list());
+        const subscriber = await subscribed(server, cursor);
+
+        const written = unwrap(
+          await server.write(notePath("a.md"), bytes("abc"), await versionAt(server, "a.md")),
+        );
+
+        await vi.waitFor(() =>
+          expect(subscriber.pushed).toEqual([
+            { type: "write", path: "a.md", ...written, reason: "edit" },
+          ]),
+        );
+        expect(unwrap(await server.changesSince(subscriber.cursor())).changes).toEqual([]);
+        subscriber.stop();
+      });
+
+      test("a subscriber from an older cursor first gets the changes it missed, in order", async () => {
+        const server = await open({ files: {} });
+        const { cursor } = unwrap(await server.list());
+        unwrap(await server.createFolder(notePath("一")));
+
+        const subscriber = await subscribed(server, cursor);
+        unwrap(await server.createFolder(notePath("二")));
+
+        await vi.waitFor(() =>
+          expect(subscriber.pushed).toEqual([
+            { type: "create", entry: { kind: "folder", path: "一" } },
+            { type: "create", entry: { kind: "folder", path: "二" } },
+          ]),
+        );
+        subscriber.stop();
+      });
+
+      test("pushes nothing more after the subscription is stopped", async () => {
+        const server = await open({ files: {} });
+        const { cursor } = unwrap(await server.list());
+        const stopped = await subscribed(server, cursor);
+        const still = await subscribed(server, cursor);
+
+        stopped.stop();
+        unwrap(await server.createFolder(notePath("一")));
+
+        // Once the subscriber still there has the change, the stopped one would have it too.
+        await vi.waitFor(() => expect(still.pushed).toHaveLength(1));
+        expect(stopped.pushed).toEqual([]);
+        still.stop();
+      });
+    });
+
+    describe("search", () => {
+      test("finds a substring of three characters or more, whatever its case, with the lines it is on", async () => {
+        const server = await open({
+          files: {
+            "專案/kushi.md": "# Kushi\nSync with the Kushi Server\nnothing here",
+            "other.md": "no match",
+          },
+        });
+        expect(unwrap(await server.search("KUSHI SERVER"))).toEqual([
+          {
+            path: "專案/kushi.md",
+            count: 1,
+            matches: [{ line: 2, text: "Sync with the Kushi Server" }],
+          },
+        ]);
+      });
+
+      test.each([
+        ["a two-character Chinese word", "天氣", "今天天氣很好"],
+        ["two letters, whatever their case", "Ok", "it is OK now"],
+        ["one character", "雨", "明天下雨"],
+      ])("finds %s, below what the index covers", async (_, query, line) => {
+        const server = await open({ files: { "日記.md": `# 日記\n${line}`, "空.md": "沒有" } });
+        expect(unwrap(await server.search(query))).toEqual([
+          { path: "日記.md", count: 1, matches: [{ line: 2, text: line }] },
+        ]);
+      });
+
+      test.each([
+        ["three characters or more", "secret word"],
+        ["fewer than three", "秘密"],
+      ])("searches notes only, not attachments, for %s", async (_, query) => {
+        const server = await open({
+          files: {
+            "note.md": `the ${query}`,
+            "file.txt": `the ${query}`,
+            "image.png": bytes(`the ${query}`),
+            "latin1.md": new Uint8Array([0x63, 0x61, 0x66, 0xe9]),
+          },
+        });
+        expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["note.md"]);
+      });
+
+      test.each([
+        ["three characters or more", "藍色的", "紅色的"],
+        ["fewer than three", "藍色", "紅色"],
+      ])("follows writes, creates and deletes, for %s", async (_, before, after) => {
+        const server = await open({ files: { "a.md": before, "b.md": before } });
+        const search = async (query: string) =>
+          unwrap(await server.search(query)).map((hit) => hit.path);
+        expect(await search(before)).toEqual(["a.md", "b.md"]);
+
+        unwrap(await server.write(notePath("a.md"), bytes(after), await versionAt(server, "a.md")));
+        unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+        unwrap(await server.create(notePath("資料夾/c.md"), bytes(before)));
+
+        expect(await search(before)).toEqual(["資料夾/c.md"]);
+        expect(await search(after)).toEqual(["a.md"]);
+      });
+
+      test("puts the notes with the most hits first, then by path, each with its first five lines", async () => {
+        const server = await open({
+          files: {
+            "one.md": "cat",
+            "also-one.md": "a Cat",
+            "many.md": "cat cat\nno\ncat\ncat\ncat\ncat\ncat",
+          },
+        });
+        expect(unwrap(await server.search("cat"))).toEqual([
+          {
+            path: "many.md",
+            count: 7,
+            matches: [
+              { line: 1, text: "cat cat" },
+              { line: 3, text: "cat" },
+              { line: 4, text: "cat" },
+              { line: 5, text: "cat" },
+              { line: 6, text: "cat" },
+            ],
+          },
+          { path: "also-one.md", count: 1, matches: [{ line: 1, text: "a Cat" }] },
+          { path: "one.md", count: 1, matches: [{ line: 1, text: "cat" }] },
+        ]);
+      });
+
+      test("cuts a long line to the text around the match", async () => {
+        const before = "前".repeat(100);
+        const after = "後".repeat(100);
+        const server = await open({ files: { "long.md": `${before}關鍵字${after}` } });
+        expect(unwrap(await server.search("關鍵字"))).toEqual([
+          {
+            path: "long.md",
+            count: 1,
+            matches: [{ line: 1, text: `…${"前".repeat(40)}關鍵字${"後".repeat(40)}…` }],
+          },
+        ]);
+      });
+
+      test.each([
+        ["an empty query", ""],
+        ["a query across lines", "a\nb"],
+      ])("finds nothing for %s", async (_, query) => {
+        const server = await open({ files: { "a.md": "a\nb" } });
+        expect(unwrap(await server.search(query))).toEqual([]);
+      });
+
+      test.each([['"quoted" OR NOT'], ["a*b"], ["(x)"]])(
+        "takes %s as text to find, not as query syntax",
+        async (query) => {
+          const server = await open({ files: { "a.md": `see ${query} here`, "b.md": "x" } });
+          expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["a.md"]);
+        },
       );
     });
   });

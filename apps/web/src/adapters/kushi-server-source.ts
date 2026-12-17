@@ -2,7 +2,6 @@
 // identified by its client ID metadata document, then opening a vault on the
 // server through the Kushi server adapter. An app on the server's own origin
 // and one on another origin sign in the same way (ADR 0012).
-import type { Vault } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
   err,
@@ -15,12 +14,18 @@ import {
 import {
   API_VERSION_HEADER,
   createHttpServerVault,
+  standardSockets,
   type Fetch,
   type HttpResponse,
   type VaultSummary,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { API_VERSION, checkApiVersion, type ServerVault } from "@kushi/core/sync/index.ts";
-import { kushiServerVault } from "./kushi-server-vault.ts";
+import {
+  API_VERSION,
+  checkApiVersion,
+  type ServerVault,
+  type VaultAdapter,
+} from "@kushi/core/sync/index.ts";
+import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import {
   ServerRequestFailed,
@@ -62,6 +67,8 @@ export type KushiServerOptions = {
   readonly openVault?: OpenServerVault;
   /** The time now, in milliseconds. */
   readonly now?: () => number;
+  /** Waits before connecting again after the live connection dropped; by default longer each time. */
+  readonly reconnectWait?: (attempt: number) => Promise<void>;
   /** Runs a token refresh alone; by default under a Web Lock shared by every tab. */
   readonly exclusively?: <T>(refresh: () => Promise<T>) => Promise<T>;
   /** The IndexedDB database of the local cache (本機快取); tests give each device its own. */
@@ -332,7 +339,13 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const clientId = `${options.appOrigin}${APP_CLIENT_PATH}`;
   const redirectUri = `${options.appOrigin}${OAUTH_CALLBACK_PATH}`;
   const openVault: OpenServerVault =
-    options.openVault ?? ((vault) => createHttpServerVault({ ...vault, fetch: options.fetch }));
+    options.openVault ??
+    ((vault) =>
+      createHttpServerVault({
+        ...vault,
+        fetch: options.fetch,
+        openSocket: standardSockets(WebSocket),
+      }));
 
   const loadConnection = () => parseConnection(parseJson(options.settings.read(CONNECTION_KEY)));
   const saveConnection = (connection: Connection | undefined) =>
@@ -384,13 +397,14 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const cacheOf = (server: string, vault: VaultSummary): LocalCache =>
     indexedDbCache(options.cache ?? CACHE_DATABASE, `${server} ${vault.id}`);
 
-  const vaultOn = (server: string, vault: VaultSummary): Vault =>
-    kushiServerVault(vault.name, openVault({ server, vault: vault.id, accessToken }), {
+  const vaultOn = (server: string, vault: VaultSummary): VaultAdapter =>
+    kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
       offlineAll: {
         read: () => options.settings.read(OFFLINE_ALL_KEY) === "on",
         write: (on) => options.settings.write(OFFLINE_ALL_KEY, on ? "on" : undefined),
       },
+      ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
     });
 
   /** Exchanges the code the server sent back for tokens, and keeps them. */
@@ -434,7 +448,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     const trouble = await serverAt(server, options.fetch).compatibility();
     // Offline, the vault chosen last time opens from the local cache.
     if (trouble === "unreachable" && connection.vault !== undefined) {
-      return { _tag: "Ready", vault: vaultOn(server, connection.vault) };
+      return { _tag: "Ready", ...vaultOn(server, connection.vault) };
     }
     if (trouble !== undefined) return { _tag: "ServerTrouble", server, trouble };
     // Listing the vaults also finds out whether the server still accepts this sign-in.
@@ -444,18 +458,18 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       vaults.error._tag === "BadAnswer" &&
       connection.vault !== undefined
     ) {
-      return { _tag: "Ready", vault: vaultOn(server, connection.vault) };
+      return { _tag: "Ready", ...vaultOn(server, connection.vault) };
     }
     if (vaults._tag === "Err") {
       const signedOut = vaults.error._tag === "Refused" && vaults.error.status === 401;
       return { _tag: "ServerTrouble", server, trouble: signedOut ? "signedOut" : "unreachable" };
     }
     const chosen = vaults.value.find((vault) => vault.id === connection.vault?.id);
-    if (chosen !== undefined) return { _tag: "Ready", vault: vaultOn(server, chosen) };
+    if (chosen !== undefined) return { _tag: "Ready", ...vaultOn(server, chosen) };
     const [only, ...others] = vaults.value;
     if (only !== undefined && others.length === 0) {
       saveConnection({ ...connection, vault: only });
-      return { _tag: "Ready", vault: vaultOn(server, only) };
+      return { _tag: "Ready", ...vaultOn(server, only) };
     }
     return { _tag: "ChooseServerVault", server, vaults: vaults.value };
   };

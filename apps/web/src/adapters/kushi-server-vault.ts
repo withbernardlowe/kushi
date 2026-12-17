@@ -5,9 +5,9 @@
 // 離線也能打開全部筆記 is on, and an attachment's bytes when they are used.
 // Offline, notes are still written, created and folders made or removed:
 // the changes wait in the pending list (待送清單) and go once the server can
-// be reached. Renaming and moving wait for the connection (ADR 0011). What
-// lies beyond the `Vault` minimum (moving a folder in one step, renaming
-// with links) comes as capabilities later.
+// be reached. Renaming and moving wait for the connection (ADR 0011).
+// Beyond the `Vault` minimum it has the `watch` capability: the server
+// pushes what other devices change (即時推送).
 import {
   AlreadyExists,
   ChangedOutside,
@@ -37,12 +37,18 @@ import {
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   applyChanges,
+  type ChangeEvent,
   conflictCopyPath,
+  type Cursor,
+  followChanges,
+  type Unsubscribe,
+  type VaultAdapter,
   type ListEntry,
   type RequestError,
   type ServerVault,
   type ServerVersion,
   type VersionConflict,
+  type Written,
 } from "@kushi/core/sync/index.ts";
 import {
   type CachedListing,
@@ -115,13 +121,43 @@ const writeError = (error: VersionConflict | FileNotFound | RequestError) => {
 const createError = (error: AlreadyExists | FileNotFound | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
 
+/** The paths a change touches. */
+const pathsOf = (event: ChangeEvent): NotePath[] => {
+  switch (event.type) {
+    case "write":
+    case "delete":
+      return [event.path];
+    case "create":
+      return [event.entry.path];
+    case "moveFile":
+    case "moveFolder":
+      return [event.from, event.to];
+    default:
+      return unreachable(event);
+  }
+};
+
+/** The version a change gives a file, when it gives one. */
+const versionGiven = (event: ChangeEvent): string | undefined =>
+  event.type === "write"
+    ? event.version
+    : event.type === "create" && event.entry.kind === "file"
+      ? event.entry.version
+      : undefined;
+
+/** How long to wait before connecting again: longer each time, a minute at most. */
+const backOff = (attempt: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 60_000)));
+
 /** A switch kept on the device, read and written as it is used. */
 export type DeviceSwitch = {
   readonly read: () => boolean;
   readonly write: (on: boolean) => void;
 };
 
-export type KushiServerVaultOptions = {
+export type KushiServerAdapterOptions = {
+  /** Waits before connecting again after the live connection dropped; tests hold it. */
+  readonly reconnectWait?: (attempt: number) => Promise<void>;
   /** Where the file list, the notes and the pending list are kept; in memory by default. */
   readonly cache?: LocalCache;
   /** 離線也能打開全部筆記 on this device; off, and not remembered, by default. */
@@ -151,11 +187,51 @@ const unreachableServer = (error: { readonly _tag: string }): boolean =>
  * on the device and is brought up to date from the server's change log each
  * time the vault is listed.
  */
-export const kushiServerVault = (
+export const kushiServerVault = (name: string, server: ServerVault): RemoteVault =>
+  kushiServerAdapter(name, server).vault;
+
+/**
+ * The vault `name` on a Kushi server, with its capabilities. `watch` tells
+ * of each path another device changes, as the server pushes it; what this
+ * device wrote itself is left out.
+ */
+export const kushiServerAdapter = (
   name: string,
   server: ServerVault,
-  options: KushiServerVaultOptions = {},
-): RemoteVault => {
+  options: KushiServerAdapterOptions = {},
+): VaultAdapter & { readonly vault: RemoteVault } => {
+  /** The versions this device wrote, until the server pushes them back. */
+  const ours = new Set<string>();
+  /**
+   * The writes and creates on their way. The server may push a change
+   * before the request that made it has its answer: what is pushed waits
+   * for them, so this device's own changes are known as its own.
+   */
+  const onTheirWay = new Set<Promise<unknown>>();
+  const track = <T>(request: Promise<T>): Promise<T> => {
+    onTheirWay.add(request);
+    void request.finally(() => onTheirWay.delete(request));
+    return request;
+  };
+  const wrote = (version: string) => {
+    ours.add(version);
+    return versionOf(version);
+  };
+  /** A write or create, on its way while it is sent, its version taken as this device's own. */
+  const own =
+    <A extends unknown[], E>(
+      call: (...args: A) => AsyncResult<Written, E>,
+    ): ((...args: A) => AsyncResult<Written, E>) =>
+    (...args) =>
+      track(
+        call(...args).then((result) => {
+          if (result._tag === "Ok") ours.add(result.value.version);
+          return result;
+        }),
+      );
+  const ownWrite = own(server.write);
+  const ownCreate = own(server.create);
+
   const cache = options.cache ?? memoryCache();
   const now = options.now ?? (() => new Date());
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
@@ -318,7 +394,7 @@ export const kushiServerVault = (
    */
   const sendConflictCopy = async (path: NotePath, text: string): Promise<boolean> => {
     const copy = conflictCopyPath(path, now(), takenPaths());
-    const created = reached(await server.create(copy, encodeUtf8(text)));
+    const created = reached(await ownCreate(copy, encodeUtf8(text)));
     if (created._tag === "Ok") {
       listedNow({ kind: "file", path: copy, ...created.value });
       return true;
@@ -348,7 +424,7 @@ export const kushiServerVault = (
       : undefined;
 
   const createSent = async (path: NotePath, text: string, token: string): Promise<Sent> => {
-    const created = reached(await server.create(path, encodeUtf8(text)));
+    const created = reached(await ownCreate(path, encodeUtf8(text)));
     if (created._tag === "Ok") {
       const { version, hash } = created.value;
       listedNow({ kind: "file", path, version, hash });
@@ -367,7 +443,7 @@ export const kushiServerVault = (
     switch (change.type) {
       case "write": {
         const { path, text, base, token } = change;
-        const written = reached(await server.write(path, encodeUtf8(text), base));
+        const written = reached(await ownWrite(path, encodeUtf8(text), base));
         if (written._tag === "Ok") {
           const { version, hash } = written.value;
           listedNow({ kind: "file", path, version, hash });
@@ -516,6 +592,40 @@ export const kushiServerVault = (
       : ok({ text: note.text, version: versionOf(shownVersion(path, note.version)) });
   };
 
+  /** Where to follow the change log from: where the file list is, listed first if need be. */
+  const followFrom = async (): Promise<Cursor | undefined> => {
+    await loaded();
+    if (listed === undefined) await refresh();
+    return listed?.cursor;
+  };
+
+  const watch = (onChange: (path: NotePath) => void): Unsubscribe => {
+    let stopped = false;
+    let unfollow: Unsubscribe | undefined;
+    void followFrom().then((cursor) => {
+      // Not listed: the vault cannot be reached now, and coming back lists it again.
+      if (stopped || cursor === undefined) return;
+      unfollow = followChanges(
+        server,
+        cursor,
+        (changes) =>
+          void Promise.allSettled([...onTheirWay]).then(() => {
+            if (stopped) return;
+            for (const event of changes.changes) {
+              const version = versionGiven(event);
+              if (version !== undefined && ours.delete(version)) continue;
+              for (const path of pathsOf(event)) onChange(path);
+            }
+          }),
+        { wait: options.reconnectWait ?? backOff },
+      );
+    });
+    return () => {
+      stopped = true;
+      unfollow?.();
+    };
+  };
+
   const vault: Vault = {
     name,
     listTree: async () => {
@@ -554,7 +664,7 @@ export const kushiServerVault = (
       await loaded();
       if (direct()) {
         const written = reached(
-          await server.write(path, encodeUtf8(text), serverVersion(path, expected.token)),
+          await ownWrite(path, encodeUtf8(text), serverVersion(path, expected.token)),
         );
         if (written._tag === "Ok") {
           const { version, hash } = written.value;
@@ -588,7 +698,7 @@ export const kushiServerVault = (
     createNote: async (path, text) => {
       await loaded();
       if (direct()) {
-        const created = reached(await server.create(path, encodeUtf8(text)));
+        const created = reached(await ownCreate(path, encodeUtf8(text)));
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
           listedNow({ kind: "file", path, version, hash });
@@ -625,8 +735,9 @@ export const kushiServerVault = (
       const read = await readFile(from);
       if (read._tag === "Err") return read;
       if (read.value.version !== expected.token) return err(new ChangedOutside(from));
-      const created = await server.create(to, read.value.content);
+      const created = await track(server.create(to, read.value.content));
       if (created._tag === "Err") return err(createError(created.error));
+      wrote(created.value.version);
       const deleted = await server.deleteFile(from, read.value.version);
       if (deleted._tag === "Ok") return ok(undefined);
       // The original changed or went in the meantime: the copy goes, the move did not happen.
@@ -675,7 +786,7 @@ export const kushiServerVault = (
     },
   };
 
-  return {
+  const remoteVault: RemoteVault = {
     ...vault,
     // Renaming and moving wait for the connection (ADR 0011).
     moveFile: async (from, to, expected) =>
@@ -696,4 +807,5 @@ export const kushiServerVault = (
       },
     },
   };
+  return { vault: remoteVault, capabilities: { watch } };
 };
