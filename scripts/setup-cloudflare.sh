@@ -223,9 +223,12 @@ decide() { node scripts/setup-cloudflare/cli.ts "$@"; }
 wrangler() { pnpm exec wrangler "$@"; }
 
 # Production and preview-only resources. Previews never touch production data.
-KV_TITLE=kushi-oauth
+# Named <worker>-<binding>, as the self-host wizard (scripts/self-host
+# resourcesFor) and wrangler's own auto provisioning name them; previews put
+# "preview" after the Worker's name.
+KV_TITLE=kushi-oauth-kv
 BUCKET=kushi-attachments
-PREVIEW_KV_TITLE=kushi-preview-oauth
+PREVIEW_KV_TITLE=kushi-preview-oauth-kv
 PREVIEW_BUCKET=kushi-preview-attachments
 WORKER_EXISTS=1
 

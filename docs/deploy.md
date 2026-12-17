@@ -21,7 +21,7 @@ scripts/deploy-kushi.sh
 1. **登入 Cloudflare，確認方案**：沒登入時執行 `wrangler login`；有多個帳號時問要用哪一個。接著確認帳號是 Workers Paid，不是的話說明原因並打開升級頁面。wrangler 的登入不一定有讀取帳單的權限，讀不到方案時精靈會請你自己確認。
 2. **問網域**：直接按 Enter 用 `<Worker 名稱>.<子網域>.workers.dev`，或輸入自己的網域（要已經加進同一個 Cloudflare 帳號）。passkey 綁定網域（RP ID），精靈會提醒之後換網域要重新註冊 passkey。用自己的網域時，Worker 只掛在那個網域上（以 Custom Domain 的方式），不開 workers.dev 網址，passkey 只有一個網域。
 3. **問「要不要同時附上 Kushi app？」**，預設要。選不要時只部署伺服器，登入頁那幾頁仍然在，用官方或其他任何 Kushi app 連進來，登入流程完全相同；app 的路徑則回 404。
-4. **建立 KV 和 R2**：精靈讀 `wrangler.jsonc` 裡的 `kv_namespaces` 與 `r2_buckets`，每個 binding 在你的帳號建立一個以 Worker 名稱開頭的 KV namespace 或 R2 bucket（例如 `kushi-oauth-kv`）。已經存在的就直接沿用，所以重跑不會重複建立。
+4. **建立 KV 和 R2**：精靈讀 `wrangler.jsonc` 裡的 `kv_namespaces` 與 `r2_buckets`，每個 binding 在你的帳號建立一個 `<Worker 名稱>-<binding 名稱>` 的 KV namespace 或 R2 bucket（例如 `kushi-oauth-kv`、`kushi-attachments`，和 wrangler 自動建立資源時取的名字一樣）。已經存在的就直接沿用，所以重跑不會重複建立。
 5. **部署**：附上 app 時先 build app，再用 `wrangler deploy` 部署。
 6. **寫入「建立擁有者」註冊碼**（`SETUP_CODE`），印出設定網址 `/setup#<碼>`。碼放在 `#` 後面，所以不會進伺服器的 log。
 
@@ -74,8 +74,8 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 與 CLI 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`、`/oauth/clients/cli.json`。這些路徑都列在 `run_worker_first`。
 - token 綁定的 resource 是請求的 origin，所以同一個 Worker 在正式網址和每個 PR 的預覽網址各自發自己的 token。
 - client ID metadata document 要 `global_fetch_strictly_public` 這個 compatibility flag：元件用它從公開網路抓描述檔。
-- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡寫的是 kushi repo 自己的資源：KV namespace `kushi-oauth` 的 id 和 R2 bucket `kushi-attachments`，由 CI 設定精靈（`scripts/setup-cloudflare.sh storage`，見下面「CI 的第一次設定」）建立並寫入，不靠 `wrangler deploy` 自動建立。自架時部署精靈建立你自己的，把 id 寫進 `wrangler.self-host.json`，蓋掉 repo 的。CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
-- `wrangler preview` 不會自動建立資源，PR 預覽要的 KV（`kushi-preview-oauth`）和 R2（`kushi-preview-attachments`）由同一個精靈建立，寫進 `wrangler.jsonc` 的 `previews` 區塊。在那之前，預覽上的 OAuth 和 API 用不了。
+- OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡寫的是 kushi repo 自己的資源：KV namespace `kushi-oauth-kv` 的 id 和 R2 bucket `kushi-attachments`，由 CI 設定精靈（`scripts/setup-cloudflare.sh storage`，見下面「CI 的第一次設定」）建立並寫入；擁有者在合進 `main` 之前執行它。wrangler 4.172 起，binding 沒寫 id 時 `wrangler deploy` 預設會自己建立資源（auto provisioning），我們不依賴這個行為：資源由精靈建立，名稱固定、正式版與預覽分開。自架時部署精靈建立你自己的，把 id 寫進 `wrangler.self-host.json`，蓋掉 repo 的。CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
+- `wrangler preview` 不會自動建立資源，PR 預覽要的 KV（`kushi-preview-oauth-kv`）和 R2（`kushi-preview-attachments`）由同一個精靈建立，寫進 `wrangler.jsonc` 的 `previews` 區塊。在那之前，預覽上的 OAuth 和 API 用不了。
 
 ### PR 預覽：Worker Previews
 
@@ -117,7 +117,7 @@ CI 的 token 和帳號已經設定好、只缺伺服器要的儲存空間時，�
 scripts/setup-cloudflare.sh storage
 ```
 
-它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
+它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth-kv`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth-kv`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
 
 需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。
 
