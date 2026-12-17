@@ -99,7 +99,7 @@ export const authRoute = async (request: Request, env: Env): Promise<Response | 
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/auth/")) return undefined;
   if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) {
-    return problem(403, "Requests must come from the server's own pages.");
+    return problem(403, "只接受這台伺服器自己頁面送來的要求。");
   }
   const rp = relyingParty(request);
   const route = `${request.method} ${url.pathname}`;
@@ -110,31 +110,31 @@ export const authRoute = async (request: Request, env: Env): Promise<Response | 
       const offered = await accounts(env).registrationOptions(code, rp);
       return match(offered, {
         Options: (offer) => reply(200, { purpose: offer.purpose, options: options(offer.options) }),
-        InvalidCode: () => problem(403, "This setup link has been used, or is not right."),
+        InvalidCode: () => problem(403, "這個設定網址已經用過，或不正確。"),
       });
     }
     case "POST /auth/register/verify": {
       const input = await body(request);
       const response = registrationResponse(input["response"]);
-      if (response === undefined) return problem(400, "Not a passkey registration.");
+      if (response === undefined) return problem(400, "這不是 passkey 的註冊回應。");
       const registered = await accounts(env).register(string(input, "code") ?? "", response, rp);
       return match(registered, {
         SignedIn: ({ session }) => reply(200, {}, { "Set-Cookie": sessionCookie(session) }),
-        InvalidCode: () => problem(403, "This setup link has been used, or is not right."),
-        VerificationFailed: ({ reason }) => problem(400, reason),
+        InvalidCode: () => problem(403, "這個設定網址已經用過，或不正確。"),
+        VerificationFailed: ({ reason }) => problem(400, `passkey 驗證失敗：${reason}`),
       });
     }
     case "POST /auth/login/options":
       return reply(200, options(await accounts(env).loginOptions(rp)));
     case "POST /auth/login/verify": {
       const response = authenticationResponse((await body(request))["response"]);
-      if (response === undefined) return problem(400, "Not a passkey sign-in.");
+      if (response === undefined) return problem(400, "這不是 passkey 的登入回應。");
       const signedIn = await accounts(env).login(response, rp);
       return match(signedIn, {
         SignedIn: ({ session }) => reply(200, {}, { "Set-Cookie": sessionCookie(session) }),
         // 404 lets the page tell the browser the passkey is gone from the server.
-        UnknownPasskey: () => problem(404, "This passkey is not registered on this server."),
-        VerificationFailed: ({ reason }) => problem(400, reason),
+        UnknownPasskey: () => problem(404, "這把 passkey 沒有註冊在這台伺服器上。"),
+        VerificationFailed: ({ reason }) => problem(400, `passkey 驗證失敗：${reason}`),
       });
     }
     case "POST /auth/logout":
@@ -147,7 +147,7 @@ export const authRoute = async (request: Request, env: Env): Promise<Response | 
 /** The routes that need a signed-in account. */
 const signedInRoute = async (request: Request, env: Env, route: string): Promise<Response> => {
   const account = await currentAccount(request, env);
-  if (account === undefined) return problem(401, "Sign in first.");
+  if (account === undefined) return problem(401, "請先登入。");
   const rp = relyingParty(request);
   const store = accounts(env);
 
@@ -157,8 +157,8 @@ const signedInRoute = async (request: Request, env: Env, route: string): Promise
     const renamed = await store.rename(account.id, name);
     return match(renamed, {
       Renamed: () => reply(200, { name: name.trim() }),
-      NameTaken: () => problem(409, "Another account on this server has that name."),
-      InvalidName: () => problem(400, "A name is 1 to 64 characters."),
+      NameTaken: () => problem(409, "這台伺服器上已經有帳號叫這個名稱。"),
+      InvalidName: () => problem(400, "帳號名稱要 1 到 64 個字。"),
     });
   }
   if (route === "POST /auth/passkeys/options") {
@@ -166,11 +166,11 @@ const signedInRoute = async (request: Request, env: Env, route: string): Promise
   }
   if (route === "POST /auth/passkeys/verify") {
     const response = registrationResponse((await body(request))["response"]);
-    if (response === undefined) return problem(400, "Not a passkey registration.");
+    if (response === undefined) return problem(400, "這不是 passkey 的註冊回應。");
     const added = await store.addPasskey(account.id, response, rp);
     return match(added, {
       PasskeyAdded: () => reply(200, {}),
-      VerificationFailed: ({ reason }) => problem(400, reason),
+      VerificationFailed: ({ reason }) => problem(400, `passkey 驗證失敗：${reason}`),
     });
   }
   const revoke = /^DELETE \/auth\/passkeys\/([\w-]+)$/.exec(route);
@@ -178,9 +178,9 @@ const signedInRoute = async (request: Request, env: Env, route: string): Promise
     const revoked = await store.revokePasskey(account.id, revoke[1]);
     return match(revoked, {
       Revoked: () => reply(200, {}),
-      NotFound: () => problem(404, "No such passkey on this account."),
-      LastPasskey: () => problem(409, "The last passkey cannot be revoked."),
+      NotFound: () => problem(404, "這個帳號沒有這把 passkey。"),
+      LastPasskey: () => problem(409, "最後一把 passkey 不能撤銷。"),
     });
   }
-  return problem(404, "No such route.");
+  return problem(404, "沒有這個路徑。");
 };

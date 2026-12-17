@@ -43,6 +43,9 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 
 - 伺服器自己回應的路徑要列在 `assets.run_worker_first`。沒列的路徑先找靜態檔，找不到時瀏覽器會拿到 `index.html`（單頁 app 的 fallback），請求根本到不了 Worker。
 - 每個筆記庫一個 SQLite 的 Durable Object（`VaultObject`）。`wrangler.jsonc` 的 `migrations` 只宣告 Durable Object 的類別；資料表的 migration 在 `apps/server/src/vault/migrations.ts`，物件啟動時自動執行，只能往後加，不能改已經部署過的那幾步。
+- 帳號、passkey 與登入的 session 放在另一個 SQLite 的 Durable Object（`AccountObject`，整台伺服器一個），資料表的 migration 在 `apps/server/src/auth/account-migrations.ts`。
+- 註冊碼（registration code）是 Worker 的 secret：`SETUP_CODE` 是「建立擁有者」碼（`/setup#<碼>`，伺服器還沒有擁有者時能用一次），`RECOVERY_CODE` 是「救回」碼（在擁有者的帳號上加一把 passkey，用一次就失效，每次救回都寫入新的）。用 `wrangler secret put` 寫入；在本機用 `wrangler dev --env-file <檔案>` 給。
+- ML-DSA 的 passkey 要 `webcrypto_modern_algorithms` 這個 compatibility flag（見 [ADR 0012](adr/0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md)）。
 
 ### PR 預覽：Worker Previews
 
@@ -52,7 +55,7 @@ PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編�
 - 每個 Preview 的 Durable Object 由 Cloudflare 自動隔離，Preview 刪掉時資料一起刪掉；但 binding 本身（`VAULT`）仍要在 `previews` 區塊再寫一次，否則預覽裡的程式拿不到它。
 - KV 和 R2 在 `previews` 區塊綁一組預覽專用的資源（加入 KV、R2 的 ticket 一起建立）。這組資源和正式版分開，但所有 PR 的預覽共用同一組。
 - Preview 數量有上限（Workers Paid 每個 Worker 500 個），超過時 Cloudflare 自動刪掉最舊的；PR 關閉時不另外清。
-- 預覽用的註冊碼由 CI 的 secret 設定，agent 可以在預覽網址上打開 `/setup#<碼>`，用 Playwright 的軟體 authenticator 註冊 passkey、登入、操作。
+- 預覽用的註冊碼由 CI 的 secret 設定：GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE` 經 `wrangler preview --secrets-file` 成為 Preview 的 `SETUP_CODE`、`RECOVERY_CODE`。agent 可以在預覽網址上打開 `/setup#<碼>`，用 Playwright 的軟體 authenticator（`context.credentials`）註冊 passkey、登入、操作。同一個 PR 的 Preview 共用 Durable Object，所以「建立擁有者」碼在一個 PR 上只能用一次，之後用「救回」碼（也只能用一次）。
 
 預覽環境是 kushi repo 自己的 CI 設定，自架的人不需要。
 
