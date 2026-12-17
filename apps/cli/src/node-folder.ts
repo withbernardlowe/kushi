@@ -271,3 +271,20 @@ export const probeCaseSensitive = async (root: string): AsyncResult<boolean, Loc
   await fromPromise(unlink(join(dir, name)), () => undefined);
   return ok(found._tag === "Err");
 };
+
+/** How the CLI opens a folder as the local side of a mirror. */
+export type OpenFolder = (
+  root: string,
+  options: { readonly platform: string; readonly caseSensitive: boolean | undefined },
+) => AsyncResult<LocalFolder, LocalFolderFailed>;
+
+/** Opens the folder at `root` on disk, probing its case sensitivity unless given. */
+export const openNodeFolder: OpenFolder = async (root, options) => {
+  let caseSensitive = options.caseSensitive;
+  if (caseSensitive === undefined) {
+    const probed = await probeCaseSensitive(root);
+    if (probed._tag === "Err") return probed;
+    caseSensitive = probed.value;
+  }
+  return ok(createNodeLocalFolder(root, { platform: options.platform, caseSensitive }));
+};

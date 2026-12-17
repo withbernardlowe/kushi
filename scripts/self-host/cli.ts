@@ -14,7 +14,6 @@ import {
   domainWarning,
   namespaceId,
   parseDomain,
-  parseJsonc,
   parseState,
   registrationCode,
   resourcesFor,
@@ -22,6 +21,7 @@ import {
   stateJson,
   workersPlan,
 } from "./self-host.ts";
+import { parseJsonc } from "../jsonc.ts";
 
 /** The wizard's answers, kept between runs; a fork commits it for the upgrade Action. */
 export const STATE_FILE = "kushi.deploy.json";

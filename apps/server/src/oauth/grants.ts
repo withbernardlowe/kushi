@@ -6,13 +6,11 @@
 // hands, and the whole grant ends (spec #146, user story 19).
 import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
+import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { accounts } from "../auth/session.ts";
 import { OAUTH_ROUTES } from "./provider.ts";
-
-const sha256Hex = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-};
+import { sha256Hex } from "../sha256.ts";
 
 /**
  * The grant a token belongs to. The provider writes every token as
@@ -24,6 +22,25 @@ export const grantOf = (token: string): { id: string; accountId: string } | unde
   return rest.length === 0 ? { id, accountId } : undefined;
 };
 
+/**
+ * Ends a grant: the provider revokes its tokens, the account forgets it, and
+ * its live connections close, as a socket already open never shows a token
+ * again.
+ */
+const endGrant = async (
+  env: Env,
+  oauth: OAuthHelpers,
+  grant: { readonly id: string; readonly accountId: string },
+): Promise<void> => {
+  await oauth.revokeGrant(grant.id, grant.accountId);
+  const store = accounts(env);
+  await store.forgetGrant(grant.id);
+  const vaults = await store.vaults(grant.accountId);
+  await Promise.all(
+    vaults.map((vault) => env.VAULT.get(env.VAULT.idFromName(vault.id)).endGrant(grant.id)),
+  );
+};
+
 /** The paths that take a bearer token: the API, and MCP. */
 const isResource = (path: string): boolean =>
   path.startsWith(OAUTH_ROUTES.api) || path === "/mcp" || path.startsWith("/mcp/");
@@ -33,16 +50,26 @@ const bearer = (request: Request): string | undefined => {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
 };
 
+/** The token request's form; undefined when it is not one, and the provider says why. */
 const formOf = async (request: Request): Promise<FormData | undefined> => {
   const type = request.headers.get("Content-Type") ?? "";
   if (!type.startsWith("application/x-www-form-urlencoded")) return undefined;
-  return request.clone().formData();
+  const form = await fromPromise(
+    () => request.clone().formData(),
+    () => undefined,
+  );
+  return form._tag === "Ok" ? form.value : undefined;
 };
 
+/** The refresh token the provider's answer issued, if it issued one. */
 const issuedRefreshToken = async (response: Response): Promise<string | undefined> => {
-  const body: unknown = await response.clone().json();
-  if (typeof body !== "object" || body === null || !("refresh_token" in body)) return undefined;
-  return typeof body.refresh_token === "string" ? body.refresh_token : undefined;
+  const body = await fromPromise(
+    () => response.clone().json<unknown>(),
+    () => undefined,
+  );
+  if (body._tag === "Err" || !isRecord(body.value)) return undefined;
+  const token = body.value["refresh_token"];
+  return typeof token === "string" ? token : undefined;
 };
 
 /** What the Worker hands requests to: the OAuth provider. */
@@ -67,8 +94,7 @@ const tokenEndpoint = async (
   if (presentedHash !== null) {
     const stolen = await store.retiredRefreshToken(presentedHash);
     if (stolen !== undefined) {
-      await oauth().revokeGrant(stolen.id, stolen.accountId);
-      await store.forgetGrant(stolen.id);
+      await endGrant(env, oauth(), stolen);
       // The provider now answers invalid_grant itself, with its CORS headers.
       return provider.fetch(request, env, ctx);
     }
@@ -162,18 +188,23 @@ export const accountGrants = async (
     .toSorted((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt));
 };
 
+/** The account has no grant with this ID. */
+export class GrantNotFound {
+  readonly _tag = "GrantNotFound";
+  constructor(readonly grantId: string) {}
+}
+
 /** Revokes one of the account's grants: its tokens stop working at once. */
 export const revokeGrant = async (
   env: Env,
   oauth: OAuthHelpers,
   accountId: string,
   grantId: string,
-): Promise<"Revoked" | "NotFound"> => {
+): AsyncResult<void, GrantNotFound> => {
   const grants = await accountGrants(env, oauth, accountId);
-  if (!grants.some((grant) => grant.id === grantId)) return "NotFound";
-  await oauth.revokeGrant(grantId, accountId);
-  await accounts(env).forgetGrant(grantId);
-  return "Revoked";
+  if (!grants.some((grant) => grant.id === grantId)) return err(new GrantNotFound(grantId));
+  await endGrant(env, oauth, { id: grantId, accountId });
+  return ok(undefined);
 };
 
 const SYSTEMS: readonly (readonly [RegExp, string])[] = [

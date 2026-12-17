@@ -9,7 +9,6 @@ import {
   domainWarning,
   namespaceId,
   parseDomain,
-  parseJsonc,
   parseState,
   registrationCode,
   resourcesFor,
@@ -164,30 +163,6 @@ describe("registrationCode", () => {
 
   test("refuses fewer than 16 random bytes", () => {
     expect(() => registrationCode(new Uint8Array(8))).toThrow("at least 16 random bytes");
-  });
-});
-
-describe("parseJsonc", () => {
-  test("reads wrangler.jsonc's comments and trailing commas", () => {
-    const jsonc = `{
-      // a comment with "quotes"
-      "$schema": "node_modules/wrangler/config-schema.json",
-      /* a block
-         comment */
-      "routes": ["https://a.example.com/*", "x//y"],
-      "assets": { "run_worker_first": ["/auth/*", "/setup",], },
-    }`;
-    expect(parseJsonc(jsonc)).toEqual({
-      $schema: "node_modules/wrangler/config-schema.json",
-      routes: ["https://a.example.com/*", "x//y"],
-      assets: { run_worker_first: ["/auth/*", "/setup"] },
-    });
-  });
-
-  test("keeps escaped quotes inside strings", () => {
-    expect(parseJsonc(String.raw`{ "a": "say \"hi\" // not a comment", }`)).toEqual({
-      a: 'say "hi" // not a comment',
-    });
   });
 });
 

@@ -48,6 +48,7 @@ import {
   type VaultAdapter,
   type ListEntry,
   type RequestError,
+  serverCapabilities,
   type ServerVault,
   type ServerVersion,
   type VersionConflict,
@@ -152,6 +153,17 @@ const versionGiven = (event: ChangeEvent): string | undefined =>
       ? event.entry.version
       : undefined;
 
+const moveKey = (from: NotePath, to: NotePath): string => `move:${from}\u0000${to}`;
+const folderKey = (path: NotePath): string => `folder:${path}`;
+
+/** How a move or a folder created is known among this device's own moves; undefined for other changes. */
+const ownMoveKeyOf = (event: ChangeEvent): string | undefined =>
+  event.type === "moveFile" || event.type === "moveFolder"
+    ? moveKey(event.from, event.to)
+    : event.type === "create" && event.entry.kind === "folder"
+      ? folderKey(event.entry.path)
+      : undefined;
+
 /** How long to wait before connecting again: longer each time, a minute at most. */
 const backOff = (attempt: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 60_000)));
@@ -224,6 +236,11 @@ export const kushiServerAdapter = (
     void request.finally(() => onTheirWay.delete(request));
     return request;
   };
+  /**
+   * This device's moves, and the folders above where they went, until the
+   * server pushes them back; a move's entry names its folders.
+   */
+  const ownMoves = new Map<string, readonly string[]>();
   const wrote = (version: string) => {
     ours.add(version);
     return versionOf(version);
@@ -316,7 +333,13 @@ export const kushiServerAdapter = (
       listed = { entries: listing.value.entries, cursor: listing.value.cursor };
     } else {
       const changes = reached(await server.changesSince(listed.cursor));
-      if (changes._tag === "Err") return changes;
+      if (changes._tag === "Err") {
+        const error = changes.error;
+        if (error._tag !== "CursorExpired") return err(error);
+        // The server no longer knows the cursor: list the vault from scratch.
+        listed = undefined;
+        return refresh();
+      }
       listed = {
         entries: relinks.follow(listed.entries, changes.value.changes),
         cursor: changes.value.cursor,
@@ -620,10 +643,34 @@ export const kushiServerAdapter = (
     return listed?.cursor;
   };
 
+  /** The file list as the server last gave it, by path. */
+  const listedByPath = (): Map<NotePath, ListEntry> =>
+    new Map((listed?.entries ?? []).map((entry) => [entry.path, entry]));
+
   const watch = (onChange: (path: NotePath) => void): Unsubscribe => {
     let stopped = false;
     let unfollow: Unsubscribe | undefined;
-    void followFrom().then((cursor) => {
+    /**
+     * The server no longer knows the cursor: list the vault from scratch,
+     * tell of every path that differs from the list held, and follow again.
+     */
+    const relist = async () => {
+      const before = listedByPath();
+      listed = undefined;
+      const cursor = await followFrom();
+      if (stopped) return;
+      const after = listedByPath();
+      for (const path of new Set([...before.keys(), ...after.keys()])) {
+        const was = before.get(path);
+        const is = after.get(path);
+        const same =
+          was?.kind === is?.kind &&
+          (was?.kind !== "file" || is?.kind !== "file" || was.version === is.version);
+        if (!same) onChange(path);
+      }
+      follow(cursor);
+    };
+    const follow = (cursor: Cursor | undefined) => {
       // Not listed: the vault cannot be reached now, and coming back lists it again.
       if (stopped || cursor === undefined) return;
       unfollow = followChanges(
@@ -635,22 +682,54 @@ export const kushiServerAdapter = (
             for (const event of changes.changes) {
               const version = versionGiven(event);
               if (version !== undefined && ours.delete(version)) continue;
+              const moveOrFolder = ownMoveKeyOf(event);
+              const mine = moveOrFolder === undefined ? undefined : ownMoves.get(moveOrFolder);
+              if (moveOrFolder !== undefined && mine !== undefined) {
+                // The folders a move made come before it; those it did not make never come.
+                ownMoves.delete(moveOrFolder);
+                for (const folder of mine) ownMoves.delete(folder);
+                continue;
+              }
               for (const path of pathsOf(event)) onChange(path);
             }
           }),
-        { wait: options.reconnectWait ?? backOff },
+        {
+          wait: options.reconnectWait ?? backOff,
+          failed: (error) => {
+            if (error._tag === "CursorExpired" && !stopped) void relist();
+          },
+        },
       );
-    });
+    };
+    void followFrom().then(follow);
     return () => {
       stopped = true;
       unfollow?.();
     };
   };
 
+  /**
+   * Moves on the server, on its way like a write: what it logs (the folders
+   * it makes, the move, the notes it rewrites) is this device's own.
+   */
   const move = async (from: NotePath, to: NotePath, how: MoveOptions) => {
-    const moved = reached(await server.move(from, to, how));
-    if (moved._tag === "Err") return err(moveError(moved.error));
-    for (const note of moved.value.rewritten) wrote(note.version);
+    const key = moveKey(from, to);
+    const folders = foldersAbove(to).map(folderKey);
+    ownMoves.set(key, folders);
+    for (const folder of folders) ownMoves.set(folder, []);
+    const moved = reached(
+      await track(
+        server.move(from, to, how).then((result) => {
+          if (result._tag === "Ok") for (const note of result.value.rewritten) wrote(note.version);
+          return result;
+        }),
+      ),
+    );
+    if (moved._tag === "Err") {
+      // Nothing was logged: nothing comes back.
+      for (const each of [key, ...folders]) ownMoves.delete(each);
+      return err(moveError(moved.error));
+    }
     return moved;
   };
 
@@ -826,6 +905,8 @@ export const kushiServerAdapter = (
   return {
     vault: remoteVault,
     capabilities: {
+      // Search and history go to the server as they are; no UI uses them yet (M3).
+      ...serverCapabilities(server),
       watch,
       moveFolder: async (from, to) => {
         if (!online) return offlineMove();

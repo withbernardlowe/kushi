@@ -53,6 +53,7 @@ const json = async <T>(response: Response): Promise<T> => {
 type CreationOptions = Parameters<SoftwarePasskey["create"]>[0];
 type RequestOptions = Parameters<SoftwarePasskey["get"]>[0];
 type AccountView = {
+  id: string;
   name: string;
   passkeys: { id: string; algorithm: number; weak: boolean }[];
 };
@@ -313,6 +314,20 @@ describe("the pages", () => {
     expect(html).toContain("EdDSA");
     expect(html).toContain("較弱");
     expect(html).toContain("建議再註冊一把 passkey");
+  });
+
+  test("the account page shows how to start a first vault until there is one", async () => {
+    const owner = await setUpOwner(await softwarePasskey(-36));
+
+    const before = await (await owner.get("/account")).text();
+    const { id } = await json<AccountView>(await owner.get("/auth/account"));
+    await env.ACCOUNTS.get(env.ACCOUNTS.idFromName("accounts")).createVault(id, "筆記");
+    const after = await (await owner.get("/account")).text();
+
+    expect(before).toContain("建立第一個筆記庫");
+    expect(before).toContain(`<a href="/">`);
+    expect(before).toContain("kushi import");
+    expect(after).not.toContain("建立第一個筆記庫");
   });
 
   test("a strong passkey is not marked as weaker", async () => {

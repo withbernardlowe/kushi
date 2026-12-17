@@ -27,6 +27,15 @@ Kushi 用 `packages/core/src/lib/result/` 裡自己寫的 Result library 處理�
 - 函式的錯誤型別寫成這些類別的 union。處理時用 `match` 窮舉每一個 `_tag`，新增一種錯誤時，所有沒處理到的地方都會編譯失敗。
 - 串接多個會失敗的步驟時，用 generator 語法（`yield*`）把它們寫成一條直線，不要層層 `if`。
 
+### 例外：跨 Durable Object RPC 的結果
+
+Durable Object 的方法經由 RPC 回傳時，值會被結構化複製（structured clone），類別的實例到了另一邊只剩一般物件，原型（prototype）和 `Ok`/`Err` 的 `yield*` 都不見了。所以 `apps/server` 裡 Durable Object（`VaultObject`、`AccountObject`）公開給 Worker 呼叫的方法，回傳**帶 `_tag` 的一般物件**，不回傳 `Result` 或錯誤類別：
+
+- `VaultObject` 的操作回傳 `Outcome<T>`（`{ _tag: "Ok", value }` 或 `{ _tag: "Err", error: ErrorBody }`，錯誤就是 API 要回的 body），見 `apps/server/src/vault/vault-object.ts`。
+- `AccountObject` 的方法回傳 `{ _tag: "Created" } | { _tag: "NameTaken" } …` 這類 union。
+
+呼叫端照樣用 `_tag` 判斷或 `match` 窮舉。這個例外只限跨 RPC 的回傳值；Durable Object 內部、以及 Worker 這一邊拿到結果之後的程式，仍照上面的規則寫。
+
 ## 和外部世界的邊界
 
 瀏覽器 API、第三方套件會 `throw` 或回傳會 reject 的 Promise，用 `tryCatch`（同步）或 `fromPromise`（非同步）包起來，把例外轉成具體的預期錯誤類別。`try/catch` 只出現在這兩個包裝函式裡，`throw` 只出現在 `panic` / `unreachable` 裡，各套件 `src/` 的其他地方都由 lint（`kushi/no-try-catch`、`kushi/no-throw`）擋下。`scripts/`、`lint/` 這些在 Node 跑的工具不受這兩條規則限制。

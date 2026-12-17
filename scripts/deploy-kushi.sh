@@ -220,6 +220,8 @@ esac
 
 decide() { node scripts/self-host/cli.ts "$@"; }
 wrangler() { pnpm exec wrangler "$@"; }
+# kv_namespace and r2_bucket, shared with scripts/setup-cloudflare.sh.
+source scripts/cloudflare-resources.sh
 # confirm_yes "question" is a Y/n gate: Enter means yes.
 confirm_yes() {
   local reply=""
@@ -343,15 +345,11 @@ saved=()
 for line in "${resources[@]}"; do
   IFS=$'\t' read -r kind binding name <<< "$line"
   if [[ "$kind" == kv ]]; then
-    id=$(wrangler kv namespace list 2>/dev/null | decide kv-id "$name")
-    if [[ -z "$id" ]]; then
-      wrangler kv namespace create "$name" >/dev/null
-      id=$(wrangler kv namespace list 2>/dev/null | decide kv-id "$name")
-    fi
+    id=$(kv_namespace "$name")
     [[ -n "$id" ]] || { warn "建立 KV namespace $name 失敗，看上面 wrangler 的訊息。"; exit 1; }
     saved+=(--resource "$binding=$id")
   else
-    wrangler r2 bucket info "$name" >/dev/null 2>&1 || wrangler r2 bucket create "$name" >/dev/null
+    r2_bucket "$name" || { warn "建立 R2 bucket $name 失敗，看上面 wrangler 的訊息（帳號要先在 dashboard 啟用 R2）。"; exit 1; }
     saved+=(--resource "$binding=$name")
   fi
   printf '  %s✓%s %s %s (%s)\n' "$GREEN" "$RESET" "$kind" "$name" "$binding"

@@ -6,6 +6,7 @@ import type { Unsubscribe } from "./capabilities.ts";
 import type {
   Changes,
   Cursor,
+  CursorExpired,
   Forbidden,
   IncompatibleApiVersion,
   ServerVault,
@@ -19,10 +20,11 @@ export type FollowOptions = {
   readonly wait: (attempt: number) => Promise<void>;
   /**
    * The server refused in a way trying again would not change: it no
-   * longer accepts the sign-in, or it speaks another protocol version.
+   * longer accepts the sign-in, speaks another protocol version, or no
+   * longer knows the cursor (list the vault again and follow from there).
    * Following has stopped.
    */
-  readonly failed?: (error: Forbidden | IncompatibleApiVersion) => void;
+  readonly failed?: (error: CursorExpired | Forbidden | IncompatibleApiVersion) => void;
 };
 
 /**

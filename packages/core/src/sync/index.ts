@@ -4,7 +4,6 @@
 export type {
   BatchNote,
   Capabilities,
-  CommitChange,
   ExtendedCapabilities,
   HistoryEntry,
   Relinked,
@@ -69,6 +68,7 @@ export {
   checkApiVersion,
   type ContentHash,
   type Cursor,
+  CursorExpired,
   type ErrorCode,
   Forbidden,
   IncompatibleApiVersion,

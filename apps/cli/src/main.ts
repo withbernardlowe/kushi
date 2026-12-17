@@ -8,6 +8,8 @@ import { runCli } from "./cli.ts";
 import { standardSockets } from "@kushi/core/sync/http-server-vault.ts";
 import { httpOpenServer } from "./http-server.ts";
 import { createOAuthAuthenticator } from "./oauth.ts";
+import { openNodeFolder } from "./node-folder.ts";
+import { nodeStore } from "./store.ts";
 
 /** Where Kushi keeps the user's settings and tokens on this platform. */
 const configDir = (): string => {
@@ -63,7 +65,8 @@ const fetch = globalThis.fetch.bind(globalThis);
 
 process.exitCode = await runCli(process.argv.slice(2), {
   cwd: process.cwd(),
-  configDir: configDir(),
+  store: nodeStore(configDir()),
+  openFolder: openNodeFolder,
   stdout: (text) => process.stdout.write(`${text}\n`),
   stderr: (text) => process.stderr.write(`${text}\n`),
   openServer: httpOpenServer(fetch, standardSockets(WebSocket)),

@@ -35,6 +35,7 @@ import {
   type VaultSource,
   type VaultStart,
 } from "./vault-source.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** Where the app's client ID metadata document is, on the app's origin (the server's oauth/clients.ts serves it). */
 export const APP_CLIENT_PATH = "/oauth/clients/app.json";
@@ -99,8 +100,6 @@ type PendingSignIn = {
 
 // Parsing what storage and the server give ----------------------------------
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const stringAt = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
   return typeof value === "string" ? value : undefined;
@@ -209,6 +208,12 @@ class BadAnswer {
   constructor(readonly cause: unknown) {}
 }
 
+/** The server answered a request with an error status. */
+class Refused {
+  readonly _tag = "Refused";
+  constructor(readonly status: number) {}
+}
+
 /** `address` as a server's origin: `kushi.example.com` is taken as https. */
 const originOf = (address: string): string | undefined => {
   const trimmed = address.trim();
@@ -243,11 +248,11 @@ const serverAt = (server: string, fetch: Fetch) => {
     url: string,
     init: Parameters<Fetch>[1],
     parse: (value: unknown) => T | undefined,
-  ): AsyncResult<T, BadAnswer | { readonly _tag: "Refused"; readonly status: number }> => {
+  ): AsyncResult<T, BadAnswer | Refused> => {
     const response = await send(url, init);
     if (response._tag === "Err") return response;
     if (response.value.status < 200 || response.value.status >= 300) {
-      return err({ _tag: "Refused", status: response.value.status } as const);
+      return err(new Refused(response.value.status));
     }
     const body = await json(response.value);
     if (body._tag === "Err") return body;

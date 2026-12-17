@@ -152,7 +152,14 @@ const answerConsent = async (
 ): Promise<Response> => {
   const account = await currentAccount(request, env);
   if (account === undefined) return expired();
-  const form = await request.formData();
+  const read = await fromPromise(
+    () => request.formData(),
+    () => undefined,
+  );
+  if (read._tag === "Err") {
+    return problemPage("看不懂這個回答", "授權頁送回來的不是表單。請回到 app 重新登入一次。");
+  }
+  const form = read.value;
   const handle = form.get("handle");
   if (typeof handle !== "string") return expired();
 
@@ -178,14 +185,17 @@ const answerConsent = async (
       described._tag === "Ok" ? described.value.clientName : approved.value.request.clientId,
     ...(device === undefined ? {} : { device }),
   };
-  const completed: { redirectTo: string } = await oauth.completeAuthorization({
-    request: approved.value.request satisfies AuthRequest,
-    userId: account.id,
-    metadata,
-    scope: approved.value.request.scope,
-    props: chosen.props,
-  });
-  approved.value.headers.set("Location", completed.redirectTo);
+  const completed = await attempt(() =>
+    oauth.completeAuthorization({
+      request: approved.value.request satisfies AuthRequest,
+      userId: account.id,
+      metadata,
+      scope: approved.value.request.scope,
+      props: chosen.props,
+    }),
+  );
+  if (completed._tag === "Err") return expired();
+  approved.value.headers.set("Location", completed.value.redirectTo);
   return new Response(null, { status: 302, headers: approved.value.headers });
 };
 

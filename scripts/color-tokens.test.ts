@@ -42,4 +42,32 @@ describe("copies of the design tokens", () => {
       "apps/web/public/icon.svg must use only paper and ink from tokens.css; after changing it, re-export apps/web/public/*.png",
     ).toEqual(new Set([colorToken(tokens, "light", "paper"), colorToken(tokens, "light", "ink")]));
   });
+
+  test("the server's own pages (apps/server/src/auth/pages.ts) copy tokens.css exactly", () => {
+    const pages = readFileSync("apps/server/src/auth/pages.ts", "utf8");
+    const tokens = readTokensCss();
+    /** A colour token's value, following `var(--other)` within the theme. */
+    const resolved = (theme: "light" | "dark", name: string): string => {
+      const value = colorToken(tokens, theme, name);
+      const other = /^var\(--([\w-]+)\)$/.exec(value)?.[1];
+      return other === undefined ? value : resolved(theme, other);
+    };
+    const declared = [...pages.matchAll(/^\s*--([\w-]+):\s*([^;]+);/gm)].map(
+      ([, name = "", value = ""]) => [name, value] as const,
+    );
+    /** What tokens.css says the copy should be: `light-dark(light, dark)` for a colour. */
+    const expected = ([name, value]: readonly [string, string]) =>
+      [
+        name,
+        value.startsWith("light-dark(")
+          ? `light-dark(${resolved("light", name)}, ${resolved("dark", name)})`
+          : new RegExp(`--${name}:\\s*([^;]+);`).exec(tokens)?.[1]?.trim(),
+      ] as const;
+
+    expect(declared.length).toBeGreaterThan(0);
+    expect(
+      declared,
+      "the custom properties in apps/server/src/auth/pages.ts must match tokens.css",
+    ).toEqual(declared.map(expected));
+  });
 });

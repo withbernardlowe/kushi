@@ -22,14 +22,8 @@ import {
   vaultAccess,
 } from "../oauth/grant.ts";
 import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
-
-const NO_STORE = { "Cache-Control": "no-store" };
-
-const reply = (status: number, body: unknown, headers: HeadersInit = {}): Response => {
-  const response = Response.json(body, { status, headers });
-  response.headers.set("Cache-Control", "no-store");
-  return response;
-};
+import { isRecord } from "@kushi/core/lib/record/index.ts";
+import { NO_STORE, reply } from "../reply.ts";
 
 const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
   reply(status, body, headers);
@@ -45,6 +39,7 @@ const STATUS_OF: Record<ErrorBody["error"], number> = {
   version_conflict: 412,
   forbidden: 403,
   incompatible_api_version: 400,
+  cursor_expired: 410,
 };
 
 /** The response for what a vault operation gave. */
@@ -69,9 +64,6 @@ const scopeFor = (method: string, resource: string): Scope =>
   method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
     ? "read"
     : "write";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The API's handler, behind the OAuth provider. */
 export class ApiHandler extends WorkerEntrypoint {
@@ -204,9 +196,7 @@ export class ApiHandler extends WorkerEntrypoint {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options, this.device()), (moved) =>
-      reply(200, moved),
-    );
+    return answer(await vault.move(from, to, options, this.device()), (moved) => reply(200, moved));
   }
 
   private async vaultRoute(
@@ -219,12 +209,17 @@ export class ApiHandler extends WorkerEntrypoint {
     const route = `${request.method} ${resource}`;
 
     if (route === "GET list") return reply(200, await vault.list());
-    if (route === "POST live") return reply(201, { ticket: await vault.issueTicket() });
+    if (route === "POST live") {
+      // A cursor, when given, is checked now: the WebSocket could only say no without why.
+      const cursor = url.searchParams.get("cursor");
+      if (cursor !== null && (await vault.changesSince(cursor)) === undefined) {
+        return refuse(410, { error: "cursor_expired" });
+      }
+      return reply(201, { ticket: await vault.issueTicket(this.device()) });
+    }
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
-      return changes === undefined
-        ? badRequest("This vault never gave that cursor.")
-        : reply(200, changes);
+      return changes === undefined ? refuse(410, { error: "cursor_expired" }) : reply(200, changes);
     }
     if (route === "GET search") {
       return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });

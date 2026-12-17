@@ -23,6 +23,7 @@ import {
   type ChangeEvent,
   type ChangeListener,
   type ContentHash,
+  CursorExpired,
   type HistoryVersion,
   type ListEntry,
   type ReadNote,
@@ -84,6 +85,11 @@ export type MemoryServerVault = ServerVault & {
   readonly dropConnections: () => void;
   /** How many subscriptions are in place. */
   readonly subscribers: () => number;
+  /**
+   * Forgets every cursor it gave, as a vault made anew would: each
+   * subscription is dropped, and the old cursors are CursorExpired.
+   */
+  readonly forgetCursors: () => void;
 };
 
 /**
@@ -107,6 +113,10 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
     lastId += 1;
     return `h${lastId}`;
   };
+  /** Counts up each time the cursors given so far are forgotten. */
+  let era = 0;
+  /** The cursor after the first `seen` events of the log. */
+  const cursorAt = (seen: number): string => (era === 0 ? String(seen) : `${era}.${seen}`);
   /** Each subscription, and how many events of the log it has been given. */
   const subscribers = new Map<ChangeListener, { seen: number }>();
 
@@ -117,7 +127,7 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
         if (subscriber.seen === log.length) continue;
         const changes = log.slice(subscriber.seen);
         subscriber.seen = log.length;
-        listener.changes({ changes, cursor: String(log.length) });
+        listener.changes({ changes, cursor: cursorAt(log.length) });
       }
     });
 
@@ -127,12 +137,17 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
     push();
   };
 
-  /** The position in the log `cursor` stands for; a cursor this server never gave is a defect. */
-  const seenAt = (cursor: string): number => {
-    const seen = Number(cursor);
-    return Number.isInteger(seen) && seen >= 0 && seen <= log.length
-      ? seen
-      : panic(`"${cursor}" is not a cursor this memory server gave`);
+  /** The position in the log `cursor` stands for; CursorExpired when this server never gave it. */
+  const seenAt = (cursor: string): Result<number, CursorExpired> => {
+    const prefix = era === 0 ? "" : `${era}.`;
+    const seen = Number(cursor.slice(prefix.length));
+    return cursor.startsWith(prefix) &&
+      cursor.length > prefix.length &&
+      Number.isInteger(seen) &&
+      seen >= 0 &&
+      seen <= log.length
+      ? ok(seen)
+      : err(new CursorExpired(cursor));
   };
 
   /** Keeps `file`, just written at `path` by `device`, in the history: see `startsNewVersion`. */
@@ -163,7 +178,9 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       }
       history.set(
         path,
-        versions.filter((version, index) => index === versions.length - 1 || version.savedAt >= since),
+        versions.filter(
+          (version, index) => index === versions.length - 1 || version.savedAt >= since,
+        ),
       );
     }
   };
@@ -272,13 +289,16 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
   /** The vault as the device `device` uses it. */
   const vaultAs = (device: string): ServerVault => ({
     apiVersion: async () => ok(API_VERSION),
-    list: async () => ok({ entries: entries(), cursor: String(log.length) }),
+    list: async () => ok({ entries: entries(), cursor: cursorAt(log.length) }),
     changesSince: async (cursor) => {
       const seen = seenAt(cursor);
-      return ok({ changes: log.slice(seen), cursor: String(log.length) });
+      if (seen._tag === "Err") return seen;
+      return ok({ changes: log.slice(seen.value), cursor: cursorAt(log.length) });
     },
     subscribe: async (cursor, listener) => {
-      subscribers.set(listener, { seen: seenAt(cursor) });
+      const seen = seenAt(cursor);
+      if (seen._tag === "Err") return seen;
+      subscribers.set(listener, { seen: seen.value });
       push();
       return ok(() => subscribers.delete(listener));
     },
@@ -321,7 +341,13 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
       if (file === undefined) return err(new FileNotFound(path));
       if (file.version !== expected) return err(new VersionConflict(path, file.version));
       files.delete(path);
-      trash.push({ id: newId(), path, deletedAt: Date.now(), content: file.content, hash: file.hash });
+      trash.push({
+        id: newId(),
+        path,
+        deletedAt: Date.now(),
+        content: file.content,
+        hash: file.hash,
+      });
       logged({ type: "delete", path });
       return ok(undefined);
     },
@@ -420,6 +446,12 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
     asDevice: vaultAs,
     subscribers: () => subscribers.size,
     dropConnections: () => {
+      const dropped = [...subscribers.keys()];
+      subscribers.clear();
+      for (const listener of dropped) listener.lost();
+    },
+    forgetCursors: () => {
+      era += 1;
       const dropped = [...subscribers.keys()];
       subscribers.clear();
       for (const listener of dropped) listener.lost();

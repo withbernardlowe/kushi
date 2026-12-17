@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import {
   type AsyncResult,
   err,
+  gen,
   ok,
   panic,
   type Result,
@@ -30,25 +31,17 @@ import {
   type ServerVault,
 } from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
-import { createNodeLocalFolder, probeCaseSensitive } from "./node-folder.ts";
+import type { OpenFolder } from "./node-folder.ts";
 import type { Authenticator, OpenServer, ServerClient, Tokens } from "./server.ts";
-import {
-  type Binding,
-  deleteTokens,
-  loadBinding,
-  loadState,
-  loadTokens,
-  saveBinding,
-  saveState,
-  saveTokens,
-  type SyncState,
-} from "./store.ts";
+import type { Binding, CliStore, SyncState } from "./store.ts";
 
 export type CliDeps = {
   /** The folder the command runs in. */
   readonly cwd: string;
-  /** The user's config folder for Kushi, where the tokens go. */
-  readonly configDir: string;
+  /** Where the tokens, and each folder's binding and sync state, are kept. */
+  readonly store: CliStore;
+  /** Opens a folder as the local side of a mirror. */
+  readonly openFolder: OpenFolder;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly openServer: OpenServer;
@@ -214,22 +207,24 @@ const run = async (argv: readonly string[], deps: CliDeps): AsyncResult<void, Fa
 
 // Signing in -----------------------------------------------------------------
 
-const login = async (deps: CliDeps, url: string | undefined): AsyncResult<void, Failure> => {
-  const origin = originOf(url);
-  if (origin._tag === "Err") return origin;
-  const tokens = await deps.auth.login(origin.value);
-  if (tokens._tag === "Err")
-    return err(new Failure(`登入 ${origin.value} 失敗：${tokens.error.reason}`));
-  const saved = await saveTokens(deps.configDir, origin.value, tokens.value);
-  if (saved._tag === "Err") return err(new Failure(`存不了 token：${String(saved.error.cause)}`));
-  deps.stdout(`已登入 ${origin.value}`);
-  return ok(undefined);
-};
+const login = (deps: CliDeps, url: string | undefined): AsyncResult<void, Failure> =>
+  gen(async function* () {
+    const origin = yield* originOf(url);
+    const tokens = yield* orFail(
+      await deps.auth.login(origin),
+      (error) => new Failure(`登入 ${origin} 失敗：${error.reason}`),
+    );
+    yield* orFail(
+      await deps.store.saveTokens(origin, tokens),
+      (error) => new Failure(`存不了 token：${String(error.cause)}`),
+    );
+    deps.stdout(`已登入 ${origin}`);
+  });
 
 const logout = async (deps: CliDeps, url: string | undefined): AsyncResult<void, Failure> => {
   const origin = originOf(url);
   if (origin._tag === "Err") return origin;
-  const tokens = await loadTokens(deps.configDir, origin.value);
+  const tokens = await deps.store.loadTokens(origin.value);
   if (tokens._tag === "Ok" && tokens.value === undefined) {
     deps.stdout(`沒有登入 ${origin.value}`);
     return ok(undefined);
@@ -238,7 +233,7 @@ const logout = async (deps: CliDeps, url: string | undefined): AsyncResult<void,
     tokens._tag === "Ok" && tokens.value !== undefined
       ? await deps.auth.revoke(origin.value, tokens.value)
       : undefined;
-  const deleted = await deleteTokens(deps.configDir, origin.value);
+  const deleted = await deps.store.deleteTokens(origin.value);
   if (deleted._tag === "Err")
     return err(new Failure(`刪不了 token：${String(deleted.error.cause)}`));
   if (revoked?._tag !== "Ok") {
@@ -255,7 +250,7 @@ const logout = async (deps: CliDeps, url: string | undefined): AsyncResult<void,
 
 /** The server at `origin`, signed in, after checking it speaks a protocol version this CLI does. */
 const connect = async (deps: CliDeps, origin: string): AsyncResult<ServerClient, Failure> => {
-  const loaded = await loadTokens(deps.configDir, origin);
+  const loaded = await deps.store.loadTokens(origin);
   if (loaded._tag === "Err")
     return err(new Failure(`讀不了 ${origin} 的 token，請重新執行 kushi login ${origin}`));
   if (loaded.value === undefined) {
@@ -272,7 +267,7 @@ const connect = async (deps: CliDeps, origin: string): AsyncResult<ServerClient,
       const refreshed = await deps.auth.refresh(origin, tokens);
       if (refreshed._tag === "Ok") {
         tokens = refreshed.value;
-        await saveTokens(deps.configDir, origin, tokens);
+        await deps.store.saveTokens(origin, tokens);
       }
     }
     return tokens.accessToken;
@@ -331,43 +326,47 @@ const bind = async (
     }
   }
   const binding = { server: origin.value, vault: chosen.id };
-  const saved = await saveBinding(folder, binding);
+  const saved = await deps.store.saveBinding(folder, binding);
   if (saved._tag === "Err")
     return err(new Failure(`寫不了 ${saved.error.file}：${String(saved.error.cause)}`));
   deps.stdout(`已把 ${folder} 綁到 ${origin.value} 的「${chosen.name}」`);
   return ok(binding);
 };
 
+/** `result`, its error described for the user by `describe`. */
+const orFail = <T, E>(result: Result<T, E>, describe: (error: E) => Failure): Result<T, Failure> =>
+  result._tag === "Ok" ? result : err(describe(result.error));
+
+/** The vault `folder` is bound to. */
+const boundTo = async (deps: CliDeps, folder: string): AsyncResult<Binding, Failure> => {
+  const binding = await deps.store.loadBinding(folder);
+  if (binding._tag === "Err") return err(new Failure(`讀不了 ${binding.error.file}。`));
+  return binding.value === undefined
+    ? err(new Failure(`${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`))
+    : ok(binding.value);
+};
+
 /** The folder's binding, its server signed in, and its local side. */
-const open = async (
+const open = (
   deps: CliDeps,
   folder: string,
 ): AsyncResult<
   { binding: Binding; vault: ServerVault; local: LocalFolder; state: SyncState },
   Failure
-> => {
-  const binding = await loadBinding(folder);
-  if (binding._tag === "Err") return err(new Failure(`讀不了 ${binding.error.file}。`));
-  if (binding.value === undefined) {
-    return err(new Failure(`${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`));
-  }
-  const client = await connect(deps, binding.value.server);
-  if (client._tag === "Err") return client;
-  const state = await loadState(folder);
-  if (state._tag === "Err") return err(new Failure(`讀不了 ${state.error.file}。`));
-  let caseSensitive = deps.caseSensitive;
-  if (caseSensitive === undefined) {
-    const probed = await probeCaseSensitive(folder);
-    if (probed._tag === "Err") return err(new Failure(`讀寫不了 ${folder}。`));
-    caseSensitive = probed.value;
-  }
-  return ok({
-    binding: binding.value,
-    vault: client.value.vault(binding.value.vault),
-    local: createNodeLocalFolder(folder, { platform: deps.platform, caseSensitive }),
-    state: state.value,
+> =>
+  gen(async function* () {
+    const binding = yield* await boundTo(deps, folder);
+    const client = yield* await connect(deps, binding.server);
+    const state = yield* orFail(
+      await deps.store.loadState(folder),
+      (error) => new Failure(`讀不了 ${error.file}。`),
+    );
+    const local = yield* orFail(
+      await deps.openFolder(folder, { platform: deps.platform, caseSensitive: deps.caseSensitive }),
+      () => new Failure(`讀寫不了 ${folder}。`),
+    );
+    return { binding, vault: client.vault(binding.vault), local, state };
   });
-};
 
 // Syncing --------------------------------------------------------------------
 
@@ -403,15 +402,19 @@ const syncFolder = async (
   const { binding, vault, local } = opened.value;
   let state = opened.value.state;
 
-  const once = async (): AsyncResult<void, Failure> => {
-    const done = await syncMirror({ local, remote: vault, base: state.base, now: deps.now });
-    if (done._tag === "Err") return err(describeMirrorError(binding.server, done.error));
-    state = { cursor: done.value.cursor, base: done.value.base, skipped: done.value.skipped };
-    const saved = await saveState(folder, state);
-    if (saved._tag === "Err") return err(new Failure(`寫不了 ${saved.error.file}。`));
-    report(deps, done.value);
-    return ok(undefined);
-  };
+  const once = (): AsyncResult<void, Failure> =>
+    gen(async function* () {
+      const done = yield* orFail(
+        await syncMirror({ local, remote: vault, base: state.base, now: deps.now }),
+        (error) => describeMirrorError(binding.server, error),
+      );
+      state = { cursor: done.cursor, base: done.base, skipped: done.skipped };
+      yield* orFail(
+        await deps.store.saveState(folder, state),
+        (error) => new Failure(`寫不了 ${error.file}。`),
+      );
+      report(deps, done);
+    });
 
   const first = await once();
   if (first._tag === "Err" || !watch) return first;
@@ -422,24 +425,29 @@ const syncFolder = async (
   const stopped = () => deps.signal?.aborted === true;
   let pushed = false;
   let refused: RequestError | undefined;
+  /** The server no longer knows the cursor: sync from scratch, then follow from the new one. */
+  let expired = false;
   let wake = () => {};
-  const unfollow = followChanges(
-    vault,
-    state.cursor ?? panic("A sync that worked gives a cursor."),
-    (changes) => {
-      if (changes.changes.length === 0) return;
-      pushed = true;
-      wake();
-    },
-    {
-      wait: (attempt) =>
-        deps.sleep(Math.min(1000 * 2 ** attempt, MAX_RECONNECT_WAIT_MS), deps.signal),
-      failed: (error) => {
-        refused = error;
+  const follow = () =>
+    followChanges(
+      vault,
+      state.cursor ?? panic("A sync that worked gives a cursor."),
+      (changes) => {
+        if (changes.changes.length === 0) return;
+        pushed = true;
         wake();
       },
-    },
-  );
+      {
+        wait: (attempt) =>
+          deps.sleep(Math.min(1000 * 2 ** attempt, MAX_RECONNECT_WAIT_MS), deps.signal),
+        failed: (error) => {
+          if (error._tag === "CursorExpired") expired = true;
+          else refused = error;
+          wake();
+        },
+      },
+    );
+  let unfollow = follow();
   const fingerprint = async (): Promise<string | undefined> => {
     const listed = await local.list();
     if (listed._tag === "Err") return undefined;
@@ -456,7 +464,7 @@ const syncFolder = async (
     let settling: string | undefined;
     let remoteWaiting = false;
     while (!stopped()) {
-      if (!pushed && refused === undefined) {
+      if (!pushed && refused === undefined && !expired) {
         const woken = new AbortController();
         const stop = () => woken.abort();
         wake = stop;
@@ -466,6 +474,15 @@ const syncFolder = async (
       }
       if (stopped()) break;
       if (refused !== undefined) return err(describeRequestError(binding.server, refused));
+      if (expired) {
+        expired = false;
+        const synced = await once();
+        if (synced._tag === "Err") return synced;
+        lastLocal = await fingerprint();
+        unfollow();
+        unfollow = follow();
+        continue;
+      }
       remoteWaiting ||= pushed;
       pushed = false;
       const seen = await fingerprint();
@@ -518,28 +535,23 @@ const prune = async (deps: CliDeps, folder: string): AsyncResult<void, Failure> 
 // Searching ------------------------------------------------------------------
 
 /** Searches the notes of the vault `folder` is bound to, on its server. */
-const search = async (deps: CliDeps, folder: string, query: string): AsyncResult<void, Failure> => {
-  const binding = await loadBinding(folder);
-  if (binding._tag === "Err") return err(new Failure(`讀不了 ${binding.error.file}。`));
-  if (binding.value === undefined) {
-    return err(new Failure(`${folder} 還沒綁定筆記庫，請先執行 kushi init 或 kushi import。`));
-  }
-  const { server, vault } = binding.value;
-  const client = await connect(deps, server);
-  if (client._tag === "Err") return client;
-  const found = await client.value.vault(vault).search(query);
-  if (found._tag === "Err") return err(describeRequestError(server, found.error));
-  if (found.value.length === 0) {
-    deps.stdout(`找不到「${query}」`);
-    return ok(undefined);
-  }
-  deps.stdout(
-    found.value
-      .flatMap((hit) => [
-        `${hit.path}（${hit.count} 處）`,
-        ...hit.matches.map((match) => `  ${match.line}: ${match.text}`),
-      ])
-      .join("\n"),
-  );
-  return ok(undefined);
-};
+const search = (deps: CliDeps, folder: string, query: string): AsyncResult<void, Failure> =>
+  gen(async function* () {
+    const { server, vault } = yield* await boundTo(deps, folder);
+    const client = yield* await connect(deps, server);
+    const found = yield* orFail(await client.vault(vault).search(query), (error) =>
+      describeRequestError(server, error),
+    );
+    if (found.length === 0) {
+      deps.stdout(`找不到「${query}」`);
+      return;
+    }
+    deps.stdout(
+      found
+        .flatMap((hit) => [
+          `${hit.path}（${hit.count} 處）`,
+          ...hit.matches.map((match) => `  ${match.line}: ${match.text}`),
+        ])
+        .join("\n"),
+    );
+  });

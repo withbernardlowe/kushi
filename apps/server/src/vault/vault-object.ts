@@ -36,6 +36,7 @@ import {
   TRIGRAM_LENGTH,
 } from "@kushi/core/sync/search.ts";
 import { indexLinks, migrate, VAULT_MIGRATIONS } from "./migrations.ts";
+import { sha256Hex } from "../sha256.ts";
 
 /**
  * What a vault operation gives. Plain objects, as outcomes cross the RPC
@@ -100,6 +101,25 @@ const TICKET_LIFETIME_MS = 60_000;
 /** Where the tickets are kept in the object's key-value storage, by ticket. */
 const TICKET_PREFIX = "live-ticket:";
 
+/** A ticket as stored: until when it opens a connection, and for which grant. */
+type Ticket = { readonly expires: number; readonly grant: string };
+
+const ticketOf = (stored: unknown): Ticket | undefined =>
+  typeof stored === "object" &&
+  stored !== null &&
+  "expires" in stored &&
+  typeof stored.expires === "number" &&
+  "grant" in stored &&
+  typeof stored.grant === "string"
+    ? { expires: stored.expires, grant: stored.grant }
+    : undefined;
+
+/** The tag a live connection is accepted with: the grant whose ticket opened it. */
+const grantTag = (grant: string): string => `grant:${grant}`;
+
+/** The WebSocket close code for a connection whose grant ended. */
+const POLICY_VIOLATION = 1008;
+
 /** What a live connection keeps across hibernation: how far it has been given the log. */
 type LiveAttachment = { readonly cursor: string };
 
@@ -116,11 +136,6 @@ const randomTicket = (): string =>
   [...crypto.getRandomValues(new Uint8Array(32))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
-
-const sha256Hex = async (content: Uint8Array<ArrayBuffer>): Promise<ContentHash> => {
-  const digest = await crypto.subtle.digest("SHA-256", content);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-};
 
 /**
  * One vault: its file list, the notes' text, and the change log, in the
@@ -191,15 +206,35 @@ export class VaultObject extends DurableObject {
     }
   }
 
-  /** A ticket for one live connection, good for a minute. */
-  async issueTicket(): Promise<string> {
+  /** A ticket for one live connection of the grant `grant`, good for a minute. */
+  async issueTicket(grant: string): Promise<string> {
     const now = Date.now();
-    const tickets = await this.ctx.storage.list<number>({ prefix: TICKET_PREFIX });
-    const expired = [...tickets].filter(([, expires]) => expires <= now).map(([key]) => key);
+    const tickets = await this.ctx.storage.list({ prefix: TICKET_PREFIX });
+    const expired = [...tickets]
+      .filter(([, stored]) => (ticketOf(stored)?.expires ?? 0) <= now)
+      .map(([key]) => key);
     if (expired.length > 0) await this.ctx.storage.delete(expired);
     const ticket = randomTicket();
-    await this.ctx.storage.put(`${TICKET_PREFIX}${ticket}`, now + TICKET_LIFETIME_MS);
+    const stored: Ticket = { expires: now + TICKET_LIFETIME_MS, grant };
+    await this.ctx.storage.put(`${TICKET_PREFIX}${ticket}`, stored);
     return ticket;
+  }
+
+  /**
+   * Ends what a revoked grant has here: its live connections close and its
+   * tickets no longer open one.
+   */
+  async endGrant(grant: string): Promise<void> {
+    const tickets = await this.ctx.storage.list({ prefix: TICKET_PREFIX });
+    const its = [...tickets].filter(([, stored]) => ticketOf(stored)?.grant === grant);
+    if (its.length > 0) await this.ctx.storage.delete(its.map(([key]) => key));
+    for (const socket of this.ctx.getWebSockets(grantTag(grant))) {
+      // A socket closed already throws, and there is nothing left to do.
+      tryCatch(
+        () => socket.close(POLICY_VIOLATION, "The grant was revoked."),
+        () => undefined,
+      );
+    }
   }
 
   /**
@@ -210,10 +245,12 @@ export class VaultObject extends DurableObject {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const key = `${TICKET_PREFIX}${url.searchParams.get("ticket") ?? ""}`;
-    const expires = await this.ctx.storage.get<number>(key);
-    if (expires === undefined) return new Response("No such ticket.", { status: 403 });
+    const ticket = ticketOf(await this.ctx.storage.get(key));
+    if (ticket === undefined) return new Response("No such ticket.", { status: 403 });
     await this.ctx.storage.delete(key);
-    if (expires <= Date.now()) return new Response("The ticket has expired.", { status: 403 });
+    if (ticket.expires <= Date.now()) {
+      return new Response("The ticket has expired.", { status: 403 });
+    }
     // From here on nothing waits, so no change slips in between the catching up and the pushing.
     const changes = this.changesSince(url.searchParams.get("cursor") ?? "");
     if (changes === undefined) {
@@ -221,7 +258,7 @@ export class VaultObject extends DurableObject {
     }
     const [client, server] = Object.values(new WebSocketPair());
     if (client === undefined || server === undefined) return panic("A WebSocketPair has two ends.");
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, [grantTag(ticket.grant)]);
     server.serializeAttachment({ cursor: changes.cursor } satisfies LiveAttachment);
     if (changes.changes.length > 0) server.send(JSON.stringify(changes));
     return new Response(null, { status: 101, webSocket: client });
@@ -475,10 +512,11 @@ export class VaultObject extends DurableObject {
               `"${query.replaceAll('"', '""')}"`,
             )
             .toArray()
-        : this.sql
+        : // SQLite's lower() folds ASCII only: a short query scans every note
+          // and `searchNotes` folds case as JavaScript does.
+          this.sql
             .exec<{ path: string; text: string }>(
-              "SELECT path, text FROM files WHERE text IS NOT NULL AND instr(lower(text), lower(?)) > 0",
-              query,
+              "SELECT path, text FROM files WHERE text IS NOT NULL",
             )
             .toArray();
     return searchNotes(

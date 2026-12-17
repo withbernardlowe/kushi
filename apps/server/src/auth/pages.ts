@@ -34,6 +34,7 @@ const STYLE = `
   --warn-soft: light-dark(#f6ead2, #33291a);
   --danger: light-dark(#a3332a, #ef8f83);
   --font-sans: "IBM Plex Sans", "Noto Sans TC", sans-serif;
+  --font-mono: "IBM Plex Mono", "Noto Sans TC", monospace;
   --ui-body: 400 13px/20px var(--font-sans);
   --ui-section: 400 12px/16px var(--font-sans);
   --note-body: 300 17px/1.8 var(--font-sans);
@@ -117,6 +118,18 @@ label.choice { display: flex; gap: 8px; align-items: center; font: var(--ui-body
 label.choice.nested { padding-inline-start: 24px; }
 input[type="radio"], input[type="checkbox"] { accent-color: var(--ink); min-height: auto; }
 .actions { display: flex; gap: 8px; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+pre {
+  font: var(--ui-body);
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  margin: 0 0 16px;
+  overflow-x: auto;
+}
+pre code { font-size: inherit; white-space: pre; }
 `;
 
 // Browser code shared by the three pages. Plain JavaScript in a string: the
@@ -423,10 +436,22 @@ const base64url = (text: string): string =>
     .replaceAll("/", "_")
     .replace(/=+$/, "");
 
+/**
+ * What to do once the owner can sign in: make a vault in the app, or bring
+ * an existing folder in with the CLI. Shown until the account has a vault.
+ */
+const firstVaultSection = (origin: string): string =>
+  `<h2>建立第一個筆記庫</h2>
+<p>打開 <a href="/">Kushi app</a>，連到這台伺服器，就能建立第一個筆記庫。這台伺服器沒有附上 app 時，用任何一個 Kushi app 連到 <code>${escape(origin)}</code> 也一樣。</p>
+<p>已經有一個筆記庫的資料夾，就用 CLI 匯入：</p>
+<pre><code>kushi login ${escape(origin)}
+kushi import &lt;資料夾&gt; --server ${escape(origin)} --create &lt;名稱&gt;</code></pre>`;
+
 const accountPage = (
   account: AccountView,
   grants: readonly GrantView[],
   rpId: string,
+  firstVault: string | undefined,
 ): Response => {
   const only = account.passkeys.length === 1;
   const anyWeak = account.passkeys.some((passkey) => passkey.weak);
@@ -450,6 +475,7 @@ ${account.passkeys.map((passkey) => passkeyItem(passkey, !only)).join("\n")}
 </ul>
 ${anyWeak ? `<p class="muted">標成「較弱」的 passkey 用 256-bit 曲線，之後換成較強的 passkey，再撤銷它。</p>` : ""}
 <button type="button" id="add" data-passkey>新增 passkey</button>
+${firstVault ?? ""}
 ${grantsSection(grants)}
 <footer><button type="button" id="logout">登出</button></footer>`,
   );
@@ -471,10 +497,13 @@ export const authPage = async (
     case "/account": {
       const account = await currentAccount(request, env);
       if (account === undefined) return Response.redirect(`${url.origin}/login`, 303);
+      const store = accounts(env);
+      const vaults = await store.vaults(account.id);
       return accountPage(
-        await accounts(env).account(account.id),
+        await store.account(account.id),
         await accountGrants(env, oauth, account.id),
         url.hostname,
+        vaults.length === 0 ? firstVaultSection(url.origin) : undefined,
       );
     }
     default:

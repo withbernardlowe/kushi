@@ -55,3 +55,18 @@ test("a write is refused when the file is no longer what the mirror saw", async 
   expect(written._tag === "Err" ? written.error._tag : "Ok").toBe("LocalChanged");
   expect(await readFile(join(root, "a.md"), "utf8")).toBe("changed by Obsidian");
 });
+
+test("a name in NFD on disk is listed in NFC, and written to under its NFD name", async () => {
+  const nfc = "café.md".normalize("NFC");
+  const nfd = "café.md".normalize("NFD");
+  const { root, folder } = await folderWith({ [nfd]: "same" });
+
+  const listed = await folder.list();
+  const hash = await hashAt(folder, nfc);
+  const written = await folder.write(path(nfc), encodeUtf8("edited"), hash);
+
+  expect(listed._tag === "Ok" ? listed.value.map((entry) => entry.path) : listed).toEqual([nfc]);
+  expect(written._tag).toBe("Ok");
+  expect((await readdir(root)).filter((name) => name !== ".kushi")).toEqual([nfd]);
+  expect(await readFile(join(root, nfd), "utf8")).toBe("edited");
+});

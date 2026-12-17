@@ -1,13 +1,16 @@
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { match, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
 import { type CliDeps, runCli } from "./cli.ts";
-import { createMemoryServers, type MemoryServers } from "./testing.ts";
+import {
+  createMemoryFolders,
+  createMemoryServers,
+  createMemoryStore,
+  type MemoryServers,
+  type MemoryStore,
+} from "./testing.ts";
 
 const SERVER = "https://kushi.example.com";
 const PREVIEW = "https://pr-12.kushi.example.workers.dev";
@@ -16,29 +19,35 @@ const AT = new Date(2026, 11, 10, 9, 5);
 const path = (raw: string): NotePath =>
   match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
 
-/** Every file under `dir` but the device's own state, its text by `/`-separated path. */
-const readTree = async (dir: string): Promise<Record<string, string>> => {
-  const files: Record<string, string> = {};
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const full = join(entry.parentPath, entry.name);
-    const relative = full
-      .slice(dir.length + 1)
-      .split("\\")
-      .join("/");
-    if (relative.startsWith(".kushi/local/")) continue;
-    files[relative] = await readFile(full, "utf8");
+/** The local folders of the test running now, in memory by path. */
+let folders = createMemoryFolders();
+
+/** Every file in the folder `dir`, its text by path. */
+const readTree = async (dir: string): Promise<Record<string, string>> => folders.at(dir).files();
+
+/** Writes each file in `files` into the folder `dir`, as another program would. */
+const writeTree = async (dir: string, files: Record<string, string>) => {
+  const local = folders.at(dir);
+  for (const [raw, text] of Object.entries(files)) {
+    const written = await local.write(path(raw), encodeUtf8(text), local.hashOf(path(raw)));
+    if (written._tag === "Err") return panic(`could not write ${raw}`, written.error);
   }
-  return files;
+  return undefined;
 };
 
-const writeTree = async (dir: string, files: Record<string, string>) => {
-  for (const [relative, text] of Object.entries(files)) {
-    const full = join(dir, ...relative.split("/"));
-    await mkdir(dirname(full), { recursive: true });
-    await writeFile(full, text);
-  }
+/** Renames a file or folder in the folder `dir`, as another program would. */
+const renameIn = async (dir: string, from: string, to: string) => {
+  const local = folders.at(dir);
+  const renamed = await local.rename(path(from), path(to), local.hashOf(path(from)));
+  if (renamed._tag === "Err") return panic(`could not rename ${from}`, renamed.error);
+  return undefined;
+};
+
+/** Deletes the empty folder `raw` in the folder `dir`. */
+const removeFolder = async (dir: string, raw: string) => {
+  const removed = await folders.at(dir).deleteFolder(path(raw));
+  if (removed._tag === "Err") return panic(`could not remove ${raw}`, removed.error);
+  return undefined;
 };
 
 /** Every file in a vault on a server, its text by path. */
@@ -99,7 +108,8 @@ const reconnect = () => waiting.splice(0).forEach((resolve) => resolve());
 type Harness = {
   readonly servers: MemoryServers;
   readonly home: string;
-  readonly configDir: string;
+  /** Where the CLI keeps tokens, bindings and sync states. */
+  readonly store: MemoryStore;
   /** A new empty folder for a vault. */
   readonly folder: (name: string) => Promise<string>;
   /** Runs `kushi …argv` in `cwd`, giving the exit code and what it printed. */
@@ -110,32 +120,23 @@ type Harness = {
   ) => Promise<{ code: number; out: string; err: string }>;
 };
 
-const homes: string[] = [];
-afterEach(async () => {
-  await Promise.all(homes.map((home) => rm(home, { recursive: true, force: true })));
-  homes.length = 0;
-});
-
 const harness = async (): Promise<Harness> => {
   const servers = createMemoryServers();
-  const home = await mkdtemp(join(tmpdir(), "kushi-cli-"));
-  homes.push(home);
-  const configDir = join(home, "config");
+  const store = createMemoryStore();
+  folders = createMemoryFolders();
+  const home = "/home/someone";
   return {
     servers,
     home,
-    configDir,
-    folder: async (name) => {
-      const dir = join(home, name);
-      await mkdir(dir, { recursive: true });
-      return dir;
-    },
+    store,
+    folder: async (name) => `${home}/${name}`,
     kushi: async (cwd, argv, overrides = {}) => {
       const out: string[] = [];
       const errors: string[] = [];
       const code = await runCli(argv, {
         cwd,
-        configDir,
+        store,
+        openFolder: folders.openFolder,
         stdout: (text) => out.push(text),
         stderr: (text) => errors.push(text),
         openServer: servers.openServer,
@@ -229,7 +230,7 @@ describe("kushi sync", () => {
     await writeOnServer(h.vault, "a.md", "server");
     // Obsidian saves the note between the sync's look at the folder and its write.
     h.servers.beforeRead(async (read) => {
-      if (read === "a.md") await writeFile(join(h.dir, "a.md"), "obsidian");
+      if (read === "a.md") await writeTree(h.dir, { "a.md": "obsidian" });
     });
 
     await h.kushi(h.dir, ["sync"]);
@@ -241,10 +242,10 @@ describe("kushi sync", () => {
 
   test("the device's own state in .kushi/local is never synced", async () => {
     const h = await boundVault({ "a.md": "a" });
+    await writeTree(h.dir, { ".kushi/local/tmp/x": "the device's own" });
     await h.kushi(h.dir, ["sync"]);
     await h.kushi(h.dir, ["sync"]);
 
-    expect((await stat(join(h.dir, ".kushi", "local"))).isDirectory()).toBe(true);
     expect(Object.keys(await serverTree(h.vault))).toEqual(["a.md"]);
   });
 
@@ -291,6 +292,31 @@ describe("kushi sync", () => {
 
     await vi.waitFor(async () =>
       expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "while offline" }),
+    );
+    stop.abort();
+    expect((await watching).code).toBe(0);
+  });
+
+  test("--watch, when the server no longer knows its cursor, syncs from scratch and follows on", async () => {
+    const h = await boundVault({ "a.md": "v0" });
+    const stop = new AbortController();
+    const watching = h.kushi(h.dir, ["sync", "--watch"], {
+      sleep: untilStopped,
+      signal: stop.signal,
+    });
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+
+    h.vault.forgetCursors();
+    await writeOnServer(h.vault, "b.md", "meanwhile");
+    reconnect();
+    await vi.waitFor(async () =>
+      expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "meanwhile" }),
+    );
+    await vi.waitFor(() => expect(h.vault.subscribers()).toBe(1));
+    await writeOnServer(h.vault, "c.md", "after");
+
+    await vi.waitFor(async () =>
+      expect(await readTree(h.dir)).toEqual({ "a.md": "v0", "b.md": "meanwhile", "c.md": "after" }),
     );
     stop.abort();
     expect((await watching).code).toBe(0);
@@ -396,7 +422,7 @@ describe("renames", () => {
     const before = await versionOf(h.vault, "舊.md");
     const cursor = await cursorOf(h.vault);
     // Obsidian renames the note and rewrites the link to it.
-    await rename(join(h.dir, "舊.md"), join(h.dir, "新.md"));
+    await renameIn(h.dir, "舊.md", "新.md");
     await writeTree(h.dir, { "連結.md": "見 [[新]]" });
 
     expect((await h.kushi(h.dir, ["sync"])).code).toBe(0);
@@ -415,7 +441,7 @@ describe("renames", () => {
     });
     await h.kushi(h.dir, ["sync"]);
     const cursor = await cursorOf(h.vault);
-    await rename(join(h.dir, "舊"), join(h.dir, "新"));
+    await renameIn(h.dir, "舊", "新");
 
     expect((await h.kushi(h.dir, ["sync"])).code).toBe(0);
 
@@ -432,12 +458,15 @@ describe("renames", () => {
     // Kushi in local mode moves a folder one file at a time, one per look.
     const steps = [
       async () => {
-        await mkdir(join(h.dir, "新", "內"), { recursive: true });
-        await rename(join(h.dir, "舊", "a.md"), join(h.dir, "新", "a.md"));
+        await folders.at(h.dir).createFolder(path("新/內"));
+        await renameIn(h.dir, "舊/a.md", "新/a.md");
       },
-      () => rename(join(h.dir, "舊", "b.md"), join(h.dir, "新", "b.md")),
-      () => rename(join(h.dir, "舊", "內", "c.md"), join(h.dir, "新", "內", "c.md")),
-      () => rm(join(h.dir, "舊"), { recursive: true }),
+      () => renameIn(h.dir, "舊/b.md", "新/b.md"),
+      () => renameIn(h.dir, "舊/內/c.md", "新/內/c.md"),
+      async () => {
+        await removeFolder(h.dir, "舊/內");
+        await removeFolder(h.dir, "舊");
+      },
     ];
     const stop = new AbortController();
     let ticks = 0;
@@ -466,8 +495,8 @@ describe("renames", () => {
   test("a folder moved on another device is renamed here in one step, nothing downloaded again", async () => {
     const h = await boundVault({ "舊/a.md": "a", "舊/內/b.md": "b", "x.md": "x" });
     await h.kushi(h.dir, ["sync"]);
-    const { ino } = await stat(join(h.dir, "舊"));
     await h.vault.move(path("舊"), path("甲/新"), { links: "keep" });
+    folders.changes(h.dir);
     const reads: string[] = [];
     h.servers.beforeRead(async (read) => {
       reads.push(read);
@@ -479,8 +508,8 @@ describe("renames", () => {
     expect(await readTree(h.dir)).toEqual(expected);
     expect(await serverTree(h.vault)).toEqual(expected);
     expect(reads.filter((read) => !read.startsWith(".kushi"))).toEqual([]);
-    // The same folder on disk, under its new name.
-    expect((await stat(join(h.dir, "甲", "新"))).ino).toBe(ino);
+    // The same folder, under its new name: one rename, nothing written.
+    expect(folders.changes(h.dir)).toEqual(["rename 舊→甲/新"]);
   });
 });
 
@@ -510,8 +539,7 @@ describe("excluded paths", () => {
   test("a file moved into an excluded folder is deleted on the server, kept locally", async () => {
     const h = await boundVault({ "a.md": "a" });
     await h.kushi(h.dir, ["sync"]);
-    await mkdir(join(h.dir, "node_modules"));
-    await rename(join(h.dir, "a.md"), join(h.dir, "node_modules", "a.md"));
+    await renameIn(h.dir, "a.md", "node_modules/a.md");
 
     await h.kushi(h.dir, ["sync"]);
 
@@ -524,8 +552,8 @@ describe("excluded paths", () => {
     await writeTree(h.dir, { "node_modules/舊.md": "同" });
     await h.kushi(h.dir, ["sync"]);
     const cursor = await cursorOf(h.vault);
-    await rename(join(h.dir, "a.md"), join(h.dir, "node_modules", "a.md"));
-    await rename(join(h.dir, "node_modules", "舊.md"), join(h.dir, "b.md"));
+    await renameIn(h.dir, "a.md", "node_modules/a.md");
+    await renameIn(h.dir, "node_modules/舊.md", "b.md");
 
     await h.kushi(h.dir, ["sync"]);
 
@@ -589,21 +617,6 @@ describe("file names across operating systems", () => {
     expect(synced.err).toMatch(/note\.md/i);
     expect(Object.keys(await serverTree(h.vault))).toHaveLength(2);
   });
-
-  test("a name in NFD locally and NFC on the server is the same file, not a rename", async () => {
-    const nfc = "café.md".normalize("NFC");
-    const nfd = "café.md".normalize("NFD");
-    const h = await boundVault({ [nfc]: "same" });
-    await writeTree(h.dir, { [nfd]: "same" });
-
-    await h.kushi(h.dir, ["sync"]);
-    await writeTree(h.dir, { [nfd]: "edited" });
-    await h.kushi(h.dir, ["sync"]);
-
-    expect(await serverTree(h.vault)).toEqual({ [nfc]: "edited" });
-    // The file keeps its NFD name on disk: no second file, no rename.
-    expect((await readdir(h.dir)).filter((name) => name !== ".kushi")).toEqual([nfd]);
-  });
 });
 
 describe("signing in to servers", () => {
@@ -646,37 +659,23 @@ describe("signing in to servers", () => {
     expect(id).toBeDefined();
   });
 
-  test("tokens live in the config folder, readable by the user alone, not in the vault", async () => {
+  test("tokens are kept apart from the folder, never in its binding", async () => {
     const h = await boundVault({});
-    const files = await readdir(h.configDir, { recursive: true, withFileTypes: true });
-    const tokenFiles = files.filter((entry) => entry.isFile());
 
-    expect(tokenFiles).toHaveLength(1);
-    const [tokenFile] = tokenFiles;
-    if (tokenFile === undefined) return;
-    const mode = (await stat(join(tokenFile.parentPath, tokenFile.name))).mode & 0o777;
-    // Windows has no such modes; the folder's own permissions protect the file there.
-    const expectedMode = process.platform === "win32" ? mode : 0o600;
-    expect(mode).toBe(expectedMode);
-    const inVault = await readdir(h.dir, { recursive: true });
-    expect(inVault.some((name) => name.includes("token"))).toBe(false);
-    const binding = await readFile(join(h.dir, ".kushi", "local", "binding.json"), "utf8");
-    expect(binding).not.toContain("token-");
+    expect([...h.store.tokens().keys()]).toEqual([SERVER]);
+    expect(JSON.stringify(h.store.bindings().get(h.dir))).not.toContain("token-");
+    expect(Object.keys(await readTree(h.dir))).toEqual([]);
   });
 
   test("logout revokes the server's token and deletes it", async () => {
     const h = await boundVault({ "a.md": "a" });
-    const files = await readdir(h.configDir, { recursive: true, withFileTypes: true });
-    const tokenFile = files.find((entry) => entry.isFile());
-    const saved = await readFile(join(tokenFile?.parentPath ?? "", tokenFile?.name ?? ""), "utf8");
-    const token = /"accessToken":\s*"([^"]+)"/.exec(saved)?.[1] ?? "";
+    const token = h.store.tokens().get(SERVER)?.accessToken ?? "";
     expect(h.servers.accepts(SERVER, token)).toBe(true);
 
     expect((await h.kushi(h.home, ["logout", SERVER])).code).toBe(0);
 
     expect(h.servers.accepts(SERVER, token)).toBe(false);
-    const left = await readdir(h.configDir, { recursive: true, withFileTypes: true });
-    expect(left.filter((entry) => entry.isFile())).toEqual([]);
+    expect(h.store.tokens().size).toBe(0);
     const synced = await h.kushi(h.dir, ["sync"]);
     expect(synced.code).not.toBe(0);
     expect(synced.err).toContain("kushi login");

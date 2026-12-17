@@ -1,3 +1,4 @@
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 // The deploy wizard's decisions (scripts/deploy-kushi.sh, see docs/deploy.md),
 // kept apart from the shell and from wrangler so they can be tested. The
 // wizard reaches them through scripts/self-host/cli.ts.
@@ -73,9 +74,6 @@ export const domainWarning = (previous: Domain | undefined, next: Domain): strin
   );
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const records = (value: unknown): readonly Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter(isRecord) : [];
 
@@ -119,31 +117,6 @@ export const registrationCode = (randomBytes: Uint8Array): string => {
     );
   }
   return Buffer.from(randomBytes).toString("base64url");
-};
-
-/** JSON with comments and trailing commas, as in wrangler.jsonc. Throws on anything else. */
-export const parseJsonc = (source: string): unknown => {
-  let json = "";
-  let i = 0;
-  while (i < source.length) {
-    const char = source[i];
-    if (char === '"') {
-      const start = i;
-      i++;
-      while (i < source.length && source[i] !== '"') i += source[i] === "\\" ? 2 : 1;
-      i++;
-      json += source.slice(start, i);
-    } else if (char === "/" && source[i + 1] === "/") {
-      while (i < source.length && source[i] !== "\n") i++;
-    } else if (char === "/" && source[i + 1] === "*") {
-      const end = source.indexOf("*/", i + 2);
-      i = end === -1 ? source.length : end + 2;
-    } else {
-      json += char;
-      i++;
-    }
-  }
-  return JSON.parse(json.replace(/,(\s*[}\]])/g, "$1"));
 };
 
 /** What the wizard saves in kushi.deploy.json between runs, and the upgrade Action reads. */
