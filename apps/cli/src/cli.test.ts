@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { match, panic } from "@kushi/core/lib/result/index.ts";
+import { match, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
@@ -56,6 +56,14 @@ const serverTree = async (vault: ServerVault): Promise<Record<string, string>> =
     });
   }
   return files;
+};
+
+/** The version of the file at `raw` on the server, undefined when there is none. */
+const versionOf = async (vault: ServerVault, raw: string): Promise<string | undefined> => {
+  const listing = await vault.list();
+  if (listing._tag === "Err") return panic("list failed", listing.error);
+  const entry = listing.value.entries.find((e) => e.path === raw);
+  return entry?.kind === "file" ? entry.version : undefined;
 };
 
 const writeOnServer = async (vault: ServerVault, raw: string, text: string) => {
@@ -288,7 +296,7 @@ describe("kushi sync", () => {
     expect((await watching).code).toBe(0);
   });
 
-  test("--watch looks at the local folder every --interval seconds, and sends what changed", async () => {
+  test("--watch looks at the local folder every --interval seconds, and sends what changed once it settles", async () => {
     const h = await boundVault({ "a.md": "v0" });
     const stop = new AbortController();
     let ticks = 0;
@@ -296,7 +304,8 @@ describe("kushi sync", () => {
       if (ms !== 5000) return untilStopped(ms, signal);
       ticks += 1;
       if (ticks === 1) await writeTree(h.dir, { "b.md": "written here" });
-      if (ticks === 2) stop.abort();
+      // Tick 2 sees the folder as tick 1 left it, and sends it.
+      if (ticks === 3) stop.abort();
       return undefined;
     };
 
@@ -354,6 +363,127 @@ describe("kushi search", () => {
   });
 });
 
+/** What changed on the server since `cursor`, as `type from→to` or `type path` lines. */
+const changesOn = async (vault: ServerVault, cursor: string): Promise<string[]> => {
+  const changes = await vault.changesSince(cursor);
+  if (changes._tag === "Err") return panic("changesSince failed", changes.error);
+  return changes.value.changes.map((change) => {
+    switch (change.type) {
+      case "moveFile":
+      case "moveFolder":
+        return `${change.type} ${change.from}→${change.to}`;
+      case "create":
+        return `create ${change.entry.path}`;
+      case "write":
+      case "delete":
+        return `${change.type} ${change.path}`;
+      default:
+        return unreachable(change);
+    }
+  });
+};
+
+const cursorOf = async (vault: ServerVault): Promise<string> => {
+  const listing = await vault.list();
+  if (listing._tag === "Err") return panic("list failed", listing.error);
+  return listing.value.cursor;
+};
+
+describe("renames", () => {
+  test("a note renamed locally is moved on the server, keeping its history; links Obsidian rewrote go up as edits", async () => {
+    const h = await boundVault({ "舊.md": "內容", "連結.md": "見 [[舊]]" });
+    await h.kushi(h.dir, ["sync"]);
+    const before = await versionOf(h.vault, "舊.md");
+    const cursor = await cursorOf(h.vault);
+    // Obsidian renames the note and rewrites the link to it.
+    await rename(join(h.dir, "舊.md"), join(h.dir, "新.md"));
+    await writeTree(h.dir, { "連結.md": "見 [[新]]" });
+
+    expect((await h.kushi(h.dir, ["sync"])).code).toBe(0);
+
+    expect(await serverTree(h.vault)).toEqual({ "新.md": "內容", "連結.md": "見 [[新]]" });
+    expect(await changesOn(h.vault, cursor)).toEqual(["moveFile 舊.md→新.md", "write 連結.md"]);
+    expect(await versionOf(h.vault, "新.md")).toBe(before);
+  });
+
+  test("a folder renamed locally is one folder move on the server", async () => {
+    const h = await boundVault({
+      "舊/a.md": "a",
+      "舊/內/b.md": "b",
+      "舊/c.png": "png",
+      "x.md": "x",
+    });
+    await h.kushi(h.dir, ["sync"]);
+    const cursor = await cursorOf(h.vault);
+    await rename(join(h.dir, "舊"), join(h.dir, "新"));
+
+    expect((await h.kushi(h.dir, ["sync"])).code).toBe(0);
+
+    const expected = { "新/a.md": "a", "新/內/b.md": "b", "新/c.png": "png", "x.md": "x" };
+    expect(await serverTree(h.vault)).toEqual(expected);
+    expect(await readTree(h.dir)).toEqual(expected);
+    expect(await changesOn(h.vault, cursor)).toEqual(["moveFolder 舊→新"]);
+  });
+
+  test("--watch waits for a folder moved file by file to settle, then sends one folder move", async () => {
+    const h = await boundVault({ "舊/a.md": "a", "舊/b.md": "b", "舊/內/c.md": "c" });
+    await h.kushi(h.dir, ["sync"]);
+    const cursor = await cursorOf(h.vault);
+    // Kushi in local mode moves a folder one file at a time, one per look.
+    const steps = [
+      async () => {
+        await mkdir(join(h.dir, "新", "內"), { recursive: true });
+        await rename(join(h.dir, "舊", "a.md"), join(h.dir, "新", "a.md"));
+      },
+      () => rename(join(h.dir, "舊", "b.md"), join(h.dir, "新", "b.md")),
+      () => rename(join(h.dir, "舊", "內", "c.md"), join(h.dir, "新", "內", "c.md")),
+      () => rm(join(h.dir, "舊"), { recursive: true }),
+    ];
+    const stop = new AbortController();
+    let ticks = 0;
+    const sleep = async (ms: number, signal?: AbortSignal) => {
+      if (ms !== 5000) return untilStopped(ms, signal);
+      ticks += 1;
+      await steps[ticks - 1]?.();
+      if (ticks === steps.length + 3) stop.abort();
+      return undefined;
+    };
+
+    const watched = await h.kushi(h.dir, ["sync", "--watch", "--interval", "5"], {
+      sleep,
+      signal: stop.signal,
+    });
+
+    expect(watched.code).toBe(0);
+    expect(await changesOn(h.vault, cursor)).toEqual(["moveFolder 舊→新"]);
+    expect(await serverTree(h.vault)).toEqual({
+      "新/a.md": "a",
+      "新/b.md": "b",
+      "新/內/c.md": "c",
+    });
+  });
+
+  test("a folder moved on another device is renamed here in one step, nothing downloaded again", async () => {
+    const h = await boundVault({ "舊/a.md": "a", "舊/內/b.md": "b", "x.md": "x" });
+    await h.kushi(h.dir, ["sync"]);
+    const { ino } = await stat(join(h.dir, "舊"));
+    await h.vault.move(path("舊"), path("甲/新"), { links: "keep" });
+    const reads: string[] = [];
+    h.servers.beforeRead(async (read) => {
+      reads.push(read);
+    });
+
+    expect((await h.kushi(h.dir, ["sync"])).code).toBe(0);
+
+    const expected = { "甲/新/a.md": "a", "甲/新/內/b.md": "b", "x.md": "x" };
+    expect(await readTree(h.dir)).toEqual(expected);
+    expect(await serverTree(h.vault)).toEqual(expected);
+    expect(reads.filter((read) => !read.startsWith(".kushi"))).toEqual([]);
+    // The same folder on disk, under its new name.
+    expect((await stat(join(h.dir, "甲", "新"))).ino).toBe(ino);
+  });
+});
+
 describe("excluded paths", () => {
   test("nothing excluded moves either way, and its going away deletes nothing", async () => {
     const h = await boundVault({
@@ -387,6 +517,21 @@ describe("excluded paths", () => {
 
     expect(await serverTree(h.vault)).toEqual({});
     expect(await readTree(h.dir)).toEqual({ "node_modules/a.md": "a" });
+  });
+
+  test("moving into and out of an excluded folder is a delete and a create, never a rename", async () => {
+    const h = await boundVault({ "a.md": "同" });
+    await writeTree(h.dir, { "node_modules/舊.md": "同" });
+    await h.kushi(h.dir, ["sync"]);
+    const cursor = await cursorOf(h.vault);
+    await rename(join(h.dir, "a.md"), join(h.dir, "node_modules", "a.md"));
+    await rename(join(h.dir, "node_modules", "舊.md"), join(h.dir, "b.md"));
+
+    await h.kushi(h.dir, ["sync"]);
+
+    expect(await serverTree(h.vault)).toEqual({ "b.md": "同" });
+    expect((await changesOn(h.vault, cursor)).toSorted()).toEqual(["create b.md", "delete a.md"]);
+    expect(await readTree(h.dir)).toEqual({ "node_modules/a.md": "同", "b.md": "同" });
   });
 
   test("after the rules change nothing is deleted; status lists what the server still has; prune-ignored removes it there only", async () => {

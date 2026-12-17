@@ -59,6 +59,17 @@ export interface LocalFolder {
     path: NotePath,
     expected: ContentHash,
   ) => AsyncResult<void, LocalChanged | LocalFolderFailed>;
+  /**
+   * Moves the file or folder at `from`, with everything inside it, to `to`
+   * in one step, making the folders above `to`. Only if nothing is at `to`,
+   * and, for a file (`expected` given), if it still has the hash `expected`.
+   * LocalChanged: `from` is gone or changed, or something is at `to`.
+   */
+  readonly rename: (
+    from: NotePath,
+    to: NotePath,
+    expected: ContentHash | undefined,
+  ) => AsyncResult<void, LocalChanged | CannotHoldName | LocalFolderFailed>;
   /** Creates the folder at `path` with the folders above it; already there is fine. */
   readonly createFolder: (path: NotePath) => AsyncResult<void, CannotHoldName | LocalFolderFailed>;
   /** Deletes the folder at `path` if it is empty; already gone is fine. */
