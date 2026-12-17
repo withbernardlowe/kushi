@@ -204,9 +204,7 @@ export class ApiHandler extends WorkerEntrypoint {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options, this.device()), (moved) =>
-      reply(200, moved),
-    );
+    return answer(await vault.move(from, to, options, this.device()), (moved) => reply(200, moved));
   }
 
   private async vaultRoute(
@@ -219,7 +217,8 @@ export class ApiHandler extends WorkerEntrypoint {
     const route = `${request.method} ${resource}`;
 
     if (route === "GET list") return reply(200, await vault.list());
-    if (route === "POST live") return reply(201, { ticket: await vault.issueTicket() });
+    if (route === "POST live")
+      return reply(201, { ticket: await vault.issueTicket(this.device()) });
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
       return changes === undefined

@@ -24,6 +24,25 @@ export const grantOf = (token: string): { id: string; accountId: string } | unde
   return rest.length === 0 ? { id, accountId } : undefined;
 };
 
+/**
+ * Ends a grant: the provider revokes its tokens, the account forgets it, and
+ * its live connections close, as a socket already open never shows a token
+ * again.
+ */
+const endGrant = async (
+  env: Env,
+  oauth: OAuthHelpers,
+  grant: { readonly id: string; readonly accountId: string },
+): Promise<void> => {
+  await oauth.revokeGrant(grant.id, grant.accountId);
+  const store = accounts(env);
+  await store.forgetGrant(grant.id);
+  const vaults = await store.vaults(grant.accountId);
+  await Promise.all(
+    vaults.map((vault) => env.VAULT.get(env.VAULT.idFromName(vault.id)).endGrant(grant.id)),
+  );
+};
+
 /** The paths that take a bearer token: the API, and MCP. */
 const isResource = (path: string): boolean =>
   path.startsWith(OAUTH_ROUTES.api) || path === "/mcp" || path.startsWith("/mcp/");
@@ -67,8 +86,7 @@ const tokenEndpoint = async (
   if (presentedHash !== null) {
     const stolen = await store.retiredRefreshToken(presentedHash);
     if (stolen !== undefined) {
-      await oauth().revokeGrant(stolen.id, stolen.accountId);
-      await store.forgetGrant(stolen.id);
+      await endGrant(env, oauth(), stolen);
       // The provider now answers invalid_grant itself, with its CORS headers.
       return provider.fetch(request, env, ctx);
     }
@@ -171,8 +189,7 @@ export const revokeGrant = async (
 ): Promise<"Revoked" | "NotFound"> => {
   const grants = await accountGrants(env, oauth, accountId);
   if (!grants.some((grant) => grant.id === grantId)) return "NotFound";
-  await oauth.revokeGrant(grantId, accountId);
-  await accounts(env).forgetGrant(grantId);
+  await endGrant(env, oauth, { id: grantId, accountId });
   return "Revoked";
 };
 
