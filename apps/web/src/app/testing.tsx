@@ -9,6 +9,32 @@ import { createAppRouter } from "./router.tsx";
 const rendered: Root[] = [];
 
 /**
+ * The trusted pointer presses that reached this page since the last
+ * `unmountApps`: `<type> <target> @<x>,<y>`. Playwright reports a click as
+ * done when none of its events reach the page, so a click that went nowhere
+ * shows here as missing (#174).
+ */
+const pointerLog: string[] = [];
+
+const describeTarget = (target: EventTarget | null): string => {
+  if (!(target instanceof Element)) return target === window ? "window" : "document";
+  const text = target instanceof HTMLButtonElement ? ` ${target.textContent}` : "";
+  return `${target.tagName}${text}`;
+};
+
+for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
+  window.addEventListener(
+    type,
+    (event) => {
+      if (!event.isTrusted || !(event instanceof MouseEvent)) return;
+      const at = `${Math.round(event.clientX)},${Math.round(event.clientY)}`;
+      pointerLog.push(`${event.type} ${describeTarget(event.target)} @${at}`);
+    },
+    { capture: true },
+  );
+}
+
+/**
  * Renders the whole app at `path` with `vaultSource`, on an in-memory
  * history instead of the real location (docs/agents/testing.md). Pass a
  * `clock` (`createManualClock`) to control when autosave writes.
@@ -47,6 +73,7 @@ export const unmountApps = (): void => {
     for (const root of rendered.splice(0)) root.unmount();
   });
   document.body.replaceChildren();
+  pointerLog.length = 0;
 };
 
 /**
@@ -69,11 +96,14 @@ export const loggingFetch =
  * the browser to the server, it carries what the sign-in form shows, what
  * has focus and the requests in `requests` (see `loggingFetch`), so that a
  * sign-in that never redirects says in the failure's diff whether the form
- * was sent, what it was sent with, and where it stopped (#174).
+ * was sent, what it was sent with, and where it stopped (#174). `pointer`,
+ * `pageFocused` and `button` (the 登入 button's box on screen) tell a click
+ * that reached the page somewhere else from one that never reached it.
  */
 export const signInProgress = (redirects: readonly string[], requests: readonly string[]) => {
   const form = document.querySelector<HTMLFormElement>("form.server-connect");
   const focused = document.activeElement;
+  const box = form?.querySelector("button")?.getBoundingClientRect();
   return {
     redirects: redirects.length,
     address: form?.querySelector("input")?.value,
@@ -82,5 +112,11 @@ export const signInProgress = (redirects: readonly string[], requests: readonly 
     focused:
       focused instanceof HTMLButtonElement ? `BUTTON ${focused.textContent}` : focused?.tagName,
     requests: [...requests],
+    pointer: [...pointerLog],
+    pageFocused: document.hasFocus(),
+    button:
+      box === undefined
+        ? undefined
+        : `${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)}`,
   };
 };

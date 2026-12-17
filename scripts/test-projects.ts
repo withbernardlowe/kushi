@@ -99,6 +99,10 @@ export const testProjects = <Provider, Commands, ServerPlugins>(
       root: WEB_ROOT,
       include: BROWSER_TESTS,
       exclude: [...configDefaults.exclude, PERF_TESTS],
+      // A failed diff prints every line, not only the five around each
+      // change: a flaky test's diagnostics (`signInProgress`, #174) are
+      // fields far from the one that failed.
+      diff: { expand: true },
       ...browserTestOptions(setup),
     },
   },
