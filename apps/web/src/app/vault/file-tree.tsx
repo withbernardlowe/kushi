@@ -27,6 +27,8 @@ import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
 import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
+import { useNotices } from "../notice/notices.ts";
+import { OFFLINE_RENAME, useMovingWaits } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -286,6 +288,9 @@ export const FileTree = () => {
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
   const moveEntry = useMoveEntry();
+  const notices = useNotices();
+  /** Offline on a remote vault, renaming and moving wait for the connection. */
+  const movingWaits = useMovingWaits();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   /** The entry the move dialog (搬移到…) is open for. */
@@ -332,8 +337,16 @@ export const FileTree = () => {
     focusRow(path);
   });
 
+  /** Says renaming waits for the connection, where F2 asked for it offline. */
+  const sayMovingWaits = () =>
+    notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
+
   const startRenaming = (path: NotePath) => {
     setMenu(undefined);
+    if (movingWaits) {
+      sayMovingWaits();
+      return;
+    }
     setRenaming(path);
   };
 
@@ -360,6 +373,10 @@ export const FileTree = () => {
 
   const startMoving = (path: NotePath) => {
     setMenu(undefined);
+    if (movingWaits) {
+      sayMovingWaits();
+      return;
+    }
     setMoving(path);
   };
 
@@ -474,6 +491,7 @@ export const FileTree = () => {
         at={menu}
         onRename={startRenaming}
         onMove={startMoving}
+        offline={movingWaits}
         onClose={(path) => {
           setMenu(undefined);
           focusRow(path);

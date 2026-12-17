@@ -6,10 +6,11 @@ import {
   FolderNotEmpty,
   foldersAbove,
   isWithin,
+  movedAlong,
   type NotePath,
   parseNotePath,
 } from "../core/vault/index.ts";
-import { type LocalEntry, type LocalFolder, LocalChanged } from "./local-folder.ts";
+import { CannotHoldName, type LocalEntry, type LocalFolder, LocalChanged } from "./local-folder.ts";
 import type { ContentHash } from "./protocol.ts";
 
 /** A local folder in memory, with what tests need to look inside it. */
@@ -40,6 +41,10 @@ export const createMemoryLocalFolder = (
     if (parsed._tag === "Err") return panic(`"${raw}" is not a path`);
     put(parsed.value, encodeUtf8(text));
   }
+
+  /** A file standing where a folder above `path` should be. */
+  const fileAbove = (path: NotePath): NotePath | undefined =>
+    foldersAbove(path).find((folder) => files.has(folder));
 
   const hashOf = (path: NotePath): ContentHash | undefined => {
     const content = files.get(path);
@@ -73,7 +78,9 @@ export const createMemoryLocalFolder = (
       return content === undefined ? err(new FileNotFound(path)) : ok(content.slice());
     },
     write: async (path, content, expected) => {
-      if (hashOf(path) !== expected) return err(new LocalChanged(path));
+      if (folders.has(path) || hashOf(path) !== expected) return err(new LocalChanged(path));
+      const blocked = fileAbove(path);
+      if (blocked !== undefined) return err(new CannotHoldName(path, `${blocked} is a file`));
       put(path, content);
       return ok(undefined);
     },
@@ -84,7 +91,34 @@ export const createMemoryLocalFolder = (
       files.delete(path);
       return ok(undefined);
     },
+    rename: async (from, to, expected) => {
+      if (files.has(to) || folders.has(to)) return err(new LocalChanged(to));
+      const blocked = fileAbove(to);
+      if (blocked !== undefined) return err(new CannotHoldName(to, `${blocked} is a file`));
+      if (expected !== undefined) {
+        const content = files.get(from);
+        if (content === undefined || hashOf(from) !== expected) return err(new LocalChanged(from));
+        files.delete(from);
+        put(to, content);
+        return ok(undefined);
+      }
+      if (!folders.has(from)) return err(new LocalChanged(from));
+      for (const folder of foldersAbove(to)) folders.add(folder);
+      for (const folder of [...folders]) {
+        if (!isWithin(folder, from)) continue;
+        folders.delete(folder);
+        folders.add(movedAlong(folder, from, to));
+      }
+      for (const [path, content] of [...files]) {
+        if (!isWithin(path, from)) continue;
+        files.delete(path);
+        files.set(movedAlong(path, from, to), content);
+      }
+      return ok(undefined);
+    },
     createFolder: async (path) => {
+      const blocked = files.has(path) ? path : fileAbove(path);
+      if (blocked !== undefined) return err(new CannotHoldName(path, `${blocked} is a file`));
       for (const folder of [...foldersAbove(path), path]) folders.add(folder);
       return ok(undefined);
     },

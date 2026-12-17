@@ -81,6 +81,7 @@ export {
   type MoveOptions,
   NotInTrash,
   type ReadFile,
+  type ReadNote,
   type RequestError,
   type RewrittenNote,
   ServerUnreachable,

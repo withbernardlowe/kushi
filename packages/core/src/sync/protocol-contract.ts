@@ -142,6 +142,44 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       );
     });
 
+    test("reads many notes at once: each note's text, version and hash, skipping what is not a note there", async () => {
+      const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]);
+      const server = await open({
+        files: { "abc.md": "abc", "日記/空的.md": "", "附件/a.png": image },
+        folders: ["空的"],
+      });
+      const listed = unwrap(await server.list()).entries;
+      const read = unwrap(
+        await server.readMany(
+          ["abc.md", "日記/空的.md", "附件/a.png", "空的", "missing.md"].map(notePath),
+        ),
+      );
+      expect(read.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual(
+        ["abc.md", "日記/空的.md"].map((raw) => {
+          const entry = listed.find((each) => each.path === raw);
+          return {
+            path: raw,
+            text: raw === "abc.md" ? "abc" : "",
+            version: entry?.kind === "file" ? entry.version : panic(`no file at ${raw}`),
+            hash: raw === "abc.md" ? HASH_OF_ABC : HASH_OF_EMPTY,
+          };
+        }),
+      );
+    });
+
+    test("reads many notes at once, more than one page of them", async () => {
+      const files = Object.fromEntries(
+        Array.from({ length: 120 }, (_, index) => [`筆記 ${index}.md`, `第 ${index} 篇`]),
+      );
+      const server = await open({ files });
+      const read = unwrap(await server.readMany(Object.keys(files).map(notePath)));
+      expect(read.map((note) => `${note.path}: ${note.text}`).toSorted()).toEqual(
+        Object.entries(files)
+          .map(([path, text]) => `${path}: ${text}`)
+          .toSorted(),
+      );
+    });
+
     test("has no changes after a cursor when nothing changed", async () => {
       const server = await open({ files: { "a.md": "一" } });
       const { cursor } = unwrap(await server.list());

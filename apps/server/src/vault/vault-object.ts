@@ -19,6 +19,7 @@ import type {
   HistoryVersion,
   ListEntry,
   Listing,
+  ReadNote,
   Moved,
   MoveOptions,
   RewrittenNote,
@@ -84,6 +85,9 @@ const storedPath = (raw: string): NotePath => {
     ? parsed.value
     : panic(`The vault holds "${raw}", which is not a note path.`);
 };
+
+/** How many paths one page of a batch read (`readNotes`) covers. */
+export const READ_PAGE = 50;
 
 const done = <T>(value: T): Outcome<T> => ({ _tag: "Ok", value });
 const refused = (error: ErrorBody["error"], extra: Partial<ErrorBody> = {}): Outcome<never> => ({
@@ -562,6 +566,29 @@ export class VaultObject extends DurableObject {
       this.log({ type: "create", entry: { kind: "file", path, version, hash: trashed.hash } });
       return done({ path, version, hash: trashed.hash });
     });
+  }
+
+  /**
+   * The notes among `paths` with their text, read in one query: a page of a
+   * batch read, which the API streams page by page. Keep `paths` within
+   * READ_PAGE, as SQLite binds at most 100 values a statement here.
+   */
+  readNotes(paths: readonly NotePath[]): ReadNote[] {
+    if (paths.length === 0) return [];
+    if (paths.length > READ_PAGE) return panic(`A page of a batch read holds ${READ_PAGE} paths.`);
+    return this.sql
+      .exec<FileRow>(
+        `SELECT path, version, hash, text FROM files
+         WHERE kind = 'file' AND text IS NOT NULL AND path IN (${paths.map(() => "?").join(", ")})`,
+        ...paths,
+      )
+      .toArray()
+      .map((row) => ({
+        path: storedPath(row.path),
+        text: row.text ?? "",
+        version: row.version,
+        hash: row.hash ?? "",
+      }));
   }
 
   async write(

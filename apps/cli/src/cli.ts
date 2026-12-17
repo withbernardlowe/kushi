@@ -377,6 +377,8 @@ const report = (deps: CliDeps, done: MirrorReport) => {
     ["下載", done.downloaded.length],
     ["刪除伺服器上的", done.deletedOnServer.length],
     ["刪除本機的", done.deletedLocally.length],
+    ["在伺服器上搬移", done.movedOnServer.length],
+    ["在本機搬移", done.movedLocally.length],
   ] as const;
   const changed = counts
     .filter(([, count]) => count > 0)
@@ -448,6 +450,11 @@ const syncFolder = async (
   };
   try {
     let lastLocal = await fingerprint();
+    // The folder as it was at the last look, while it is still changing.
+    // A sync waits until two looks in a row see the same folder: a folder
+    // moved one file at a time is then one folder move, not one per file.
+    let settling: string | undefined;
+    let remoteWaiting = false;
     while (!stopped()) {
       if (!pushed && refused === undefined) {
         const woken = new AbortController();
@@ -459,9 +466,16 @@ const syncFolder = async (
       }
       if (stopped()) break;
       if (refused !== undefined) return err(describeRequestError(binding.server, refused));
-      const remoteChanged = pushed;
+      remoteWaiting ||= pushed;
       pushed = false;
-      if (!remoteChanged && (await fingerprint()) === lastLocal) continue;
+      const seen = await fingerprint();
+      if (seen !== lastLocal && seen !== settling) {
+        settling = seen;
+        continue;
+      }
+      if (!remoteWaiting && seen === lastLocal) continue;
+      remoteWaiting = false;
+      settling = undefined;
       const synced = await once();
       if (synced._tag === "Err") return synced;
       lastLocal = await fingerprint();

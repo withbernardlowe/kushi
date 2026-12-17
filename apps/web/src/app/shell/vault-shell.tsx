@@ -4,6 +4,7 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { FileTree } from "../vault/file-tree.tsx";
+import { useRemoteStatus } from "../vault/remote-status.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
@@ -30,6 +31,7 @@ export const VaultShell = (props: {
   useGlobalShortcut("quickSwitcher", openSwitcher);
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
+  const remote = useRemoteStatus(props.vault);
   return (
     <VaultContext value={props.vault}>
       <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
@@ -44,7 +46,13 @@ export const VaultShell = (props: {
             <SidebarIcon />
           </button>
           <Breadcrumb />
-          <MoreMenu onOpenOther={props.onOpenOther} onQuickSwitcher={openSwitcher} />
+          <MoreMenu
+            onOpenOther={props.onOpenOther}
+            onQuickSwitcher={openSwitcher}
+            {...(remote === undefined
+              ? {}
+              : { offlineAll: { on: remote.offlineAll, set: remote.setOfflineAll } })}
+          />
         </header>
         <aside className="sidebar" hidden={!sidebarOpen}>
           <FileTree />
