@@ -9,6 +9,7 @@ import {
   createMemoryServerVault,
   Forbidden,
   type MemoryServerSeed,
+  ServerUnreachable,
   type ServerVault,
 } from "@kushi/core/sync/index.ts";
 import type { OpenServerVault } from "./kushi-server-source.ts";
@@ -63,6 +64,10 @@ export const fakeKushiServer = (options: {
   const refreshTokens = new Set<string>();
   /** Every file read from a vault, by path, oldest first. */
   const reads: NotePath[] = [];
+  /** The paths of each batch read, oldest first. */
+  const batchReads: (readonly NotePath[])[] = [];
+  /** Whether the server cannot be reached, as when the device is offline. */
+  let offline = false;
   let issued = 0;
 
   const newTokens = () => {
@@ -99,6 +104,8 @@ export const fakeKushiServer = (options: {
   };
 
   const fetch: Fetch = async (url, init) => {
+    // As the browser's fetch does with no network: the promise rejects.
+    if (offline) return Promise.reject(new TypeError("Failed to fetch"));
     if (!url.startsWith(origin)) return panic(`The fake server is at ${origin}, not ${url}`);
     const path = url.slice(origin.length);
     const route = `${init.method} ${path}`;
@@ -155,9 +162,12 @@ export const fakeKushiServer = (options: {
     const guarded =
       <A extends unknown[], T>(
         call: (...args: A) => Promise<T>,
-      ): ((...args: A) => Promise<T | Result<never, Forbidden>>) =>
-      async (...args) =>
-        accessTokens.has(await accessToken()) ? call(...args) : err(new Forbidden());
+      ): ((...args: A) => Promise<T | Result<never, Forbidden | ServerUnreachable>>) =>
+      async (...args) => {
+        const given = await accessToken();
+        if (offline) return err(new ServerUnreachable("offline"));
+        return accessTokens.has(given) ? call(...args) : err(new Forbidden());
+      };
     return {
       apiVersion: guarded(inner.apiVersion),
       list: guarded(inner.list),
@@ -166,7 +176,10 @@ export const fakeKushiServer = (options: {
         reads.push(path);
         return inner.read(path);
       }),
-      readMany: guarded(inner.readMany),
+      readMany: guarded(async (paths: readonly NotePath[]) => {
+        batchReads.push(paths);
+        return inner.readMany(paths);
+      }),
       write: guarded(inner.write),
       create: guarded(inner.create),
       createFolder: guarded(inner.createFolder),
@@ -182,6 +195,12 @@ export const fakeKushiServer = (options: {
     vault,
     /** The paths of the files the app has read, oldest first. */
     reads: (): readonly string[] => [...reads],
+    /** The paths of each batch read the app has made, oldest first. */
+    batchReads: (): readonly (readonly string[])[] => [...batchReads],
+    /** The server can no longer be reached (true), or can again (false). */
+    setOffline: (on: boolean) => {
+      offline = on;
+    },
     /**
      * The person approves the sign-in the app sent the browser to at
      * `authorizeUrl`: the query the server sends the browser back with.

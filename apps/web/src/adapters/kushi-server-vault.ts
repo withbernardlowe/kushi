@@ -1,16 +1,24 @@
 // The Kushi server adapter (Kushi 伺服器轉接器): a vault on a Kushi server, read
-// and written through the sync protocol. Only the file list is kept on the
-// device; a note's text is downloaded when it is opened, an attachment's
-// bytes when they are used. What lies beyond the `Vault` minimum (moving a
-// folder in one step, renaming with links) comes as capabilities later.
+// and written through the sync protocol. The file list is kept on the
+// device, in the local cache (本機快取) with the notes downloaded so far; a
+// note's text is downloaded when it is opened, or every note's at once when
+// 離線也能打開全部筆記 is on, and an attachment's bytes when they are used.
+// Offline, notes are still written, created and folders made or removed:
+// the changes wait in the pending list (待送清單) and go once the server can
+// be reached. Renaming and moving wait for the connection (ADR 0011). What
+// lies beyond the `Vault` minimum (moving a folder in one step, renaming
+// with links) comes as capabilities later.
 import {
   AlreadyExists,
   ChangedOutside,
+  childPath,
   FileNotFound,
   type FileVersion,
   FolderNotEmpty,
   foldersAbove,
   isDotEntry,
+  isNote,
+  isWithin,
   nameOf,
   type NotePath,
   NotUtf8,
@@ -19,19 +27,33 @@ import {
   type VaultEntry,
   type VaultFolder,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, ok, unreachable } from "@kushi/core/lib/result/index.ts";
+import { type AsyncResult, err, ok, type Result, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   applyChanges,
-  type Cursor,
+  conflictCopyPath,
   type ListEntry,
   type RequestError,
   type ServerVault,
+  type ServerVersion,
   type VersionConflict,
 } from "@kushi/core/sync/index.ts";
+import {
+  type CachedListing,
+  type CachedNote,
+  type LocalCache,
+  memoryCache,
+  type PendingChange,
+} from "./local-cache.ts";
+import type { RemoteVault } from "./remote-vault.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
+
+/** The server cannot be reached, and what was asked needs it: a move, or a note never downloaded. */
+export class Offline {
+  readonly _tag = "Offline";
+}
 
 /** Whether `path` is a dot entry or inside one, so the vault leaves it out. */
 const isHidden = (path: NotePath): boolean => path.split("/").some(isDotEntry);
@@ -87,71 +109,489 @@ const writeError = (error: VersionConflict | FileNotFound | RequestError) => {
 const createError = (error: AlreadyExists | FileNotFound | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
 
+/** A switch kept on the device, read and written as it is used. */
+export type DeviceSwitch = {
+  readonly read: () => boolean;
+  readonly write: (on: boolean) => void;
+};
+
+export type KushiServerVaultOptions = {
+  /** Where the file list, the notes and the pending list are kept; in memory by default. */
+  readonly cache?: LocalCache;
+  /** 離線也能打開全部筆記 on this device; off, and not remembered, by default. */
+  readonly offlineAll?: DeviceSwitch;
+  /** The time now, which names conflict copies. */
+  readonly now?: () => Date;
+  /** Where the browser says it went offline or online; `window` by default. */
+  readonly events?: EventTarget;
+  /** How long to wait, offline, before trying the server again (ms). */
+  readonly retryEvery?: number;
+};
+
+/** How many notes one batch read asks for. */
+const BATCH = 200;
+
+/** Whether `error` says the server could not be reached, rather than refused. */
+const isRequestError = (error: { readonly _tag: string }): error is RequestError =>
+  error._tag === "ServerUnreachable" ||
+  error._tag === "Forbidden" ||
+  error._tag === "IncompatibleApiVersion";
+
+const unreachableServer = (error: { readonly _tag: string }): boolean =>
+  error._tag === "ServerUnreachable";
+
 /**
  * The vault `name` on a Kushi server, through `server`. The file list stays
  * on the device and is brought up to date from the server's change log each
  * time the vault is listed.
  */
-export const kushiServerVault = (name: string, server: ServerVault): Vault => {
-  let listed: { entries: ListEntry[]; cursor: Cursor } | undefined;
+export const kushiServerVault = (
+  name: string,
+  server: ServerVault,
+  options: KushiServerVaultOptions = {},
+): RemoteVault => {
+  const cache = options.cache ?? memoryCache();
+  const now = options.now ?? (() => new Date());
+  const events = options.events ?? (typeof window === "undefined" ? undefined : window);
+  const retryEvery = options.retryEvery ?? 15_000;
 
-  /** The file list as the server holds it now: listed the first time, followed by changes after. */
-  const refresh = async (): AsyncResult<readonly ListEntry[], VaultAccessFailed> => {
-    if (listed === undefined) {
-      const listing = await server.list();
-      if (listing._tag === "Err") return err(accessFailed(listing.error));
-      listed = { entries: [...listing.value.entries], cursor: listing.value.cursor };
-      return ok(listed.entries);
-    }
-    const changes = await server.changesSince(listed.cursor);
-    if (changes._tag === "Err") return err(accessFailed(changes.error));
-    listed = {
-      entries: applyChanges(listed.entries, changes.value.changes),
-      cursor: changes.value.cursor,
-    };
-    return ok(listed.entries);
+  /** The file list as the server last gave it. */
+  let listed: CachedListing | undefined;
+  /** The changes not yet sent, oldest first. */
+  let pending: PendingChange[] = [];
+  /**
+   * A version Kushi was given for a change made offline, and the server's
+   * version it became once sent: the note Kushi holds is that version.
+   */
+  const sentAs = new Map<NotePath, { readonly token: string; readonly server: ServerVersion }>();
+  let online = true;
+  let offlineAll = options.offlineAll?.read() ?? false;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
   };
 
+  /** What the cache holds, loaded once before anything else. */
+  let loading: Promise<void> | undefined;
+  const loaded = () => {
+    loading ??= (async () => {
+      listed = await cache.readListing();
+      pending = [...(await cache.readPending())];
+    })();
+    return loading;
+  };
+
+  const savePending = () => cache.writePending([...pending]);
+
+  // The connection --------------------------------------------------------
+
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const setOnline = (value: boolean) => {
+    if (value === online) return;
+    online = value;
+    clearTimeout(retry);
+    retry = undefined;
+    if (!online) retry = setTimeout(() => void reconnect(), retryEvery);
+    notify();
+    if (online) void sendPending();
+  };
+
+  /** `result`, telling the connection what it found: through, or not reached. */
+  const reached = <T, E extends { readonly _tag: string }>(result: Result<T, E>): Result<T, E> => {
+    if (result._tag === "Ok") setOnline(true);
+    else if (unreachableServer(result.error)) setOnline(false);
+    return result;
+  };
+
+  // The file list ---------------------------------------------------------
+
+  /** Brings the file list up to date with the server, and keeps it. */
+  const refresh = async (): AsyncResult<void, RequestError> => {
+    if (listed === undefined) {
+      const listing = reached(await server.list());
+      if (listing._tag === "Err") return listing;
+      listed = { entries: listing.value.entries, cursor: listing.value.cursor };
+    } else {
+      const changes = reached(await server.changesSince(listed.cursor));
+      if (changes._tag === "Err") return changes;
+      listed = {
+        entries: applyChanges(listed.entries, changes.value.changes),
+        cursor: changes.value.cursor,
+      };
+    }
+    await cache.writeListing(listed);
+    if (offlineAll) void fetchAll();
+    return ok(undefined);
+  };
+
+  /** Puts what a request to the server did into the file list, before the next refresh. */
+  const listedNow = (entry: ListEntry) => {
+    if (listed === undefined) return;
+    const others = listed.entries.filter((each) => each.path !== entry.path);
+    listed = { ...listed, entries: [...others, entry] };
+  };
+
+  /** The file list as this device has it: the server's, with the changes waiting on top. */
+  const localEntries = (): Map<NotePath, ListEntry> => {
+    const entries = new Map((listed?.entries ?? []).map((entry) => [entry.path, entry]));
+    const addFolders = (path: NotePath) => {
+      for (const folder of foldersAbove(path)) {
+        if (!entries.has(folder)) entries.set(folder, { kind: "folder", path: folder });
+      }
+    };
+    for (const change of pending) {
+      switch (change.type) {
+        case "write":
+        case "create":
+          addFolders(change.path);
+          entries.set(change.path, {
+            kind: "file",
+            path: change.path,
+            version: change.token,
+            hash: "",
+          });
+          break;
+        case "createFolder":
+          addFolders(change.path);
+          entries.set(change.path, { kind: "folder", path: change.path });
+          break;
+        case "removeFolder":
+          entries.delete(change.path);
+          break;
+        default:
+          unreachable(change);
+      }
+    }
+    return entries;
+  };
+
+  /** The version Kushi knows the file at `path` by, for the server's `version` of it. */
+  const shownVersion = (path: NotePath, version: string): string => {
+    const sent = sentAs.get(path);
+    return sent?.server === version ? sent.token : version;
+  };
+
+  /** The server's version for the version `expected` Kushi holds of `path`. */
+  const serverVersion = (path: NotePath, expected: string): ServerVersion => {
+    const sent = sentAs.get(path);
+    return sent?.token === expected ? sent.server : expected;
+  };
+
+  /** The version of the file at `path` on this device; undefined when no file is there. */
+  const localVersion = (path: NotePath): string | undefined => {
+    const entry = localEntries().get(path);
+    if (entry?.kind !== "file") return undefined;
+    return pending.some((change) => "token" in change && change.token === entry.version)
+      ? entry.version
+      : shownVersion(path, entry.version);
+  };
+
+  /** The note waiting to be sent at `path`, written or created offline. */
+  const waitingAt = (path: NotePath) =>
+    pending.findLast(
+      (change) => (change.type === "write" || change.type === "create") && change.path === path,
+    );
+
+  // Sending the pending list ----------------------------------------------
+
+  const keepNote = (note: CachedNote) => cache.writeNotes([note]);
+
+  /** Every path on the server: the names a conflict copy must not take. */
+  const takenPaths = (): ReadonlySet<string> => new Set<string>(localEntries().keys());
+
+  /**
+   * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
+   * offline kept when the server's note changed meanwhile. False when the
+   * server cannot be reached, to try again later.
+   */
+  const sendConflictCopy = async (path: NotePath, text: string): Promise<boolean> => {
+    const copy = conflictCopyPath(path, now(), takenPaths());
+    const created = reached(await server.create(copy, encodeUtf8(text)));
+    if (created._tag === "Ok") {
+      listedNow({ kind: "file", path: copy, ...created.value });
+      return true;
+    }
+    // A file stands where a folder above should be: the copy goes to the top.
+    if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
+      return sendConflictCopy(childPath(undefined, nameOf(path)), text);
+    }
+    return !(created.error._tag === "ServerUnreachable" || created.error._tag === "Forbidden");
+  };
+
+  /**
+   * Sends one change. "sent" with the server's version of a note when it
+   * has one; "stop" when the server cannot be reached or refuses this
+   * device, so the change stays and the list waits.
+   */
+  type Sent = { readonly _tag: "sent"; readonly version?: ServerVersion } | { readonly _tag: "stop" };
+  const sent = (version?: ServerVersion): Sent =>
+    version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
+  const stopOn = (error: RequestError): Sent | undefined =>
+    error._tag === "ServerUnreachable" || error._tag === "Forbidden" ||
+    error._tag === "IncompatibleApiVersion"
+      ? { _tag: "stop" }
+      : undefined;
+
+  const createSent = async (path: NotePath, text: string, token: string): Promise<Sent> => {
+    const created = reached(await server.create(path, encodeUtf8(text)));
+    if (created._tag === "Ok") {
+      const { version, hash } = created.value;
+      listedNow({ kind: "file", path, version, hash });
+      sentAs.set(path, { token, server: version });
+      await keepNote({ path, text, version, hash });
+      return sent(version);
+    }
+    const error = created.error;
+    if (error._tag === "AlreadyExists" || error._tag === "FileNotFound") {
+      return (await sendConflictCopy(path, text)) ? sent() : { _tag: "stop" };
+    }
+    return stopOn(error) ?? sent();
+  };
+
+  const sendOne = async (change: PendingChange): Promise<Sent> => {
+    switch (change.type) {
+      case "write": {
+        const { path, text, base, token } = change;
+        const written = reached(await server.write(path, encodeUtf8(text), base));
+        if (written._tag === "Ok") {
+          const { version, hash } = written.value;
+          listedNow({ kind: "file", path, version, hash });
+          sentAs.set(path, { token, server: version });
+          await keepNote({ path, text, version, hash });
+          return sent(version);
+        }
+        const error = written.error;
+        if (error._tag === "VersionConflict") {
+          return (await sendConflictCopy(path, text)) ? sent() : { _tag: "stop" };
+        }
+        // Deleted on the server meanwhile: the note comes back with what was written here.
+        if (error._tag === "FileNotFound") return createSent(path, text, token);
+        return stopOn(error) ?? sent();
+      }
+      case "create":
+        return createSent(change.path, change.text, change.token);
+      case "createFolder": {
+        const created = reached(await server.createFolder(change.path));
+        if (created._tag === "Ok" || !isRequestError(created.error)) return sent();
+        return stopOn(created.error) ?? sent();
+      }
+      case "removeFolder": {
+        const removed = reached(await server.deleteFolder(change.path));
+        if (removed._tag === "Ok" || !isRequestError(removed.error)) return sent();
+        return stopOn(removed.error) ?? sent();
+      }
+      default:
+        return unreachable(change);
+    }
+  };
+
+  /** Takes `change` off the list once sent; one written again meanwhile now builds on the server's `version`. */
+  const settle = (change: PendingChange, version: ServerVersion | undefined) => {
+    const index = pending.indexOf(change);
+    if (index !== -1) {
+      pending.splice(index, 1);
+      return;
+    }
+    if (!("token" in change)) return;
+    const later = pending.findIndex(
+      (each) => (each.type === "write" || each.type === "create") && each.path === change.path,
+    );
+    const replaced = pending[later];
+    if (replaced === undefined || !("text" in replaced)) return;
+    pending[later] =
+      version === undefined
+        ? { type: "create", path: replaced.path, text: replaced.text, token: replaced.token }
+        : {
+            type: "write",
+            path: replaced.path,
+            text: replaced.text,
+            base: version,
+            token: replaced.token,
+          };
+  };
+
+  /** Sends the pending list in order, one change at a time; one run at once. */
+  let sending: Promise<void> | undefined;
+  const sendPending = (): Promise<void> => {
+    sending ??= (async () => {
+      await loaded();
+      let sentAny = false;
+      for (;;) {
+        const change = pending[0];
+        if (change === undefined) break;
+        const outcome = await sendOne(change);
+        if (outcome._tag === "stop") return;
+        settle(change, outcome.version);
+        sentAny = true;
+        await savePending();
+      }
+      if (sentAny) {
+        await refresh();
+        notify();
+      }
+    })().finally(() => {
+      sending = undefined;
+    });
+    return sending;
+  };
+
+  /** Tries the server again; once it answers, the pending list goes. */
+  const reconnect = async () => {
+    await loaded();
+    const refreshed = await refresh();
+    if (refreshed._tag === "Err" && !online) {
+      clearTimeout(retry);
+      retry = setTimeout(() => void reconnect(), retryEvery);
+    }
+  };
+
+  events?.addEventListener("offline", () => setOnline(false));
+  events?.addEventListener("online", () => void reconnect());
+
+  /** Waits a change; sends it at once when the server can be reached. */
+  const enqueue = async (change: PendingChange) => {
+    pending.push(change);
+    await savePending();
+    if (online) void sendPending();
+  };
+
+  /** Whether a change goes to the server now, rather than into the pending list. */
+  const direct = () => online && pending.length === 0;
+
+  // Every note's text -----------------------------------------------------
+
+  let fetching: Promise<void> | undefined;
+  /** Downloads, in batches, every note the cache lacks or holds an older version of. */
+  const fetchAll = (): Promise<void> => {
+    fetching ??= (async () => {
+      const have = await cache.noteVersions();
+      const wanted = (listed?.entries ?? []).flatMap((entry) =>
+        entry.kind === "file" && isNote(entry.path) && have.get(entry.path) !== entry.version
+          ? [entry.path]
+          : [],
+      );
+      for (let start = 0; start < wanted.length; start += BATCH) {
+        const read = reached(await server.readMany(wanted.slice(start, start + BATCH)));
+        if (read._tag === "Err") return;
+        await cache.writeNotes(read.value);
+      }
+    })().finally(() => {
+      fetching = undefined;
+    });
+    return fetching;
+  };
+
+  // The vault -------------------------------------------------------------
+
   const readFile = async (path: NotePath) => {
-    const read = await server.read(path);
+    const read = reached(await server.read(path));
     if (read._tag === "Ok") return read;
     return err(read.error._tag === "FileNotFound" ? read.error : accessFailed(read.error));
   };
 
-  return {
+  /** The note at `path` as the cache holds it, for when the server cannot be reached. */
+  const cachedNote = async (path: NotePath) => {
+    if (listed !== undefined && localEntries().get(path)?.kind !== "file") {
+      return err(new FileNotFound(path));
+    }
+    const note = await cache.readNote(path);
+    return note === undefined
+      ? err(new VaultAccessFailed(new Offline()))
+      : ok({ text: note.text, version: versionOf(shownVersion(path, note.version)) });
+  };
+
+  const vault: Vault = {
     name,
     listTree: async () => {
-      const entries = await refresh();
-      return entries._tag === "Err" ? entries : ok(treeOf(entries.value));
+      await loaded();
+      if (online && pending.length > 0) await sendPending();
+      const refreshed = await refresh();
+      if (refreshed._tag === "Err") {
+        const offlineWithList = unreachableServer(refreshed.error) && listed !== undefined;
+        if (!offlineWithList) return err(accessFailed(refreshed.error));
+      }
+      return ok(treeOf([...localEntries().values()]));
     },
     readNote: async (path) => {
-      const read = await readFile(path);
-      if (read._tag === "Err") return read;
+      await loaded();
+      const waiting = waitingAt(path);
+      if (waiting !== undefined && "text" in waiting) {
+        return ok({ text: waiting.text, version: versionOf(waiting.token) });
+      }
+      const read = await server.read(path);
+      reached(read);
+      if (read._tag === "Err") {
+        if (unreachableServer(read.error)) return cachedNote(path);
+        return err(read.error._tag === "FileNotFound" ? read.error : accessFailed(read.error));
+      }
       const text = decodeUtf8(read.value.content);
       if (text._tag === "Err") return err(new NotUtf8(path));
-      return ok({ text: text.value, version: versionOf(read.value.version) });
+      const { version, hash } = read.value;
+      await keepNote({ path, text: text.value, version, hash });
+      return ok({ text: text.value, version: versionOf(shownVersion(path, version)) });
     },
     readBytes: async (path) => {
       const read = await readFile(path);
       return read._tag === "Err" ? read : ok(read.value.content);
     },
     writeNote: async (path, text, expected) => {
-      const written = await server.write(path, encodeUtf8(text), expected.token);
-      return written._tag === "Err"
-        ? err(writeError(written.error))
-        : ok(versionOf(written.value.version));
+      await loaded();
+      if (direct()) {
+        const written = reached(
+          await server.write(path, encodeUtf8(text), serverVersion(path, expected.token)),
+        );
+        if (written._tag === "Ok") {
+          const { version, hash } = written.value;
+          listedNow({ kind: "file", path, version, hash });
+          sentAs.delete(path);
+          await keepNote({ path, text, version, hash });
+          return ok(versionOf(version));
+        }
+        if (!unreachableServer(written.error)) return err(writeError(written.error));
+      }
+      const current = localVersion(path);
+      if (current === undefined) return err(new FileNotFound(path));
+      if (current !== expected.token) return err(new ChangedOutside(path));
+      const token = `offline-${crypto.randomUUID()}`;
+      const waiting = waitingAt(path);
+      if (waiting !== undefined && "text" in waiting) {
+        pending[pending.indexOf(waiting)] = { ...waiting, text, token };
+        await savePending();
+        if (online) void sendPending();
+      } else {
+        await enqueue({ type: "write", path, text, base: serverVersion(path, expected.token), token });
+      }
+      return ok(versionOf(token));
     },
     createNote: async (path, text) => {
-      const created = await server.create(path, encodeUtf8(text));
-      return created._tag === "Err"
-        ? err(createError(created.error))
-        : ok(versionOf(created.value.version));
+      await loaded();
+      if (direct()) {
+        const created = reached(await server.create(path, encodeUtf8(text)));
+        if (created._tag === "Ok") {
+          const { version, hash } = created.value;
+          listedNow({ kind: "file", path, version, hash });
+          await keepNote({ path, text, version, hash });
+          return ok(versionOf(version));
+        }
+        if (!unreachableServer(created.error)) return err(createError(created.error));
+      }
+      const entries = localEntries();
+      if (entries.has(path)) return err(new AlreadyExists(path));
+      if (foldersAbove(path).some((folder) => entries.get(folder)?.kind === "file")) {
+        return err(new FileNotFound(path));
+      }
+      const token = `offline-${crypto.randomUUID()}`;
+      await enqueue({ type: "create", path, text, token });
+      return ok(versionOf(token));
     },
     readVersion: async (path) => {
-      const entries = await refresh();
-      if (entries._tag === "Err") return entries;
-      const entry = entries.value.find((listedEntry) => listedEntry.path === path);
-      return entry?.kind === "file" ? ok(versionOf(entry.version)) : err(new FileNotFound(path));
+      await loaded();
+      const refreshed = await refresh();
+      if (refreshed._tag === "Err" && !(unreachableServer(refreshed.error) && listed !== undefined)) {
+        return err(accessFailed(refreshed.error));
+      }
+      const version = localVersion(path);
+      return version === undefined ? err(new FileNotFound(path)) : ok(versionOf(version));
     },
     // The protocol has no move yet: the file is copied, then the original
     // deleted only if it is still the version copied. Moving on the server
@@ -169,18 +609,66 @@ export const kushiServerVault = (name: string, server: ServerVault): Vault => {
       return err(writeError(deleted.error));
     },
     createFolder: async (path) => {
-      const created = await server.createFolder(path);
-      return created._tag === "Err" ? err(createError(created.error)) : ok(undefined);
+      await loaded();
+      if (direct()) {
+        const created = reached(await server.createFolder(path));
+        if (created._tag === "Ok") {
+          listedNow({ kind: "folder", path });
+          return ok(undefined);
+        }
+        if (!unreachableServer(created.error)) return err(createError(created.error));
+      }
+      const entries = localEntries();
+      if (entries.has(path)) return err(new AlreadyExists(path));
+      if (foldersAbove(path).some((folder) => entries.get(folder)?.kind === "file")) {
+        return err(new FileNotFound(path));
+      }
+      await enqueue({ type: "createFolder", path });
+      return ok(undefined);
     },
     removeEmptyFolder: async (path) => {
-      const removed = await server.deleteFolder(path);
-      if (removed._tag === "Ok") return ok(undefined);
-      const error = removed.error;
-      return err(
-        error instanceof FolderNotEmpty || error instanceof FileNotFound
-          ? error
-          : accessFailed(error),
-      );
+      await loaded();
+      if (direct()) {
+        const removed = reached(await server.deleteFolder(path));
+        if (removed._tag === "Ok") {
+          if (listed !== undefined) {
+            listed = { ...listed, entries: listed.entries.filter((each) => each.path !== path) };
+          }
+          return ok(undefined);
+        }
+        const error = removed.error;
+        if (error instanceof FolderNotEmpty || error instanceof FileNotFound) return err(error);
+        if (!unreachableServer(error)) return err(accessFailed(error));
+      }
+      const entries = localEntries();
+      if (entries.get(path)?.kind !== "folder") return err(new FileNotFound(path));
+      if ([...entries.keys()].some((each) => each !== path && isWithin(each, path))) {
+        return err(new FolderNotEmpty(path));
+      }
+      await enqueue({ type: "removeFolder", path });
+      return ok(undefined);
+    },
+  };
+
+  return {
+    ...vault,
+    // Renaming and moving wait for the connection (ADR 0011).
+    moveFile: async (from, to, expected) =>
+      online ? vault.moveFile(from, to, expected) : err(new VaultAccessFailed(new Offline())),
+    remote: {
+      online: () => online,
+      offlineAll: () => offlineAll,
+      setOfflineAll: (on) => {
+        if (on === offlineAll) return;
+        offlineAll = on;
+        options.offlineAll?.write(on);
+        notify();
+        if (on) void loaded().then(fetchAll);
+      },
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
     },
   };
 };

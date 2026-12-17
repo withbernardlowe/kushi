@@ -129,6 +129,9 @@ const parseEntry = (value: unknown): ListEntry | undefined => {
   return { kind: "file", path, version, hash };
 };
 
+/** An entry of the file list as JSON gives it back; undefined when it is not one. */
+export const parseListEntry = parseEntry;
+
 const parseEntries = (value: unknown): ListEntry[] | undefined => {
   if (!Array.isArray(value)) return undefined;
   const entries = value.map(parseEntry);
