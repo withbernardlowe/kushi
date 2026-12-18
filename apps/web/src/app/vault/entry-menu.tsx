@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import { itemsIn, moveFocus } from "../shell/menu.ts";
-import { OFFLINE_RENAME } from "./remote-status.ts";
+import { type NewKeyPage, OFFLINE_NEW_KEY, OFFLINE_RENAME } from "./remote-status.ts";
 
 /** Where a row's menu opens: for which entry, and at which point of the viewport. */
 export type MenuAt = {
@@ -18,6 +18,10 @@ export type MenuAt = {
  * 搬移到…. Focus goes to its first item; Esc or a click outside closes it,
  * focus going back to the row. Offline on a remote vault both are off, the
  * menu saying why (離線時無法改名).
+ *
+ * On a Kushi server a last item, set apart, opens the account page in a new
+ * tab with the form for a new integration key filled in for the entry; it
+ * is off while the server cannot be reached (離線時無法建立整合金鑰).
  */
 export const EntryMenu = (props: {
   readonly at: MenuAt | undefined;
@@ -26,10 +30,13 @@ export const EntryMenu = (props: {
   readonly onClose: (path: NotePath) => void;
   /** Renaming and moving wait for the connection. */
   readonly offline?: boolean;
+  /** Where the vault makes integration keys; absent when it makes none. */
+  readonly newKey?: NewKeyPage | undefined;
 }) => {
-  const { at, onClose } = props;
+  const { at, onClose, newKey } = props;
   const offline = props.offline === true;
   const reasonId = useId();
+  const newKeyReasonId = useId();
   const menu = useRef<HTMLDivElement>(null);
   // Choosing an item sends focus to what it opens, not back to the row.
   const chosen = useRef(false);
@@ -91,10 +98,35 @@ export const EntryMenu = (props: {
           </>,
         )}
         {menuItem(props.onMove, "搬移到…")}
+        {newKey !== undefined && (
+          <>
+            <hr className="menu-separator" aria-hidden="true" />
+            <button
+              type="button"
+              className="menu-item"
+              role="menuitem"
+              aria-disabled={newKey.offline ? true : undefined}
+              aria-describedby={newKey.offline ? newKeyReasonId : undefined}
+              onClick={() => {
+                if (at === undefined || newKey.offline) return;
+                // Focus goes back to the row, as the page opens in another tab.
+                menu.current?.hidePopover();
+                window.open(newKey.address(at.path, at.folder), "_blank", "noopener,noreferrer");
+              }}
+            >
+              {at?.folder === true ? "為這個目錄建立整合金鑰…" : "為這個檔案建立整合金鑰…"}
+            </button>
+          </>
+        )}
       </div>
       {offline && (
         <p id={reasonId} className="menu-note">
           {OFFLINE_RENAME}
+        </p>
+      )}
+      {newKey?.offline === true && (
+        <p id={newKeyReasonId} className="menu-note">
+          {OFFLINE_NEW_KEY}
         </p>
       )}
     </div>

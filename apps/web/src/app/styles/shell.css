@@ -275,12 +275,25 @@
   color: var(--ink-muted);
 }
 
+/* Sets a group of items apart from the ones above. */
+.menu-separator {
+  margin: var(--space-1) 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
 /* Why the items above are off, under them, quieter. */
 .menu-note {
   margin: var(--space-1) 0 0;
   padding: var(--space-1) var(--space-3) 0;
   border-top: 1px solid var(--line);
   color: var(--ink-muted);
+}
+
+/* A second reason goes under the first, in the same block. */
+.menu-note + .menu-note {
+  margin-block-start: 0;
+  border-top: none;
 }
 
 .menu-item {
