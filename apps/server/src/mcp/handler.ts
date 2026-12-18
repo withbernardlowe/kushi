@@ -6,7 +6,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
-import { parseGrantProps } from "../oauth/grant.ts";
+import { grantCredential } from "../oauth/grant.ts";
 import type { McpGrant } from "./grant.ts";
 import { registerHistoryTools } from "./history.ts";
 import { registerNoteTools } from "./notes.ts";
@@ -28,9 +28,9 @@ export class McpHandler extends WorkerEntrypoint {
   declare readonly ctx: OAuthResourceContext<Record<string, unknown>>;
 
   override async fetch(request: Request): Promise<Response> {
-    const props = parseGrantProps(this.ctx.props);
-    if (props === undefined) return Response.json({ error: "forbidden" }, { status: 403 });
-    const grant: McpGrant = { env: this.env, auth: this.ctx.auth, props };
+    const credential = grantCredential(this.ctx.auth, this.ctx.props);
+    if (credential === undefined) return Response.json({ error: "forbidden" }, { status: 403 });
+    const grant: McpGrant = { env: this.env, credential };
     const handler = createMcpHandler(() => kushiMcpServer(grant), {
       route: MCP_ROUTE,
       // The OAuth provider answers CORS for any origin, as for the API: a
