@@ -40,12 +40,14 @@ import {
   type LocalFolderFailed,
   type MirrorError,
   type MirrorReport,
+  nextRetryDelay,
   type RequestError,
   type ServerVault,
   type ServerVersion,
   syncMirror,
   type TooLarge,
   type Unsubscribe,
+  type UnsyncedFile,
   type VaultAdapter,
   type VersionConflict,
 } from "@kushi/core/sync/index.ts";
@@ -80,7 +82,10 @@ export type LocalCopyOptions = {
    * Obsidian say (ms); 10 s by default, as `kushi sync --watch`.
    */
   readonly lookEvery?: number;
-  /** How long to wait, the server unreachable, before syncing again (ms). */
+  /**
+   * How long to wait, the server unreachable, before syncing again (ms).
+   * Files the server failed on are tried again as `nextRetryDelay` says.
+   */
   readonly retryEvery?: number;
   /** The time now, which names conflict copies. */
   readonly now?: () => Date;
@@ -112,6 +117,7 @@ const REQUEST_FAILED = {
   Forbidden: accessFailed,
   IncompatibleApiVersion: accessFailed,
   ServerUnreachable: accessFailed,
+  ServerFailed: accessFailed,
 } as const;
 
 /** Reading a note from the server failed: it is not there, or the server could not be used. */
@@ -206,6 +212,11 @@ export const localCopyAdapter = (
   const dirty = new Set<string>();
   /** The versions on the server of the notes read from it, not yet in the folder. */
   const fromServer = new Map<NotePath, ServerVersion>();
+  /** The files the last sync left unsynced (沒同步的檔案). */
+  let unsynced: readonly UnsyncedFile[] = [];
+  /** How long the files the server failed on wait to be tried again, and until when. */
+  let retryDelay: number | undefined;
+  let retryAt: Date | undefined;
 
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -254,6 +265,7 @@ export const localCopyAdapter = (
         notify();
       }
       const sent = new Set(dirty);
+      const before = await fingerprintOf(opened);
       const report = yield* await syncMirror({
         local: opened,
         remote: server,
@@ -276,7 +288,10 @@ export const localCopyAdapter = (
       state = Promise.resolve(ok(next));
       yield* await writeSyncState(folder, next);
       for (const path of sent) dirty.delete(path);
-      lastLocal = await fingerprintOf(opened);
+      const after = await fingerprintOf(opened);
+      // The folder changed while this sync ran, and not by it (a file too
+      // large deleted meanwhile, say): the next look sees it and syncs again.
+      lastLocal = after !== before && changedHere(report).length === 0 ? before : after;
       settling = undefined;
       return { report, sent };
     });
@@ -317,7 +332,15 @@ export const localCopyAdapter = (
           const { report, sent } = synced.value;
           tell([...changedHere(report), ...changedOutside(report, sent)]);
           follow(report.cursor);
-        } else if (synced.error._tag === "ServerUnreachable") {
+          unsynced = report.unsynced;
+          const failed = unsynced.some((file) => file.reason._tag === "ServerFailed");
+          retryDelay = nextRetryDelay(retryDelay, failed);
+          retryAt = retryDelay === undefined ? undefined : new Date(Date.now() + retryDelay);
+          if (retryDelay !== undefined) schedule(retryDelay);
+        } else if (
+          synced.error._tag === "ServerUnreachable" ||
+          synced.error._tag === "ServerFailed"
+        ) {
           online = false;
           schedule(retryEvery);
         }
@@ -505,6 +528,9 @@ export const localCopyAdapter = (
       vaultId: options.vaultId,
       localFolder: folder.name,
       download: () => progress,
+      unsynced: () => unsynced,
+      retryAt: () => retryAt,
+      retryNow: () => void sync(),
       offlineAccess: () => "folder",
       setOfflineAccess: (access) => {
         options.offlineAccess.write(access);

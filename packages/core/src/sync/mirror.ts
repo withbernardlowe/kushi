@@ -5,15 +5,7 @@
 // from the base changed; when both changed, the server's version stays at the
 // path and the local one goes to a conflict copy (衝突副本), so no change is
 // lost.
-import {
-  type AsyncResult,
-  err,
-  gen,
-  mapError,
-  ok,
-  panic,
-  type Result,
-} from "../lib/result/index.ts";
+import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { decodeUtf8 } from "../lib/utf8/index.ts";
 import { conflictCopyName } from "../core/saving/index.ts";
@@ -34,12 +26,12 @@ import {
   IGNORE_FILE_PATH,
   parseExcludedPaths,
 } from "./excluded-paths.ts";
+import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import {
   type ContentHash,
   type ListedFile,
   type RequestError,
-  ServerUnreachable,
   type ServerVault,
   type ServerVersion,
   type TooLarge,
@@ -73,6 +65,22 @@ export type SkippedPath = {
   readonly detail?: string;
 };
 
+/**
+ * Why a file did not sync this time. It stays as it is on both sides, and
+ * the next sync tries it again.
+ */
+export type UnsyncedReason =
+  /**
+   * Larger than the server takes: `size` bytes, over `limit` (see
+   * `SIZE_LIMITS`). It is not sent until it shrinks, goes, or is excluded.
+   */
+  | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
+  /** The server failed on this file (a 5xx answer, `status`); tried again later. */
+  | { readonly _tag: "ServerFailed"; readonly status: number };
+
+/** A file that did not sync (沒同步的檔案), and why. */
+export type UnsyncedFile = { readonly path: string; readonly reason: UnsyncedReason };
+
 /** A file or folder that moved from one path to another. */
 export type MovedPath = { readonly from: string; readonly to: string };
 
@@ -93,6 +101,11 @@ export type MirrorReport = {
   readonly skipped: readonly SkippedPath[];
   /** Files the rules exclude that the server still holds (`kushi prune-ignored` removes them). */
   readonly excludedOnServer: readonly string[];
+  /**
+   * Files that did not sync (沒同步的檔案), by path: too large for the
+   * server, or the server failed on them. The rest synced all the same.
+   */
+  readonly unsynced: readonly UnsyncedFile[];
 };
 
 export type MirrorOptions = {
@@ -103,6 +116,8 @@ export type MirrorOptions = {
   readonly now: () => Date;
   /** Told how many of the `total` files this sync looks at it has gone through, from 0. */
   readonly onProgress?: (done: number, total: number) => void;
+  /** The size limits a file is held to before it is sent; every deployment's by default. */
+  readonly limits?: SizeLimits;
 };
 
 /** What stops a sync: the server or the local folder cannot be used at all. */
@@ -113,6 +128,8 @@ const FATAL: ReadonlySet<string> = new Set([
   "Forbidden",
   "IncompatibleApiVersion",
   "ServerUnreachable",
+  // Stops what it was part of; in the file by file sync, only that file.
+  "ServerFailed",
   "LocalFolderFailed",
 ]);
 
@@ -218,6 +235,7 @@ export const syncMirror = async (
   options: MirrorOptions,
 ): AsyncResult<MirrorReport, MirrorError> => {
   const { local, remote, now } = options;
+  const limits = options.limits ?? SIZE_LIMITS;
 
   const listing = await remote.list();
   if (listing._tag === "Err") return listing;
@@ -257,6 +275,7 @@ export const syncMirror = async (
   const movedOnServer: MovedPath[] = [];
   const movedLocally: MovedPath[] = [];
   const skipped: SkippedPath[] = [];
+  const unsynced: UnsyncedFile[] = [];
   const excludedOnServer = [...remoteFiles.keys()]
     .filter((path) => excluded(path, "file"))
     .toSorted(byPath);
@@ -276,6 +295,10 @@ export const syncMirror = async (
     skipped.push(detail === undefined ? { path, reason } : { path, reason, detail });
     keepBase(path);
   };
+  const leaveUnsynced = (path: string, reason: UnsyncedReason) => {
+    unsynced.push({ path, reason });
+    keepBase(path);
+  };
 
   /** Sends the local file at `path` to the server. Ok(true) when it got there. */
   const upload = (
@@ -289,6 +312,12 @@ export const syncMirror = async (
         return false;
       }
       const content = read.value;
+      const size = content.byteLength;
+      const limit = exceededLimit(path, content, limits);
+      if (limit !== undefined) {
+        leaveUnsynced(path, { _tag: "TooLarge", size, limit });
+        return false;
+      }
       const response: Result<
         Written,
         AlreadyExists | VersionConflict | FileNotFound | TooLarge | RequestError
@@ -296,14 +325,13 @@ export const syncMirror = async (
         remoteFile === undefined
           ? await remote.create(path, content)
           : await remote.write(remoteFile.path, content, remoteFile.version);
-      // A file too large stops the sync, as the server could not be used, for now.
-      const sent = yield* soft(
-        mapError(response, (error) =>
-          error._tag === "TooLarge" ? new ServerUnreachable(error) : error,
-        ),
-      );
+      const sent = yield* soft(response);
       if (sent._tag === "Err") {
-        skip(path, "changedDuringSync");
+        const problem = sent.error;
+        // The server's word on the limit is final.
+        if (problem._tag === "TooLarge") {
+          leaveUnsynced(path, { _tag: "TooLarge", size, limit: problem.limit });
+        } else skip(path, "changedDuringSync");
         return false;
       }
       nextFiles.set(path, sent.value.hash);
@@ -527,40 +555,38 @@ export const syncMirror = async (
   const total = allFiles.size;
   let done = 0;
   options.onProgress?.(done, total);
-  for (const raw of [...allFiles].toSorted(byPath)) {
-    if (done > 0) options.onProgress?.(done, total);
-    done += 1;
-    const path = toPath(raw);
-    if (path === undefined || excluded(raw, "file")) continue;
+  const DONE = ok(undefined);
+
+  /** Brings the file at `raw` in line on both sides. */
+  const syncFile = async (raw: string, path: NotePath): AsyncResult<void, MirrorError> => {
     const localHash = localFiles.get(raw);
     const remoteFile = remoteFiles.get(raw);
     const baseHash = baseFiles.get(raw);
 
     if (localHash === remoteFile?.hash) {
       if (localHash !== undefined) nextFiles.set(raw, localHash);
-      continue;
+      return DONE;
     }
     if (
       (localHash === undefined && localFolders.has(raw)) ||
       (remoteFile === undefined && remoteFolders.has(raw))
     ) {
       skip(raw, "kindClash");
-      continue;
+      return DONE;
     }
 
     if (remoteFile?.hash === baseHash) {
       // Only this device changed the file.
       if (localHash === undefined) {
-        if (remoteFile === undefined) continue;
+        if (remoteFile === undefined) return DONE;
         const deleted = soft(await remote.deleteFile(remoteFile.path, remoteFile.version));
         if (deleted._tag === "Err") return deleted;
         if (deleted.value._tag === "Err") skip(raw, "changedDuringSync");
         else deletedOnServer.push(raw);
-        continue;
+        return DONE;
       }
       const sent = await upload(path, remoteFile);
-      if (sent._tag === "Err") return sent;
-      continue;
+      return sent._tag === "Err" ? sent : DONE;
     }
 
     if (localHash === baseHash && localHash !== undefined && remoteFile === undefined) {
@@ -570,14 +596,13 @@ export const syncMirror = async (
       // Changed here meanwhile: the next sync sends it back.
       if (deleted.value._tag === "Err") skip(raw, "changedDuringSync");
       else deletedLocally.push(raw);
-      continue;
+      return DONE;
     }
 
     if (remoteFile === undefined) {
       // The server deleted a file changed here: the change wins.
       const sent = await upload(path, undefined);
-      if (sent._tag === "Err") return sent;
-      continue;
+      return sent._tag === "Err" ? sent : DONE;
     }
 
     if (localHash === baseHash || localHash === undefined) {
@@ -585,15 +610,23 @@ export const syncMirror = async (
       const fetched = await download(path, remoteFile, localHash);
       if (fetched._tag === "Err") return fetched;
       // Another program wrote the file while this sync ran: keep both.
-      if (fetched.value === "localChanged") {
-        const resolved = await resolveConflict(path, remoteFile);
-        if (resolved._tag === "Err") return resolved;
-      }
-      continue;
+      if (fetched.value === "localChanged") return resolveConflict(path, remoteFile);
+      return DONE;
     }
 
-    const resolved = await resolveConflict(path, remoteFile);
-    if (resolved._tag === "Err") return resolved;
+    return resolveConflict(path, remoteFile);
+  };
+
+  for (const raw of [...allFiles].toSorted(byPath)) {
+    if (done > 0) options.onProgress?.(done, total);
+    done += 1;
+    const path = toPath(raw);
+    if (path === undefined || excluded(raw, "file")) continue;
+    const synced = await syncFile(raw, path);
+    if (synced._tag === "Ok") continue;
+    // The server failed on this file alone: the others go on, it is tried again later.
+    if (synced.error._tag !== "ServerFailed") return synced;
+    leaveUnsynced(raw, { _tag: "ServerFailed", status: synced.error.status });
   }
 
   if (total > 0) options.onProgress?.(total, total);
@@ -616,6 +649,7 @@ export const syncMirror = async (
     conflictCopies,
     skipped,
     excludedOnServer,
+    unsynced: unsynced.toSorted((a, b) => byPath(a.path, b.path)),
   });
 };
 

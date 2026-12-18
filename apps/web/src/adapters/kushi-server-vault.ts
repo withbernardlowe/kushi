@@ -120,6 +120,7 @@ const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestEr
     case "Forbidden":
     case "IncompatibleApiVersion":
     case "ServerUnreachable":
+    case "ServerFailed":
       return accessFailed(error);
     default:
       return unreachable(error);
@@ -205,12 +206,14 @@ const BATCH = 200;
 /** Whether `error` says the server could not be reached, rather than refused. */
 const isRequestError = (error: { readonly _tag: string }): error is RequestError =>
   error._tag === "ServerUnreachable" ||
+  error._tag === "ServerFailed" ||
   error._tag === "Unauthenticated" ||
   error._tag === "Forbidden" ||
   error._tag === "IncompatibleApiVersion";
 
+// A server failing (5xx) is taken as out of reach here, as before it was told apart.
 const unreachableServer = (error: { readonly _tag: string }): boolean =>
-  error._tag === "ServerUnreachable";
+  error._tag === "ServerUnreachable" || error._tag === "ServerFailed";
 
 /**
  * The vault `name` on a Kushi server, through `server`. The file list stays
@@ -482,6 +485,7 @@ export const kushiServerAdapter = (
     return !(
       created.error._tag === "TooLarge" ||
       created.error._tag === "ServerUnreachable" ||
+      created.error._tag === "ServerFailed" ||
       created.error._tag === "Unauthenticated" ||
       created.error._tag === "Forbidden"
     );
@@ -501,6 +505,7 @@ export const kushiServerAdapter = (
   const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
     error._tag === "TooLarge" ||
     error._tag === "ServerUnreachable" ||
+    error._tag === "ServerFailed" ||
     error._tag === "Unauthenticated" ||
     error._tag === "Forbidden" ||
     error._tag === "IncompatibleApiVersion"

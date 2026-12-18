@@ -177,8 +177,22 @@ export class ServerUnreachable {
   constructor(readonly cause: unknown) {}
 }
 
+/**
+ * The server answered, but failed on the request (a 5xx answer, `status`):
+ * it can be reached, and another request, or the same one later, may work.
+ */
+export class ServerFailed {
+  readonly _tag = "ServerFailed";
+  constructor(readonly status: number) {}
+}
+
 /** What any request can fail with, besides what is particular to it. */
-export type RequestError = Unauthenticated | Forbidden | IncompatibleApiVersion | ServerUnreachable;
+export type RequestError =
+  | Unauthenticated
+  | Forbidden
+  | IncompatibleApiVersion
+  | ServerUnreachable
+  | ServerFailed;
 
 /** How a move treats the links to what it moves. */
 export type MoveOptions = {

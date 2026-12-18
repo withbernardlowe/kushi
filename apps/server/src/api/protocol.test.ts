@@ -21,6 +21,7 @@ import {
   API_VERSION,
   Forbidden,
   IncompatibleApiVersion,
+  ServerFailed,
   type ServerVault,
   TooLarge,
   Unauthenticated,
@@ -125,6 +126,23 @@ describeProtocolContract(open, {
 });
 
 describe("over HTTP", () => {
+  test("a server failing on a request (5xx) reaches the client as ServerFailed, not out of reach", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const failing = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: device(token),
+      fetch: async (url, init) =>
+        init.method === "PUT"
+          ? new Response("Internal Server Error", { status: 502 })
+          : worker.default.fetch(url, init),
+    });
+
+    const created = await failing.create(notePath("a.md"), encodeUtf8("a"));
+
+    expect(created._tag === "Err" ? created.error : undefined).toEqual(new ServerFailed(502));
+  });
+
   test("a client speaking a protocol version this server does not is refused, with the server's version", async () => {
     const vault = await createVault(token, crypto.randomUUID());
 

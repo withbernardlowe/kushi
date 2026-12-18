@@ -5,8 +5,14 @@ import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault } from "./memory-server.ts";
-import { EMPTY_MIRROR_BASE, type MirrorBase, type MirrorReport, syncMirror } from "./mirror.ts";
-import { type ServerVault, Unauthenticated } from "./protocol.ts";
+import {
+  EMPTY_MIRROR_BASE,
+  type MirrorBase,
+  type MirrorOptions,
+  type MirrorReport,
+  syncMirror,
+} from "./mirror.ts";
+import { ServerFailed, type ServerVault, ServerUnreachable, Unauthenticated } from "./protocol.ts";
 
 const path = (raw: string): NotePath =>
   match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
@@ -49,8 +55,9 @@ const sync = async (
   local: MemoryLocalFolder,
   remote: ServerVault,
   base: MirrorBase,
+  options: Partial<MirrorOptions> = {},
 ): Promise<MirrorReport> =>
-  match(await syncMirror({ local, remote, base, now: () => AT }), {
+  match(await syncMirror({ local, remote, base, now: () => AT, ...options }), {
     Ok: ({ value }) => value,
     Err: ({ error }) => panic("sync failed", error),
   });
@@ -172,6 +179,110 @@ describe("a mirror the server stops accepting the sign-in of", () => {
     });
 
     expect(synced).toEqual(err(new Unauthenticated()));
+  });
+});
+
+describe("a file the server would not take", () => {
+  // Small limits, so the test need not hold 100 MB.
+  const limits = { attachment: 10, note: 8, unhashedUpload: 10 };
+
+  test("is left unsent and reported with its size and the limit; the other files sync", async () => {
+    const remote = createMemoryServerVault({ files: {} }, { limits });
+    const local = createMemoryLocalFolder({
+      "a.md": "short",
+      "錄影.mp4": "x".repeat(12),
+      "長.md": "y".repeat(9),
+    });
+
+    const report = await sync(local, remote, EMPTY_MIRROR_BASE, { limits });
+
+    expect(await serverFiles(remote)).toEqual({ "a.md": "short" });
+    expect(report.unsynced).toEqual([
+      { path: "錄影.mp4", reason: { _tag: "TooLarge", size: 12, limit: 10 } },
+      { path: "長.md", reason: { _tag: "TooLarge", size: 9, limit: 8 } },
+    ]);
+    expect(report.base.files).not.toHaveProperty("錄影.mp4");
+  });
+
+  test("once it shrinks, the next sync sends it and reports nothing", async () => {
+    const remote = createMemoryServerVault({ files: {} }, { limits });
+    const local = createMemoryLocalFolder({ "錄影.mp4": "x".repeat(12) });
+    const { base } = await sync(local, remote, EMPTY_MIRROR_BASE, { limits });
+
+    await local.write(path("錄影.mp4"), encodeUtf8("small"), local.hashOf(path("錄影.mp4")));
+    const report = await sync(local, remote, base, { limits });
+
+    expect(report.unsynced).toEqual([]);
+    expect(await serverFiles(remote)).toEqual({ "錄影.mp4": "small" });
+  });
+
+  test("refused by the server as too large, is reported with the server's limit", async () => {
+    const remote = createMemoryServerVault({ files: {} }, { limits: { ...limits, attachment: 4 } });
+    const local = createMemoryLocalFolder({ "a.png": "x".repeat(6), "b.md": "b" });
+
+    const report = await sync(local, remote, EMPTY_MIRROR_BASE, { limits });
+
+    expect(report.unsynced).toEqual([
+      { path: "a.png", reason: { _tag: "TooLarge", size: 6, limit: 4 } },
+    ]);
+    expect(await serverFiles(remote)).toEqual({ "b.md": "b" });
+  });
+});
+
+describe("a file the server fails on", () => {
+  /** `memory`, but failing with `error` on any upload or read of the file at `broken`. */
+  const failingOn = (
+    memory: ServerVault,
+    broken: string,
+    error: ServerFailed | ServerUnreachable,
+  ): ServerVault => ({
+    ...memory,
+    create: async (at, content) => (at === broken ? err(error) : memory.create(at, content)),
+    write: async (at, content, expected) =>
+      at === broken ? err(error) : memory.write(at, content, expected),
+    read: async (at) => (at === broken ? err(error) : memory.read(at)),
+  });
+
+  test("with a 5xx, only that file fails: the others sync, the report lists it", async () => {
+    const memory = createMemoryServerVault({ files: { "down.md": "theirs" } });
+    const remote = failingOn(memory, "b.md", new ServerFailed(503));
+    const local = createMemoryLocalFolder({ "a.md": "a", "b.md": "b", "c.md": "c" });
+
+    const report = await sync(local, remote, EMPTY_MIRROR_BASE);
+
+    expect(await serverFiles(memory)).toEqual({ "a.md": "a", "c.md": "c", "down.md": "theirs" });
+    expect(local.files()["down.md"]).toBe("theirs");
+    expect(report.unsynced).toEqual([
+      { path: "b.md", reason: { _tag: "ServerFailed", status: 503 } },
+    ]);
+    expect(report.base.files).not.toHaveProperty("b.md");
+  });
+
+  test("with a 5xx on a download, only that file fails", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "a", "b.md": "b" } });
+    const local = createMemoryLocalFolder({});
+
+    const report = await sync(
+      local,
+      failingOn(memory, "b.md", new ServerFailed(500)),
+      EMPTY_MIRROR_BASE,
+    );
+
+    expect(local.files()).toEqual({ "a.md": "a" });
+    expect(report.unsynced).toEqual([
+      { path: "b.md", reason: { _tag: "ServerFailed", status: 500 } },
+    ]);
+  });
+
+  test("out of reach, the sync stops as before", async () => {
+    const memory = createMemoryServerVault({ files: {} });
+    const unreachable = new ServerUnreachable("connection refused");
+    const remote = failingOn(memory, "b.md", unreachable);
+    const local = createMemoryLocalFolder({ "a.md": "a", "b.md": "b" });
+
+    const synced = await syncMirror({ local, remote, base: EMPTY_MIRROR_BASE, now: () => AT });
+
+    expect(synced).toEqual(err(unreachable));
   });
 });
 
