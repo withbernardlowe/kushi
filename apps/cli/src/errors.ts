@@ -6,7 +6,7 @@
 // code: the exit codes are a promise to the scripts calling `kushi`.
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalFolderFailed } from "@kushi/core/sync/local-folder.ts";
-import type { MirrorError } from "@kushi/core/sync/mirror.ts";
+import type { MirrorError, UnsyncedFile, UnsyncedReason } from "@kushi/core/sync/mirror.ts";
 import { API_VERSION, type RequestError } from "@kushi/core/sync/protocol.ts";
 import type { LoginError, LoopbackUnavailable, RevokeError } from "./server.ts";
 import type { StoreFailed } from "./store.ts";
@@ -145,6 +145,17 @@ export class NotRevoked {
   ) {}
 }
 
+/**
+ * A sync went through, but not every file synced: too large for the server,
+ * or the server failed on it. Exit code 1 when any is too large (a person has
+ * to shrink, delete or exclude it); 4 when the server failed on all of them
+ * (trying again later can help).
+ */
+export class NotAllSynced {
+  readonly _tag = "NotAllSynced";
+  constructor(readonly files: readonly UnsyncedFile[]) {}
+}
+
 // Sign in again (exit code 3) --------------------------------------------------
 
 /** No tokens for the server: the user never signed in there, or signed out. */
@@ -188,6 +199,15 @@ export class Unreachable {
   ) {}
 }
 
+/** The server answered with HTTP `status`, a 5xx: it failed on its side. */
+export class ServerError {
+  readonly _tag = "ServerError";
+  constructor(
+    readonly origin: string,
+    readonly status: number,
+  ) {}
+}
+
 // Update (exit code 5) -----------------------------------------------------------
 
 /** The server speaks API version `server`, which this CLI does not. */
@@ -207,6 +227,7 @@ export type CliError =
   | LocalFolderFailed
   | LoopbackUnavailable
   | MissingArgument
+  | NotAllSynced
   | NoVaultChosen
   | NoVaults
   | NotAKushiServer
@@ -215,6 +236,7 @@ export type CliError =
   | NotRevoked
   | NotSignedIn
   | RevocationRefused
+  | ServerError
   | SignInDenied
   | SignInExpired
   | SignInMismatched
@@ -232,7 +254,7 @@ export const fromRequestError = (
   origin: string,
   error: RequestError,
   vault?: string,
-): GrantRefused | Incompatible | SignInExpired | Unreachable => {
+): GrantRefused | Incompatible | ServerError | SignInExpired | Unreachable => {
   switch (error._tag) {
     case "Unauthenticated":
       return new SignInExpired(origin);
@@ -243,7 +265,7 @@ export const fromRequestError = (
     case "ServerUnreachable":
       return new Unreachable(origin, error.cause);
     case "ServerFailed":
-      return new Unreachable(origin, error);
+      return new ServerError(origin, error.status);
     default:
       return unreachable(error);
   }
@@ -290,6 +312,49 @@ export const fromRevokeError = (
     default:
       return unreachable(error);
   }
+};
+
+/** A size in bytes as megabytes, to one decimal at most: 120 MB, 1.5 MB. */
+const megabytes = (bytes: number): string =>
+  `${(bytes / 1_000_000).toLocaleString("zh-TW", { maximumFractionDigits: 1 })} MB`;
+
+const describeReason = (reason: UnsyncedReason): string => {
+  switch (reason._tag) {
+    case "TooLarge":
+      return `${megabytes(reason.size)}，超過 ${megabytes(reason.limit)} 的上限`;
+    case "ServerFailed":
+      return "伺服器出錯，下次同步再試";
+    default:
+      return unreachable(reason);
+  }
+};
+
+const graphemes = new Intl.Segmenter("zh-TW", { granularity: "grapheme" });
+
+/** Columns a terminal gives `text`: two for each wide (CJK) character. */
+const columns = (text: string): number =>
+  Array.from(graphemes.segment(text)).reduce((sum, { segment }) => {
+    const code = segment.codePointAt(0) ?? 0;
+    const wide =
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe30 && code <= 0xfe4f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6) ||
+      (code >= 0x20000 && code <= 0x3fffd);
+    return sum + (wide ? 2 : 1);
+  }, 0);
+
+/** The files that did not sync, one a line, each with why: the reasons lined up in a column. */
+export const describeUnsynced = (files: readonly UnsyncedFile[]): string => {
+  const width = Math.max(...files.map((file) => columns(file.path)));
+  const lines = files.map(
+    ({ path, reason }) =>
+      `  ${path}${" ".repeat(width - columns(path) + 4)}${describeReason(reason)}`,
+  );
+  return [`${files.length} 個檔案沒同步：`, ...lines].join("\n");
 };
 
 const MISSING: Record<MissingArgument["what"], string> = {
@@ -377,6 +442,11 @@ const DESCRIPTIONS: Descriptions = {
     code: 1,
   }),
 
+  NotAllSynced: ({ files }) => ({
+    message: describeUnsynced(files),
+    code: files.some((file) => file.reason._tag === "TooLarge") ? 1 : 4,
+  }),
+
   NotSignedIn: ({ origin }) => ({
     message: `還沒登入 ${origin}，請先執行 kushi login ${origin}`,
     code: 3,
@@ -400,6 +470,10 @@ const DESCRIPTIONS: Descriptions = {
 
   Unreachable: ({ origin, cause }) => ({
     message: `連不到 ${origin}（${String(cause)}），可以稍後再試。`,
+    code: 4,
+  }),
+  ServerError: ({ origin, status }) => ({
+    message: `${origin} 出錯了（HTTP ${status}），可以稍後再試。`,
     code: 4,
   }),
 
