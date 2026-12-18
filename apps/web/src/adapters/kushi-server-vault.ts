@@ -52,6 +52,7 @@ import {
   serverCapabilities,
   type ServerVault,
   type ServerVersion,
+  type TooLarge,
   type VersionConflict,
   type Written,
 } from "@kushi/core/sync/index.ts";
@@ -65,7 +66,7 @@ import {
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
-const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
+const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
 
 /** The server cannot be reached, and what was asked needs it: a move, or a note never downloaded. */
 export class Offline {
@@ -108,12 +109,13 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
 const versionOf = (token: string): FileVersion => ({ token });
 
 /** A write's own refusal, as the vault names it. */
-const writeError = (error: VersionConflict | FileNotFound | RequestError) => {
+const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestError) => {
   switch (error._tag) {
     case "VersionConflict":
       return new ChangedOutside(error.path);
     case "FileNotFound":
       return error;
+    case "TooLarge":
     case "Unauthenticated":
     case "Forbidden":
     case "IncompatibleApiVersion":
@@ -124,7 +126,7 @@ const writeError = (error: VersionConflict | FileNotFound | RequestError) => {
   }
 };
 
-const createError = (error: AlreadyExists | FileNotFound | RequestError) =>
+const createError = (error: AlreadyExists | FileNotFound | TooLarge | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
 
 /** A move's own refusal, as the vault names it. */
@@ -478,6 +480,7 @@ export const kushiServerAdapter = (
       return sendConflictCopy(childPath(undefined, nameOf(path)), text);
     }
     return !(
+      created.error._tag === "TooLarge" ||
       created.error._tag === "ServerUnreachable" ||
       created.error._tag === "Unauthenticated" ||
       created.error._tag === "Forbidden"
@@ -494,7 +497,9 @@ export const kushiServerAdapter = (
     | { readonly _tag: "stop" };
   const sent = (version?: ServerVersion): Sent =>
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
-  const stopOn = (error: RequestError): Sent | undefined =>
+  // A file too large stays waiting too: the server cannot take it as it is.
+  const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
+    error._tag === "TooLarge" ||
     error._tag === "ServerUnreachable" ||
     error._tag === "Unauthenticated" ||
     error._tag === "Forbidden" ||

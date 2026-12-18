@@ -12,6 +12,7 @@ import {
   HASH_HEADER,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
+import { exceededLimit, SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
@@ -228,6 +229,25 @@ class Api {
     });
   }
 
+  /**
+   * The refusal of an upload larger than the server takes (413 too_large),
+   * or undefined when it is within the limits: its own limit, a note's or an
+   * attachment's, then the one for uploads without a `Kushi-Hash`.
+   */
+  private tooLarge(request: Request, path: NotePath, content: Uint8Array): Response | undefined {
+    const limits = this.env.TEST_SIZE_LIMITS ?? SIZE_LIMITS;
+    const limit = exceededLimit(path, content, limits);
+    if (limit !== undefined) return refusal({ error: "too_large", limit });
+    if (request.headers.has(HASH_HEADER) || content.byteLength <= limits.unhashedUpload) {
+      return undefined;
+    }
+    return refusal({
+      error: "too_large",
+      limit: limits.unhashedUpload,
+      message: `An upload without ${HASH_HEADER} (the SHA-256 of its content) takes at most ${limits.unhashedUpload} bytes; send ${HASH_HEADER} to upload more.`,
+    });
+  }
+
   /** Moves a file or folder: the body is a `MoveBody`. */
   private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
     const body = await fromPromise(
@@ -319,6 +339,8 @@ class Api {
         );
       case "PUT files": {
         const content = new Uint8Array(await request.arrayBuffer());
+        const tooLarge = this.tooLarge(request, path, content);
+        if (tooLarge !== undefined) return tooLarge;
         if (createOnly) {
           return answer(await vault.create(path, content, this.actor()), (written) =>
             reply(201, written),
