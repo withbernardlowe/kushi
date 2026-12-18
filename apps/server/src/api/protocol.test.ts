@@ -285,6 +285,86 @@ describe("uploads without a Kushi-Hash", () => {
   });
 });
 
+/**
+ * A body of `size` bytes sent as a stream, so without a Content-Length;
+ * `pulled()` says how much of it the server read.
+ */
+const streamed = (size: number) => {
+  const chunk = 1024;
+  let sent = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      if (sent >= size) {
+        controller.close();
+        return;
+      }
+      const next = Math.min(chunk, size - sent);
+      sent += next;
+      controller.enqueue(crypto.getRandomValues(new Uint8Array(next)));
+    },
+  });
+  return { body, pulled: () => sent };
+};
+
+/** Uploads a stream to `path` over plain HTTP, creating it, with `headers` besides. */
+const putStream = async (
+  vault: string,
+  path: string,
+  body: ReadableStream<Uint8Array>,
+  headers = {},
+) =>
+  worker.default.fetch(`${ORIGIN}${apiPaths.file(vault, path)}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      [API_VERSION_HEADER]: String(API_VERSION),
+      "If-None-Match": "*",
+      ...headers,
+    },
+    body,
+  });
+
+describe("uploads without a Content-Length", () => {
+  test("without a Kushi-Hash, over their limit, are too large before the body is read to the end", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const upload = streamed(limits.unhashedUpload * 10);
+
+    const response = await putStream(vault, "附件/a.pdf", upload.body);
+
+    expect(response.status).toBe(413);
+    expect((await response.json<ErrorBody>()).limit).toBe(limits.unhashedUpload);
+    expect(upload.pulled()).toBeLessThan(limits.unhashedUpload * 2);
+  });
+
+  test("without a Kushi-Hash, within their limit, are taken", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await putStream(vault, "附件/a.pdf", streamed(limits.unhashedUpload).body);
+
+    expect(response.status).toBe(201);
+  });
+
+  test("of an attachment with a Kushi-Hash are a bad request, as R2 takes only a stream of known length", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const content = crypto.getRandomValues(new Uint8Array(1024));
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(content);
+        controller.close();
+      },
+    });
+
+    const response = await putStream(vault, "附件/a.png", body, {
+      [HASH_HEADER]: sha256Hex(content),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json<ErrorBody>()).toEqual(
+      expect.objectContaining({ error: "invalid_request" }),
+    );
+  });
+});
+
 describe("uploads with a Kushi-Hash", () => {
   test("whose content is not that hash are refused (400, hash_mismatch), and nothing is stored", async () => {
     const vault = await createVault(token, crypto.randomUUID());
@@ -338,8 +418,18 @@ describe("uploads with a Kushi-Hash", () => {
 describe("large attachments", () => {
   /** Every deployment's limits, not the tests' small ones: the Worker as deployed. */
   const deployed = { ...env, TEST_SIZE_LIMITS: SIZE_LIMITS };
-  const deployedFetch = async (url: string, { cf: _cf, ...init }: RequestInit) =>
-    handler.fetch(new Request(url, init), deployed, createExecutionContext());
+  const deployedFetch = async (url: string, { cf: _cf, ...init }: RequestInit) => {
+    // Over HTTP a body of bytes comes with its Content-Length; a Request made here has none.
+    const headers = new Headers(init.headers);
+    if (init.body instanceof Uint8Array) {
+      headers.set("Content-Length", String(init.body.byteLength));
+    }
+    return handler.fetch(
+      new Request(url, { ...init, headers }),
+      deployed,
+      createExecutionContext(),
+    );
+  };
 
   test("a 40 MB attachment, more than one Durable Object RPC carries, uploads and reads back the same", async () => {
     const vault = await createVault(token, crypto.randomUUID());
