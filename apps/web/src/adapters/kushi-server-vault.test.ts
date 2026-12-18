@@ -6,6 +6,7 @@ import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   createMemoryServerVault,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
   Unauthenticated,
@@ -208,6 +209,27 @@ describe("creating a file on a Kushi server", () => {
 
     expect(created).toEqual(err(new FileTooLarge(notePath("大.png"), 3)));
     expect(vault.remote.online()).toBe(true);
+  });
+
+  test("a server that fails on the file fails only that file, without asking the server again", async () => {
+    const memory = createMemoryServerVault({ files: {} });
+    const asked: string[] = [];
+    const server: ServerVault = {
+      ...memory,
+      create: async () => err(new ServerFailed(500)),
+      apiVersion: async () => {
+        asked.push("apiVersion");
+        return memory.apiVersion();
+      },
+    };
+    const { vault } = kushiServerAdapter("筆記", server, { events: new EventTarget() });
+    await vault.listTree();
+
+    const created = await vault.createFile(notePath("圖.png"), new Uint8Array([0xff]));
+
+    expect(created._tag).toBe("Err");
+    expect(vault.remote.online()).toBe(true);
+    expect(asked).toEqual([]);
   });
 
   test("a server that cannot be reached takes the vault offline", async () => {

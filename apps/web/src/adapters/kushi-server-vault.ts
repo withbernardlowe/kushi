@@ -240,9 +240,19 @@ const isRequestError = (error: { readonly _tag: string }): error is RequestError
   error._tag === "Forbidden" ||
   error._tag === "IncompatibleApiVersion";
 
-// A server failing (5xx) is taken as out of reach here, as before it was told apart.
-const unreachableServer = (error: { readonly _tag: string }): boolean =>
-  error._tag === "ServerUnreachable" || error._tag === "ServerFailed";
+/**
+ * What a request is about: the vault as a whole (its list, a move, a
+ * folder, a note's text) or one file created on its own (an import).
+ */
+type Scope = "vault" | "file";
+
+/**
+ * Whether `error` says the server is out of reach, so the vault goes
+ * offline. A server failing (5xx) on a request about the vault is taken as
+ * out of reach too; on one file created on its own, only that file fails.
+ */
+const unreachableServer = (error: { readonly _tag: string }, scope: Scope = "vault"): boolean =>
+  error._tag === "ServerUnreachable" || (scope === "vault" && error._tag === "ServerFailed");
 
 /**
  * The vault `name` on a Kushi server, through `server`. The file list stays
@@ -369,9 +379,12 @@ export const kushiServerAdapter = (
   };
 
   /** `result`, telling the connection what it found: through, or not reached. */
-  const reached = <T, E extends { readonly _tag: string }>(result: Result<T, E>): Result<T, E> => {
+  const reached = <T, E extends { readonly _tag: string }>(
+    result: Result<T, E>,
+    scope: Scope = "vault",
+  ): Result<T, E> => {
     if (result._tag === "Ok") setOnline(true);
-    else if (unreachableServer(result.error)) setOnline(false);
+    else if (unreachableServer(result.error, scope)) setOnline(false);
     return result;
   };
 
@@ -514,8 +527,7 @@ export const kushiServerAdapter = (
     }
     return !(
       created.error._tag === "TooLarge" ||
-      created.error._tag === "ServerUnreachable" ||
-      created.error._tag === "ServerFailed" ||
+      unreachableServer(created.error) ||
       created.error._tag === "Unauthenticated" ||
       created.error._tag === "Forbidden"
     );
@@ -534,8 +546,7 @@ export const kushiServerAdapter = (
   // A file too large stays waiting too: the server cannot take it as it is.
   const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
     error._tag === "TooLarge" ||
-    error._tag === "ServerUnreachable" ||
-    error._tag === "ServerFailed" ||
+    unreachableServer(error) ||
     error._tag === "Unauthenticated" ||
     error._tag === "Forbidden" ||
     error._tag === "IncompatibleApiVersion"
@@ -909,19 +920,15 @@ export const kushiServerAdapter = (
       const text = decodeUtf8(bytes);
       await loaded();
       if (direct()) {
-        const created = await ownCreate(path, bytes);
+        // A server failing on this one file fails only the file; the vault stays online.
+        const created = reached(await ownCreate(path, bytes), "file");
         if (created._tag === "Ok") {
-          reached(created);
           const { version, hash } = created.value;
           listedNow({ kind: "file", path, version, hash });
           if (text._tag === "Ok") await keepNote({ path, text: text.value, version, hash });
           return ok(versionOf(version));
         }
-        if (!unreachableServer(created.error)) return err(createFileError(created.error));
-        // Either the server erred on this one file (a 5xx reads the same) or it
-        // cannot be reached: asked again, a server that answers keeps the vault
-        // online, and only this file fails.
-        if (reached(await server.apiVersion())._tag === "Ok") {
+        if (!unreachableServer(created.error, "file")) {
           return err(createFileError(created.error));
         }
       }

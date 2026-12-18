@@ -9,6 +9,7 @@ import {
   createMemoryServerVault,
   type MemoryServerSeed,
   type MemoryServerVault,
+  ServerFailed,
   ServerUnreachable,
   type SizeLimits,
   Unauthenticated,
@@ -200,8 +201,7 @@ export const fakeKushiServer = (options: {
       create: guarded(async (...args: Parameters<typeof inner.create>) => {
         if (createsLeft === 0) await new Promise<void>((resolve) => held.push(resolve));
         else if (createsLeft !== undefined) createsLeft -= 1;
-        // A 5xx reaches the client as ServerUnreachable, as no protocol answer does.
-        if (failingCreates.has(args[0])) return err(new ServerUnreachable("500"));
+        if (failingCreates.has(args[0])) return err(new ServerFailed(500));
         return inner.create(...args);
       }),
       createFolder: guarded(inner.createFolder),
