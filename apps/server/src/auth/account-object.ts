@@ -25,7 +25,7 @@ import {
 } from "./algorithms.ts";
 import { ACCOUNT_MIGRATIONS } from "./account-migrations.ts";
 import { sha256Hex } from "../sha256.ts";
-import type { Ability, Reach } from "../access/access.ts";
+import { type Ability, type Reach, reachedVaults } from "../access/access.ts";
 import {
   type KeyForm,
   type KeyView,
@@ -693,7 +693,7 @@ export class AccountObject extends DurableObject {
     const name = form.name.trim();
     if (name === "" || name.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
     const owned = new Set(this.vaults(accountId).map((vault) => vault.id));
-    const { vaults } = form.reach;
+    const vaults = reachedVaults(form.reach);
     if (vaults !== "all" && !vaults.every((id) => owned.has(id))) return { _tag: "UnknownVault" };
     const key = newKey();
     const row: KeyRow = {
