@@ -24,6 +24,7 @@ import {
   type Credential,
   inReach,
   reachableVaults,
+  reachedVaults,
 } from "../access/access.ts";
 import type { Env } from "../env.ts";
 import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
@@ -177,7 +178,7 @@ class Api {
   private async createVault(request: Request): Promise<Response> {
     const credential = this.credential;
     if (credential._tag === "IntegrationKey") return refuse(403, { error: "forbidden" });
-    if (credential.reach.vaults !== "all" || !abilitiesOf(credential).includes("write")) {
+    if (reachedVaults(credential.reach) !== "all" || !abilitiesOf(credential).includes("write")) {
       const challenge = insufficientScope(credential.auth, ["read", "write"]);
       return refuse(403, { error: "forbidden" }, challenge.headers);
     }
