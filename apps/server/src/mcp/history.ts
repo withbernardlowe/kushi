@@ -3,7 +3,6 @@
 // that broke a note can see what it was and put it back.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { isWithin, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { actorOf, namedVersions } from "../access/access.ts";
 import { failure, type McpGrant, openVault, success } from "./grant.ts";
@@ -81,11 +80,12 @@ export const registerHistoryTools = (server: McpServer, grant: McpGrant): void =
       atNote(grant, id, raw, "read", async (vault, path) => {
         const read = await vault.readVersion(path, versionId);
         if (read._tag === "Err") return refusal(read.error, raw);
-        const text = decodeUtf8(read.value.content);
-        if (text._tag === "Err") {
+        // An attachment, or a .md file not in UTF-8, has no text.
+        const text = read.value.text;
+        if (text === null) {
           return failure({ error: "not_text" }, `That version of "${raw}" is not UTF-8 text.`);
         }
-        return success({ path: raw, id: versionId, content: text.value });
+        return success({ path: raw, id: versionId, content: text });
       }),
   );
 

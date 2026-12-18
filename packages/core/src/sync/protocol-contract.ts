@@ -844,6 +844,21 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       );
     });
 
+    test("an attachment's earlier version reads back byte for byte", async () => {
+      const server = await open({ files: {} });
+      const first = new Uint8Array([1, 2, 3, 0xff]);
+      unwrap(await server.create(notePath("附件/a.png"), first));
+      await later(11 * MINUTE);
+      const version = await versionAt(server, "附件/a.png");
+      unwrap(await server.write(notePath("附件/a.png"), new Uint8Array([4, 5]), version));
+
+      const [, earlier] = unwrap(await server.history(notePath("附件/a.png")));
+      const read = unwrap(await server.readVersion(notePath("附件/a.png"), earlier?.id ?? ""));
+
+      expect(read.content).toEqual(first);
+      expect(read.hash).toBe(earlier?.hash);
+    });
+
     test("history and reading a version fail with FileNotFound when there is no such file or version", async () => {
       const server = await open({ files: { "a.md": "" } });
       expect(failure(await server.history(notePath("missing.md")))).toEqual(
@@ -1009,6 +1024,15 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       unwrap(await server.create(notePath("a.md"), bytes(text)));
 
       expect(await textAt(server, "a.md")).toBe(text);
+    });
+
+    test("an attachment right at its limit is taken, and reads back the same", async () => {
+      const server = await open({ files: {} });
+      const content = Uint8Array.from({ length: limits.attachment }, (_, at) => (at * 31) % 256);
+
+      unwrap(await server.create(notePath("附件/a.pdf"), content));
+
+      expect(unwrap(await server.read(notePath("附件/a.pdf"))).content).toEqual(content);
     });
 
     test("a .md file that is not UTF-8 is held to an attachment's limit, not a note's", async () => {
