@@ -1,19 +1,18 @@
 // What one MCP request may touch: the OAuth grant behind its token, and the
 // answers tools give. Every tool goes through `openVault`, which checks the
-// vault and the scope the same way the API does (../oauth/grant.ts).
-import type { OAuthResourceAuth } from "@cloudflare/workers-oauth-provider";
+// credential the same way the API does (../access/access.ts).
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { ErrorBody } from "@kushi/core/sync/http-server-vault.ts";
 import type { Env } from "../env.ts";
-import { type GrantProps, type Scope, vaultAccess } from "../oauth/grant.ts";
+import { type Ability, access, type Credential } from "../access/access.ts";
 import type { VaultObject } from "../vault/vault-object.ts";
 
 /** The grant behind the token of the request a tool answers. */
 export type McpGrant = {
   readonly env: Env;
-  readonly auth: OAuthResourceAuth;
-  readonly props: GrantProps;
+  /** Always an OAuth grant: /mcp takes no integration key. */
+  readonly credential: Credential;
 };
 
 /** A tool's answer: `value` as structured content, and as JSON text for clients that read only text. */
@@ -40,22 +39,22 @@ export const failure = (body: ToolError, message: string): CallToolResult => ({
 export type VaultStub = DurableObjectStub<VaultObject>;
 
 /**
- * The vault `id`, when the grant covers it with the scope `need`; otherwise
+ * The vault `id`, when the grant covers it with the ability `need`; otherwise
  * the refusal to answer with. A vault the grant does not cover is not found,
  * so a client cannot tell it from one that does not exist.
  */
 export const openVault = async (
   grant: McpGrant,
   id: string,
-  need: Scope,
+  need: Ability,
 ): Promise<{ readonly vault: VaultStub } | { readonly refusal: CallToolResult }> => {
-  const access = await vaultAccess(grant.env, grant.auth, grant.props, id, need);
-  return match(access, {
+  const allowed = await access(grant.env, grant.credential, { vault: id, need });
+  return match(allowed, {
     Allowed: () => ({ vault: grant.env.VAULT.get(grant.env.VAULT.idFromName(id)) }),
-    NotGranted: () => ({
+    OutOfReach: () => ({
       refusal: failure({ error: "not_found" }, `No vault "${id}" is shared with you.`),
     }),
-    InsufficientScope: () => ({
+    MissingAbility: () => ({
       refusal: failure(
         { error: "forbidden" },
         `You may only read vault "${id}". Ask the user to grant write access.`,

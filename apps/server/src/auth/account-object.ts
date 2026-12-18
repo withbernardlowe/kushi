@@ -13,7 +13,7 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
-import { fromPromise } from "@kushi/core/lib/result/index.ts";
+import { fromPromise, panic } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import { migrate } from "../vault/migrations.ts";
 import {
@@ -25,6 +25,16 @@ import {
 } from "./algorithms.ts";
 import { ACCOUNT_MIGRATIONS } from "./account-migrations.ts";
 import { sha256Hex } from "../sha256.ts";
+import type { Ability, Reach } from "../access/access.ts";
+import {
+  type KeyForm,
+  type KeyView,
+  newKey,
+  parseStoredAbilities,
+  parseStoredReach,
+  storedAbilities,
+  storedReach,
+} from "../access/integration-keys.ts";
 
 /** Where the passkeys are bound: the server's hostname, and its origin. */
 export type RelyingParty = { readonly id: string; readonly origin: string };
@@ -87,6 +97,31 @@ export type VaultCreated =
   | { readonly _tag: "NameTaken" }
   | { readonly _tag: "InvalidName" };
 
+export type KeyCreated =
+  | { readonly _tag: "Created"; readonly key: string; readonly view: KeyView }
+  | { readonly _tag: "InvalidName" }
+  /** The form names a vault the account does not own. */
+  | { readonly _tag: "UnknownVault" };
+export type KeyRevoked = { readonly _tag: "Revoked" } | { readonly _tag: "NotFound" };
+
+/** A key that works: whose it is, where it reaches, what it may do. */
+export type ActiveKey = {
+  readonly id: string;
+  readonly accountId: string;
+  readonly reach: Reach;
+  readonly abilities: readonly Ability[];
+};
+
+type KeyRow = {
+  id: string;
+  account_id: string;
+  name: string;
+  reach: string;
+  abilities: string;
+  created_at: number;
+  last_used_at: number | null;
+};
+
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_NAME = "owner";
@@ -117,6 +152,18 @@ const parseTransports = (text: string): string[] => {
   const parsed: unknown = JSON.parse(text);
   return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
 };
+
+const reachOf = (row: KeyRow): Reach =>
+  parseStoredReach(row.reach) ?? panic(`Key ${row.id} has a broken reach: ${row.reach}`);
+
+const keyView = (row: KeyRow): KeyView => ({
+  id: row.id,
+  name: row.name,
+  reach: reachOf(row),
+  abilities: parseStoredAbilities(row.abilities),
+  createdAt: row.created_at,
+  lastUsedAt: row.last_used_at,
+});
 
 const failed = (cause: unknown): VerificationFailed => ({
   _tag: "VerificationFailed",
@@ -635,5 +682,79 @@ export class AccountObject extends DurableObject {
   forgetGrant(grantId: string): void {
     this.sql.exec("DELETE FROM grants WHERE id = ?", grantId);
     this.sql.exec("DELETE FROM retired_refresh_tokens WHERE grant_id = ?", grantId);
+  }
+
+  // Integration keys -----------------------------------------------------
+  // Keys the owner gives services that cannot sign in (ADR 0014). The key
+  // itself is shown once, in what `createKey` returns; only its SHA-256 stays.
+
+  /** Creates a key for the account, within the account's vaults. */
+  async createKey(accountId: string, form: KeyForm): Promise<KeyCreated> {
+    const name = form.name.trim();
+    if (name === "" || name.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const owned = new Set(this.vaults(accountId).map((vault) => vault.id));
+    const { vaults } = form.reach;
+    if (vaults !== "all" && !vaults.every((id) => owned.has(id))) return { _tag: "UnknownVault" };
+    const key = newKey();
+    const row: KeyRow = {
+      id: crypto.randomUUID(),
+      account_id: accountId,
+      name,
+      reach: storedReach(form.reach),
+      abilities: storedAbilities(form.abilities),
+      created_at: Date.now(),
+      last_used_at: null,
+    };
+    this.sql.exec(
+      "INSERT INTO integration_keys (id, account_id, name, key_hash, reach, abilities, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      accountId,
+      row.name,
+      await sha256Hex(key),
+      row.reach,
+      row.abilities,
+      row.created_at,
+    );
+    return { _tag: "Created", key, view: keyView(row) };
+  }
+
+  /** The account's keys that still work, newest first. */
+  integrationKeys(accountId: string): KeyView[] {
+    return this.sql
+      .exec<KeyRow>(
+        "SELECT * FROM integration_keys WHERE account_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
+        accountId,
+      )
+      .toArray()
+      .map(keyView);
+  }
+
+  /** Revokes one of the account's keys: it stops working at once. */
+  revokeKey(accountId: string, keyId: string): KeyRevoked {
+    const revoked = this.sql.exec(
+      "UPDATE integration_keys SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL",
+      Date.now(),
+      keyId,
+      accountId,
+    );
+    return revoked.rowsWritten > 0 ? { _tag: "Revoked" } : { _tag: "NotFound" };
+  }
+
+  /** The key a bearer token is, if it is one that works. */
+  async activeKey(key: string): Promise<ActiveKey | undefined> {
+    const row = this.sql
+      .exec<KeyRow>(
+        "SELECT * FROM integration_keys WHERE key_hash = ? AND revoked_at IS NULL",
+        await sha256Hex(key),
+      )
+      .toArray()[0];
+    if (row === undefined) return undefined;
+    const { id, reach, abilities } = keyView(row);
+    return { id, accountId: row.account_id, reach, abilities };
+  }
+
+  /** Records that a service used the key `keyId` just now. */
+  keyUsed(keyId: string): void {
+    this.sql.exec("UPDATE integration_keys SET last_used_at = ? WHERE id = ?", Date.now(), keyId);
   }
 }

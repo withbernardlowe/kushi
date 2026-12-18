@@ -88,4 +88,23 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
       )
     `);
   },
+  (sql) => {
+    // Integration keys (整合金鑰, ADR 0014): long-lived keys the owner gives a
+    // service that cannot sign in. Only the key's SHA-256 is kept. A revoked
+    // key stays, so a vault's history can still name it.
+    sql.exec(`
+      CREATE TABLE integration_keys (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id),
+        name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        reach TEXT NOT NULL,
+        abilities TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER
+      )
+    `);
+    sql.exec("CREATE INDEX integration_keys_by_account ON integration_keys (account_id)");
+  },
 ];
