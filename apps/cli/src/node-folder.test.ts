@@ -1,11 +1,16 @@
-import { link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
-import { describeLocalFolderContract } from "@kushi/core/sync/local-folder-contract.ts";
+import {
+  describeHashCacheContract,
+  describeLocalFolderContract,
+  type LocalFolderSeed,
+} from "@kushi/core/sync/local-folder-contract.ts";
 import { createNodeLocalFolder } from "./node-folder.ts";
 
 const path = (raw: string): NotePath =>
@@ -40,19 +45,28 @@ const filesUnder = async (dir: string): Promise<Record<string, string>> => {
   return found;
 };
 
-describeLocalFolderContract(async (seed) => {
+/** Writes `text` at `name` under `root`, with the folders above it. */
+const put = async (root: string, name: string, text: string) => {
+  await mkdir(join(root, name, ".."), { recursive: true });
+  await writeFile(join(root, name), text);
+};
+
+const openSeeded = async (seed: LocalFolderSeed) => {
   const root = await mkdtemp(join(tmpdir(), "kushi-folder-"));
   roots.push(root);
-  for (const [name, text] of Object.entries(seed.files)) {
-    await mkdir(join(root, name, ".."), { recursive: true });
-    await writeFile(join(root, name), text);
-  }
+  for (const [name, text] of Object.entries(seed.files)) await put(root, name, text);
   for (const folder of seed.folders ?? []) await mkdir(join(root, folder), { recursive: true });
   return {
+    root,
     folder: createNodeLocalFolder(root, { platform: "linux", caseSensitive: true }),
     stored: () => filesUnder(root),
+    put: (name: string, text: string) => put(root, name, text),
+    peek: (name: string) => readFile(join(root, name), "utf8").catch(() => undefined),
   };
-});
+};
+
+describeLocalFolderContract(openSeeded);
+describeHashCacheContract(openSeeded);
 
 const hashAt = async (folder: ReturnType<typeof createNodeLocalFolder>, raw: string) => {
   const listed = await folder.list();
@@ -96,4 +110,18 @@ test("a name in NFD on disk is listed in NFC, and written to under its NFD name"
   expect(written._tag).toBe("Ok");
   expect((await readdir(root)).filter((name) => name !== ".kushi")).toEqual([nfd]);
   expect(await readFile(join(root, nfd), "utf8")).toBe("edited");
+});
+
+test("a file of the same size is read again once its modification time changed", async () => {
+  const { root, folder } = await folderWith({ "a.md": "old" });
+  const before = new Date("2026-01-01T00:00:00Z");
+  await utimes(join(root, "a.md"), before, before);
+  expect(await hashAt(folder, "a.md")).toBe(HASH_OF_OLD);
+
+  // Another program writes as many bytes; only the time tells it apart.
+  await writeFile(join(root, "a.md"), "new");
+  const after = new Date("2026-01-01T00:00:01Z");
+  await utimes(join(root, "a.md"), after, after);
+
+  expect(await hashAt(folder, "a.md")).toBe(sha256Hex(encodeUtf8("new")));
 });

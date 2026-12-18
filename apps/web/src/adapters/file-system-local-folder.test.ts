@@ -1,8 +1,12 @@
 import { afterEach, expect, test } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { fromPromise, panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { describeLocalFolderContract } from "@kushi/core/sync/local-folder-contract.ts";
+import {
+  describeHashCacheContract,
+  describeLocalFolderContract,
+  type LocalFolderSeed,
+} from "@kushi/core/sync/local-folder-contract.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/memory-server.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, syncMirror } from "@kushi/core/sync/mirror.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
@@ -65,10 +69,32 @@ const opened = async (root: FileSystemDirectoryHandle) => {
   return folder._tag === "Ok" ? folder.value : panic("cannot open the folder", folder.error);
 };
 
-describeLocalFolderContract(async (seed) => {
+/** The text at `path` under `root`; undefined when there is none. */
+const peek = async (root: FileSystemDirectoryHandle, path: string) => {
+  const segments = path.split("/");
+  const name = segments.pop() ?? panic("empty path");
+  return fromPromise(
+    async () => {
+      let folder = root;
+      for (const segment of segments) folder = await folder.getDirectoryHandle(segment);
+      return (await (await folder.getFileHandle(name)).getFile()).text();
+    },
+    () => undefined,
+  ).then((read) => (read._tag === "Ok" ? read.value : undefined));
+};
+
+const openSeeded = async (seed: LocalFolderSeed) => {
   const root = await seeded(seed.files, seed.folders);
-  return { folder: await opened(root), stored: () => filesUnder(root) };
-});
+  return {
+    folder: await opened(root),
+    stored: () => filesUnder(root),
+    put: (path: string, text: string) => writeText(root, path, text),
+    peek: (path: string) => peek(root, path),
+  };
+};
+
+describeLocalFolderContract(openSeeded);
+describeHashCacheContract(openSeeded);
 
 test("the origin private file system tells names apart by case", async () => {
   expect((await opened(await seeded({}))).caseSensitive).toBe(true);
