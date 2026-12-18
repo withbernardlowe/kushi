@@ -22,14 +22,21 @@ import {
   type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, fromPromise, ok, panic } from "@kushi/core/lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  ok,
+  panic,
+  unreachable,
+} from "@kushi/core/lib/result/index.ts";
 import {
   DEFAULT_IGNORE_TEXT,
   type ExcludedPaths,
   IGNORE_FILE_PATH,
   parseExcludedPaths,
 } from "@kushi/core/sync/excluded-paths.ts";
-import { exceededLimit, type SizeLimits, sizeLabel, TooLarge } from "@kushi/core/sync/index.ts";
+import { exceededLimit, type SizeLimits, sizeLabel } from "@kushi/core/sync/index.ts";
 import {
   type Dropped,
   type DroppedEntry,
@@ -238,12 +245,19 @@ export const importInto = async (
       createFolder: (path) => vault.createFolder(path),
       createFile: async (path, bytes) => {
         const created = await vault.createFile(path, bytes);
-        // The server's word is final: it may hold a file to a smaller limit.
-        if (created._tag === "Err" && created.error._tag === "VaultAccessFailed") {
-          const { cause } = created.error;
-          if (cause instanceof TooLarge) overLimit.set(path, cause.limit);
+        if (created._tag === "Ok") return created;
+        switch (created.error._tag) {
+          // The server's word is final: it may hold a file to a smaller limit.
+          case "FileTooLarge":
+            overLimit.set(path, created.error.limit);
+            return created;
+          case "AlreadyExists":
+          case "FileNotFound":
+          case "VaultAccessFailed":
+            return created;
+          default:
+            return unreachable(created.error);
         }
-        return created;
       },
     },
     read: async (from): AsyncResult<Uint8Array<ArrayBuffer>, DroppedFileUnreadable | OverLimit> => {

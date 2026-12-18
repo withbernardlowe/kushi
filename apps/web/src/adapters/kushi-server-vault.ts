@@ -15,6 +15,7 @@ import {
   ChangedOutside,
   childPath,
   FileNotFound,
+  FileTooLarge,
   type FileVersion,
   FolderNotEmpty,
   foldersAbove,
@@ -136,6 +137,25 @@ const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestEr
 
 const createError = (error: AlreadyExists | FileNotFound | TooLarge | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
+
+/** A file's creation refused, as the vault names it: a file too large is refused as such. */
+const createFileError = (error: AlreadyExists | FileNotFound | TooLarge | RequestError) => {
+  switch (error._tag) {
+    case "TooLarge":
+      return new FileTooLarge(error.path, error.limit);
+    case "AlreadyExists":
+    case "FileNotFound":
+      return error;
+    case "Unauthenticated":
+    case "Forbidden":
+    case "IncompatibleApiVersion":
+    case "ServerUnreachable":
+    case "ServerFailed":
+      return accessFailed(error);
+    default:
+      return unreachable(error);
+  }
+};
 
 /** A move's own refusal, as the vault names it. */
 const moveError = (error: VersionConflict | AlreadyExists | FileNotFound | RequestError) =>
@@ -897,12 +917,12 @@ export const kushiServerAdapter = (
           if (text._tag === "Ok") await keepNote({ path, text: text.value, version, hash });
           return ok(versionOf(version));
         }
-        if (!unreachableServer(created.error)) return err(createError(created.error));
+        if (!unreachableServer(created.error)) return err(createFileError(created.error));
         // Either the server erred on this one file (a 5xx reads the same) or it
         // cannot be reached: asked again, a server that answers keeps the vault
         // online, and only this file fails.
         if (reached(await server.apiVersion())._tag === "Ok") {
-          return err(createError(created.error));
+          return err(createFileError(created.error));
         }
       }
       if (text._tag === "Ok") return vault.createNote(path, text.value);
