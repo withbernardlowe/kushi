@@ -199,6 +199,76 @@ describe("managing keys on the account page", () => {
     expect(rows.find((each) => each.includes("kept-folder"))).not.toContain("金鑰碰不到任何檔案");
   });
 
+  /** The form's inputs named `name` on `page`, each as its tag. */
+  const inputsNamed = (page: string, name: string): string[] =>
+    [...page.matchAll(/<input\b[^>]*>/g)]
+      .map((match) => match[0])
+      .filter((tag) => tag.includes(`name="${name}"`));
+  const isChecked = (tag: string | undefined): boolean => /\schecked(?:[\s=>]|$)/.test(tag ?? "");
+
+  test("the account page fills in the form for a vault's file or folder named in its address", async () => {
+    const other = await vaultWith();
+    const vault = await vaultWith({ "日記/b.md": "x" });
+    const query = new URLSearchParams({ vault, reach: "file", path: "日記/b.md" });
+
+    const page = await (await owner.get(`/account?${query.toString()}`)).text();
+
+    const vaults = inputsNamed(page, "vault");
+    expect(isChecked(vaults.find((tag) => tag.includes(`value="${vault}"`)))).toBe(true);
+    expect(isChecked(vaults.find((tag) => tag.includes(`value="${other}"`)))).toBe(false);
+    const reaches = inputsNamed(page, "reach");
+    expect(reaches.filter(isChecked)).toEqual([expect.stringContaining('value="file"')]);
+    expect(inputsNamed(page, "path")).toEqual([expect.stringContaining('value="日記/b.md"')]);
+    // Focus, and so the page, goes to the form: the name is what is left to fill in.
+    const keyName = inputsNamed(page, "name").find((tag) =>
+      tag.includes(`placeholder="例如 Pebble relay"`),
+    );
+    expect(keyName).toMatch(/\sautofocus/);
+
+    const folder = new URLSearchParams({ vault, reach: "folder", path: "日記" });
+    const folderPage = await (await owner.get(`/account?${folder.toString()}`)).text();
+    expect(inputsNamed(folderPage, "reach").filter(isChecked)).toEqual([
+      expect.stringContaining('value="folder"'),
+    ]);
+    expect(inputsNamed(folderPage, "path")).toEqual([expect.stringContaining('value="日記"')]);
+  });
+
+  test("the account page fills in nothing for a vault that is not the account's", async () => {
+    const query = new URLSearchParams({ vault: "not-a-vault", reach: "file", path: "a.md" });
+
+    const page = await (await owner.get(`/account?${query.toString()}`)).text();
+
+    expect(inputsNamed(page, "vault").filter(isChecked)).toEqual([]);
+    expect(inputsNamed(page, "reach").filter(isChecked)).toEqual([
+      expect.stringContaining('value="vault"'),
+    ]);
+    expect(inputsNamed(page, "path")).toEqual([expect.not.stringContaining("value=")]);
+  });
+
+  test("a path in the address stays text in the form", async () => {
+    const vault = await vaultWith();
+    const path = 'a"><img src=x onerror=alert(1)>.md';
+    const query = new URLSearchParams({ vault, reach: "file", path });
+
+    const page = await (await owner.get(`/account?${query.toString()}`)).text();
+
+    expect(page).not.toContain("<img");
+    expect(inputsNamed(page, "path")).toEqual([
+      expect.stringContaining('value="a&quot;&gt;&lt;img src=x onerror=alert(1)&gt;.md"'),
+    ]);
+  });
+
+  test("signing in first keeps what the address fills in", async () => {
+    const query = "?vault=v&reach=file&path=a.md";
+
+    const answer = await browser().get(`/account${query}`);
+
+    expect(answer.status).toBe(303);
+    const login = new URL(answer.headers.get("Location") ?? "");
+    expect(login.pathname).toBe("/login");
+    expect(login.searchParams.get("next")).toBe(`/account${query}`);
+  });
+
   test("only a signed-in browser manages keys: an OAuth token cannot", async () => {
     const created = await createIntegrationKey(owner, {
       name: "x",
