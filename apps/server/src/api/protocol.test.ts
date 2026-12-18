@@ -8,13 +8,21 @@ import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
-import { createHttpServerVault } from "@kushi/core/sync/http-server-vault.ts";
+import {
+  API_VERSION_HEADER,
+  apiPaths,
+  createHttpServerVault,
+  type ErrorBody,
+  HASH_HEADER,
+} from "@kushi/core/sync/http-server-vault.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
 import {
   API_VERSION,
   Forbidden,
   IncompatibleApiVersion,
   type ServerVault,
+  TooLarge,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
 import {
@@ -113,6 +121,7 @@ describeProtocolContract(open, {
     const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
     return client(vault, undefined, device(tokens.access_token));
   },
+  limits: env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS"),
 });
 
 describe("over HTTP", () => {
@@ -185,5 +194,58 @@ describe("attachments", () => {
     const server = await open({ files: { "latin1.md": latin1 } });
 
     expect(must(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
+  });
+});
+
+describe("uploads without a Kushi-Hash", () => {
+  const limits = env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS");
+  /** An attachment over the limit for uploads without a hash, but within an attachment's. */
+  const unhashedTooLarge = () => crypto.getRandomValues(new Uint8Array(limits.unhashedUpload + 1));
+
+  const put = async (vault: string, path: string, body: Uint8Array, headers = {}) =>
+    worker.default.fetch(`${ORIGIN}${apiPaths.file(vault, path)}`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(API_VERSION),
+        "If-None-Match": "*",
+        ...headers,
+      },
+      body,
+    });
+
+  test("over their own limit are too large (413), saying to send the hash", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await put(vault, "附件/a.pdf", unhashedTooLarge());
+
+    expect(response.status).toBe(413);
+    const body = await response.json<ErrorBody>();
+    expect({ error: body.error, limit: body.limit }).toEqual({
+      error: "too_large",
+      limit: limits.unhashedUpload,
+    });
+    expect(body.message).toContain(HASH_HEADER);
+  });
+
+  test("over their own limit reach the client as TooLarge, with that limit", async () => {
+    const server = await open({ files: {} });
+
+    const created = await server.create(notePath("附件/a.pdf"), unhashedTooLarge());
+
+    expect(created._tag === "Err" ? created.error : undefined).toEqual(
+      new TooLarge(notePath("附件/a.pdf"), limits.unhashedUpload),
+    );
+  });
+
+  test("the same upload with a Kushi-Hash is taken", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const content = unhashedTooLarge();
+
+    const response = await put(vault, "附件/a.pdf", content, {
+      [HASH_HEADER]: sha256Hex(content),
+    });
+
+    expect(response.status).toBe(201);
   });
 });

@@ -20,6 +20,8 @@ const STATUS_OF: Record<ErrorBody["error"], number> = {
   forbidden: 403,
   incompatible_api_version: 400,
   cursor_expired: 410,
+  too_large: 413,
+  hash_mismatch: 400,
 };
 
 /** The refusal of a vault operation's error. */

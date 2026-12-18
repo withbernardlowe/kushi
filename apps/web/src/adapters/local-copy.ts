@@ -44,6 +44,7 @@ import {
   type ServerVault,
   type ServerVersion,
   syncMirror,
+  type TooLarge,
   type Unsubscribe,
   type VaultAdapter,
   type VersionConflict,
@@ -104,7 +105,7 @@ const backOff = (attempt: number): Promise<void> =>
 // A request to the server that failed, in the vault's terms ------------------
 
 /** The server could not be used: not signed in, refused, too old or new, or out of reach. */
-const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
+const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
 
 const REQUEST_FAILED = {
   Unauthenticated: accessFailed,
@@ -123,14 +124,15 @@ const readFailed = (error: FileNotFound | RequestError): FileNotFound | VaultAcc
 /** Writing the note at `path` on the server failed; changed there since it was read, it changed outside. */
 const writeFailed = (
   path: NotePath,
-  error: VersionConflict | FileNotFound | RequestError,
+  error: VersionConflict | FileNotFound | TooLarge | RequestError,
 ): ChangedOutside | FileNotFound | VaultAccessFailed =>
   match<
-    VersionConflict | FileNotFound | RequestError,
+    VersionConflict | FileNotFound | TooLarge | RequestError,
     ChangedOutside | FileNotFound | VaultAccessFailed
   >(error, {
     VersionConflict: () => new ChangedOutside(path),
     FileNotFound: (notFound) => notFound,
+    TooLarge: accessFailed,
     ...REQUEST_FAILED,
   });
 

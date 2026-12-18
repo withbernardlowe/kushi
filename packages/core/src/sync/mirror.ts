@@ -5,7 +5,15 @@
 // from the base changed; when both changed, the server's version stays at the
 // path and the local one goes to a conflict copy (衝突副本), so no change is
 // lost.
-import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  gen,
+  mapError,
+  ok,
+  panic,
+  type Result,
+} from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { decodeUtf8 } from "../lib/utf8/index.ts";
 import { conflictCopyName } from "../core/saving/index.ts";
@@ -27,14 +35,16 @@ import {
   parseExcludedPaths,
 } from "./excluded-paths.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
-import type {
-  ContentHash,
-  ListedFile,
-  RequestError,
-  ServerVault,
-  ServerVersion,
-  VersionConflict,
-  Written,
+import {
+  type ContentHash,
+  type ListedFile,
+  type RequestError,
+  ServerUnreachable,
+  type ServerVault,
+  type ServerVersion,
+  type TooLarge,
+  type VersionConflict,
+  type Written,
 } from "./protocol.ts";
 
 /** What both sides held after the last sync: each file's hash, and the folders. */
@@ -281,12 +291,17 @@ export const syncMirror = async (
       const content = read.value;
       const response: Result<
         Written,
-        AlreadyExists | VersionConflict | FileNotFound | RequestError
+        AlreadyExists | VersionConflict | FileNotFound | TooLarge | RequestError
       > =
         remoteFile === undefined
           ? await remote.create(path, content)
           : await remote.write(remoteFile.path, content, remoteFile.version);
-      const sent = yield* soft(response);
+      // A file too large stops the sync, as the server could not be used, for now.
+      const sent = yield* soft(
+        mapError(response, (error) =>
+          error._tag === "TooLarge" ? new ServerUnreachable(error) : error,
+        ),
+      );
       if (sent._tag === "Err") {
         skip(path, "changedDuringSync");
         return false;

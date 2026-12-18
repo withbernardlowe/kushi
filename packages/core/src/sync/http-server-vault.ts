@@ -38,6 +38,7 @@ import {
   type RequestError,
   ServerUnreachable,
   type ServerVault,
+  TooLarge,
   type TrashedFile,
   type Untrashed,
   VersionConflict,
@@ -48,8 +49,14 @@ import { isRecord } from "../lib/record/index.ts";
 
 /** The request header naming the protocol version the client speaks. */
 export const API_VERSION_HEADER = "Kushi-Api-Version";
-/** The response headers of a read: the file's version and content hash. */
+/** The response header of a read: the file's version. */
 export const VERSION_HEADER = "Kushi-Version";
+/**
+ * The SHA-256 of a file's bytes (`ContentHash`): a response header of a read,
+ * and a request header of an upload (PUT files). An upload without it is held
+ * to `SizeLimits.unhashedUpload`; one whose content does not match it is
+ * refused with hash_mismatch.
+ */
 export const HASH_HEADER = "Kushi-Hash";
 
 /** The body of an error response. */
@@ -63,6 +70,10 @@ export type ErrorBody = {
   readonly path?: string;
   /** forbidden, within reach: the ability (能力) the credential lacks. */
   readonly missing?: "read" | "append" | "write";
+  /** too_large: the most the server takes, in bytes. */
+  readonly limit?: number;
+  /** Why, in words, for whoever reads the response: too_large of an upload without a hash. */
+  readonly message?: string;
 };
 
 /** The body of a move: `POST` to `apiPaths.move`. */
@@ -422,6 +433,8 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "forbidden",
   "incompatible_api_version",
   "cursor_expired",
+  "too_large",
+  "hash_mismatch",
 ];
 const isErrorCode = (value: unknown): value is ErrorCode =>
   ERROR_CODES.some((code) => code === value);
@@ -431,11 +444,13 @@ const parseErrorBody = (value: unknown): ErrorBody | undefined => {
   const current = stringAt(value, "current");
   const server = value["server"];
   const path = stringAt(value, "path");
+  const limit = value["limit"];
   return {
     error: value["error"],
     ...(current === undefined ? {} : { current }),
     ...(typeof server === "number" ? { server } : {}),
     ...(path === undefined ? {} : { path }),
+    ...(typeof limit === "number" ? { limit } : {}),
   };
 };
 
@@ -478,6 +493,15 @@ const createError = (path: NotePath, body: ErrorBody) =>
     : body.error === "not_found"
       ? new FileNotFound(path)
       : unexpected(body);
+/** An upload's error: the file is too large, or what `map` reads. A too_large without its limit is not the protocol. */
+const uploadError =
+  <E>(map: (path: NotePath, body: ErrorBody) => E) =>
+  (path: NotePath, body: ErrorBody) =>
+    body.error !== "too_large"
+      ? map(path, body)
+      : body.limit === undefined
+        ? unexpected(body)
+        : new TooLarge(path, body.limit);
 /** A move's error: about `from` unless the body names the path. */
 const moveError = (from: NotePath, body: ErrorBody) => {
   const path = body.path === undefined ? from : pathAt(body, "path");
@@ -494,6 +518,8 @@ const moveError = (from: NotePath, body: ErrorBody) => {
     case "forbidden":
     case "incompatible_api_version":
     case "cursor_expired":
+    case "too_large":
+    case "hash_mismatch":
       return unexpected(body);
     default:
       return unreachable(body.error);
@@ -704,7 +730,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     },
     write: async (path, content, expected) =>
       parsed(
-        await send("PUT", apiPaths.file(vault, path), path, writeError, {
+        await send("PUT", apiPaths.file(vault, path), path, uploadError(writeError), {
           headers: { "If-Match": expected },
           body: content,
         }),
@@ -712,7 +738,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
       ),
     create: async (path, content) =>
       parsed(
-        await send("PUT", apiPaths.file(vault, path), path, createError, {
+        await send("PUT", apiPaths.file(vault, path), path, uploadError(createError), {
           headers: { "If-None-Match": "*" },
           body: content,
         }),

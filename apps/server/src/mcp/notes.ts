@@ -30,6 +30,8 @@ export const refusal = (error: ErrorBody, path: string): CallToolResult => {
     forbidden: "The vault refused.",
     incompatible_api_version: "The vault refused.",
     cursor_expired: "The vault no longer knows that point in its changes.",
+    too_large: `"${path}" is larger than the vault takes (${error.limit ?? "?"} bytes).`,
+    hash_mismatch: `The content of "${path}" does not match its hash.`,
   };
   return failure(error, messages[error.error]);
 };

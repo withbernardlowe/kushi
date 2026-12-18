@@ -87,6 +87,7 @@ export {
   ServerUnreachable,
   type ServerVault,
   type ServerVersion,
+  TooLarge,
   type TrashedFile,
   Unauthenticated,
   type Untrashed,
@@ -94,3 +95,11 @@ export {
   type VersionContent,
   type Written,
 } from "./protocol.ts";
+export {
+  exceededLimit,
+  MAX_ATTACHMENT_BYTES,
+  MAX_NOTE_BYTES,
+  MAX_UNHASHED_UPLOAD_BYTES,
+  SIZE_LIMITS,
+  type SizeLimits,
+} from "./limits.ts";
