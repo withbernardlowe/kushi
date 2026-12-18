@@ -148,15 +148,21 @@ const untilLabel = (at: Date, now: Date): string => {
   return seconds < 60 ? `${seconds} 秒後` : `${Math.ceil(seconds / 60)} 分鐘後`;
 };
 
-/** Why a file did not sync, as its row says it. */
-export const reasonLabel = (reason: UnsyncedReason, now: Date, retryAt?: Date): string => {
+/**
+ * Why a file did not sync, as its row in the details says it; with `retry`,
+ * when it is tried again (`at`) counted from `now`, else 稍後.
+ */
+export const reasonLabel = (
+  reason: UnsyncedReason,
+  retry?: { readonly at: Date | undefined; readonly now: Date },
+): string => {
   switch (reason._tag) {
     case "TooLarge":
       return `${megabytes(reason.size)}，超過 ${megabytes(reason.limit)} 的上限`;
     case "ServerFailed":
-      return retryAt === undefined
+      return retry?.at === undefined
         ? "伺服器出錯，稍後自動再試"
-        : `伺服器出錯，${untilLabel(retryAt, now)}自動再試`;
+        : `伺服器出錯，${untilLabel(retry.at, retry.now)}自動再試`;
     default:
       return unreachable(reason);
   }

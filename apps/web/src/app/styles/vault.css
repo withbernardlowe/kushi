@@ -224,6 +224,22 @@
   }
 }
 
+/* A file opened that the sync left on this computer only: its name, then why. */
+.main-hint-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+
+  & p {
+    color: var(--ink-quote);
+  }
+
+  & .main-hint-name {
+    color: var(--ink);
+    font-weight: 600;
+  }
+}
+
 .file-tree {
   position: relative;
   /* The whole sidebar takes a drop: below the last row is the root. */
@@ -510,4 +526,35 @@
   font: var(--ui-url);
   color: var(--ink-muted);
   overflow-wrap: anywhere;
+}
+
+/* A file the last sync left unsynced: its name, then a warn triangle at the
+   row's end. The name alone is cut short with "…". */
+.file-tree-row-marked {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.file-tree-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-tree-unsynced {
+  display: flex;
+  flex: none;
+  cursor: default;
+
+  & svg {
+    inline-size: 14px;
+    block-size: 14px;
+    fill: none;
+    stroke: var(--warn);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
 }

@@ -993,6 +993,50 @@ describe("a file in the folder that does not sync", () => {
     await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 
+  test("too large, the file tree marks it and says why, until it syncs", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    let tooLarge = true;
+    await signIn(server, device, {
+      openVault: refusing(server, "附件/錄影.mp4", () => (tooLarge ? "tooLarge" : undefined)),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "附件/錄影.mp4", "very large");
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+    await userEvent.click(page.getByRole("treeitem", { name: "附件" }));
+
+    const mark = page.getByRole("treeitem", { name: /錄影/ }).getByRole("img", { name: "沒同步" });
+    await expect.element(mark).toHaveAccessibleDescription(/^沒同步：.+，超過 100 MB 的上限$/);
+    expect(page.getByRole("img", { name: "沒同步" }).all()).toHaveLength(1);
+
+    tooLarge = false;
+    await writeAt(device.folder, "附件/錄影.mp4", "smaller now");
+
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await expect.element(page.getByRole("img", { name: "沒同步" })).not.toBeInTheDocument();
+  });
+
+  test("too large, opened, the main area says it is only on this computer", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device, {
+      openVault: refusing(server, "附件/錄影.mp4", () => "tooLarge"),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "附件/錄影.mp4", "very large");
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+    await userEvent.click(page.getByRole("button", { name: "已同步 · 1 個檔案沒同步" }));
+    await userEvent.click(page.getByRole("button", { name: "附件/錄影.mp4" }));
+
+    const main = () => document.querySelector("main")?.textContent ?? "";
+    await expect.poll(main).toContain("錄影.mp4");
+    expect(main()).toContain(
+      "，超過 100 MB 的上限，沒有同步到伺服器。只在這台電腦上的「日記本」目錄裡，別的裝置看不到。",
+    );
+  });
+
   test("the server failing on it, only it fails; 現在再試 tries again at once", async () => {
     const server = newServer();
     const device = await newDevice();
