@@ -9,7 +9,6 @@ import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import {
   API_VERSION_HEADER,
-  type ErrorBody,
   HASH_HEADER,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
@@ -28,31 +27,11 @@ import {
   reachedVaults,
 } from "../access/access.ts";
 import type { Env } from "../env.ts";
-import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
+import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
+import { answer, badRequest, refuse } from "./answers.ts";
 import { appendToNote } from "./append.ts";
-
-const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
-  reply(status, body, headers);
-
-/** A request that does not fit the API at all: a client defect, not a protocol answer. */
-const badRequest = (message: string): Response => reply(400, { error: "invalid_request", message });
-
-const STATUS_OF: Record<ErrorBody["error"], number> = {
-  not_found: 404,
-  not_in_trash: 404,
-  already_exists: 409,
-  folder_not_empty: 409,
-  version_conflict: 412,
-  forbidden: 403,
-  incompatible_api_version: 400,
-  cursor_expired: 410,
-};
-
-/** The response for what a vault operation gave. */
-const answer = <T>(outcome: Outcome<T>, ok: (value: T) => Response): Response =>
-  outcome._tag === "Ok" ? ok(outcome.value) : refuse(STATUS_OF[outcome.error.error], outcome.error);
 
 /** Whether the client speaks a protocol version this server does. */
 const speaksOurVersion = (request: Request): boolean => {

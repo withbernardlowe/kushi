@@ -7,6 +7,7 @@ import { isNote, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { type Heading, parseHeading } from "@kushi/core/editor/core/index.ts";
 import type { AppendResult } from "@kushi/core/sync/http-server-vault.ts";
 import { reply } from "../reply.ts";
+import { answer, badRequest } from "./answers.ts";
 import type { VaultObject } from "../vault/vault-object.ts";
 
 /** The header that makes an append safe to send again. */
@@ -63,8 +64,7 @@ export const appendToNote = async (
   vault: DurableObjectStub<VaultObject>,
   device: string,
 ): Promise<Response> => {
-  const invalidRequest = (message: string) => reply(400, { error: "invalid_request", message });
-  if (!isNote(path)) return invalidRequest("Only a note (`.md`) is appended to.");
+  if (!isNote(path)) return badRequest("Only a note (`.md`) is appended to.");
   const body = await fromPromise(
     () => request.json<unknown>(),
     () => undefined,
@@ -73,10 +73,8 @@ export const appendToNote = async (
     body._tag === "Ok" ? body.value : undefined,
     request.headers.get(IDEMPOTENCY_KEY_HEADER),
   );
-  if (append._tag === "Err") return invalidRequest(append.error.message);
+  if (append._tag === "Err") return badRequest(append.error.message);
   const { heading, text, idempotencyKey } = append.value;
   const outcome = await vault.append(path, heading, text, device, idempotencyKey);
-  return outcome._tag === "Ok"
-    ? reply(appendStatus(outcome.value), outcome.value)
-    : reply(outcome.error.error === "already_exists" ? 409 : 404, outcome.error);
+  return answer(outcome, (appended) => reply(appendStatus(appended), appended));
 };
