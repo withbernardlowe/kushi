@@ -132,7 +132,14 @@ type KeyRow = {
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_NAME = "owner";
-const MAX_NAME_LENGTH = 64;
+/** The longest name of an account, a vault or an integration key. */
+export const MAX_NAME_LENGTH = 64;
+
+/** A name as kept, trimmed; undefined when it is empty or too long. */
+const validName = (name: string): string | undefined => {
+  const trimmed = name.trim();
+  return trimmed === "" || trimmed.length > MAX_NAME_LENGTH ? undefined : trimmed;
+};
 
 /** What a challenge was handed out for, and what finishing it needs. */
 type Challenge = {
@@ -563,8 +570,8 @@ export class AccountObject extends DurableObject {
 
   /** Renames the account. Names are unique on the server. */
   rename(accountId: string, name: string): Renamed {
-    const trimmed = name.trim();
-    if (trimmed === "" || trimmed.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const trimmed = validName(name);
+    if (trimmed === undefined) return { _tag: "InvalidName" };
     const taken = this.sql
       .exec("SELECT 1 FROM accounts WHERE name = ? AND id != ?", trimmed, accountId)
       .toArray();
@@ -588,8 +595,8 @@ export class AccountObject extends DurableObject {
 
   /** Creates a vault the account owns. Names are unique within the account. */
   createVault(accountId: string, name: string): VaultCreated {
-    const trimmed = name.trim();
-    if (trimmed === "" || trimmed.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const trimmed = validName(name);
+    if (trimmed === undefined) return { _tag: "InvalidName" };
     const taken = this.sql
       .exec("SELECT 1 FROM vaults WHERE account_id = ? AND name = ?", accountId, trimmed)
       .toArray();
@@ -698,8 +705,8 @@ export class AccountObject extends DurableObject {
 
   /** Creates a key for the account, within the account's vaults. */
   async createKey(accountId: string, form: KeyForm): Promise<KeyCreated> {
-    const name = form.name.trim();
-    if (name === "" || name.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const name = validName(form.name);
+    if (name === undefined) return { _tag: "InvalidName" };
     const owned = new Set(this.vaults(accountId).map((vault) => vault.id));
     const vaults = reachedVaults(form.reach);
     if (vaults !== "all" && !vaults.every((id) => owned.has(id))) return { _tag: "UnknownVault" };
@@ -743,8 +750,8 @@ export class AccountObject extends DurableObject {
 
   /** Renames one of the account's keys not revoked. The name is all that may change. */
   renameKey(accountId: string, keyId: string, newName: string): KeyRenamed {
-    const name = newName.trim();
-    if (name === "" || name.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const name = validName(newName);
+    if (name === undefined) return { _tag: "InvalidName" };
     const row = this.sql
       .exec<KeyRow>(
         "UPDATE integration_keys SET name = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL RETURNING *",

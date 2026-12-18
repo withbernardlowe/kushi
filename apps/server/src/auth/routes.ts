@@ -9,6 +9,7 @@ import { accounts, currentAccount, endSession, relyingParty, sessionCookie } fro
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { reply } from "../reply.ts";
 import { keyJson, parseKeyForm } from "../access/integration-keys.ts";
+import { MAX_NAME_LENGTH } from "./account-object.ts";
 
 const string = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
@@ -167,7 +168,7 @@ const signedInRoute = async (
     return match(renamed, {
       Renamed: () => reply(200, { name: name.trim() }),
       NameTaken: () => problem(409, "這台伺服器上已經有帳號叫這個名稱。"),
-      InvalidName: () => problem(400, "帳號名稱要 1 到 64 個字。"),
+      InvalidName: () => problem(400, `帳號名稱要 1 到 ${MAX_NAME_LENGTH} 個字。`),
     });
   }
   if (route === "POST /auth/passkeys/options") {
@@ -202,7 +203,7 @@ const signedInRoute = async (
     const created = await store.createKey(account.id, parsed.value);
     return match(created, {
       Created: ({ key, view }) => reply(201, { ...keyJson(view, Date.now()), key }),
-      InvalidName: () => problem(400, "整合金鑰的名稱要 1 到 64 個字。"),
+      InvalidName: () => problem(400, `整合金鑰的名稱要 1 到 ${MAX_NAME_LENGTH} 個字。`),
       UnknownVault: () => problem(400, "這個帳號沒有這個筆記庫。"),
       AlreadyExpired: () => problem(400, "到期日要在今天或之後。"),
     });
@@ -217,7 +218,7 @@ const signedInRoute = async (
     const renamed = await store.renameKey(account.id, renaming[1], name);
     return match(renamed, {
       Renamed: ({ view }) => reply(200, keyJson(view, Date.now())),
-      InvalidName: () => problem(400, "整合金鑰的名稱要 1 到 64 個字。"),
+      InvalidName: () => problem(400, `整合金鑰的名稱要 1 到 ${MAX_NAME_LENGTH} 個字。`),
       NotFound: () => problem(404, "這個帳號沒有這把整合金鑰。"),
     });
   }

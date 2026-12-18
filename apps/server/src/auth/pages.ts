@@ -4,7 +4,7 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
 import { accountGrants, type GrantView } from "../oauth/grants.ts";
-import type { AccountView, PasskeySummary } from "./account-object.ts";
+import { type AccountView, MAX_NAME_LENGTH, type PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { Listing } from "@kushi/core/sync/protocol.ts";
@@ -716,7 +716,7 @@ const keyItem = (
 <div>
 <div class="key-name">${escape(key.name)}</div>
 <form class="inline key-rename" data-rename-form hidden>
-<input name="name" value="${escape(key.name)}" required maxlength="64" aria-label="新名稱">
+<input name="name" value="${escape(key.name)}" required maxlength="${MAX_NAME_LENGTH}" aria-label="新名稱">
 <button type="submit" class="primary">儲存</button>
 <button type="button" data-rename-cancel>取消</button>
 </form>
@@ -782,7 +782,7 @@ ${keys.map((key) => keyItem(key, vaults, missing.has(key.id), now)).join("\n")}
 }
 <form id="create-key" class="card">
 <div class="card-title">建立整合金鑰</div>
-<label>名稱<input name="name" required maxlength="64" placeholder="例如 Pebble relay"></label>
+<label>名稱<input name="name" required maxlength="${MAX_NAME_LENGTH}" placeholder="例如 Pebble relay"></label>
 <fieldset>
 <legend>筆記庫</legend>
 ${vaults
@@ -867,7 +867,7 @@ ${
     : ""
 }
 <form id="rename" class="inline">
-<label>帳號名稱<input name="name" value="${escape(account.name)}" required maxlength="64" autocomplete="username"></label>
+<label>帳號名稱<input name="name" value="${escape(account.name)}" required maxlength="${MAX_NAME_LENGTH}" autocomplete="username"></label>
 <button type="submit">改名</button>
 </form>
 <p class="muted">已經存進 passkey 管理工具的名稱不會跟著改。</p>

@@ -13,6 +13,7 @@ import {
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
 import { grantCredential, scopesFor } from "../oauth/grant.ts";
 import {
@@ -172,7 +173,7 @@ class Api {
     return match(created, {
       Created: ({ vault }) => reply(201, vault),
       NameTaken: () => refuse(409, { error: "already_exists" }),
-      InvalidName: () => badRequest("A vault's name is 1 to 64 characters."),
+      InvalidName: () => badRequest(`A vault's name is 1 to ${MAX_NAME_LENGTH} characters.`),
     });
   }
 
