@@ -178,7 +178,7 @@ class Api {
   }
 
   /** Who the request comes from, for the vault's history. */
-  private device(): string {
+  private actor(): string {
     return actorOf(this.credential);
   }
 
@@ -251,7 +251,7 @@ class Api {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options, this.device()), (moved) => reply(200, moved));
+    return answer(await vault.move(from, to, options, this.actor()), (moved) => reply(200, moved));
   }
 
   private async vaultRoute(
@@ -274,7 +274,7 @@ class Api {
       if (cursor !== null && (await vault.changesSince(cursor)) === undefined) {
         return refuse(410, { error: "cursor_expired" });
       }
-      return reply(201, { ticket: await vault.issueTicket(this.device()) });
+      return reply(201, { ticket: await vault.issueTicket(this.actor()) });
     }
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
@@ -290,7 +290,7 @@ class Api {
     if (route === "GET trash") return reply(200, { files: await vault.trash() });
     if (route === "POST trash") {
       const id = url.searchParams.get("id") ?? "";
-      return answer(await vault.restoreTrashed(id, this.device()), (restored) =>
+      return answer(await vault.restoreTrashed(id, this.actor()), (restored) =>
         reply(201, restored),
       );
     }
@@ -303,7 +303,7 @@ class Api {
 
     switch (route) {
       case "POST append":
-        return appendToNote(request, path, vault, this.device());
+        return appendToNote(request, path, vault, this.actor());
       case "GET files":
         return answer(
           await vault.read(path),
@@ -320,12 +320,12 @@ class Api {
       case "PUT files": {
         const content = new Uint8Array(await request.arrayBuffer());
         if (createOnly) {
-          return answer(await vault.create(path, content, this.device()), (written) =>
+          return answer(await vault.create(path, content, this.actor()), (written) =>
             reply(201, written),
           );
         }
         if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
-        return answer(await vault.write(path, content, ifMatch, this.device()), (written) =>
+        return answer(await vault.write(path, content, ifMatch, this.actor()), (written) =>
           reply(200, written),
         );
       }
@@ -350,12 +350,7 @@ class Api {
       case "POST version":
         if (ifMatch === null) return badRequest("A restore needs If-Match.");
         return answer(
-          await vault.restoreVersion(
-            path,
-            url.searchParams.get("id") ?? "",
-            ifMatch,
-            this.device(),
-          ),
+          await vault.restoreVersion(path, url.searchParams.get("id") ?? "", ifMatch, this.actor()),
           (written) => reply(200, written),
         );
       case "DELETE files":

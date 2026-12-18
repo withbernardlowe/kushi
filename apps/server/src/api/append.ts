@@ -57,12 +57,12 @@ export const parseAppendRequest = (
 /** The status an append answers with: 201 when it created the note. */
 export const appendStatus = (result: AppendResult): number => (result.created ? 201 : 200);
 
-/** Answers `POST append` of the note at `path` for `device`, the credential sending it. */
+/** Answers `POST append` of the note at `path` for `actor`, who sends it (`actorOf`). */
 export const appendToNote = async (
   request: Request,
   path: NotePath,
   vault: DurableObjectStub<VaultObject>,
-  device: string,
+  actor: string,
 ): Promise<Response> => {
   if (!isNote(path)) return badRequest("Only a note (`.md`) is appended to.");
   const body = await fromPromise(
@@ -75,6 +75,6 @@ export const appendToNote = async (
   );
   if (append._tag === "Err") return badRequest(append.error.message);
   const { heading, text, idempotencyKey } = append.value;
-  const outcome = await vault.append(path, heading, text, device, idempotencyKey);
+  const outcome = await vault.append(path, heading, text, actor, idempotencyKey);
   return answer(outcome, (appended) => reply(appendStatus(appended), appended));
 };
