@@ -12,7 +12,8 @@ import {
 import { fromPromise, panic, type Result } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { Env } from "../env.ts";
-import { escape, page } from "../auth/pages.ts";
+import { escape } from "../auth/html.ts";
+import { page } from "../auth/pages.ts";
 import { accounts, currentAccount } from "../auth/session.ts";
 import type { GrantProps, Scope } from "./grant.ts";
 import { deviceOf, type GrantMetadata } from "./grants.ts";
