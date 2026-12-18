@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { NoteTooLarge } from "@kushi/core/core/vault/index.ts";
 import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
@@ -152,6 +153,45 @@ describe("an edit waiting to be sent to a Kushi server", () => {
       const read = await memory.read(notePath("a.md"));
       expect(read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : read).toBe("二");
     });
+    return undefined;
+  });
+});
+
+describe("a note over the size limit of a Kushi server", () => {
+  const limits = { attachment: 1_000, note: 30, unhashedUpload: 1_000 };
+  const tooLarge = "一".repeat(11);
+
+  test("is refused as too large, with the limit, and not written", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } }, { limits });
+    const { vault } = kushiServerAdapter("筆記", memory, { limits });
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+
+    const written = await vault.writeNote(notePath("a.md"), tooLarge, read.value.version);
+
+    expect(written).toEqual(err(new NoteTooLarge(notePath("a.md"), 30)));
+    return undefined;
+  });
+
+  test("is refused while the server cannot be reached too, rather than left waiting", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } }, { limits });
+    let reachable = true;
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : err(new ServerUnreachable("offline"))),
+      write: async (path, content, expected) =>
+        reachable ? memory.write(path, content, expected) : err(new ServerUnreachable("offline")),
+    };
+    const { vault } = kushiServerAdapter("筆記", server, { limits, events: new EventTarget() });
+    await vault.listTree();
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+
+    reachable = false;
+    const written = await vault.writeNote(notePath("a.md"), tooLarge, read.value.version);
+
+    expect(written).toEqual(err(new NoteTooLarge(notePath("a.md"), 30)));
+    expect(vault.remote.pending()).toBe(0);
     return undefined;
   });
 });
