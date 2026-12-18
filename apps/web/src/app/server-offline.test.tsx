@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -176,6 +176,22 @@ describe("offline on a Kushi server", () => {
     // Forced: Playwright takes an aria-disabled item for not clickable.
     await userEvent.click(rename, { force: true });
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
+  });
+
+  test("offline, creating an integration key is off, saying why", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await expect.element(row("a.md")).toBeVisible();
+    goOffline(server);
+    await userEvent.click(row("a.md"), { button: "right" });
+    const create = page.getByRole("menuitem", { name: /整合金鑰/ });
+    await expect.element(create).toHaveAttribute("aria-disabled", "true");
+    await expect.element(create).toHaveAccessibleDescription("離線時無法建立整合金鑰");
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    // Forced: Playwright takes an aria-disabled item for not clickable.
+    await userEvent.click(create, { force: true });
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   test("offline, F2 on a row says renaming waits for the connection", async () => {

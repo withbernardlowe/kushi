@@ -191,6 +191,8 @@ export type KushiServerAdapterOptions = {
   readonly retryEvery?: number;
   /** The server's origin, which the sync status shows. */
   readonly server?: string;
+  /** The vault's ID on that server. */
+  readonly vaultId?: string;
   /** Syncs the vault to a folder on this computer, where the browser can pick one. */
   readonly syncToFolder?: RemoteStatus["syncToFolder"];
 };
@@ -939,6 +941,7 @@ export const kushiServerAdapter = (
       syncing: () => sending !== undefined || refreshing > 0,
       lastSynced: () => lastSynced,
       server: options.server,
+      ...(options.vaultId === undefined ? {} : { vaultId: options.vaultId }),
       hashes: () =>
         new Map(
           [...localEntries().values()].flatMap((entry): [NotePath, string][] =>

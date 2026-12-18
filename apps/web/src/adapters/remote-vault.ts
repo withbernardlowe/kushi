@@ -87,6 +87,8 @@ export interface RemoteStatus {
   readonly lastSynced: () => Date | undefined;
   /** The server's origin, where it is known. */
   readonly server: string | undefined;
+  /** The vault's ID on that server, where it is known. */
+  readonly vaultId?: string;
   /** How much of the vault this device keeps, for opening notes offline. */
   readonly offlineAccess: () => OfflineAccess;
   /** Sets how much of the vault this device keeps, and keeps that much from now on. */

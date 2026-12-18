@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { type SettingStore, withKushiServer } from "../adapters/kushi-server-source.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
@@ -380,5 +381,59 @@ describe("changes another device makes (即時推送)", () => {
     reconnect.release();
 
     await expect.element(row("斷線時寫的.md")).toBeVisible();
+  });
+});
+
+describe("creating an integration key from the file tree", () => {
+  /** The address the menu item opened in a new tab. */
+  const openedFrom = async (name: string, item: RegExp) => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await userEvent.click(row(name), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: item }));
+    expect(open).toHaveBeenCalledOnce();
+    const [url, target, features] = open.mock.calls[0] ?? [];
+    open.mockRestore();
+    expect(target).toBe("_blank");
+    expect(features).toBe("noopener,noreferrer");
+    return new URL(String(url));
+  };
+
+  test("a file's menu opens the account page with the key's vault and file filled in", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    // Opening the note reveals its row, whether 日記 was left open or not.
+    await signIn(server, memorySettings(), "/n/日記/b.md");
+    await expect.element(row("b.md")).toBeVisible();
+
+    const url = await openedFrom("b.md", /^為這個檔案建立整合金鑰…$/);
+
+    expect(url.origin).toBe(server.origin);
+    expect(url.pathname).toBe("/account");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      vault: "vault-1",
+      reach: "file",
+      path: "日記/b.md",
+    });
+  });
+
+  test("a folder's menu opens the account page with the folder filled in", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server);
+    await expect.element(row("日記")).toBeVisible();
+
+    const url = await openedFrom("日記", /^為這個目錄建立整合金鑰…$/);
+
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      vault: "vault-1",
+      reach: "folder",
+      path: "日記",
+    });
+  });
+
+  test("a vault in a folder on this computer has no such item", async () => {
+    const vault = createMemoryVault({ name: "筆記庫", files: { "a.md": "# 甲\n" } });
+    await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault } }));
+    await userEvent.click(row("a.md"), { button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: /搬移到/ })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: /整合金鑰/ }).query()).toBeNull();
   });
 });

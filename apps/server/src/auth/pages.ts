@@ -881,6 +881,52 @@ ${keysSection(keys, vaults, missing, Date.now())}
   );
 };
 
+/**
+ * The account page with the form for a new integration key filled in from
+ * its address, `?vault=…&reach=file|folder&path=…`, as the app's file tree
+ * opens it (為這個檔案建立整合金鑰…): the vault ticked, the reach and path
+ * set, and focus, so the page too, on the key's name, the one thing left.
+ * The page's script then shows the path field as for any reach. A vault
+ * that is not the account's fills in nothing.
+ */
+const prefillKeyForm = (
+  response: Response,
+  url: URL,
+  vaults: readonly VaultSummary[],
+): Response => {
+  const vault = url.searchParams.get("vault");
+  if (vault === null || !vaults.some((each) => each.id === vault)) return response;
+  const reach = url.searchParams.get("reach");
+  const path = url.searchParams.get("path") ?? "";
+  const narrowed = (reach === "file" || reach === "folder") && path !== "";
+  const rewriter = new HTMLRewriter()
+    .on('#create-key input[name="name"]', {
+      element: (input) => {
+        input.setAttribute("autofocus", "");
+      },
+    })
+    .on('#create-key input[name="vault"]', {
+      element: (input) => {
+        if (input.getAttribute("value") === vault) input.setAttribute("checked", "");
+      },
+    });
+  if (!narrowed) return rewriter.transform(response);
+  return rewriter
+    .on('#create-key input[name="reach"]', {
+      element: (input) => {
+        if (input.getAttribute("value") === reach) input.setAttribute("checked", "");
+        else input.removeAttribute("checked");
+      },
+    })
+    .on('#create-key input[name="path"]', {
+      element: (input) => {
+        // The rewriter escapes only the quote: an `&` would read as a character reference.
+        input.setAttribute("value", escape(path));
+      },
+    })
+    .transform(response);
+};
+
 /** Answers the request if it is one of the pages. */
 export const authPage = async (
   request: Request,
@@ -896,11 +942,16 @@ export const authPage = async (
       return loginPage(url);
     case "/account": {
       const account = await currentAccount(request, env);
-      if (account === undefined) return Response.redirect(`${url.origin}/login`, 303);
+      if (account === undefined) {
+        // Signed in, the form is still filled in from the address.
+        const next =
+          url.search === "" ? "" : `?next=${encodeURIComponent(`/account${url.search}`)}`;
+        return Response.redirect(`${url.origin}/login${next}`, 303);
+      }
       const store = accounts(env);
       const vaults = await store.vaults(account.id);
       const keys = await store.integrationKeys(account.id);
-      return accountPage(
+      const shown = accountPage(
         await store.account(account.id),
         await accountGrants(env, oauth, account.id),
         keys,
@@ -909,6 +960,7 @@ export const authPage = async (
         url.hostname,
         url.origin,
       );
+      return prefillKeyForm(shown, url, vaults);
     }
     default:
       return undefined;
