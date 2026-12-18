@@ -235,6 +235,44 @@ describe("using a key on the API", () => {
     }
   });
 
+  test("a key with write appends to a note; one that only reads hears it lacks append", async () => {
+    const vault = await vaultWith({ "log.md": "# records\n- one\n" });
+    const writer = await createIntegrationKey(owner, {
+      name: "relay",
+      vaults: [vault],
+      abilities: ["write"],
+    });
+    const reader = await createIntegrationKey(owner, {
+      name: "reader",
+      vaults: [vault],
+      abilities: ["read"],
+    });
+    const body = JSON.stringify({ heading: "# records", text: "- two" });
+    const json = { "Content-Type": "application/json" };
+
+    const appended = await call(
+      writer.key,
+      "POST",
+      `/api/vaults/${vault}/append?path=log.md`,
+      body,
+      json,
+    );
+    const refused = await call(
+      reader.key,
+      "POST",
+      `/api/vaults/${vault}/append?path=log.md`,
+      body,
+      json,
+    );
+
+    expect(appended.status).toBe(200);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "forbidden", missing: "append" });
+    expect(await (await call(ownerToken, "GET", file(vault, "log.md"))).text()).toBe(
+      "# records\n- one\n- two\n",
+    );
+  });
+
   test("a vault outside the key's reach is forbidden, even one of the same account", async () => {
     const given = await vaultWith({ "a.md": "x" });
     const other = await vaultWith({ "a.md": "x" });

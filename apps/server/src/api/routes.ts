@@ -62,14 +62,16 @@ const VAULT_ROUTE =
   /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append)$/;
 
 /**
- * What a request needs: reading, or changing something. A ticket for a live
- * connection only lets the client follow the changes, and a batch read is
- * POSTed but only reads: both are reading.
+ * What a request needs: reading, appending, or changing something. A ticket
+ * for a live connection only lets the client follow the changes, and a batch
+ * read is POSTed but only reads: both are reading.
  */
 const abilityFor = (method: string, resource: string): Ability =>
   method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
     ? "read"
-    : "write";
+    : resource === "append"
+      ? "append"
+      : "write";
 
 /**
  * The routes an integration key may call (ADR 0014); every other one, and
@@ -81,10 +83,17 @@ const KEY_ROUTES: ReadonlySet<string> = new Set([
   "GET files",
   "PUT files",
   "DELETE files",
+  "POST append",
 ]);
 
 /** The routes about one file or folder, named by `?path=`. */
-const PATH_RESOURCES: ReadonlySet<string> = new Set(["files", "folders", "history", "version"]);
+const PATH_RESOURCES: ReadonlySet<string> = new Set([
+  "files",
+  "folders",
+  "history",
+  "version",
+  "append",
+]);
 
 /** The refusal of a request within reach that needs an ability the credential lacks. */
 const missingAbility = (credential: Credential, missing: Ability): Response => {

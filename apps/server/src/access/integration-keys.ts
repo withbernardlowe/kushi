@@ -31,8 +31,8 @@ export const newKey = (): string => {
 export const isIntegrationKey = (token: string): boolean => token.startsWith(KEY_PREFIX);
 
 /**
- * The abilities a new key may be given. Appending comes with its own
- * endpoint; until then a key reads, writes, or both.
+ * The abilities a new key may be given: reading, writing, or both. Writing
+ * includes appending; a key that only appends is not offered yet.
  */
 export const KEY_ABILITIES: readonly Ability[] = ["read", "write"];
 
