@@ -362,6 +362,7 @@ const typeAtStart = async (text: string) => {
 
 const EVERY_FILE = [
   ".kushi/local/binding.json",
+  ".kushi/local/hashes.json",
   ".kushi/local/state.json",
   "a.md",
   "圖/p.png",

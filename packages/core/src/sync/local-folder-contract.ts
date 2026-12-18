@@ -3,6 +3,7 @@ import { panic } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
+import { hashCacheText, LOCAL_HASH_CACHE_PATH, parseHashCache } from "./hash-cache.ts";
 import type { LocalEntry, LocalFolder } from "./local-folder.ts";
 
 /** What a local folder holds before a contract test. */
@@ -243,6 +244,90 @@ export const describeLocalFolderContract = (open: OpenLocalFolder): void => {
         expect(tagOf(await folder.deleteFolder(notePath("c")))).toBe("FolderNotEmpty");
         expect(await stored()).toEqual({ "a/b.md": "b" });
       });
+    });
+  });
+};
+
+/** A local folder on a real file system, opened for the hash cache's contract test. */
+export type OpenedCachedFolder = OpenedLocalFolder & {
+  /** Writes `text` at `path` from the root, as another program would (`.kushi/local/` too). */
+  readonly put: (path: string, text: string) => Promise<void>;
+  /** The text at `path` from the root (`.kushi/local/` too); undefined when there is none. */
+  readonly peek: (path: string) => Promise<string | undefined>;
+};
+
+/**
+ * The hash cache every local folder on a real file system keeps: the CLI's
+ * folder on disk and the browser's File System Access folder. A file whose
+ * size and modification time have not changed is not read again; the cache
+ * is in `.kushi/local/`, in the format both read.
+ */
+export const describeHashCacheContract = (
+  open: (seed: LocalFolderSeed) => Promise<OpenedCachedFolder>,
+): void => {
+  describe("a local folder's hash cache", () => {
+    const listedHash = async (folder: LocalFolder, path: string) =>
+      unwrap(await folder.list()).find((entry) => entry.path === path);
+
+    /** A hash no content has: what the cache says once a test has tampered with it. */
+    const PLANTED = "f".repeat(64);
+
+    /** Lists `folder`, then plants a hash for `path` in its cache without touching the file. */
+    const plant = async (opened: OpenedCachedFolder, path: string) => {
+      unwrap(await opened.folder.list());
+      const cache = new Map(parseHashCache(await opened.peek(LOCAL_HASH_CACHE_PATH)));
+      const entry = cache.get(path) ?? panic(`${path} is not in the cache`);
+      cache.set(path, { ...entry, hash: PLANTED });
+      await opened.put(LOCAL_HASH_CACHE_PATH, hashCacheText(cache));
+    };
+
+    test("remembers each file's hash and size in .kushi/local, in the shared format", async () => {
+      const opened = await open({ files: { "a.md": "hi", "日記/b.md": "今天" } });
+      unwrap(await opened.folder.list());
+      const cache = parseHashCache(await opened.peek(LOCAL_HASH_CACHE_PATH));
+      expect(
+        [...cache].map(([path, entry]) => `${path} ${entry.hash} ${entry.size}`).toSorted(),
+      ).toEqual([`a.md ${hash("hi")} 2`, `日記/b.md ${hash("今天")} 6`].toSorted());
+    });
+
+    test("does not read a file again while its size and modification time are unchanged", async () => {
+      const opened = await open({ files: { "a.md": "hi" } });
+      await plant(opened, "a.md");
+      expect(await listedHash(opened.folder, "a.md")).toEqual({
+        kind: "file",
+        path: "a.md",
+        hash: PLANTED,
+      });
+    });
+
+    test("reads a file again once its size changed", async () => {
+      const opened = await open({ files: { "a.md": "hi" } });
+      await plant(opened, "a.md");
+      await opened.put("a.md", "a longer text");
+      expect(await listedHash(opened.folder, "a.md")).toEqual({
+        kind: "file",
+        path: "a.md",
+        hash: hash("a longer text"),
+      });
+    });
+
+    test("reads every file when the cache is not one it can read", async () => {
+      const opened = await open({ files: { "a.md": "hi" } });
+      await opened.put(LOCAL_HASH_CACHE_PATH, "{ torn");
+      expect(await listedHash(opened.folder, "a.md")).toEqual({
+        kind: "file",
+        path: "a.md",
+        hash: hash("hi"),
+      });
+    });
+
+    test("forgets a file once it is gone", async () => {
+      const opened = await open({ files: { "a.md": "a", "b.md": "b" } });
+      unwrap(await opened.folder.list());
+      unwrap(await opened.folder.deleteFile(notePath("b.md"), hash("b")));
+      unwrap(await opened.folder.list());
+      const cache = parseHashCache(await opened.peek(LOCAL_HASH_CACHE_PATH));
+      expect([...cache.keys()]).toEqual(["a.md"]);
     });
   });
 };

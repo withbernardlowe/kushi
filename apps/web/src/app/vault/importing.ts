@@ -22,7 +22,6 @@ import {
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { type AsyncResult, err, fromPromise, ok, panic } from "@kushi/core/lib/result/index.ts";
-import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import {
   DEFAULT_IGNORE_TEXT,
   type ExcludedPaths,
@@ -36,6 +35,7 @@ import {
   readDropped,
 } from "../../adapters/dropped-entries.ts";
 import { remoteOf } from "../../adapters/remote-vault.ts";
+import { sha256Hex } from "../../adapters/sha256.ts";
 import type { Notice } from "../notice/notices.ts";
 
 /** A drop read and waiting for its confirmation. */
@@ -154,7 +154,7 @@ const sameContent = async (
     known === undefined ? vault.readBytes(path) : undefined,
   ]);
   if (mine._tag === "Err") return false;
-  if (theirs === undefined) return sha256Hex(mine.value) === known;
+  if (theirs === undefined) return (await sha256Hex(mine.value)) === known;
   if (theirs._tag === "Err") return false;
   const a = mine.value;
   const b = theirs.value;
