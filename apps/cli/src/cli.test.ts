@@ -392,6 +392,17 @@ describe("files that do not sync", () => {
     expect(synced.err).toMatch(/附件\/講座錄影\.mp4 +1\.2 MB，超過 1 MB 的上限/);
   });
 
+  test("with nothing sent but a file left out, stdout does not say all is synced", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "附件/講座錄影.mp4": big });
+
+    const synced = await h.kushi(h.dir, ["sync"], { limits });
+
+    expect(synced.code).toBe(1);
+    expect(synced.out).toBe("沒有變更");
+    expect(synced.err).toContain("1 個檔案沒同步");
+  });
+
   test("4: only files the server failed on, each listed to be tried again", async () => {
     const h = await boundVault();
     await writeTree(h.dir, { "a.md": "a", "掃描/合約.pdf": "pdf" });

@@ -364,7 +364,9 @@ const report = (deps: CliDeps, done: MirrorReport) => {
   const changed = counts
     .filter(([, count]) => count > 0)
     .map(([what, count]) => `${what} ${count} 個`);
-  deps.stdout(changed.length === 0 ? "已同步，沒有變更" : `已同步：${changed.join("、")}`);
+  // With files left out (listed on stderr), nothing changing is not everything synced.
+  const unchanged = done.unsynced.length === 0 ? "已同步，沒有變更" : "沒有變更";
+  deps.stdout(changed.length === 0 ? unchanged : `已同步：${changed.join("、")}`);
   for (const copy of done.conflictCopies)
     deps.stdout(`兩邊都改過，本機的版本另存成衝突副本：${copy}`);
   for (const skipped of done.skipped) deps.stderr(describeSkip(skipped));
