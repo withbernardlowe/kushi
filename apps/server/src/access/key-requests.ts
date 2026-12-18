@@ -20,7 +20,10 @@ const isMcp = (path: string): boolean =>
 const unauthenticated = (): Response =>
   reply(
     401,
-    { error: "invalid_token", error_description: "The integration key is revoked or unknown." },
+    {
+      error: "invalid_token",
+      error_description: "The integration key is revoked or unknown.",
+    },
     { "WWW-Authenticate": 'Bearer error="invalid_token"' },
   );
 
@@ -41,13 +44,15 @@ export const keyRequest = async (
   const store = accounts(env);
   const key = await store.activeKey(token);
   if (key === undefined) return unauthenticated();
-  ctx.waitUntil(store.keyUsed(key.id));
   if (!toApi) return reply(403, { error: "forbidden" });
-  return answerApi(request, env, {
+  const response = await answerApi(request, env, {
     _tag: "IntegrationKey",
     accountId: key.accountId,
     keyId: key.id,
     reach: key.reach,
     abilities: key.abilities,
   });
+  // Only a request the key could make, and that succeeded, counts as a use.
+  if (response.ok) ctx.waitUntil(store.keyUsed(key.id));
+  return response;
 };
