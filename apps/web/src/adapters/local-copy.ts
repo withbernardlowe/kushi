@@ -16,6 +16,7 @@ import {
   FileNotFound,
   type FileVersion,
   type NotePath,
+  NoteTooLarge,
   NotUtf8,
   parseNotePath,
   type Vault,
@@ -110,7 +111,7 @@ const backOff = (attempt: number): Promise<void> =>
 // A request to the server that failed, in the vault's terms ------------------
 
 /** The server could not be used: not signed in, refused, too old or new, or out of reach. */
-const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
+const accessFailed = (error: RequestError) => new VaultAccessFailed(error);
 
 const REQUEST_FAILED = {
   Unauthenticated: accessFailed,
@@ -127,18 +128,22 @@ const readFailed = (error: FileNotFound | RequestError): FileNotFound | VaultAcc
     ...REQUEST_FAILED,
   });
 
-/** Writing the note at `path` on the server failed; changed there since it was read, it changed outside. */
+/**
+ * Writing the note at `path` on the server failed; changed there since it
+ * was read, it changed outside; over the server's limit, it is too large.
+ */
 const writeFailed = (
   path: NotePath,
   error: VersionConflict | FileNotFound | TooLarge | RequestError,
-): ChangedOutside | FileNotFound | VaultAccessFailed =>
+): ChangedOutside | FileNotFound | NoteTooLarge | VaultAccessFailed =>
   match<
     VersionConflict | FileNotFound | TooLarge | RequestError,
-    ChangedOutside | FileNotFound | VaultAccessFailed
+    ChangedOutside | FileNotFound | NoteTooLarge | VaultAccessFailed
   >(error, {
     VersionConflict: () => new ChangedOutside(path),
     FileNotFound: (notFound) => notFound,
-    TooLarge: accessFailed,
+    // Only notes are written: too large is over the note's limit.
+    TooLarge: (tooLarge) => new NoteTooLarge(path, tooLarge.limit),
     ...REQUEST_FAILED,
   });
 
