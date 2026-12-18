@@ -46,6 +46,13 @@ export const NoticeArea = (props: { readonly notices: Notices; readonly immersed
               ))}
             </ul>
           )}
+          {notice.lines !== undefined && notice.lines.length > 0 && (
+            <ul className="notice-lines">
+              {notice.lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
           {notice.actions !== undefined && notice.actions.length > 0 && (
             <div className="notice-actions">
               {notice.actions.map((action) => (

@@ -10,6 +10,7 @@ import {
   type ImportInput,
   type ImportOutcome,
   type ImportPlan,
+  type PlannedFile,
   planImport,
   runImport,
 } from "@kushi/core/core/import/index.ts";
@@ -28,6 +29,7 @@ import {
   IGNORE_FILE_PATH,
   parseExcludedPaths,
 } from "@kushi/core/sync/excluded-paths.ts";
+import { exceededLimit, type SizeLimits, TooLarge } from "@kushi/core/sync/index.ts";
 import {
   type Dropped,
   type DroppedEntry,
@@ -167,8 +169,24 @@ class DroppedFileUnreadable {
   constructor(readonly cause: unknown) {}
 }
 
-/** What an import did, for its notice. */
-export type ImportDone = { readonly plan: ImportPlan; readonly outcome: ImportOutcome };
+/** A dropped file is over `limit`, the most the server takes, so it is not sent. */
+class OverLimit {
+  readonly _tag = "OverLimit";
+  constructor(readonly limit: number) {}
+}
+
+/** A file not imported because it is larger than the server takes: `limit` is the most, in bytes. */
+export type TooLargeFile = { readonly file: PlannedFile; readonly limit: number };
+
+/**
+ * What an import did, for its notice: the outcome's `failed` holds the
+ * files too large as well, which `tooLarge` names with their limits.
+ */
+export type ImportDone = {
+  readonly plan: ImportPlan;
+  readonly outcome: ImportOutcome;
+  readonly tooLarge: readonly TooLargeFile[];
+};
 
 /**
  * Copies the drop into `target`: compares the files that land on a file the
@@ -184,8 +202,11 @@ export const importInto = async (
   options: {
     readonly concurrency?: number;
     readonly onProgress?: (done: number, total: number) => void;
+    /** The most the vault's server takes: a file over them is not sent. None for a vault on this computer. */
+    readonly limits?: SizeLimits;
   } = {},
 ): Promise<ImportDone> => {
+  const { limits, ...running } = options;
   const listed = await vault.listTree();
   const base: Omit<ImportInput, "identical"> = {
     source: pending.dropped.source,
@@ -203,20 +224,52 @@ export const importInto = async (
     }
   }
   const plan = planImport({ ...base, identical });
+  const destinations = new Map(plan.files.map((file) => [file.from, file.to]));
+  /** The limit each file too large is over, by its path in the vault. */
+  const overLimit = new Map<string, number>();
+  const refuse = (to: NotePath, limit: number) => {
+    overLimit.set(to, limit);
+    return err(new OverLimit(limit));
+  };
   options.onProgress?.(0, plan.files.length);
   const outcome = await runImport(plan, {
-    writer: vault,
-    ...options,
-    read: async (from) => {
+    ...running,
+    writer: {
+      createFolder: (path) => vault.createFolder(path),
+      createFile: async (path, bytes) => {
+        const created = await vault.createFile(path, bytes);
+        // The server's word is final: it may hold a file to a smaller limit.
+        if (created._tag === "Err" && created.error._tag === "VaultAccessFailed") {
+          const { cause } = created.error;
+          if (cause instanceof TooLarge) overLimit.set(path, cause.limit);
+        }
+        return created;
+      },
+    },
+    read: async (from): AsyncResult<Uint8Array<ArrayBuffer>, DroppedFileUnreadable | OverLimit> => {
       const file = pending.dropped.files.get(from);
-      if (file === undefined) return err(new DroppedFileUnreadable(from));
-      return fromPromise(
+      const to = destinations.get(from);
+      if (file === undefined || to === undefined) return err(new DroppedFileUnreadable(from));
+      // Over the attachment's limit, it is too large whatever it holds: not read at all.
+      if (limits !== undefined && file.size > limits.attachment) {
+        return refuse(to, limits.attachment);
+      }
+      const bytes = await fromPromise(
         async () => new Uint8Array(await file.arrayBuffer()),
         (cause) => new DroppedFileUnreadable(cause),
       );
+      const limit =
+        limits === undefined || bytes._tag === "Err"
+          ? undefined
+          : exceededLimit(to, bytes.value, limits);
+      return limit === undefined ? bytes : refuse(to, limit);
     },
   });
-  return { plan, outcome };
+  const tooLarge = outcome.failed.flatMap((file) => {
+    const limit = overLimit.get(file.to);
+    return limit === undefined ? [] : [{ file, limit }];
+  });
+  return { plan, outcome, tooLarge };
 };
 
 /** The folder as the notice names it: its path from the root, or the vault's name for the root. */
@@ -232,6 +285,45 @@ const importedText = (notes: number, others: number): string =>
     ...(others > 0 ? [`${counted(others)} 個其他檔案`] : []),
   ].join("和 ");
 
+/** A size in bytes as the limits are written: `150 MB`, `1.5 MB`, in powers of 1000. */
+const sizeText = (bytes: number): string => {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  const shown = unit === 0 || value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${shown.toLocaleString("zh-TW")} ${units[unit] ?? ""}`;
+};
+
+/** How many files too large the notice lists by name; the rest are counted. */
+const TOO_LARGE_LISTED = 5;
+
+/** The sentence before the files too large: the limit they are over, or each limit when they differ. */
+const tooLargeText = (tooLarge: readonly TooLargeFile[]): string => {
+  const count = counted(tooLarge.length);
+  const limits = [...new Set(tooLarge.map(({ limit }) => limit))].toSorted((a, b) => a - b);
+  const [only] = limits;
+  if (limits.length === 1 && only !== undefined) {
+    return `這 ${count} 個檔案超過 ${sizeText(only)} 的上限，沒有匯入：`;
+  }
+  const limitOf = (notes: boolean) =>
+    tooLarge.find(({ file }) => isNote(file.to) === notes)?.limit ?? 0;
+  return `這 ${count} 個檔案超過上限（筆記 ${sizeText(limitOf(true))}、其他檔案 ${sizeText(limitOf(false))}），沒有匯入：`;
+};
+
+/** The files too large, one line each with its size, the first few; then how many more. */
+const tooLargeLines = (tooLarge: readonly TooLargeFile[]): string[] => [
+  ...tooLarge
+    .slice(0, TOO_LARGE_LISTED)
+    .map(({ file }) => `${nameOf(file.to)}（${sizeText(file.size)}）`),
+  ...(tooLarge.length > TOO_LARGE_LISTED
+    ? [`還有 ${counted(tooLarge.length - TOO_LARGE_LISTED)} 個`]
+    : []),
+];
+
 /** The notice that says how an import went (Notice in docs/design-system.md). */
 export const importNotice = (
   done: ImportDone,
@@ -239,7 +331,7 @@ export const importNotice = (
   stamp: string,
   dismiss: () => void,
 ): Notice => {
-  const { plan, outcome } = done;
+  const { plan, outcome, tooLarge } = done;
   const notes = outcome.written.filter((file) => isNote(file.to)).length;
   const others = outcome.written.length - notes;
   const renamed = plan.renamed.filter(({ to }) => outcome.written.some((file) => file.to === to));
@@ -255,14 +347,16 @@ export const importNotice = (
       : renamed.every(({ to }) => isNote(to))
         ? `${counted(renamed.length)} 篇和已有的筆記同名但內容不同，另存成「…（匯入 ${stamp}）」。`
         : `${counted(renamed.length)} 個和已有的檔案同名但內容不同，另存成「…（匯入 ${stamp}）」。`;
-  const failed =
-    outcome.failed.length === 0 ? "" : `${counted(outcome.failed.length)} 個檔案沒有匯入。`;
-  return failed === ""
-    ? { key: "import-done", tone: "info", text: `${what}${copies}` }
-    : {
-        key: "import-done",
-        tone: "warn",
-        text: `${what}${copies}${failed}`,
-        actions: [{ label: "關閉", run: dismiss }],
-      };
+  const otherFailures = outcome.failed.length - tooLarge.length;
+  const failed = otherFailures === 0 ? "" : `${counted(otherFailures)} 個檔案沒有匯入。`;
+  if (outcome.failed.length === 0) {
+    return { key: "import-done", tone: "info", text: `${what}${copies}` };
+  }
+  return {
+    key: "import-done",
+    tone: "warn",
+    text: `${what}${copies}${failed}${tooLarge.length === 0 ? "" : tooLargeText(tooLarge)}`,
+    ...(tooLarge.length === 0 ? {} : { lines: tooLargeLines(tooLarge) }),
+    actions: [{ label: "關閉", run: dismiss }],
+  };
 };

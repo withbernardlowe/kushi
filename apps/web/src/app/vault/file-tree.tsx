@@ -26,6 +26,7 @@ import { isShortcut } from "../../editor/view/index.ts";
 import { type DroppedEntry, isDroppedEntry } from "../../adapters/dropped-entries.ts";
 import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
+import { SIZE_LIMITS } from "@kushi/core/sync/index.ts";
 import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import { ImportDialog } from "./import-dialog.tsx";
@@ -536,10 +537,15 @@ export const FileTree = () => {
         listingNow = false;
       });
     };
+    const remote = remoteOf(vault);
     void importInto(vault, confirmed.pending, target, at, {
       // On a server each file is a request: a few at a time.
-      concurrency: remoteOf(vault) === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
+      concurrency: remote === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
       onProgress,
+      // Straight to a server, a file too large is held back before it is sent;
+      // synced to a folder on this computer, it goes into the folder, and the
+      // sync tells it apart.
+      ...(remote !== undefined && remote.localFolder === undefined ? { limits: SIZE_LIMITS } : {}),
     }).then(async (done) => {
       await listing.list();
       importRun.set(undefined);

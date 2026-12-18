@@ -878,18 +878,32 @@ export const kushiServerAdapter = (
       return ok(versionOf(token));
     },
     createFile: async (path, bytes) => {
-      // Text goes the way a new note does, offline too; other bytes only
-      // while the server is there, as the waiting list keeps text only.
+      // Text goes the way a new note does when the server cannot be reached,
+      // offline too; other bytes only while the server is there, as the
+      // waiting list keeps text only.
       const text = decodeUtf8(bytes);
-      if (text._tag === "Ok") return vault.createNote(path, text.value);
       await loaded();
-      if (!direct()) return err(new VaultAccessFailed(new Offline()));
-      const created = reached(await ownCreate(path, bytes));
-      if (created._tag === "Err") return err(createError(created.error));
-      const { version, hash } = created.value;
-      listedNow({ kind: "file", path, version, hash });
-      return ok(versionOf(version));
+      if (direct()) {
+        const created = await ownCreate(path, bytes);
+        if (created._tag === "Ok") {
+          reached(created);
+          const { version, hash } = created.value;
+          listedNow({ kind: "file", path, version, hash });
+          if (text._tag === "Ok") await keepNote({ path, text: text.value, version, hash });
+          return ok(versionOf(version));
+        }
+        if (!unreachableServer(created.error)) return err(createError(created.error));
+        // Either the server erred on this one file (a 5xx reads the same) or it
+        // cannot be reached: asked again, a server that answers keeps the vault
+        // online, and only this file fails.
+        if (reached(await server.apiVersion())._tag === "Ok") {
+          return err(createError(created.error));
+        }
+      }
+      if (text._tag === "Ok") return vault.createNote(path, text.value);
+      return err(new VaultAccessFailed(new Offline()));
     },
+
     readVersion: async (path) => {
       await loaded();
       const refreshed = await refresh();
