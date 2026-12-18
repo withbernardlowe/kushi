@@ -304,6 +304,12 @@ export type PageOptions = {
   readonly formTargets?: readonly string[];
   /** Whether the page runs the passkey script; only the passkey pages need it. */
   readonly script?: boolean;
+  /**
+   * Whether the title starts with Kushi. 1Password names a new passkey after
+   * the page's title rather than `rp.name`, so the pages that register one put
+   * Kushi first.
+   */
+  readonly kushiFirst?: boolean;
 };
 
 /** A page of the server's own, in the design system's look. */
@@ -323,7 +329,7 @@ export const page = (
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>${escape(title)} – Kushi</title>
+<title>${options.kushiFirst === true ? `Kushi – ${escape(title)}` : `${escape(title)} – Kushi`}</title>
 <style nonce="${nonce}">${STYLE}</style>
 </head>
 <body${attributes}>
@@ -362,6 +368,7 @@ const setupPage = (): Response =>
 <p>用這個網址為這台 Kushi 伺服器註冊一把 passkey。網址只能用一次，之後都用 passkey 登入。</p>
 <p class="muted">passkey 綁定這個網域。之後換網域，要用部署精靈重新註冊。</p>
 <button type="button" class="primary" id="register" data-passkey>註冊 passkey</button>`,
+    { kushiFirst: true },
   );
 
 /** Where to go after signing in: a path on this server, nothing else. */
