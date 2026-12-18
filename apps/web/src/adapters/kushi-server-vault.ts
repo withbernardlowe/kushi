@@ -23,6 +23,7 @@ import {
   isWithin,
   nameOf,
   type NotePath,
+  NoteTooLarge,
   NotUtf8,
   type Vault,
   VaultAccessFailed,
@@ -52,6 +53,9 @@ import {
   serverCapabilities,
   type ServerVault,
   type ServerVersion,
+  exceededLimit,
+  SIZE_LIMITS,
+  type SizeLimits,
   type TooLarge,
   type VersionConflict,
   type Written,
@@ -108,14 +112,13 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
 
 const versionOf = (token: string): FileVersion => ({ token });
 
-/** A write's own refusal, as the vault names it. */
-const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestError) => {
+/** A refusal a write and a move share, as the vault names it. */
+const refusal = (error: VersionConflict | FileNotFound | RequestError) => {
   switch (error._tag) {
     case "VersionConflict":
       return new ChangedOutside(error.path);
     case "FileNotFound":
       return error;
-    case "TooLarge":
     case "Unauthenticated":
     case "Forbidden":
     case "IncompatibleApiVersion":
@@ -126,12 +129,16 @@ const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestEr
   }
 };
 
+/** A write's own refusal, as the vault names it. Only notes are written: TooLarge is over the note's limit. */
+const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestError) =>
+  error._tag === "TooLarge" ? new NoteTooLarge(error.path, error.limit) : refusal(error);
+
 const createError = (error: AlreadyExists | FileNotFound | TooLarge | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
 
 /** A move's own refusal, as the vault names it. */
 const moveError = (error: VersionConflict | AlreadyExists | FileNotFound | RequestError) =>
-  error._tag === "AlreadyExists" ? error : writeError(error);
+  error._tag === "AlreadyExists" ? error : refusal(error);
 
 /** The paths a change touches. */
 const pathsOf = (event: ChangeEvent): NotePath[] => {
@@ -197,6 +204,8 @@ export type KushiServerAdapterOptions = {
   readonly vaultId?: string;
   /** Syncs the vault to a folder on this computer, where the browser can pick one. */
   readonly syncToFolder?: RemoteStatus["syncToFolder"];
+  /** The size limits the server holds files to; tests make them small. Every deployment's by default. */
+  readonly limits?: SizeLimits;
 };
 
 /** How many notes one batch read asks for. */
@@ -285,6 +294,7 @@ export const kushiServerAdapter = (
   const now = options.now ?? (() => new Date());
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
   const retryEvery = options.retryEvery ?? 15_000;
+  const limits = options.limits ?? SIZE_LIMITS;
 
   /** The file list as the server last gave it. */
   let listed: CachedListing | undefined;
@@ -811,6 +821,9 @@ export const kushiServerAdapter = (
       return read._tag === "Err" ? read : ok(read.value.content);
     },
     writeNote: async (path, text, expected) => {
+      // Over the limit, the server would refuse it, now or once sent: it never waits.
+      const limit = exceededLimit(path, encodeUtf8(text), limits);
+      if (limit !== undefined) return err(new NoteTooLarge(path, limit));
       await loaded();
       if (direct()) {
         const written = reached(await ownWrite(path, text, serverVersion(path, expected.token)));
