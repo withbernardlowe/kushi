@@ -198,8 +198,8 @@ const signedInRoute = async (
   }
   if (route === "POST /auth/integration-keys") {
     const parsed = parseKeyForm(await body(request));
-    if (parsed._tag === "Invalid") return problem(400, parsed.message);
-    const created = await store.createKey(account.id, parsed.form);
+    if (parsed._tag === "Err") return problem(400, parsed.error.message);
+    const created = await store.createKey(account.id, parsed.value);
     return match(created, {
       Created: ({ key, view }) => reply(201, { ...keyJson(view, Date.now()), key }),
       InvalidName: () => problem(400, "整合金鑰的名稱要 1 到 64 個字。"),

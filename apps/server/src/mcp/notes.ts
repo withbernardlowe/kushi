@@ -194,19 +194,22 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     },
     async ({ vault: id, path: raw, heading, text, idempotency_key: key }) => {
       const append = parseAppendRequest({ heading, text }, key ?? null);
-      if (append._tag === "Invalid") return failure({ error: "invalid_request" }, append.message);
+      if (append._tag === "Err") {
+        return failure({ error: "invalid_request" }, append.error.message);
+      }
+      const asked = append.value;
       return atNote(grant, id, raw, "append", async (vault, path) => {
         if (!isNote(path)) {
           return failure({ error: "invalid_request" }, "Only a note (`.md`) is appended to.");
         }
-        const appended = await vault.append(
+        const outcome = await vault.append(
           path,
-          append.heading,
-          append.text,
+          asked.heading,
+          asked.text,
           actorOf(grant.credential),
-          append.idempotencyKey,
+          asked.idempotencyKey,
         );
-        return appended._tag === "Ok" ? success(appended.value) : refusal(appended.error, raw);
+        return outcome._tag === "Ok" ? success(outcome.value) : refusal(outcome.error, raw);
       });
     },
   );
