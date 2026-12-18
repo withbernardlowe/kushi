@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { err, match, ok, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
-import { Forbidden, type ServerVault, ServerUnreachable } from "@kushi/core/sync/protocol.ts";
+import {
+  Forbidden,
+  ServerFailed,
+  type ServerVault,
+  ServerUnreachable,
+} from "@kushi/core/sync/protocol.ts";
 import { type CliDeps, runCli } from "./cli.ts";
 import { LoginTimedOut, RevocationFailed } from "./server.ts";
 import { StoreFailed } from "./store.ts";
@@ -345,6 +350,144 @@ describe("kushi sync", () => {
 
     expect(watched.code).toBe(0);
     expect(await serverTree(h.vault)).toEqual({ "a.md": "v0", "b.md": "written here" });
+  });
+});
+
+describe("files that do not sync", () => {
+  // Small limits, so the tests need not hold 100 MB.
+  const limits = { attachment: 1_000_000, note: 500_000, unhashedUpload: 1_000_000 };
+  const big = "x".repeat(1_200_000);
+
+  /** The server, failing with a 503 on any upload of the file at `broken` while `failing()`. */
+  const failingOn =
+    (servers: MemoryServers, broken: string, failing = () => true): CliDeps["openServer"] =>
+    (origin, token) => {
+      const client = servers.openServer(origin, token);
+      return {
+        ...client,
+        vault: (id) => {
+          const vault = client.vault(id);
+          return {
+            ...vault,
+            create: async (at, content) =>
+              at === broken && failing() ? err(new ServerFailed(503)) : vault.create(at, content),
+            write: async (at, content, expected) =>
+              at === broken && failing()
+                ? err(new ServerFailed(503))
+                : vault.write(at, content, expected),
+          };
+        },
+      };
+    };
+
+  test("1: a file too large is listed on stderr with its size and the limit; the others sync", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "a.md": "a", "附件/講座錄影.mp4": big });
+
+    const synced = await h.kushi(h.dir, ["sync"], { limits });
+
+    expect(synced.code).toBe(1);
+    expect(await serverTree(h.vault)).toEqual({ "a.md": "a" });
+    expect(synced.err).toContain("1 個檔案沒同步");
+    expect(synced.err).toMatch(/附件\/講座錄影\.mp4 +1\.2 MB，超過 1 MB 的上限/);
+  });
+
+  test("4: only files the server failed on, each listed to be tried again", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "a.md": "a", "掃描/合約.pdf": "pdf" });
+
+    const synced = await h.kushi(h.dir, ["sync"], {
+      openServer: failingOn(h.servers, "掃描/合約.pdf"),
+    });
+
+    expect(synced.code).toBe(4);
+    expect(await serverTree(h.vault)).toEqual({ "a.md": "a" });
+    expect(synced.err).toMatch(/掃描\/合約\.pdf +伺服器出錯，下次同步再試/);
+  });
+
+  test("1: a file too large and one the server failed on, both listed, reasons lined up", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "附件/講座錄影.mp4": big, "掃描/合約.pdf": "pdf" });
+
+    const synced = await h.kushi(h.dir, ["sync"], {
+      limits,
+      openServer: failingOn(h.servers, "掃描/合約.pdf"),
+    });
+
+    expect(synced.code).toBe(1);
+    expect(synced.err.split("\n")).toEqual([
+      "2 個檔案沒同步：",
+      "  掃描/合約.pdf        伺服器出錯，下次同步再試",
+      "  附件/講座錄影.mp4    1.2 MB，超過 1 MB 的上限",
+    ]);
+  });
+
+  test("0: once everything syncs", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "附件/講座錄影.mp4": big });
+    expect((await h.kushi(h.dir, ["sync"], { limits })).code).toBe(1);
+
+    await writeTree(h.dir, { "附件/講座錄影.mp4": "small now" });
+    const synced = await h.kushi(h.dir, ["sync"], { limits });
+
+    expect(synced.code).toBe(0);
+    expect(synced.err).toBe("");
+  });
+
+  test("--watch goes on past a file too large, telling of it again only once it changes", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "錄影.mp4": big });
+    const stop = new AbortController();
+    let ticks = 0;
+    // Each change is sent on the tick after it, once the folder has settled.
+    const sleep = async (ms: number, signal?: AbortSignal) => {
+      if (ms !== 5000) return untilStopped(ms, signal);
+      ticks += 1;
+      if (ticks === 1) await writeTree(h.dir, { "a.md": "a" });
+      if (ticks === 3) await writeTree(h.dir, { "錄影.mp4": "y".repeat(1_300_000) });
+      if (ticks === 5) stop.abort();
+      return undefined;
+    };
+
+    const watched = await h.kushi(h.dir, ["sync", "--watch", "--interval", "5"], {
+      limits,
+      sleep,
+      signal: stop.signal,
+    });
+
+    expect(watched.code).toBe(0);
+    expect(await serverTree(h.vault)).toEqual({ "a.md": "a" });
+    expect(watched.err.split("\n").filter((line) => line.includes("錄影.mp4"))).toEqual([
+      "  錄影.mp4    1.2 MB，超過 1 MB 的上限",
+      "  錄影.mp4    1.3 MB，超過 1 MB 的上限",
+    ]);
+  });
+
+  test("--watch tries a file the server failed on again 15 s later, nothing else having changed", async () => {
+    const h = await boundVault();
+    await writeTree(h.dir, { "合約.pdf": "pdf" });
+    let broken = true;
+    const stop = new AbortController();
+    const waits: number[] = [];
+    const sleep = async (ms: number, signal?: AbortSignal) => {
+      waits.push(ms);
+      if (ms === 15_000) broken = false;
+      else return untilStopped(ms, signal);
+      return undefined;
+    };
+
+    const watching = h.kushi(h.dir, ["sync", "--watch"], {
+      openServer: failingOn(h.servers, "合約.pdf", () => broken),
+      sleep,
+      signal: stop.signal,
+    });
+    await vi.waitFor(async () => expect(await serverTree(h.vault)).toEqual({ "合約.pdf": "pdf" }));
+    stop.abort();
+
+    const watched = await watching;
+    expect(watched.code).toBe(0);
+    expect(watched.err).toContain("伺服器出錯，下次同步再試");
+    expect(waits).toContain(15_000);
   });
 });
 
