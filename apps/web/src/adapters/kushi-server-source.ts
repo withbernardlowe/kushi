@@ -30,6 +30,7 @@ import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import { offlineAccessSetting, readOfflineAccess, writeOfflineAccess } from "./offline-access.ts";
 import type { DirectoryPicker } from "./local-vault-source.ts";
 import { localCopySource } from "./local-copy-source.ts";
+import { sha256Hex } from "./sha256.ts";
 import {
   indexedDbLocalCopyMemory,
   type LocalCopyMemory,
@@ -390,6 +391,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
         ...vault,
         fetch: options.fetch,
         openSocket: standardSockets(WebSocket),
+        hash: sha256Hex,
       }));
 
   const loadConnection = () => parseConnection(parseJson(options.settings.read(CONNECTION_KEY)));

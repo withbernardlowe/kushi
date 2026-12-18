@@ -3,7 +3,7 @@
 // by the same rules as the API's append.
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { isNote, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ErrorBody } from "@kushi/core/sync/http-server-vault.ts";
 import { type Ability, actorOf, reachableVaults } from "../access/access.ts";
@@ -105,11 +105,12 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
       atNote(grant, id, raw, "read", async (vault, path) => {
         const read = await vault.read(path);
         if (read._tag === "Err") return refusal(read.error, raw);
-        const text = decodeUtf8(read.value.content);
-        if (text._tag === "Err") {
+        // An attachment, or a .md file not in UTF-8, has no text.
+        const text = read.value.text;
+        if (text === null) {
           return failure({ error: "not_text" }, `"${raw}" is not UTF-8 text.`);
         }
-        return success({ path: raw, content: text.value, version: read.value.version });
+        return success({ path: raw, content: text, version: read.value.version });
       }),
   );
 

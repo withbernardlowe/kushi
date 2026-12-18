@@ -36,7 +36,6 @@ import type {
   ServerVersion,
   TrashedFile,
   Untrashed,
-  VersionContent,
   Written,
 } from "@kushi/core/sync/protocol.ts";
 import {
@@ -56,12 +55,18 @@ export type Outcome<T> =
   | { readonly _tag: "Ok"; readonly value: T }
   | { readonly _tag: "Err"; readonly error: ErrorBody };
 
-/** A file as read: its bytes, version and hash. */
-export type StoredRead = {
-  readonly content: Uint8Array<ArrayBuffer>;
-  readonly version: ServerVersion;
+/**
+ * Where a file's content is: a note's text, kept here, or, when `text` is
+ * null, an attachment in R2 under `hash`. The Worker reads attachments from
+ * R2 itself, so they never cross the RPC boundary (ADR 0015).
+ */
+export type StoredContent = {
   readonly hash: ContentHash;
+  readonly text: string | null;
 };
+
+/** A file as read: where its content is, and its version. */
+export type StoredRead = StoredContent & { readonly version: ServerVersion };
 
 type FileRow = {
   path: string;
@@ -182,7 +187,8 @@ const randomTicket = (): string =>
  * One vault: its file list, the notes' text, and the change log, in the
  * object's SQLite. Notes (`.md` in UTF-8) keep their text here; every other
  * file is an attachment in R2 under its SHA-256, so the same content is
- * stored once. Live connections are WebSockets the object accepts with
+ * stored once. The API's Worker reads and writes attachments in R2 itself
+ * (ADR 0015); this object only records their hashes. Live connections are WebSockets the object accepts with
  * hibernation; each new change is pushed to them.
  */
 export class VaultObject extends DurableObject {
@@ -320,11 +326,10 @@ export class VaultObject extends DurableObject {
    * Gets the content ready to store, before any check: a note's text, or an
    * attachment put into R2 (content addressed, so putting it twice is the
    * same object). The check and the write that follow run without a gap.
+   * Only for content small enough to cross the RPC boundary: the API stores
+   * attachments in R2 itself and records them with `createAttachment`.
    */
-  private async prepare(
-    path: NotePath,
-    content: Uint8Array<ArrayBuffer>,
-  ): Promise<{ hash: ContentHash; text: string | null }> {
+  private async prepare(path: NotePath, content: Uint8Array<ArrayBuffer>): Promise<StoredContent> {
     const hash = await sha256Hex(content);
     if (isNote(path)) {
       const text = decodeUtf8(content);
@@ -440,14 +445,6 @@ export class VaultObject extends DurableObject {
     return this.sql
       .exec<HistoryRow>("SELECT * FROM history WHERE seq = ? AND path = ?", Number(id), path)
       .toArray()[0];
-  }
-
-  /** The bytes of a note's text, or of an attachment in R2. */
-  private async contentOf(path: string, hash: string, text: string | null) {
-    if (text !== null) return encodeUtf8(text);
-    const object = await this.env.ATTACHMENTS.get(hash);
-    if (object === null) return panic(`The attachment ${hash} of ${path} is missing.`);
-    return new Uint8Array(await object.arrayBuffer());
   }
 
   /** Every file's path. */
@@ -566,11 +563,11 @@ export class VaultObject extends DurableObject {
     );
   }
 
-  async read(path: NotePath): Promise<Outcome<StoredRead>> {
+  /** Where the content of the file at `path` is, and its version. */
+  read(path: NotePath): Outcome<StoredRead> {
     const row = this.row(path);
     if (row?.kind !== "file" || row.hash === null) return refused("not_found");
-    const content = await this.contentOf(path, row.hash, row.text);
-    return done({ content, version: row.version, hash: row.hash });
+    return done({ version: row.version, hash: row.hash, text: row.text });
   }
 
   /** The history of the file at `path`, newest first, with who saved each version. */
@@ -592,12 +589,12 @@ export class VaultObject extends DurableObject {
     return done(versions);
   }
 
-  /** The bytes of the version `id` of the file at `path`. */
-  async readVersion(path: NotePath, id: string): Promise<Outcome<VersionContent>> {
+  /** Where the content of the version `id` of the file at `path` is. */
+  readVersion(path: NotePath, id: string): Outcome<StoredContent> {
     this.purge();
     const row = this.versionRow(path, id);
     if (row === undefined) return refused("not_found");
-    return done({ content: await this.contentOf(path, row.hash, row.text), hash: row.hash });
+    return done({ hash: row.hash, text: row.text });
   }
 
   /** Puts the version `id` back as the content of the file at `path`, if it is still at `expected`. */
@@ -681,7 +678,28 @@ export class VaultObject extends DurableObject {
     expected: ServerVersion,
     device = "",
   ): Promise<Outcome<Written>> {
-    const { hash, text } = await this.prepare(path, content);
+    return this.writeStored(path, await this.prepare(path, content), expected, device);
+  }
+
+  /**
+   * Writes the attachment already in R2 under `hash` as the content of the
+   * file at `path`, if it is still at `expected`.
+   */
+  writeAttachment(
+    path: NotePath,
+    hash: ContentHash,
+    expected: ServerVersion,
+    device = "",
+  ): Outcome<Written> {
+    return this.writeStored(path, { hash, text: null }, expected, device);
+  }
+
+  private writeStored(
+    path: NotePath,
+    { hash, text }: StoredContent,
+    expected: ServerVersion,
+    device: string,
+  ): Outcome<Written> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "file") return refused("not_found");
@@ -697,8 +715,16 @@ export class VaultObject extends DurableObject {
     content: Uint8Array<ArrayBuffer>,
     device = "",
   ): Promise<Outcome<Written>> {
-    const { hash, text } = await this.prepare(path, content);
-    return this.ctx.storage.transactionSync(() => {
+    return this.createStored(path, await this.prepare(path, content), device);
+  }
+
+  /** Creates a file at `path` holding the attachment already in R2 under `hash`. */
+  createAttachment(path: NotePath, hash: ContentHash, device = ""): Outcome<Written> {
+    return this.createStored(path, { hash, text: null }, device);
+  }
+
+  private createStored(path: NotePath, { hash, text }: StoredContent, device: string) {
+    return this.ctx.storage.transactionSync((): Outcome<Written> => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
       this.addFolders(place.value);

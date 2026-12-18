@@ -13,6 +13,7 @@ import {
   tryCatch,
 } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import { sha256Hex } from "../lib/sha256/index.ts";
 import {
   AlreadyExists,
   FileNotFound,
@@ -24,6 +25,7 @@ import {
   API_VERSION,
   type ChangeEvent,
   type Changes,
+  type ContentHash,
   CursorExpired,
   type ErrorCode,
   Forbidden,
@@ -227,6 +229,12 @@ export type HttpServerVaultOptions = {
   readonly apiVersion?: number;
   /** Opens the WebSocket of `subscribe`; without it, subscribing fails with ServerUnreachable. */
   readonly openSocket?: OpenSocket;
+  /**
+   * Hashes what an upload sends, for its `Kushi-Hash`. `@kushi/core`'s
+   * pure-JS SHA-256 by default; the app and the CLI pass a native one, so a
+   * large attachment does not hold the main thread.
+   */
+  readonly hash?: (content: Uint8Array<ArrayBuffer>) => Promise<ContentHash>;
 };
 
 // Parsing what the server sends --------------------------------------------
@@ -553,6 +561,7 @@ const deleteFolderError = (path: NotePath, body: ErrorBody) =>
 export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVault => {
   const client = options.apiVersion ?? API_VERSION;
   const vault = options.vault;
+  const hashOf = options.hash ?? (async (content: Uint8Array<ArrayBuffer>) => sha256Hex(content));
 
   /**
    * Sends a request. Ok with the response when it succeeded; the errors any
@@ -735,7 +744,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     write: async (path, content, expected) =>
       parsed(
         await send("PUT", apiPaths.file(vault, path), path, uploadError(writeError), {
-          headers: { "If-Match": expected },
+          headers: { "If-Match": expected, [HASH_HEADER]: await hashOf(content) },
           body: content,
         }),
         parseWritten,
@@ -743,7 +752,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     create: async (path, content) =>
       parsed(
         await send("PUT", apiPaths.file(vault, path), path, uploadError(createError), {
-          headers: { "If-None-Match": "*" },
+          headers: { "If-None-Match": "*", [HASH_HEADER]: await hashOf(content) },
           body: content,
         }),
         parseWritten,

@@ -4,6 +4,7 @@ import {
   type FileNotFound,
   type FileVersion,
   type NoteFile,
+  type NoteTooLarge,
   type Vault,
   VaultAccessFailed,
 } from "../vault/vault.ts";
@@ -61,8 +62,8 @@ export type SaveOutcome =
    */
   | { readonly _tag: "KeptBoth"; readonly saved: SavedNote; readonly copy: SavedNote };
 
-/** Nothing was saved: the note is gone, or the vault refused or failed. */
-export type SaveError = FileNotFound | VaultAccessFailed;
+/** Nothing was saved: the note is gone, too large for the vault, or the vault refused or failed. */
+export type SaveError = FileNotFound | NoteTooLarge | VaultAccessFailed;
 
 /** The path of a file named `name` in the same folder as `path`. */
 const besides = (path: NotePath, name: string): NotePath => {
@@ -136,6 +137,7 @@ export const saveNote = async (
       match(error, {
         ChangedOutside: () => keepBoth(vault, saved, text, decision.text, at),
         FileNotFound: async (missing) => err(missing),
+        NoteTooLarge: async (tooLarge) => err(tooLarge),
         VaultAccessFailed: async (failed) => err(failed),
       }),
   });

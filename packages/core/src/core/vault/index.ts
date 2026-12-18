@@ -37,6 +37,7 @@ export {
   type ListTreeError,
   type MoveFileError,
   type NoteFile,
+  NoteTooLarge,
   NotUtf8,
   type ReadBytesError,
   type ReadNoteError,
