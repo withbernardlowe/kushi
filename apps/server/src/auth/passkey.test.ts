@@ -339,6 +339,12 @@ describe("the pages", () => {
     expect(html).not.toContain("較弱");
   });
 
+  test("the passkey registration page's title starts with Kushi, so a password manager names the passkey after it", async () => {
+    const html = await (await browser().get("/setup")).text();
+
+    expect(html).toContain("<title>Kushi – 註冊 passkey</title>");
+  });
+
   test("the pages cannot be framed by another site", async () => {
     const response = await browser().get("/setup");
 
