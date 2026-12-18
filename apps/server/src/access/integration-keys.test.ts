@@ -119,6 +119,86 @@ describe("managing keys on the account page", () => {
     }
   });
 
+  test("a folder or a file is the reach of a key in one vault only", async () => {
+    const first = await vaultWith();
+    const second = await vaultWith();
+    const bad = [
+      { vaults: [first, second], reach: "folder", path: "inbox" },
+      { vaults: "all", reach: "file", path: "inbox/a.md" },
+      { vaults: [first], reach: "file", path: "" },
+      { vaults: [first], reach: "folder", path: "../inbox" },
+      { vaults: [first], reach: "shelf", path: "inbox" },
+    ];
+
+    for (const form of bad) {
+      const refused = await owner.postJson("/auth/integration-keys", {
+        name: "narrow",
+        abilities: ["append"],
+        ...form,
+      });
+      expect(refused.status).toBe(400);
+    }
+    const { keys } = await (await owner.get("/auth/integration-keys")).json<KeyListing>();
+    expect(keys.map((key) => key.name)).not.toContain("narrow");
+  });
+
+  test("the list names a narrowed key's folder or file", async () => {
+    const vault = await vaultWith();
+    const created = await createIntegrationKey(owner, {
+      name: "收件匣",
+      vaults: [vault],
+      reach: "folder",
+      path: "00-inbox",
+      abilities: ["append"],
+    });
+
+    const { keys } = await (await owner.get("/auth/integration-keys")).json<KeyListing>();
+
+    expect(keys.find((key) => key.id === created.id)).toEqual(
+      expect.objectContaining({ vaults: [vault], reach: "folder", path: "00-inbox" }),
+    );
+  });
+
+  test("the form suggests a vault's folders and files to the signed-in owner only", async () => {
+    const vault = await vaultWith({ "00-inbox/pebble.md": "x", "b.md": "x" });
+
+    const paths = await owner.get(`/auth/vaults/${vault}/paths`);
+
+    expect(paths.status).toBe(200);
+    expect(await paths.json()).toEqual({
+      entries: [
+        { path: "00-inbox", kind: "folder" },
+        { path: "00-inbox/pebble.md", kind: "file" },
+        { path: "b.md", kind: "file" },
+      ],
+    });
+    expect((await owner.get(`/auth/vaults/${crypto.randomUUID()}/paths`)).status).toBe(404);
+    expect((await browser().get(`/auth/vaults/${vault}/paths`)).status).toBe(401);
+    expect((await api(ownerToken, "GET", `/auth/vaults/${vault}/paths`)).status).toBe(401);
+  });
+
+  test("the account page says when a key's folder or file is gone", async () => {
+    const vault = await vaultWith({ "kept/a.md": "x", "gone/a.md": "x" });
+    const form = { vaults: [vault], reach: "folder", abilities: ["read"] } as const;
+    await createIntegrationKey(owner, { name: "kept-folder", path: "kept", ...form });
+    await createIntegrationKey(owner, { name: "gone-folder", path: "gone", ...form });
+    const deleted = await call(ownerToken, "DELETE", file(vault, "gone/a.md"), undefined, {
+      "If-Match": await versionOf(vault, "gone/a.md"),
+    });
+    expect(deleted.status).toBe(204);
+    expect(
+      (await call(ownerToken, "DELETE", `/api/vaults/${vault}/folders?path=gone`)).status,
+    ).toBe(204);
+
+    const page = await (await owner.get("/account")).text();
+
+    const rows = [...page.matchAll(/<li data-key-id="[^"]+">[\s\S]*?<\/li>/g)].map(
+      (match) => match[0],
+    );
+    expect(rows.find((each) => each.includes("gone-folder"))).toContain("金鑰碰不到任何檔案");
+    expect(rows.find((each) => each.includes("kept-folder"))).not.toContain("金鑰碰不到任何檔案");
+  });
+
   test("only a signed-in browser manages keys: an OAuth token cannot", async () => {
     const created = await createIntegrationKey(owner, {
       name: "x",
@@ -273,6 +353,40 @@ describe("using a key on the API", () => {
     );
   });
 
+  test("a key that only appends appends, but cannot read, write or delete", async () => {
+    const vault = await vaultWith({ "log.md": "# records\n- one\n" });
+    const { key } = await createIntegrationKey(owner, {
+      name: "relay",
+      vaults: [vault],
+      abilities: ["append"],
+    });
+    const version = await versionOf(vault, "log.md");
+
+    const appended = await call(
+      key,
+      "POST",
+      `/api/vaults/${vault}/append?path=log.md`,
+      JSON.stringify({ heading: "# records", text: "- two" }),
+      { "Content-Type": "application/json" },
+    );
+    expect(appended.status).toBe(200);
+    for (const [attempt, missing] of [
+      [await call(key, "GET", file(vault, "log.md")), "read"],
+      [await call(key, "GET", `/api/vaults/${vault}/list`), "read"],
+      [await call(key, "PUT", file(vault, "log.md"), "gone", { "If-Match": version }), "write"],
+      [
+        await call(key, "DELETE", file(vault, "log.md"), undefined, { "If-Match": version }),
+        "write",
+      ],
+    ] as const) {
+      expect(attempt.status).toBe(403);
+      expect(await attempt.json()).toEqual({ error: "forbidden", missing });
+    }
+    expect(await (await call(ownerToken, "GET", file(vault, "log.md"))).text()).toBe(
+      "# records\n- one\n- two\n",
+    );
+  });
+
   test("a vault outside the key's reach is forbidden, even one of the same account", async () => {
     const given = await vaultWith({ "a.md": "x" });
     const other = await vaultWith({ "a.md": "x" });
@@ -291,6 +405,109 @@ describe("using a key on the API", () => {
       expect(attempt.status).toBe(403);
       expect(await attempt.json()).toEqual({ error: "forbidden" });
     }
+  });
+
+  test("a key reaching a folder reaches what is in it, at any depth, and nothing else", async () => {
+    const vault = await vaultWith({
+      "inbox/a.md": "pebble one",
+      "inbox/deep/b.md": "pebble two",
+      "inbox-old.md": "pebble three",
+      "other/c.md": "pebble four",
+    });
+    const { key } = await createIntegrationKey(owner, {
+      name: "inbox",
+      vaults: [vault],
+      reach: "folder",
+      path: "inbox",
+      abilities: ["read", "write"],
+    });
+    const json = { "Content-Type": "application/json" };
+    const append = (path: string) =>
+      call(
+        key,
+        "POST",
+        `/api/vaults/${vault}/append?path=${encodeURIComponent(path)}`,
+        JSON.stringify({ text: "- x" }),
+        json,
+      );
+
+    expect(await listed(key, vault)).toEqual([
+      "inbox",
+      "inbox/a.md",
+      "inbox/deep",
+      "inbox/deep/b.md",
+    ]);
+    const search = await call(key, "GET", `/api/vaults/${vault}/search?q=pebble`);
+    expect(
+      (await search.json<{ hits: { path: string }[] }>()).hits.map((hit) => hit.path).toSorted(),
+    ).toEqual(["inbox/a.md", "inbox/deep/b.md"]);
+    expect((await call(key, "GET", file(vault, "inbox/deep/b.md"))).status).toBe(200);
+    expect(
+      (await call(key, "PUT", file(vault, "inbox/new.md"), "x", { "If-None-Match": "*" })).status,
+    ).toBe(201);
+    expect((await append("inbox/a.md")).status).toBe(200);
+    for (const attempt of [
+      await call(key, "GET", file(vault, "inbox-old.md")),
+      await call(key, "GET", file(vault, "other/c.md")),
+      await call(key, "PUT", file(vault, "new.md"), "x", { "If-None-Match": "*" }),
+      await call(key, "DELETE", file(vault, "other/c.md"), undefined, {
+        "If-Match": await versionOf(vault, "other/c.md"),
+      }),
+      await append("other/c.md"),
+    ]) {
+      expect(attempt.status).toBe(403);
+      expect(await attempt.json()).toEqual({ error: "forbidden" });
+    }
+  });
+
+  test("a key reaching one file that is not there yet creates it with its first append", async () => {
+    const vault = await vaultWith({ "00-inbox/other.md": "pebble", "pebble.md": "pebble" });
+    const { key } = await createIntegrationKey(owner, {
+      name: "Pebble relay",
+      vaults: [vault],
+      reach: "file",
+      path: "00-inbox/pebble.md",
+      abilities: ["append"],
+    });
+    const append = (path: string) =>
+      call(
+        key,
+        "POST",
+        `/api/vaults/${vault}/append?path=${encodeURIComponent(path)}`,
+        JSON.stringify({ heading: "# records", text: "- 09:30 hello" }),
+        { "Content-Type": "application/json" },
+      );
+
+    const created = await append("00-inbox/pebble.md");
+    const elsewhere = [await append("00-inbox/other.md"), await append("00-inbox")];
+
+    expect(created.status).toBe(201);
+    expect(await (await call(ownerToken, "GET", file(vault, "00-inbox/pebble.md"))).text()).toBe(
+      "# records\n- 09:30 hello\n",
+    );
+    for (const attempt of elsewhere) {
+      expect(attempt.status).toBe(403);
+      expect(await attempt.json()).toEqual({ error: "forbidden" });
+    }
+  });
+
+  test("a key reaching one file lists and finds that file alone", async () => {
+    const vault = await vaultWith({ "a/b.md": "pebble", "a/c.md": "pebble" });
+    const { key } = await createIntegrationKey(owner, {
+      name: "one file",
+      vaults: [vault],
+      reach: "file",
+      path: "a/b.md",
+      abilities: ["read"],
+    });
+
+    const search = await call(key, "GET", `/api/vaults/${vault}/search?q=pebble`);
+
+    expect(await listed(key, vault)).toEqual(["a/b.md"]);
+    expect((await search.json<{ hits: { path: string }[] }>()).hits.map((hit) => hit.path)).toEqual(
+      ["a/b.md"],
+    );
+    expect((await call(key, "GET", file(vault, "a/c.md"))).status).toBe(403);
   });
 
   test("a key reaching all vaults takes in vaults made after it", async () => {

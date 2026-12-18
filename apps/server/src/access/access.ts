@@ -4,7 +4,7 @@
 // and MCP ask `access` before they touch a vault, and filter what they list
 // with `inReach`.
 import type { OAuthResourceAuth } from "@cloudflare/workers-oauth-provider";
-import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { isWithin, type NotePath } from "@kushi/core/core/vault/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { HistoryVersion } from "@kushi/core/sync/protocol.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
@@ -23,11 +23,19 @@ export const isAbility = (value: unknown): value is Ability =>
   ABILITIES.some((ability) => ability === value);
 
 /**
- * Where a credential may reach. For now whole vaults: the ones listed, or
- * "all", which includes vaults made later. (A key's reach narrowed to a
- * folder or a file of one vault joins this union as another `_tag`.)
+ * Where a credential may reach: whole vaults (the ones listed, or "all",
+ * which includes vaults made later), or, in one vault, a folder with
+ * everything in it at any depth, or one file, which need not exist yet.
+ * Folders and files go by note path, so one moved or renamed is out of reach.
  */
-export type Reach = { readonly _tag: "Vaults"; readonly vaults: "all" | readonly string[] };
+export type Reach =
+  | { readonly _tag: "Vaults"; readonly vaults: "all" | readonly string[] }
+  | { readonly _tag: "Folder"; readonly vault: string; readonly path: NotePath }
+  | { readonly _tag: "File"; readonly vault: string; readonly path: NotePath };
+
+/** The vaults a reach takes in, whole or in part. */
+export const reachedVaults = (reach: Reach): "all" | readonly string[] =>
+  reach._tag === "Vaults" ? reach.vaults : [reach.vault];
 
 /** The bearer behind a request, once the server has checked it. */
 export type Credential =
@@ -90,10 +98,21 @@ export const keyOfActor = (actor: string): string | undefined =>
 
 /**
  * Whether the reach takes in the vault `vaultId` and, when given, the path
- * `path` in it. Paths matter once a reach can be narrower than a vault.
+ * `path` in it. Without a path, a reach into any part of the vault takes it
+ * in: what such a request lists is filtered path by path.
  */
-export const inReach = (reach: Reach, vaultId: string, _path?: NotePath): boolean =>
-  reach.vaults === "all" || reach.vaults.includes(vaultId);
+export const inReach = (reach: Reach, vaultId: string, path?: NotePath): boolean => {
+  switch (reach._tag) {
+    case "Vaults":
+      return reach.vaults === "all" || reach.vaults.includes(vaultId);
+    case "Folder":
+      return reach.vault === vaultId && (path === undefined || isWithin(path, reach.path));
+    case "File":
+      return reach.vault === vaultId && (path === undefined || path === reach.path);
+    default:
+      return unreachable(reach);
+  }
+};
 
 /** The vaults of the credential's account within its reach. */
 export const reachableVaults = async (

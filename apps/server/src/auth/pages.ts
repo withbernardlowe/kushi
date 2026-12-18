@@ -7,8 +7,10 @@ import { accountGrants, type GrantView } from "../oauth/grants.ts";
 import type { AccountView, PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { Listing } from "@kushi/core/sync/protocol.ts";
 import type { Ability, Reach } from "../access/access.ts";
 import { isExpired, type KeyView } from "../access/integration-keys.ts";
+import { unreachable } from "@kushi/core/lib/result/index.ts";
 
 /** `text` safe inside HTML text and attribute values. */
 export const escape = (text: string): string =>
@@ -99,6 +101,10 @@ ul.passkeys li, ul.grants li, ul.keys li {
 .key-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .key-rename { margin: 4px 0; }
 .nested { padding-inline-start: 24px; }
+.hint { font: var(--ui-section); color: var(--ink-quote); margin: 0; }
+.path-field:not([hidden]) { display: grid; gap: 4px; padding-inline-start: 24px; }
+.path-field input { font-family: var(--font-mono); }
+label.choice:has(input:disabled) { color: var(--ink-muted); opacity: 0.6; }
 form.card:not([hidden]) {
   background: var(--paper-raised);
   border: 1px solid var(--line);
@@ -295,9 +301,63 @@ if (keyForm) {
   }
   const allVaults = keyForm.querySelector("[name=all-vaults]");
   const vaultBoxes = [...keyForm.querySelectorAll("[name=vault]")];
-  allVaults.addEventListener("change", () => {
+  const reaches = [...keyForm.querySelectorAll("[name=reach]")];
+  const reachHint = keyForm.querySelector("#reach-hint");
+  const pathField = keyForm.querySelector(".path-field");
+  const pathInput = keyForm.querySelector("[name=path]");
+  const pathHint = keyForm.querySelector("#path-hint");
+  const suggestions = keyForm.querySelector("#key-paths");
+  const reachOf = () => reaches.find((radio) => radio.checked)?.value ?? "vault";
+  const ticked = () => vaultBoxes.filter((box) => box.checked);
+  // A vault's folders and files, fetched once, for the path's suggestions.
+  const listings = new Map();
+  const entriesOf = (vault) => {
+    if (!listings.has(vault)) {
+      listings.set(
+        vault,
+        fetch("/auth/vaults/" + encodeURIComponent(vault) + "/paths")
+          .then((response) => (response.ok ? response.json() : { entries: [] }))
+          .then((body) => body.entries),
+      );
+    }
+    return listings.get(vault);
+  };
+  const suggest = async () => {
+    const reach = reachOf();
+    const [vault] = ticked();
+    if (reach === "vault" || vault === undefined) return;
+    const kind = reach === "folder" ? "folder" : "file";
+    const entries = (await entriesOf(vault.value)).filter((entry) => entry.kind === kind);
+    if (reachOf() !== reach || ticked()[0] !== vault) return;
+    suggestions.replaceChildren(
+      ...entries.map((entry) => Object.assign(document.createElement("option"), { value: entry.path })),
+    );
+  };
+  // Narrowing to a folder or a file needs exactly one vault.
+  const update = () => {
     for (const box of vaultBoxes) box.disabled = allVaults.checked;
-  });
+    const count = allVaults.checked ? Infinity : ticked().length;
+    const narrow = count === 1;
+    for (const radio of reaches) radio.disabled = radio.value !== "vault" && !narrow;
+    if (!narrow) reaches[0].checked = true;
+    reachHint.textContent = allVaults.checked
+      ? "選了全部筆記庫，範圍就是每個筆記庫的全部。要縮小到目錄或檔案，只勾一個筆記庫。"
+      : count > 1
+        ? "勾了 " + count + " 個筆記庫，範圍就是這些筆記庫的全部。要縮小到目錄或檔案，只勾一個筆記庫。"
+        : "只勾一個筆記庫時，才能縮小到目錄或單一檔案。";
+    const reach = reachOf();
+    pathField.hidden = reach === "vault";
+    pathInput.required = reach !== "vault";
+    pathInput.setAttribute("aria-label", reach === "folder" ? "目錄路徑" : "檔案路徑");
+    pathInput.placeholder = reach === "folder" ? "例如 00-inbox" : "例如 00-inbox/pebble.md";
+    pathHint.textContent =
+      reach === "folder"
+        ? "輸入時會列出筆記庫裡相符的目錄。金鑰碰得到這個目錄底下所有層的檔案。"
+        : "輸入時會列出筆記庫裡相符的路徑。檔案還不存在也可以，第一次追加時建立。";
+    void suggest();
+  };
+  keyForm.addEventListener("change", update);
+  update();
   keyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     say("");
@@ -305,6 +365,8 @@ if (keyForm) {
     const all = form.get("all-vaults") !== null;
     const vaults = all ? "all" : form.getAll("vault");
     const abilities = form.getAll("ability");
+    const reach = reachOf();
+    const path = String(form.get("path") ?? "").trim();
     if (vaults.length === 0) return say("至少勾一個筆記庫。");
     if (abilities.length === 0) return say("至少勾一種能力。");
     // A key works through the whole of the day picked: until the next one starts here.
@@ -316,20 +378,24 @@ if (keyForm) {
       vaults,
       abilities,
       expiresAt,
+      reach,
+      ...(reach === "vault" ? {} : { path }),
     });
     if (!created.ok) return say(await problemOf(created));
     const key = await created.json();
-    const names = all
-      ? "全部筆記庫"
-      : vaultBoxes.filter((box) => box.checked).map((box) => box.dataset.name).join("、");
-    const can = abilities.map((ability) => (ability === "read" ? "讀取" : "寫入")).join("、");
+    const names = all ? "全部筆記庫" : ticked().map((box) => box.dataset.name).join("、");
+    const where =
+      reach === "vault" ? names + " · 整個筆記庫" : names + " › " + path + (reach === "folder" ? "/" : "");
+    const can =
+      abilities.length === 1 && abilities[0] === "append"
+        ? "只能追加"
+        : abilities.map((ability) => ({ read: "讀取", append: "追加", write: "寫入" })[ability]).join("、");
     const shown = document.querySelector("#key-created");
     shown.querySelector("[data-key-name]").textContent = "已建立「" + key.name + "」";
     shown.querySelector("[data-key]").textContent = key.key;
     const expiry =
       day === null ? "永不過期" : day.toLocaleDateString(undefined, { dateStyle: "medium" }) + " 到期";
-    shown.querySelector("[data-key-summary]").textContent =
-      names + " · 整個筆記庫 · " + can + " · " + expiry;
+    shown.querySelector("[data-key-summary]").textContent = where + " · " + can + " · " + expiry;
     keyForm.hidden = true;
     shown.hidden = false;
     shown.querySelector("[data-copy-key]").focus();
@@ -582,11 +648,20 @@ const ABILITY_NAMES: Record<Ability, string> = { read: "讀取", append: "追加
 
 /** Where a key reaches, in words: the vaults' names, or all of them. */
 const reachText = (reach: Reach, vaults: readonly VaultSummary[]): string => {
-  if (reach.vaults === "all") return "全部筆記庫";
-  const names = reach.vaults.map(
-    (id) => vaults.find((vault) => vault.id === id)?.name ?? "已刪除的筆記庫",
-  );
-  return `${names.map(escape).join("、")} · 整個筆記庫`;
+  const nameOf = (id: string): string =>
+    escape(vaults.find((vault) => vault.id === id)?.name ?? "已刪除的筆記庫");
+  switch (reach._tag) {
+    case "Vaults":
+      return reach.vaults === "all"
+        ? "全部筆記庫"
+        : `${reach.vaults.map(nameOf).join("、")} · 整個筆記庫`;
+    case "Folder":
+      return `${nameOf(reach.vault)} › <code>${escape(reach.path)}/</code>`;
+    case "File":
+      return `${nameOf(reach.vault)} › <code>${escape(reach.path)}</code>`;
+    default:
+      return unreachable(reach);
+  }
 };
 
 /**
@@ -597,7 +672,37 @@ const reachText = (reach: Reach, vaults: readonly VaultSummary[]): string => {
 const lastDay = (expiresAt: number): string =>
   `<time data-day datetime="${new Date(expiresAt - 1).toISOString()}"></time>`;
 
-const keyItem = (key: KeyView, vaults: readonly VaultSummary[], now: number): string => {
+/** What a key may do, in words; "只能追加" for the relay's kind of key. */
+const abilitiesText = (abilities: readonly Ability[]): string =>
+  abilities.length === 1 && abilities[0] === "append"
+    ? "只能追加"
+    : abilities.map((ability) => ABILITY_NAMES[ability]).join("、");
+
+/**
+ * Why a key whose folder or file is not in its vault reaches nothing, or
+ * not yet: a file it may append to or write is made the first time.
+ */
+const missingText = (key: KeyView): string | undefined => {
+  switch (key.reach._tag) {
+    case "Vaults":
+      return undefined;
+    case "Folder":
+      return `<div class="key-meta warn">這個目錄已經不在了，金鑰碰不到任何檔案。</div>`;
+    case "File":
+      return key.abilities.some((ability) => ability !== "read")
+        ? `<div class="key-meta">這個檔案還不存在，第一次追加或寫入時建立。</div>`
+        : `<div class="key-meta warn">這個檔案已經不在了，金鑰碰不到任何檔案。</div>`;
+    default:
+      return unreachable(key.reach);
+  }
+};
+
+const keyItem = (
+  key: KeyView,
+  vaults: readonly VaultSummary[],
+  missing: boolean,
+  now: number,
+): string => {
   const used =
     key.lastUsedAt === null
       ? "還沒用過"
@@ -612,9 +717,10 @@ const keyItem = (key: KeyView, vaults: readonly VaultSummary[], now: number): st
 <button type="submit" class="primary">儲存</button>
 <button type="button" data-rename-cancel>取消</button>
 </form>
-<div class="key-meta">${reachText(key.reach, vaults)} · ${key.abilities.map((ability) => ABILITY_NAMES[ability]).join("、")}${expired ? "" : ` · ${expiry}`}</div>
+<div class="key-meta">${reachText(key.reach, vaults)} · ${abilitiesText(key.abilities)}${expired ? "" : ` · ${expiry}`}</div>
 <div class="key-meta">建立於 <time datetime="${new Date(key.createdAt).toISOString()}"></time> · ${used}</div>
 ${expired && key.expiresAt !== null ? `<div class="key-meta warn">${lastDay(key.expiresAt)} 已到期，這把金鑰不能再用。</div>` : ""}
+${missing ? (missingText(key) ?? "") : ""}
 </div>
 <div class="key-actions">
 <button type="button" data-rename-key="${escape(key.id)}">改名</button>
@@ -624,21 +730,51 @@ ${expired && key.expiresAt !== null ? `<div class="key-meta warn">${lastDay(key.
 };
 
 /**
+ * The keys whose folder or file is not in their vault, by ID: they reach
+ * nothing, or a file not made yet.
+ */
+const keysMissingTargets = async (
+  env: Env,
+  keys: readonly KeyView[],
+): Promise<ReadonlySet<string>> => {
+  const listings = new Map<string, Promise<Listing>>();
+  const listing = (vault: string): Promise<Listing> => {
+    const known = listings.get(vault);
+    if (known !== undefined) return known;
+    const listed = env.VAULT.get(env.VAULT.idFromName(vault)).list();
+    listings.set(vault, listed);
+    return listed;
+  };
+  const missing = new Set<string>();
+  for (const key of keys) {
+    const reach = key.reach;
+    if (reach._tag === "Vaults") continue;
+    const kind = reach._tag === "Folder" ? "folder" : "file";
+    const { entries } = await listing(reach.vault);
+    if (!entries.some((entry) => entry.path === reach.path && entry.kind === kind)) {
+      missing.add(key.id);
+    }
+  }
+  return missing;
+};
+
+/**
  * Integration keys (整合金鑰): the list, the form that creates one, and the
  * panel that shows a new key once, which the page's script fills in.
  */
 const keysSection = (
   keys: readonly KeyView[],
   vaults: readonly VaultSummary[],
+  missing: ReadonlySet<string>,
   now: number,
 ): string =>
   `<h2>整合金鑰</h2>
-<p class="muted">給 webhook、自動化這類不會登入的服務用。每把金鑰只能碰你指定的筆記庫、做你勾選的事，可以隨時撤銷。建立之後只能改名稱；要改範圍、能力或期限，就撤銷再建一把。</p>
+<p class="muted">給 webhook、自動化這類不會登入的服務用。每把金鑰只能碰你指定的範圍、做你勾選的事，可以隨時撤銷。建立之後只能改名稱；要改範圍、能力或期限，就撤銷再建一把。</p>
 ${
   keys.length === 0
     ? ""
     : `<ul class="keys">
-${keys.map((key) => keyItem(key, vaults, now)).join("\n")}
+${keys.map((key) => keyItem(key, vaults, missing.has(key.id), now)).join("\n")}
 </ul>`
 }
 <form id="create-key" class="card">
@@ -654,9 +790,22 @@ ${vaults
   .join("\n")}
 <label class="choice"><input type="checkbox" name="all-vaults">全部筆記庫，包括之後新增的</label>
 </fieldset>
+<fieldset aria-describedby="reach-hint">
+<legend>範圍</legend>
+<label class="choice"><input type="radio" name="reach" value="vault" checked>整個筆記庫</label>
+<label class="choice"><input type="radio" name="reach" value="folder">一個目錄和底下的檔案</label>
+<label class="choice"><input type="radio" name="reach" value="file">單一檔案</label>
+<div class="path-field" hidden>
+<input name="path" list="key-paths" autocomplete="off" spellcheck="false" aria-describedby="path-hint">
+<datalist id="key-paths"></datalist>
+<p class="hint" id="path-hint"></p>
+</div>
+<p class="hint" id="reach-hint">只勾一個筆記庫時，才能縮小到目錄或單一檔案。</p>
+</fieldset>
 <fieldset>
 <legend>能做什麼</legend>
 <label class="choice"><input type="checkbox" name="ability" value="read">讀取</label>
+<label class="choice"><input type="checkbox" name="ability" value="append">追加到標題底下</label>
 <label class="choice"><input type="checkbox" name="ability" value="write">寫入（覆寫、建立、刪除）</label>
 </fieldset>
 <fieldset>
@@ -697,6 +846,7 @@ const accountPage = (
   account: AccountView,
   grants: readonly GrantView[],
   keys: readonly KeyView[],
+  missing: ReadonlySet<string>,
   vaults: readonly VaultSummary[],
   rpId: string,
   origin: string,
@@ -726,7 +876,7 @@ ${anyWeak ? `<p class="muted">標成「較弱」的 passkey 用 256-bit 曲線�
 <button type="button" id="add" data-passkey>新增 passkey</button>
 ${firstVault ?? ""}
 ${grantsSection(grants)}
-${keysSection(keys, vaults, Date.now())}
+${keysSection(keys, vaults, missing, Date.now())}
 <footer><button type="button" id="logout">登出</button></footer>`,
   );
 };
@@ -749,10 +899,12 @@ export const authPage = async (
       if (account === undefined) return Response.redirect(`${url.origin}/login`, 303);
       const store = accounts(env);
       const vaults = await store.vaults(account.id);
+      const keys = await store.integrationKeys(account.id);
       return accountPage(
         await store.account(account.id),
         await accountGrants(env, oauth, account.id),
-        await store.integrationKeys(account.id),
+        keys,
+        await keysMissingTargets(env, keys),
         vaults,
         url.hostname,
         url.origin,

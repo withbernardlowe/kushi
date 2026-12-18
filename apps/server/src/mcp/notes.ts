@@ -1,11 +1,13 @@
 // The MCP tools for vaults and notes: list, read, and change notes with the
-// same conditional writes as the sync protocol.
+// same conditional writes as the sync protocol, and append (追加) to a section
+// by the same rules as the API's append.
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
+import { isNote, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ErrorBody } from "@kushi/core/sync/http-server-vault.ts";
 import { type Ability, actorOf, reachableVaults } from "../access/access.ts";
+import { parseAppendRequest } from "../api/append.ts";
 import { failure, type McpGrant, openVault, success, type VaultStub } from "./grant.ts";
 
 export const VAULT_ID = z.string().describe("The vault's ID, from list_vaults.");
@@ -163,5 +165,49 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
         const deleted = await vault.deleteFile(path, version);
         return deleted._tag === "Ok" ? success({}) : refusal(deleted.error, raw);
       }),
+  );
+
+  server.registerTool(
+    "append_note",
+    {
+      description:
+        "Appends text to the end of a section of a note: after the last line under " +
+        '`heading` (e.g. "# records"), before the next heading of the same or a higher ' +
+        "level. Adds the heading at the end of the note when it has none, and creates " +
+        "the note when there is none. Without `heading`, appends to the end of the note. " +
+        "Needs no version. With `idempotency_key`, sending the same append again " +
+        "answers as the first time without appending twice.",
+      inputSchema: z.object({
+        vault: VAULT_ID,
+        path: PATH,
+        heading: z
+          .string()
+          .optional()
+          .describe('The section\'s heading as written in Markdown, e.g. "# records".'),
+        text: z.string().describe("The text to append, as is; one line or more."),
+        idempotency_key: z
+          .string()
+          .optional()
+          .describe("A key unique to this append, so that sending it again is safe."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async ({ vault: id, path: raw, heading, text, idempotency_key: key }) => {
+      const append = parseAppendRequest({ heading, text }, key ?? null);
+      if (append._tag === "Invalid") return failure({ error: "invalid_request" }, append.message);
+      return atNote(grant, id, raw, "append", async (vault, path) => {
+        if (!isNote(path)) {
+          return failure({ error: "invalid_request" }, "Only a note (`.md`) is appended to.");
+        }
+        const appended = await vault.append(
+          path,
+          append.heading,
+          append.text,
+          actorOf(grant.credential),
+          append.idempotencyKey,
+        );
+        return appended._tag === "Ok" ? success(appended.value) : refusal(appended.error, raw);
+      });
+    },
   );
 };

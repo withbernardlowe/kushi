@@ -12,6 +12,10 @@ export type KeyForm = {
   readonly abilities: readonly string[];
   /** When the key stops working, in milliseconds since the epoch; never when left out. */
   readonly expiresAt?: number | null;
+  /** How far the key reaches in its one vault; the whole vault when left out. */
+  readonly reach?: "vault" | "folder" | "file";
+  /** The folder or file, for a reach of "folder" or "file". */
+  readonly path?: string;
 };
 
 /** The answer to creating a key: the only time the whole key is shown. */

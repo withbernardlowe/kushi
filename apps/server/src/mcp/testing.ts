@@ -101,3 +101,11 @@ export const TRASH = z.object({
 
 /** What `restore_from_trash` answers. */
 export const UNTRASHED = z.object({ path: z.string(), version: z.string() });
+
+/** What `append_note` answers: what the API's append answers. */
+export const APPENDED = z.object({
+  version: z.string(),
+  hash: z.string(),
+  created: z.boolean(),
+  headingAdded: z.boolean(),
+});

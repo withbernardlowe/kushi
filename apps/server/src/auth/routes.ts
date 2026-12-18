@@ -197,9 +197,9 @@ const signedInRoute = async (
     return reply(200, { keys: keys.map((view) => keyJson(view, now)) });
   }
   if (route === "POST /auth/integration-keys") {
-    const form = parseKeyForm(await body(request));
-    if (form === undefined) return problem(400, "整合金鑰要有名稱、至少一個筆記庫和一種能力。");
-    const created = await store.createKey(account.id, form);
+    const parsed = parseKeyForm(await body(request));
+    if (parsed._tag === "Invalid") return problem(400, parsed.message);
+    const created = await store.createKey(account.id, parsed.form);
     return match(created, {
       Created: ({ key, view }) => reply(201, { ...keyJson(view, Date.now()), key }),
       InvalidName: () => problem(400, "整合金鑰的名稱要 1 到 64 個字。"),
@@ -220,6 +220,16 @@ const signedInRoute = async (
       InvalidName: () => problem(400, "整合金鑰的名稱要 1 到 64 個字。"),
       NotFound: () => problem(404, "這個帳號沒有這把整合金鑰。"),
     });
+  }
+  // The folders and files of a vault, for the key form to suggest paths.
+  const paths = /^GET \/auth\/vaults\/([\w-]+)\/paths$/.exec(route);
+  if (paths?.[1] !== undefined) {
+    const id = paths[1];
+    if (!(await store.vaults(account.id)).some((vault) => vault.id === id)) {
+      return problem(404, "這個帳號沒有這個筆記庫。");
+    }
+    const { entries } = await env.VAULT.get(env.VAULT.idFromName(id)).list();
+    return reply(200, { entries: entries.map(({ path, kind }) => ({ path, kind })) });
   }
   const key = /^DELETE \/auth\/integration-keys\/([\w-]+)$/.exec(route);
   if (key?.[1] !== undefined) {
