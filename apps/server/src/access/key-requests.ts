@@ -16,13 +16,13 @@ const bearer = (request: Request): string | undefined => {
 const isMcp = (path: string): boolean =>
   path === OAUTH_ROUTES.mcp || path.startsWith(`${OAUTH_ROUTES.mcp}/`);
 
-/** A key that does not work: unknown, or revoked. The service should stop, not retry. */
+/** A key that does not work: unknown, revoked, or expired. The service should stop, not retry. */
 const unauthenticated = (): Response =>
   reply(
     401,
     {
       error: "invalid_token",
-      error_description: "The integration key is revoked or unknown.",
+      error_description: "The integration key is revoked, expired, or unknown.",
     },
     { "WWW-Authenticate": 'Bearer error="invalid_token"' },
   );

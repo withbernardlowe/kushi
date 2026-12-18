@@ -813,6 +813,25 @@ describe("a key's lifetime", () => {
     expect(refused.map((response) => response.status)).toEqual([403, 403, 403, 403, 404]);
     expect((await listedKey(created.id))?.lastUsedAt).toBeNull();
   });
+
+  test("an expired key is told it has expired", async () => {
+    const vault = await vaultWith();
+    const expiresAt = Date.now() + DAY_MS;
+    const created = await createIntegrationKey(owner, {
+      name: "short-lived",
+      vaults: [vault],
+      abilities: ["read"],
+      expiresAt,
+    });
+    vi.setSystemTime(expiresAt + 1);
+
+    const response = await call(created.key, "GET", `/api/vaults/${vault}/list`);
+
+    expect(response.status).toBe(401);
+    expect((await response.json<{ error_description: string }>()).error_description).toMatch(
+      /expired/,
+    );
+  });
 });
 
 test("the account page's form offers an expiry, and each key a rename", async () => {
