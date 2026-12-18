@@ -1,5 +1,6 @@
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import { tooLargeLabel, type UnsyncedFile, type UnsyncedReason } from "@kushi/core/sync/index.ts";
+import type { Progress } from "../../adapters/remote-vault.ts";
 import type { RemoteView } from "../vault/remote-status.ts";
 
 /**
@@ -8,7 +9,8 @@ import type { RemoteView } from "../vault/remote-status.ts";
  */
 export type SyncState =
   | { readonly _tag: "Synced" }
-  | { readonly _tag: "Syncing" }
+  /** Sending or receiving; with `transfer`, 20 files or more, how far they have gone (同步中 n%). */
+  | { readonly _tag: "Syncing"; readonly transfer?: Progress }
   /**
    * The first download into a folder on this computer (the Local Copy), `done`
    * of `total` files; with `up`, the first upload of a folder's files into an
@@ -24,8 +26,15 @@ export type SyncState =
   | { readonly _tag: "Offline"; readonly pending: number }
   /** The folder on this computer the vault syncs to waits for the browser's permission again. */
   | { readonly _tag: "NeedsPermission" }
-  /** Synced, but for `files`, too large for the server (已同步 · n 個檔案沒同步). */
-  | { readonly _tag: "Unsynced"; readonly files: readonly UnsyncedFile[] }
+  /**
+   * Synced, but for `files`, too large for the server (已同步 · n 個檔案沒同步);
+   * syncing again, how far 20 files or more have gone, for the details.
+   */
+  | {
+      readonly _tag: "Unsynced";
+      readonly files: readonly UnsyncedFile[];
+      readonly transfer?: Progress;
+    }
   /**
    * The server failed on `failed` of `files` (n 個檔案同步失敗), tried again
    * at `retryAt`; the rest of `files` are too large.
@@ -35,6 +44,8 @@ export type SyncState =
       readonly failed: number;
       readonly files: readonly UnsyncedFile[];
       readonly retryAt?: Date;
+      /** Trying again, how far 20 files or more have gone, for the details. */
+      readonly transfer?: Progress;
     };
 
 /** How far an import into the vault has come (匯入中). */
@@ -49,6 +60,9 @@ export type ImportProgress = {
 /** How far `progress` has come, in whole percent, 100 only once every file is done. */
 export const percentOf = (progress: { readonly done: number; readonly total: number }): number =>
   progress.total === 0 ? 0 : Math.floor((progress.done / progress.total) * 100);
+
+/** How many files one sync has to sync before the top bar says how far it has gone. */
+const SHOWN_FROM = 20;
 
 /** How a state shows: quiet ones fade with the top bar, `warn` ones stay while immersed. */
 export type SyncTone = "quiet" | "warn";
@@ -69,6 +83,10 @@ export const syncStateOf = (remote: RemoteView, importing?: ImportProgress): Syn
   if (!remote.online) return { _tag: "Offline", pending: remote.pending };
   if (remote.download !== undefined) return { _tag: "Downloading", ...remote.download };
   if (importing !== undefined) return { _tag: "Importing", ...importing };
+  const shownTransfer =
+    remote.transfer !== undefined && remote.transfer.total >= SHOWN_FROM
+      ? { transfer: remote.transfer }
+      : {};
   const unsynced = remote.unsynced ?? [];
   const failed = unsynced.filter((file) => file.reason._tag === "ServerFailed").length;
   if (failed > 0) {
@@ -77,10 +95,11 @@ export const syncStateOf = (remote: RemoteView, importing?: ImportProgress): Syn
       failed,
       files: failedFirst(unsynced),
       ...(remote.retryAt === undefined ? {} : { retryAt: remote.retryAt }),
+      ...shownTransfer,
     };
   }
-  if (unsynced.length > 0) return { _tag: "Unsynced", files: unsynced };
-  if (remote.syncing || remote.pending > 0) return { _tag: "Syncing" };
+  if (unsynced.length > 0) return { _tag: "Unsynced", files: unsynced, ...shownTransfer };
+  if (remote.syncing || remote.pending > 0) return { _tag: "Syncing", ...shownTransfer };
   return { _tag: "Synced" };
 };
 
@@ -90,7 +109,7 @@ export const syncLabel = (state: SyncState): string => {
     case "Synced":
       return "已同步";
     case "Syncing":
-      return "同步中";
+      return state.transfer === undefined ? "同步中" : `同步中 ${percentOf(state.transfer)}%`;
     case "Downloading":
       return `${state.up === true ? "上傳中" : "下載中"} ${percentOf(state)}%`;
     case "Importing":

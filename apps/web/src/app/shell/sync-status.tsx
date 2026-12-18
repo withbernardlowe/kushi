@@ -118,14 +118,9 @@ const SyncDetails = (props: {
       <p className="sync-details-heading">
         {headingOf(state, props.vaultName, remote.localFolder)}
       </p>
-      {state._tag === "Downloading" && (
-        <>
-          <progress className="sync-details-progress" value={state.done} max={state.total} />
-          <p className="sync-details-count">
-            {counted(state.done)} / {counted(state.total)} 個檔案
-          </p>
-        </>
-      )}
+      {state._tag === "Downloading" && <ProgressOf progress={state} />}
+      {(state._tag === "Syncing" || state._tag === "Unsynced" || state._tag === "SyncFailed") &&
+        state.transfer !== undefined && <ProgressOf progress={state.transfer} done="已傳 " />}
       {(state._tag === "Unsynced" || state._tag === "SyncFailed") && (
         <UnsyncedFiles
           files={state.files}
@@ -242,16 +237,31 @@ const ImportIcon = () => (
 
 const counted = (count: number): string => count.toLocaleString("zh-TW");
 
+/** A progress bar, and below it how many of the files are done, after `done`. */
+const ProgressOf = (props: {
+  readonly progress: { readonly done: number; readonly total: number };
+  readonly done?: string;
+}) => (
+  <>
+    <progress
+      className="sync-details-progress"
+      value={props.progress.done}
+      max={props.progress.total}
+    />
+    <p className="sync-details-count">
+      {props.done}
+      {counted(props.progress.done)} / {counted(props.progress.total)} 個檔案
+    </p>
+  </>
+);
+
 /** An import's details: what is imported, a progress bar, the files done, and how to go on after closing. */
 const ImportDetails = (props: { readonly state: Extract<SyncState, { _tag: "Importing" }> }) => {
   const { state } = props;
   return (
     <>
       <p className="sync-details-heading">{headingOf(state, "")}</p>
-      <progress className="sync-details-progress" value={state.done} max={state.total} />
-      <p className="sync-details-count">
-        {counted(state.done)} / {counted(state.total)} 個檔案
-      </p>
+      <ProgressOf progress={state} />
       {noteOf(state)}
     </>
   );

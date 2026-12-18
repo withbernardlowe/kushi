@@ -632,6 +632,38 @@ describe("同步到電腦上的目錄", () => {
     await expect.element(page.getByRole("treeitem", { name: "Obsidian.md" })).toBeVisible();
   });
 
+  test("many files put in the folder after the first sync, the top bar says how far they have gone", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    // The last file by path (匯入/9.md, after 匯入/20.md) goes up only once the test lets it.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        create: async (path, content) => {
+          if (path === "匯入/9.md") await held;
+          return inner.create(path, content);
+        },
+      };
+    };
+    await signIn(server, device, { openVault: holding });
+    await syncToFolder();
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+
+    for (let n = 1; n <= 20; n += 1) await writeAt(device.folder, `匯入/${n}.md`, `# ${n}\n`);
+
+    await expect.poll(statusText, SYNCED).toBe("同步中 95%");
+    await userEvent.click(page.getByRole("button", { name: /^同步中/ }));
+    await expect.poll(detailsText).toContain("已傳 19 / 20 個檔案");
+    letThrough();
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
   test("coming back to Kushi sends a change made in the folder at once, without waiting for the next look", async () => {
     const server = newServer();
     const device = await newDevice();

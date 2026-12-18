@@ -29,6 +29,21 @@ describe("the sync status", () => {
     expect(shown(remote({ pending: 2 }))).toEqual(["同步中", "quiet"]);
   });
 
+  test("with 20 files or more to sync, says how far they have gone; with fewer, only 同步中", () => {
+    expect(shown(remote({ syncing: true, transfer: { done: 5, total: 20 } }))).toEqual([
+      "同步中 25%",
+      "quiet",
+    ]);
+    expect(shown(remote({ syncing: true, transfer: { done: 19, total: 20 } }))).toEqual([
+      "同步中 95%",
+      "quiet",
+    ]);
+    expect(shown(remote({ syncing: true, transfer: { done: 5, total: 19 } }))).toEqual([
+      "同步中",
+      "quiet",
+    ]);
+  });
+
   test("offline, is a warning that counts what waits", () => {
     expect(shown(remote({ online: false }))).toEqual(["離線", "warn"]);
     expect(shown(remote({ online: false, pending: 3, syncing: true }))).toEqual([
@@ -104,6 +119,17 @@ describe("the sync status with files that did not sync", () => {
       "同步暫停：需要許可",
       "warn",
     ]);
+  });
+
+  test("stays over how far 20 files or more have gone, which the details still have", () => {
+    const transfer = { done: 5, total: 20 };
+    const view = remote({ unsynced: [failed], syncing: true, transfer });
+    expect(shown(view)).toEqual(["1 個檔案同步失敗", "warn"]);
+    expect(syncStateOf(view)).toMatchObject({ _tag: "SyncFailed", transfer });
+    expect(syncStateOf(remote({ unsynced: [tooLarge], syncing: true, transfer }))).toMatchObject({
+      _tag: "Unsynced",
+      transfer,
+    });
   });
 
   test("with none left, is 已同步 again", () => {

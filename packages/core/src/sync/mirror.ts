@@ -114,7 +114,10 @@ export type MirrorOptions = {
   readonly base: MirrorBase;
   /** The time a conflict copy is named after. */
   readonly now: () => Date;
-  /** Told how many of the `total` files this sync looks at it has gone through, from 0. */
+  /**
+   * Told how many of the `total` files that differ between the two sides
+   * this sync has gone through, from 0; the files alike on both are not counted.
+   */
   readonly onProgress?: (done: number, total: number) => void;
   /** The size limits a file is held to before it is sent; every deployment's by default. */
   readonly limits?: SizeLimits;
@@ -552,7 +555,15 @@ export const syncMirror = async (
   }
 
   const allFiles = new Set([...localFiles.keys(), ...remoteFiles.keys(), ...baseFiles.keys()]);
-  const total = allFiles.size;
+  /**
+   * Whether the file at `raw` differs between the two sides, and is synced:
+   * what the progress counts.
+   */
+  const differs = (raw: string): boolean =>
+    localFiles.get(raw) !== remoteFiles.get(raw)?.hash &&
+    toPath(raw) !== undefined &&
+    !excluded(raw, "file");
+  const total = [...allFiles].filter(differs).length;
   let done = 0;
   options.onProgress?.(done, total);
   const DONE = ok(undefined);
@@ -618,8 +629,10 @@ export const syncMirror = async (
   };
 
   for (const raw of [...allFiles].toSorted(byPath)) {
-    if (done > 0) options.onProgress?.(done, total);
-    done += 1;
+    if (differs(raw)) {
+      if (done > 0) options.onProgress?.(done, total);
+      done += 1;
+    }
     const path = toPath(raw);
     if (path === undefined || excluded(raw, "file")) continue;
     const synced = await syncFile(raw, path);

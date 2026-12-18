@@ -321,6 +321,42 @@ describe("the full mirror, whatever both sides do in between", () => {
   });
 });
 
+test("a sync counts only the files that differ between the two sides", async () => {
+  const remote = createMemoryServerVault({ files: { "a.md": "a", "b.md": "b" } });
+  const local = createMemoryLocalFolder({});
+  const first = await sync(local, remote, EMPTY_MIRROR_BASE);
+  await local.write(path("c.md"), encodeUtf8("c"), undefined);
+  await local.write(path("d.md"), encodeUtf8("d"), undefined);
+  await writeOnServer(remote, "a.md", "a2");
+  const progress: [number, number][] = [];
+
+  await sync(local, remote, first.base, {
+    onProgress: (done, total) => progress.push([done, total]),
+  });
+
+  expect(progress).toEqual([
+    [0, 3],
+    [1, 3],
+    [2, 3],
+    [3, 3],
+  ]);
+});
+
+test("a sync leaves the excluded files out of its count", async () => {
+  const remote = createMemoryServerVault({ files: { "a.md": "a" } });
+  const local = createMemoryLocalFolder({ ".DS_Store": "x", ".git/HEAD": "ref" });
+  const progress: [number, number][] = [];
+
+  await sync(local, remote, EMPTY_MIRROR_BASE, {
+    onProgress: (done, total) => progress.push([done, total]),
+  });
+
+  expect(progress).toEqual([
+    [0, 1],
+    [1, 1],
+  ]);
+});
+
 test("a sync tells how many of the files it looks at it has gone through", async () => {
   const remote = createMemoryServerVault({ files: { "a.md": "a", "b.md": "b", "c.png": "c" } });
   const local = createMemoryLocalFolder({});

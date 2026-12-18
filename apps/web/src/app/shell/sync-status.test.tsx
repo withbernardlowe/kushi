@@ -26,8 +26,11 @@ const remote = (overrides: Partial<RemoteView>): RemoteView => ({
   ...overrides,
 });
 
-/** Renders the sync status of the vault 日常 and opens its details; gives the files opened. */
-const openDetails = async (view: RemoteView) => {
+/**
+ * Renders the sync status of the vault 日常 and opens its details, the
+ * status named `status`; gives the files opened.
+ */
+const openDetails = async (view: RemoteView, status: RegExp = /沒同步|同步失敗/) => {
   const opened: string[] = [];
   const container = document.createElement("div");
   document.body.append(container);
@@ -40,7 +43,7 @@ const openDetails = async (view: RemoteView) => {
     ),
   );
   unmounts.push(() => act(() => root.unmount()));
-  await userEvent.click(page.getByRole("button", { name: /沒同步|同步失敗/ }));
+  await userEvent.click(page.getByRole("button", { name: status }));
   return { opened, details: page.getByRole("dialog", { name: "同步狀態" }) };
 };
 
@@ -53,6 +56,33 @@ const tooLarge = (path: string, size = 120_000_000): UnsyncedFile => ({
 const failed = (path: string): UnsyncedFile => ({
   path,
   reason: { _tag: "ServerFailed", status: 500 },
+});
+
+describe("the details of a sync of 20 files or more", () => {
+  test("a progress bar and how many files have gone", async () => {
+    const { details } = await openDetails(
+      remote({ syncing: true, transfer: { done: 5, total: 20 } }),
+      /^同步中/,
+    );
+
+    expect(textOf(details)).toContain("「日常」同步中");
+    expect(textOf(details)).toContain("已傳 5 / 20 個檔案");
+    const bar = details.element().querySelector("progress");
+    expect([bar?.value, bar?.max]).toEqual([5, 20]);
+  });
+
+  test("files failing too, the details say how far the others have gone", async () => {
+    const { details } = await openDetails(
+      remote({
+        syncing: true,
+        unsynced: [failed("掃描/合約.pdf")],
+        transfer: { done: 5, total: 20 },
+      }),
+    );
+
+    expect(textOf(details)).toContain("1 個檔案同步失敗");
+    expect(textOf(details)).toContain("已傳 5 / 20 個檔案");
+  });
 });
 
 describe("the details of files that did not sync", () => {

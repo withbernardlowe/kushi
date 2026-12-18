@@ -211,6 +211,8 @@ export const localCopyAdapter = (
   let lastSynced: Date | undefined;
   /** How far the first download has gone, while it goes on. */
   let progress: Progress | undefined;
+  /** How far a sync after the first has gone, while it goes on. */
+  let transfer: Progress | undefined;
   /** Whether the folder has not yet held every file: notes not in it are read from the server. */
   let downloading = true;
   /** Paths changed in Kushi and not yet synced (待送). */
@@ -276,14 +278,14 @@ export const localCopyAdapter = (
         remote: server,
         base,
         now,
-        ...(first
-          ? {
-              onProgress: (done: number, total: number) => {
-                progress = options.uploading === true ? { done, total, up: true } : { done, total };
-                notify();
-              },
-            }
-          : {}),
+        onProgress: (done: number, total: number) => {
+          if (first) {
+            progress = options.uploading === true ? { done, total, up: true } : { done, total };
+          } else {
+            transfer = { done, total };
+          }
+          notify();
+        },
       });
       const next: LocalSyncState = {
         cursor: report.cursor,
@@ -327,6 +329,7 @@ export const localCopyAdapter = (
         notify();
         const synced = await exclusively(syncOnce);
         syncing = false;
+        transfer = undefined;
         if (synced._tag === "Ok") {
           online = true;
           downloading = false;
@@ -541,6 +544,7 @@ export const localCopyAdapter = (
       vaultId: options.vaultId,
       localFolder: folder.name,
       download: () => progress,
+      transfer: () => transfer,
       unsynced: () => unsynced,
       retryAt: () => retryAt,
       retryNow: () => void sync(),
