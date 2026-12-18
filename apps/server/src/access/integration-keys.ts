@@ -44,7 +44,13 @@ export type KeyView = {
   readonly abilities: readonly Ability[];
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
+  /** When the key stops working by itself; null: never. */
+  readonly expiresAt: number | null;
 };
+
+/** Whether the key has stopped working by itself at `now`. */
+export const isExpired = (key: Pick<KeyView, "expiresAt">, now: number): boolean =>
+  key.expiresAt !== null && key.expiresAt <= now;
 
 /** A key's reach and abilities as stored, in JSON. */
 export const storedReach = (reach: Reach): string => JSON.stringify(reach);
@@ -71,10 +77,14 @@ export type KeyForm = {
   readonly name: string;
   readonly reach: Reach;
   readonly abilities: readonly Ability[];
+  /** When the key stops working, in milliseconds since the epoch; null: never. */
+  readonly expiresAt: number | null;
 };
 
 /**
- * The form's JSON body: `{ name, vaults: "all" | string[], abilities }`.
+ * The form's JSON body: `{ name, vaults: "all" | string[], abilities,
+ * expiresAt?: number | null }`. The page sends the end of the day picked,
+ * in the owner's time zone, as milliseconds since the epoch.
  * Undefined when it is not one; the name and the vaults are checked
  * against the account when the key is made.
  */
@@ -83,24 +93,41 @@ export const parseKeyForm = (value: unknown): KeyForm | undefined => {
   const name = value["name"];
   const vaults = value["vaults"];
   const abilities = value["abilities"];
+  const expiry = value["expiresAt"] ?? null;
+  const expiresAt =
+    expiry === null
+      ? null
+      : typeof expiry === "number" && Number.isSafeInteger(expiry)
+        ? expiry
+        : undefined;
+  if (expiresAt === undefined) return undefined;
   if (typeof name !== "string" || !Array.isArray(abilities) || abilities.length === 0) {
     return undefined;
   }
   const chosen = KEY_ABILITIES.filter((ability) => abilities.includes(ability));
   if (chosen.length !== new Set(abilities).size) return undefined;
-  if (vaults === "all") return { name, reach: { _tag: "Vaults", vaults }, abilities: chosen };
+  if (vaults === "all") {
+    return { name, reach: { _tag: "Vaults", vaults }, abilities: chosen, expiresAt };
+  }
   if (!Array.isArray(vaults) || vaults.length === 0) return undefined;
   const ids = vaults.filter((id) => typeof id === "string");
   if (ids.length !== vaults.length) return undefined;
-  return { name, reach: { _tag: "Vaults", vaults: [...new Set(ids)] }, abilities: chosen };
+  return {
+    name,
+    reach: { _tag: "Vaults", vaults: [...new Set(ids)] },
+    abilities: chosen,
+    expiresAt,
+  };
 };
 
-/** A key as the routes answer it: the form's shape, with what the server adds. */
-export const keyJson = (key: KeyView): Record<string, unknown> => ({
+/** A key as the routes answer it at `now`: the form's shape, with what the server adds. */
+export const keyJson = (key: KeyView, now: number): Record<string, unknown> => ({
   id: key.id,
   name: key.name,
   vaults: key.reach.vaults,
   abilities: key.abilities,
   createdAt: key.createdAt,
   lastUsedAt: key.lastUsedAt,
+  expiresAt: key.expiresAt,
+  expired: isExpired(key, now),
 });

@@ -2,7 +2,7 @@
 // and revokes them on the account page; a service uses one as a bearer token
 // on the API, within its reach and with its abilities.
 import { exports as worker } from "cloudflare:workers";
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   api,
   authorize,
@@ -413,5 +413,233 @@ describe("using a key on the API", () => {
       keys: { id: string; lastUsedAt: number | null }[];
     }>();
     expect(keys.find((each) => each.id === created.id)?.lastUsedAt).toEqual(expect.any(Number));
+  });
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+type ListedKey = {
+  id: string;
+  name: string;
+  vaults: unknown;
+  abilities: string[];
+  expiresAt: number | null;
+  expired: boolean;
+  lastUsedAt: number | null;
+};
+
+/** The key `id` as the account page's list gives it. */
+const listedKey = async (id: string): Promise<ListedKey | undefined> => {
+  const { keys } = await (await owner.get("/auth/integration-keys")).json<{ keys: ListedKey[] }>();
+  return keys.find((key) => key.id === id);
+};
+
+describe("a key's lifetime", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("a key never expires unless the owner picks a day", async () => {
+    const created = await createIntegrationKey(owner, {
+      name: "forever",
+      vaults: "all",
+      abilities: ["read"],
+    });
+
+    expect(await listedKey(created.id)).toEqual(
+      expect.objectContaining({ expiresAt: null, expired: false }),
+    );
+  });
+
+  test("a key that has expired is unauthenticated, and the list marks it expired", async () => {
+    const vault = await vaultWith();
+    const expiresAt = Date.now() + DAY_MS;
+    const created = await createIntegrationKey(owner, {
+      name: "臨時",
+      vaults: [vault],
+      abilities: ["read"],
+      expiresAt,
+    });
+    expect((await call(created.key, "GET", `/api/vaults/${vault}/list`)).status).toBe(200);
+    expect(await listedKey(created.id)).toEqual(
+      expect.objectContaining({ expiresAt, expired: false }),
+    );
+
+    vi.setSystemTime(expiresAt + 1);
+
+    expect((await call(created.key, "GET", `/api/vaults/${vault}/list`)).status).toBe(401);
+    expect(await listedKey(created.id)).toEqual(
+      expect.objectContaining({ expiresAt, expired: true }),
+    );
+    const page = await (await owner.get("/account")).text();
+    expect(page).toContain("已到期");
+  });
+
+  test("a key cannot be made already expired", async () => {
+    const form = { name: "x", vaults: "all", abilities: ["read"] };
+
+    for (const expiresAt of [Date.now() - DAY_MS, "tomorrow", 1.5]) {
+      expect((await owner.postJson("/auth/integration-keys", { ...form, expiresAt })).status).toBe(
+        400,
+      );
+    }
+  });
+
+  test("each use moves the key's last use forward", async () => {
+    const vault = await vaultWith();
+    const created = await createIntegrationKey(owner, {
+      name: "relay",
+      vaults: [vault],
+      abilities: ["read"],
+    });
+    await listed(created.key, vault);
+    const first = (await listedKey(created.id))?.lastUsedAt ?? 0;
+
+    vi.setSystemTime(Date.now() + 60 * 1000);
+    await listed(created.key, vault);
+
+    expect((await listedKey(created.id))?.lastUsedAt).toBeGreaterThan(first);
+  });
+});
+
+test("the account page's form offers an expiry, and each key a rename", async () => {
+  const created = await createIntegrationKey(owner, {
+    name: "x",
+    vaults: "all",
+    abilities: ["read"],
+    expiresAt: Date.now() + DAY_MS,
+  });
+
+  const page = await (await owner.get("/account")).text();
+
+  expect(page).toContain("永不過期");
+  expect(page).toContain('type="date"');
+  expect(page).toContain(`data-rename-key="${created.id}"`);
+  expect(page).toMatch(/<time data-day datetime="[^"]+"><\/time> 到期/);
+});
+
+describe("renaming a key", () => {
+  const rename = (id: string, body: unknown): Promise<Response> =>
+    owner.send(`/auth/integration-keys/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  test("the list shows the new name, and the key keeps working", async () => {
+    const vault = await vaultWith();
+    const created = await createIntegrationKey(owner, {
+      name: "relay",
+      vaults: [vault],
+      abilities: ["read"],
+    });
+
+    const renamed = await rename(created.id, { name: "  Pebble relay " });
+
+    expect(renamed.status).toBe(200);
+    expect(await listedKey(created.id)).toEqual(expect.objectContaining({ name: "Pebble relay" }));
+    expect((await call(created.key, "GET", `/api/vaults/${vault}/list`)).status).toBe(200);
+    expect(await (await owner.get("/account")).text()).toContain("Pebble relay");
+  });
+
+  test("only the name changes: no route widens a key's reach, abilities or expiry", async () => {
+    const vault = await vaultWith();
+    const expiresAt = Date.now() + 7 * DAY_MS;
+    const created = await createIntegrationKey(owner, {
+      name: "narrow",
+      vaults: [vault],
+      abilities: ["read"],
+      expiresAt,
+    });
+    const widened = { vaults: "all", abilities: ["read", "write"], expiresAt: null };
+
+    expect((await rename(created.id, { name: "wide", ...widened })).status).toBe(400);
+    for (const method of ["PUT", "POST"]) {
+      const attempt = await owner.send(`/auth/integration-keys/${created.id}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "wide", ...widened }),
+      });
+      expect(attempt.status).toBe(404);
+    }
+
+    expect(await listedKey(created.id)).toEqual(
+      expect.objectContaining({ name: "narrow", vaults: [vault], abilities: ["read"], expiresAt }),
+    );
+  });
+
+  test("a name must be 1 to 64 characters, and the key the account's own", async () => {
+    const created = await createIntegrationKey(owner, {
+      name: "x",
+      vaults: "all",
+      abilities: ["read"],
+    });
+
+    expect((await rename(created.id, { name: " " })).status).toBe(400);
+    expect((await rename(created.id, { name: "a".repeat(65) })).status).toBe(400);
+    expect((await rename(created.id, {})).status).toBe(400);
+    expect((await rename(crypto.randomUUID(), { name: "y" })).status).toBe(404);
+    expect(
+      (await browser().send(`/auth/integration-keys/${created.id}`, { method: "PATCH" })).status,
+    ).toBe(401);
+    await owner.send(`/auth/integration-keys/${created.id}`, { method: "DELETE" });
+    expect((await rename(created.id, { name: "y" })).status).toBe(404);
+  });
+});
+
+describe("a vault's history names the keys that changed it", () => {
+  type Version = { id: string; integrationKey?: { id: string; name: string } };
+  const versionsOf = async (vault: string, path: string): Promise<Version[]> => {
+    const history = await call(ownerToken, "GET", `/api/vaults/${vault}/history?path=${path}`);
+    expect(history.status).toBe(200);
+    return (await history.json<{ versions: Version[] }>()).versions;
+  };
+
+  test("a version a key wrote names it; one a grant wrote names none", async () => {
+    const vault = await vaultWith({ "a.md": "one" });
+    const relay = await createIntegrationKey(owner, {
+      name: "Pebble relay",
+      vaults: [vault],
+      abilities: ["write"],
+    });
+
+    const written = await call(relay.key, "PUT", file(vault, "a.md"), "two", {
+      "If-Match": await versionOf(vault, "a.md"),
+    });
+    expect(written.status).toBe(200);
+
+    const [byKey, byGrant] = await versionsOf(vault, "a.md");
+    expect(byKey?.integrationKey).toEqual({ id: relay.id, name: "Pebble relay" });
+    expect(byGrant).not.toHaveProperty("integrationKey");
+  });
+
+  test("an append names the key, by its name now, even once revoked", async () => {
+    const vault = await vaultWith();
+    const relay = await createIntegrationKey(owner, {
+      name: "relay",
+      vaults: [vault],
+      abilities: ["write"],
+    });
+    const appended = await call(
+      relay.key,
+      "POST",
+      `/api/vaults/${vault}/append?path=log.md`,
+      JSON.stringify({ heading: "# records", text: "- one" }),
+      { "Content-Type": "application/json" },
+    );
+    expect(appended.status).toBe(201);
+
+    await owner.send(`/auth/integration-keys/${relay.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Pebble relay" }),
+    });
+    await owner.send(`/auth/integration-keys/${relay.id}`, { method: "DELETE" });
+
+    const [version] = await versionsOf(vault, "log.md");
+    expect(version?.integrationKey).toEqual({ id: relay.id, name: "Pebble relay" });
   });
 });

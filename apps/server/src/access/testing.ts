@@ -10,6 +10,8 @@ export type KeyForm = {
   /** "all", or the IDs of the vaults ticked. */
   readonly vaults: "all" | readonly string[];
   readonly abilities: readonly string[];
+  /** When the key stops working, in milliseconds since the epoch; never when left out. */
+  readonly expiresAt?: number | null;
 };
 
 /** The answer to creating a key: the only time the whole key is shown. */

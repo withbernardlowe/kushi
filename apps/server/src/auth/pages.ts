@@ -8,7 +8,7 @@ import type { AccountView, PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import type { Ability, Reach } from "../access/access.ts";
-import type { KeyView } from "../access/integration-keys.ts";
+import { isExpired, type KeyView } from "../access/integration-keys.ts";
 
 /** `text` safe inside HTML text and attribute values. */
 export const escape = (text: string): string =>
@@ -82,7 +82,7 @@ input {
   background: var(--paper-raised);
   color: var(--ink);
 }
-form.inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+form.inline:not([hidden]) { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
 label { display: grid; gap: 4px; font: var(--ui-section); color: var(--ink-muted); }
 ul.passkeys, ul.grants, ul.keys { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
 ul.passkeys li, ul.grants li, ul.keys li {
@@ -95,6 +95,10 @@ ul.passkeys li, ul.grants li, ul.keys li {
 }
 .passkey-name, .grant-name, .key-name { font: var(--ui-body); color: var(--ink); }
 .passkey-meta, .grant-meta, .key-meta { font: var(--ui-section); color: var(--ink-muted); }
+.key-meta.warn { color: var(--warn); }
+.key-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.key-rename { margin: 4px 0; }
+.nested { padding-inline-start: 24px; }
 form.card:not([hidden]) {
   background: var(--paper-raised);
   border: 1px solid var(--line);
@@ -208,10 +212,10 @@ const run = (button, action) => {
   });
 };
 for (const time of document.querySelectorAll("time[datetime]")) {
-  time.textContent = new Date(time.dateTime).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  time.textContent = new Date(time.dateTime).toLocaleString(
+    undefined,
+    "day" in time.dataset ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" },
+  );
 }
 
 const page = document.body.dataset.page;
@@ -231,8 +235,64 @@ for (const button of document.querySelectorAll("[data-revoke-key]")) {
     location.reload();
   });
 }
+for (const button of document.querySelectorAll("[data-rename-key]")) {
+  const item = button.closest("li");
+  const form = item.querySelector("[data-rename-form]");
+  const input = form.querySelector("[name=name]");
+  const name = item.querySelector(".key-name");
+  const close = () => {
+    form.hidden = true;
+    name.hidden = false;
+    button.disabled = false;
+    button.focus();
+  };
+  button.addEventListener("click", () => {
+    form.hidden = false;
+    name.hidden = true;
+    button.disabled = true;
+    input.select();
+  });
+  form.querySelector("[data-rename-cancel]").addEventListener("click", () => {
+    form.reset();
+    close();
+  });
+  form.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    form.reset();
+    close();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    say("");
+    const renamed = await post("/auth/integration-keys/" + button.dataset.renameKey, { name: input.value }, "PATCH");
+    if (!renamed.ok) return say(await problemOf(renamed));
+    const key = await renamed.json();
+    name.textContent = key.name;
+    input.defaultValue = key.name;
+    close();
+    say("金鑰改名為「" + key.name + "」。");
+  });
+}
+/** A day from a date input ("2026-12-31") as a local date. */
+const localDay = (value) => {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+};
 const keyForm = document.querySelector("#create-key");
 if (keyForm) {
+  const expiresOn = keyForm.querySelector("[name=expires-on]");
+  const today = new Date();
+  expiresOn.min = [today.getFullYear(), today.getMonth() + 1, today.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+  for (const radio of keyForm.querySelectorAll("[name=expiry]")) {
+    radio.addEventListener("change", () => {
+      const onDay = keyForm.querySelector("[name=expiry]:checked").value === "day";
+      expiresOn.disabled = !onDay;
+      expiresOn.required = onDay;
+      if (onDay) expiresOn.focus();
+    });
+  }
   const allVaults = keyForm.querySelector("[name=all-vaults]");
   const vaultBoxes = [...keyForm.querySelectorAll("[name=vault]")];
   allVaults.addEventListener("change", () => {
@@ -247,7 +307,16 @@ if (keyForm) {
     const abilities = form.getAll("ability");
     if (vaults.length === 0) return say("至少勾一個筆記庫。");
     if (abilities.length === 0) return say("至少勾一種能力。");
-    const created = await post("/auth/integration-keys", { name: form.get("name"), vaults, abilities });
+    // A key works through the whole of the day picked: until the next one starts here.
+    const day = form.get("expiry") === "day" ? localDay(form.get("expires-on")) : null;
+    const expiresAt =
+      day === null ? null : new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+    const created = await post("/auth/integration-keys", {
+      name: form.get("name"),
+      vaults,
+      abilities,
+      expiresAt,
+    });
     if (!created.ok) return say(await problemOf(created));
     const key = await created.json();
     const names = all
@@ -257,7 +326,10 @@ if (keyForm) {
     const shown = document.querySelector("#key-created");
     shown.querySelector("[data-key-name]").textContent = "已建立「" + key.name + "」";
     shown.querySelector("[data-key]").textContent = key.key;
-    shown.querySelector("[data-key-summary]").textContent = names + " · 整個筆記庫 · " + can;
+    const expiry =
+      day === null ? "永不過期" : day.toLocaleDateString(undefined, { dateStyle: "medium" }) + " 到期";
+    shown.querySelector("[data-key-summary]").textContent =
+      names + " · 整個筆記庫 · " + can + " · " + expiry;
     keyForm.hidden = true;
     shown.hidden = false;
     shown.querySelector("[data-copy-key]").focus();
@@ -517,18 +589,37 @@ const reachText = (reach: Reach, vaults: readonly VaultSummary[]): string => {
   return `${names.map(escape).join("、")} · 整個筆記庫`;
 };
 
-const keyItem = (key: KeyView, vaults: readonly VaultSummary[]): string => {
+/**
+ * The last day a key works, for the page's script to write in the owner's
+ * time zone. A key expires at the end of the day picked, so the day is the
+ * one just before that moment.
+ */
+const lastDay = (expiresAt: number): string =>
+  `<time data-day datetime="${new Date(expiresAt - 1).toISOString()}"></time>`;
+
+const keyItem = (key: KeyView, vaults: readonly VaultSummary[], now: number): string => {
   const used =
     key.lastUsedAt === null
       ? "還沒用過"
       : `上次使用 <time datetime="${new Date(key.lastUsedAt).toISOString()}"></time>`;
+  const expired = isExpired(key, now);
+  const expiry = key.expiresAt === null ? "永不過期" : `${lastDay(key.expiresAt)} 到期`;
   return `<li data-key-id="${escape(key.id)}">
 <div>
 <div class="key-name">${escape(key.name)}</div>
-<div class="key-meta">${reachText(key.reach, vaults)} · ${key.abilities.map((ability) => ABILITY_NAMES[ability]).join("、")}</div>
+<form class="inline key-rename" data-rename-form hidden>
+<input name="name" value="${escape(key.name)}" required maxlength="64" aria-label="新名稱">
+<button type="submit" class="primary">儲存</button>
+<button type="button" data-rename-cancel>取消</button>
+</form>
+<div class="key-meta">${reachText(key.reach, vaults)} · ${key.abilities.map((ability) => ABILITY_NAMES[ability]).join("、")}${expired ? "" : ` · ${expiry}`}</div>
 <div class="key-meta">建立於 <time datetime="${new Date(key.createdAt).toISOString()}"></time> · ${used}</div>
+${expired && key.expiresAt !== null ? `<div class="key-meta warn">${lastDay(key.expiresAt)} 已到期，這把金鑰不能再用。</div>` : ""}
 </div>
+<div class="key-actions">
+<button type="button" data-rename-key="${escape(key.id)}">改名</button>
 <button type="button" class="danger" data-revoke-key="${escape(key.id)}">撤銷</button>
+</div>
 </li>`;
 };
 
@@ -536,14 +627,18 @@ const keyItem = (key: KeyView, vaults: readonly VaultSummary[]): string => {
  * Integration keys (整合金鑰): the list, the form that creates one, and the
  * panel that shows a new key once, which the page's script fills in.
  */
-const keysSection = (keys: readonly KeyView[], vaults: readonly VaultSummary[]): string =>
+const keysSection = (
+  keys: readonly KeyView[],
+  vaults: readonly VaultSummary[],
+  now: number,
+): string =>
   `<h2>整合金鑰</h2>
-<p class="muted">給 webhook、自動化這類不會登入的服務用。每把金鑰只能碰你指定的筆記庫、做你勾選的事，可以隨時撤銷。要改範圍或能力，就撤銷再建一把。</p>
+<p class="muted">給 webhook、自動化這類不會登入的服務用。每把金鑰只能碰你指定的筆記庫、做你勾選的事，可以隨時撤銷。建立之後只能改名稱；要改範圍、能力或期限，就撤銷再建一把。</p>
 ${
   keys.length === 0
     ? ""
     : `<ul class="keys">
-${keys.map((key) => keyItem(key, vaults)).join("\n")}
+${keys.map((key) => keyItem(key, vaults, now)).join("\n")}
 </ul>`
 }
 <form id="create-key" class="card">
@@ -563,6 +658,12 @@ ${vaults
 <legend>能做什麼</legend>
 <label class="choice"><input type="checkbox" name="ability" value="read">讀取</label>
 <label class="choice"><input type="checkbox" name="ability" value="write">寫入（覆寫、建立、刪除）</label>
+</fieldset>
+<fieldset>
+<legend>期限</legend>
+<label class="choice"><input type="radio" name="expiry" value="never" checked>永不過期，撤銷才失效</label>
+<label class="choice"><input type="radio" name="expiry" value="day">到某一天為止</label>
+<div class="nested"><input type="date" name="expires-on" aria-label="最後一天" disabled></div>
 </fieldset>
 <div class="actions"><button type="submit" class="primary">建立金鑰</button></div>
 </form>
@@ -625,7 +726,7 @@ ${anyWeak ? `<p class="muted">標成「較弱」的 passkey 用 256-bit 曲線�
 <button type="button" id="add" data-passkey>新增 passkey</button>
 ${firstVault ?? ""}
 ${grantsSection(grants)}
-${keysSection(keys, vaults)}
+${keysSection(keys, vaults, Date.now())}
 <footer><button type="button" id="logout">登出</button></footer>`,
   );
 };
