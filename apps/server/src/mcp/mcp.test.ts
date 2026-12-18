@@ -307,9 +307,7 @@ describe("appending", () => {
       headingAdded,
     });
     for (const { mcp: viaMcp, api: viaApi } of [section, added]) {
-      expect(flags(parsed(viaMcp, APPENDED))).toEqual(
-        flags(APPENDED.parse(await viaApi.json())),
-      );
+      expect(flags(parsed(viaMcp, APPENDED))).toEqual(flags(APPENDED.parse(await viaApi.json())));
     }
     expect(parsed(section.mcp, APPENDED)).toMatchObject({ created: false, headingAdded: false });
     expect(parsed(added.mcp, APPENDED)).toMatchObject({ created: false, headingAdded: true });
@@ -333,6 +331,31 @@ describe("appending", () => {
 
     expect(again.structuredContent).toEqual(first.structuredContent);
     expect((await readNote(mcp, vault, "log.md")).content).toBe("# r\n- a\n- a\n");
+  });
+
+  test("an append the API took with a key is not appended again over MCP with that key and token", async () => {
+    const vault = await createVault(ownerToken, crypto.randomUUID());
+    const agent = await registerMcpClient();
+    const { access_token } = await authorize(owner, { access: "write", vaults: [vault] }, agent);
+    const mcp = await mcpClient(access_token);
+    const viaApi = await worker.default.fetch(`${ORIGIN}${apiPaths.append(vault, "log.md")}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${access_token}`,
+        "Kushi-Api-Version": String(API_VERSION),
+        "Content-Type": "application/json",
+        "Idempotency-Key": "once",
+      },
+      body: JSON.stringify({ text: "- a" }),
+    });
+
+    const viaMcp = await mcp.callTool({
+      name: "append_note",
+      arguments: { vault, path: "log.md", text: "- a", idempotency_key: "once" },
+    });
+
+    expect(parsed(viaMcp, APPENDED)).toEqual(APPENDED.parse(await viaApi.json()));
+    expect((await readNote(mcp, vault, "log.md")).content).toBe("- a\n");
   });
 
   test("refuses a heading that is not one, and a path that is not a note", async () => {

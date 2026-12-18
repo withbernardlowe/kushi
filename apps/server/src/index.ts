@@ -3,8 +3,10 @@
 // The OAuth provider stands in front: it answers its own endpoints and the
 // API (with a valid bearer token), and passes the rest to `site`. In front
 // of it, `trackGrants` catches refresh tokens used again and notes when
-// each grant was last used.
+// each grant was last used. Requests with an integration key never reach
+// the provider: `keyRequest` answers them first (ADR 0014).
 import { API_VERSION } from "@kushi/core/sync/protocol.ts";
+import { keyRequest } from "./access/key-requests.ts";
 import { authPage } from "./auth/pages.ts";
 import { authRoute } from "./auth/routes.ts";
 import type { Env } from "./env.ts";
@@ -47,6 +49,8 @@ export default {
   fetch: async (request, env, ctx) => {
     const origin = new URL(request.url).origin;
     served.add(origin);
+    const withKey = await keyRequest(request, env, ctx);
+    if (withKey !== undefined) return withKey;
     return trackGrants(request, env, ctx, oauthProvider(origin, site), () =>
       oauthHelpers(origin, env, site),
     );

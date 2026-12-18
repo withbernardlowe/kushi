@@ -6,6 +6,9 @@ import type { Env } from "../env.ts";
 import { accountGrants, type GrantView } from "../oauth/grants.ts";
 import type { AccountView, PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
+import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { Ability, Reach } from "../access/access.ts";
+import type { KeyView } from "../access/integration-keys.ts";
 
 /** `text` safe inside HTML text and attribute values. */
 export const escape = (text: string): string =>
@@ -81,8 +84,8 @@ input {
 }
 form.inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
 label { display: grid; gap: 4px; font: var(--ui-section); color: var(--ink-muted); }
-ul.passkeys, ul.grants { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
-ul.passkeys li, ul.grants li {
+ul.passkeys, ul.grants, ul.keys { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
+ul.passkeys li, ul.grants li, ul.keys li {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -90,8 +93,28 @@ ul.passkeys li, ul.grants li {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
-.passkey-name, .grant-name { font: var(--ui-body); color: var(--ink); }
-.passkey-meta, .grant-meta { font: var(--ui-section); color: var(--ink-muted); }
+.passkey-name, .grant-name, .key-name { font: var(--ui-body); color: var(--ink); }
+.passkey-meta, .grant-meta, .key-meta { font: var(--ui-section); color: var(--ink-muted); }
+form.card:not([hidden]) {
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+}
+form.card fieldset { margin: 0; }
+.card-title { font: var(--ui-body); font-weight: 600; color: var(--ink); }
+.key-shown { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; }
+.key-shown code {
+  flex: 1;
+  min-width: 0;
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
 .weak {
   font: var(--ui-section);
   color: var(--warn);
@@ -199,6 +222,52 @@ for (const button of document.querySelectorAll("[data-revoke-grant]")) {
     if (!revoked.ok) return say(await problemOf(revoked));
     location.reload();
   });
+}
+// Integration keys need no passkey either.
+for (const button of document.querySelectorAll("[data-revoke-key]")) {
+  run(button, async () => {
+    const revoked = await post("/auth/integration-keys/" + button.dataset.revokeKey, undefined, "DELETE");
+    if (!revoked.ok) return say(await problemOf(revoked));
+    location.reload();
+  });
+}
+const keyForm = document.querySelector("#create-key");
+if (keyForm) {
+  const allVaults = keyForm.querySelector("[name=all-vaults]");
+  const vaultBoxes = [...keyForm.querySelectorAll("[name=vault]")];
+  allVaults.addEventListener("change", () => {
+    for (const box of vaultBoxes) box.disabled = allVaults.checked;
+  });
+  keyForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    say("");
+    const form = new FormData(keyForm);
+    const all = form.get("all-vaults") !== null;
+    const vaults = all ? "all" : form.getAll("vault");
+    const abilities = form.getAll("ability");
+    if (vaults.length === 0) return say("至少勾一個筆記庫。");
+    if (abilities.length === 0) return say("至少勾一種能力。");
+    const created = await post("/auth/integration-keys", { name: form.get("name"), vaults, abilities });
+    if (!created.ok) return say(await problemOf(created));
+    const key = await created.json();
+    const names = all
+      ? "全部筆記庫"
+      : vaultBoxes.filter((box) => box.checked).map((box) => box.dataset.name).join("、");
+    const can = abilities.map((ability) => (ability === "read" ? "讀取" : "寫入")).join("、");
+    const shown = document.querySelector("#key-created");
+    shown.querySelector("[data-key-name]").textContent = "已建立「" + key.name + "」";
+    shown.querySelector("[data-key]").textContent = key.key;
+    shown.querySelector("[data-key-summary]").textContent = names + " · 整個筆記庫 · " + can;
+    keyForm.hidden = true;
+    shown.hidden = false;
+    shown.querySelector("[data-copy-key]").focus();
+  });
+  const shown = document.querySelector("#key-created");
+  run(shown.querySelector("[data-copy-key]"), async () => {
+    await navigator.clipboard.writeText(shown.querySelector("[data-key]").textContent);
+    say("已複製金鑰。");
+  });
+  shown.querySelector("[data-key-saved]").addEventListener("click", () => location.reload());
 }
 if (!supported()) {
   for (const button of document.querySelectorAll("[data-passkey]")) button.disabled = true;
@@ -437,6 +506,75 @@ ${grants.map(grantItem).join("\n")}
 </ul>`
 }`;
 
+const ABILITY_NAMES: Record<Ability, string> = { read: "讀取", append: "追加", write: "寫入" };
+
+/** Where a key reaches, in words: the vaults' names, or all of them. */
+const reachText = (reach: Reach, vaults: readonly VaultSummary[]): string => {
+  if (reach.vaults === "all") return "全部筆記庫";
+  const names = reach.vaults.map(
+    (id) => vaults.find((vault) => vault.id === id)?.name ?? "已刪除的筆記庫",
+  );
+  return `${names.map(escape).join("、")} · 整個筆記庫`;
+};
+
+const keyItem = (key: KeyView, vaults: readonly VaultSummary[]): string => {
+  const used =
+    key.lastUsedAt === null
+      ? "還沒用過"
+      : `上次使用 <time datetime="${new Date(key.lastUsedAt).toISOString()}"></time>`;
+  return `<li data-key-id="${escape(key.id)}">
+<div>
+<div class="key-name">${escape(key.name)}</div>
+<div class="key-meta">${reachText(key.reach, vaults)} · ${key.abilities.map((ability) => ABILITY_NAMES[ability]).join("、")}</div>
+<div class="key-meta">建立於 <time datetime="${new Date(key.createdAt).toISOString()}"></time> · ${used}</div>
+</div>
+<button type="button" class="danger" data-revoke-key="${escape(key.id)}">撤銷</button>
+</li>`;
+};
+
+/**
+ * Integration keys (整合金鑰): the list, the form that creates one, and the
+ * panel that shows a new key once, which the page's script fills in.
+ */
+const keysSection = (keys: readonly KeyView[], vaults: readonly VaultSummary[]): string =>
+  `<h2>整合金鑰</h2>
+<p class="muted">給 webhook、自動化這類不會登入的服務用。每把金鑰只能碰你指定的筆記庫、做你勾選的事，可以隨時撤銷。要改範圍或能力，就撤銷再建一把。</p>
+${
+  keys.length === 0
+    ? ""
+    : `<ul class="keys">
+${keys.map((key) => keyItem(key, vaults)).join("\n")}
+</ul>`
+}
+<form id="create-key" class="card">
+<div class="card-title">建立整合金鑰</div>
+<label>名稱<input name="name" required maxlength="64" placeholder="例如 Pebble relay"></label>
+<fieldset>
+<legend>筆記庫</legend>
+${vaults
+  .map(
+    (vault) =>
+      `<label class="choice"><input type="checkbox" name="vault" value="${escape(vault.id)}" data-name="${escape(vault.name)}">${escape(vault.name)}</label>`,
+  )
+  .join("\n")}
+<label class="choice"><input type="checkbox" name="all-vaults">全部筆記庫，包括之後新增的</label>
+</fieldset>
+<fieldset>
+<legend>能做什麼</legend>
+<label class="choice"><input type="checkbox" name="ability" value="read">讀取</label>
+<label class="choice"><input type="checkbox" name="ability" value="write">寫入（覆寫、建立、刪除）</label>
+</fieldset>
+<div class="actions"><button type="submit" class="primary">建立金鑰</button></div>
+</form>
+<div id="key-created" class="notice" hidden>
+<p class="card-title" data-key-name></p>
+<p>這是唯一一次看得到完整金鑰。離開這頁之後，Kushi 也拿不出來；弄丟了就撤銷，再建一把新的。</p>
+<div class="key-shown"><code data-key></code><button type="button" class="primary" data-copy-key>複製</button></div>
+<p class="muted" data-key-summary></p>
+<p class="muted">呼叫時帶在 header：<code>Authorization: Bearer kushi_ik_…</code></p>
+<button type="button" data-key-saved>我已經存好了</button>
+</div>`;
+
 const base64url = (text: string): string =>
   btoa(String.fromCodePoint(...new TextEncoder().encode(text)))
     .replaceAll("+", "-")
@@ -457,9 +595,12 @@ kushi import &lt;資料夾&gt; --server ${escape(origin)} --create &lt;名稱&gt
 const accountPage = (
   account: AccountView,
   grants: readonly GrantView[],
+  keys: readonly KeyView[],
+  vaults: readonly VaultSummary[],
   rpId: string,
-  firstVault: string | undefined,
+  origin: string,
 ): Response => {
+  const firstVault = vaults.length === 0 ? firstVaultSection(origin) : undefined;
   const only = account.passkeys.length === 1;
   const anyWeak = account.passkeys.some((passkey) => passkey.weak);
   return page(
@@ -484,6 +625,7 @@ ${anyWeak ? `<p class="muted">標成「較弱」的 passkey 用 256-bit 曲線�
 <button type="button" id="add" data-passkey>新增 passkey</button>
 ${firstVault ?? ""}
 ${grantsSection(grants)}
+${keysSection(keys, vaults)}
 <footer><button type="button" id="logout">登出</button></footer>`,
   );
 };
@@ -509,8 +651,10 @@ export const authPage = async (
       return accountPage(
         await store.account(account.id),
         await accountGrants(env, oauth, account.id),
+        await store.integrationKeys(account.id),
+        vaults,
         url.hostname,
-        vaults.length === 0 ? firstVaultSection(url.origin) : undefined,
+        url.origin,
       );
     }
     default:

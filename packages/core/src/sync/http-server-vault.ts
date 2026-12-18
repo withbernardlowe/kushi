@@ -61,6 +61,8 @@ export type ErrorBody = {
   readonly server?: number;
   /** not_found and already_exists of a move: the path, `from` or `to`, the error is about. */
   readonly path?: string;
+  /** forbidden, within reach: the ability (能力) the credential lacks. */
+  readonly missing?: "read" | "append" | "write";
 };
 
 /** The body of a move: `POST` to `apiPaths.move`. */

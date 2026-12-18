@@ -1,6 +1,6 @@
 // `POST /api/vaults/{id}/append?path=…`: appends (追加) text to the end of a
 // section of a note, in one step and without a version. The caller has
-// checked the credential may write to the vault.
+// checked the credential may append to the vault.
 import { fromPromise } from "@kushi/core/lib/result/index.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { isNote, type NotePath } from "@kushi/core/core/vault/index.ts";

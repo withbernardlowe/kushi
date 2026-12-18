@@ -6,8 +6,8 @@ import { z } from "zod";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { isNote, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import type { ErrorBody } from "@kushi/core/sync/http-server-vault.ts";
+import { type Ability, actorOf, reachableVaults } from "../access/access.ts";
 import { parseAppendRequest } from "../api/append.ts";
-import { grantedVaults, grantIdOf, type Scope } from "../oauth/grant.ts";
 import { failure, type McpGrant, openVault, success, type VaultStub } from "./grant.ts";
 
 export const VAULT_ID = z.string().describe("The vault's ID, from list_vaults.");
@@ -42,7 +42,7 @@ export const atNote = async (
   grant: McpGrant,
   id: string,
   raw: string,
-  need: Scope,
+  need: Ability,
   run: (vault: VaultStub, path: NotePath) => Promise<CallToolResult>,
 ): Promise<CallToolResult> => {
   const path = parseNotePath(raw);
@@ -59,7 +59,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
-    async () => success({ vaults: await grantedVaults(grant.env, grant.auth, grant.props) }),
+    async () => success({ vaults: await reachableVaults(grant.env, grant.credential) }),
   );
 
   server.registerTool(
@@ -126,7 +126,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
           path,
           encodeUtf8(content),
           version,
-          grantIdOf(grant.auth),
+          actorOf(grant.credential),
         );
         return written._tag === "Ok"
           ? success({ version: written.value.version })
@@ -145,7 +145,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     },
     async ({ vault: id, path: raw, content }) =>
       atNote(grant, id, raw, "write", async (vault, path) => {
-        const created = await vault.create(path, encodeUtf8(content), grantIdOf(grant.auth));
+        const created = await vault.create(path, encodeUtf8(content), actorOf(grant.credential));
         return created._tag === "Ok"
           ? success({ version: created.value.version })
           : refusal(created.error, raw);
@@ -195,7 +195,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     async ({ vault: id, path: raw, heading, text, idempotency_key: key }) => {
       const append = parseAppendRequest({ heading, text }, key ?? null);
       if (append._tag === "Invalid") return failure({ error: "invalid_request" }, append.message);
-      return atNote(grant, id, raw, "write", async (vault, path) => {
+      return atNote(grant, id, raw, "append", async (vault, path) => {
         if (!isNote(path)) {
           return failure({ error: "invalid_request" }, "Only a note (`.md`) is appended to.");
         }
@@ -203,7 +203,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
           path,
           append.heading,
           append.text,
-          grantIdOf(grant.auth),
+          actorOf(grant.credential),
           append.idempotencyKey,
         );
         return appended._tag === "Ok" ? success(appended.value) : refusal(appended.error, raw);

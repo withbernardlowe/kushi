@@ -8,6 +8,7 @@ import { revokeGrant } from "../oauth/grants.ts";
 import { accounts, currentAccount, endSession, relyingParty, sessionCookie } from "./session.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { reply } from "../reply.ts";
+import { keyJson, parseKeyForm } from "../access/integration-keys.ts";
 
 const string = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
@@ -188,6 +189,27 @@ const signedInRoute = async (
       Revoked: () => reply(200, {}),
       NotFound: () => problem(404, "這個帳號沒有這把 passkey。"),
       LastPasskey: () => problem(409, "最後一把 passkey 不能撤銷。"),
+    });
+  }
+  if (route === "GET /auth/integration-keys") {
+    return reply(200, { keys: (await store.integrationKeys(account.id)).map(keyJson) });
+  }
+  if (route === "POST /auth/integration-keys") {
+    const form = parseKeyForm(await body(request));
+    if (form === undefined) return problem(400, "整合金鑰要有名稱、至少一個筆記庫和一種能力。");
+    const created = await store.createKey(account.id, form);
+    return match(created, {
+      Created: ({ key, view }) => reply(201, { ...keyJson(view), key }),
+      InvalidName: () => problem(400, "整合金鑰的名稱要 1 到 64 個字。"),
+      UnknownVault: () => problem(400, "這個帳號沒有這個筆記庫。"),
+    });
+  }
+  const key = /^DELETE \/auth\/integration-keys\/([\w-]+)$/.exec(route);
+  if (key?.[1] !== undefined) {
+    const revoked = await store.revokeKey(account.id, key[1]);
+    return match(revoked, {
+      Revoked: () => reply(200, {}),
+      NotFound: () => problem(404, "這個帳號沒有這把整合金鑰。"),
     });
   }
   const grant = /^DELETE \/auth\/grants\/([\w-]+)$/.exec(route);

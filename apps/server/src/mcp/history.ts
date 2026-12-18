@@ -5,7 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { isWithin, parseNotePath } from "@kushi/core/core/vault/index.ts";
-import { grantIdOf } from "../oauth/grant.ts";
+import { actorOf } from "../access/access.ts";
 import { failure, type McpGrant, openVault, success } from "./grant.ts";
 import { atNote, PATH, refusal, VAULT_ID, VERSION } from "./notes.ts";
 
@@ -15,7 +15,7 @@ const VERSION_ID = z.string().describe("The version's ID, from note_history.");
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export const registerHistoryTools = (server: McpServer, grant: McpGrant): void => {
-  const device = grantIdOf(grant.auth);
+  const device = actorOf(grant.credential);
 
   server.registerTool(
     "move",
