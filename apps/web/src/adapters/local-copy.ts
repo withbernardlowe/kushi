@@ -330,7 +330,13 @@ export const localCopyAdapter = (
           lastSynced = now();
           options.synced?.(lastSynced);
           const { report, sent } = synced.value;
-          tell([...changedHere(report), ...changedOutside(report, sent)]);
+          // A file the sync leaves out is changed in the folder all the
+          // same, by another program: the first sync to leave it out says so.
+          const before = new Set(unsynced.map((file) => file.path));
+          const newlyUnsynced = report.unsynced
+            .map((file) => file.path)
+            .filter((path) => !before.has(path) && !sent.has(path));
+          tell([...changedHere(report), ...changedOutside(report, sent), ...newlyUnsynced]);
           follow(report.cursor);
           unsynced = report.unsynced;
           const failed = unsynced.some((file) => file.reason._tag === "ServerFailed");

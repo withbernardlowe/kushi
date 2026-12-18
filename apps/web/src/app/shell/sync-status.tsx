@@ -194,7 +194,7 @@ const UnsyncedFiles = (props: {
               {file.path}
             </button>
             <span className="sync-details-reason">
-              {reasonLabel(file.reason, props.now, props.retryAt)}
+              {reasonLabel(file.reason, { at: props.retryAt, now: props.now })}
             </span>
           </li>
         ))}

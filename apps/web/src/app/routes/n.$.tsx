@@ -45,6 +45,9 @@ import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
+import { useRemoteStatus } from "../vault/remote-status.ts";
+import { reasonLabel } from "../shell/sync-state.ts";
+import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
 
@@ -508,11 +511,27 @@ type Loaded =
   | { readonly _tag: "NotFound" }
   | { readonly _tag: "Unreadable" };
 
+/**
+ * A file the sync to the folder on this computer left out for being too
+ * large, opened: it is only in that folder, and other devices do not see it.
+ */
+const OnlyOnThisComputer = (props: { readonly file: UnsyncedFile; readonly folder: string }) => (
+  <div className="main-hint main-hint-file">
+    <p className="main-hint-name">{props.file.path.split("/").at(-1)}</p>
+    <p>
+      {reasonLabel(props.file.reason)}，沒有同步到伺服器。
+      <br />
+      只在這台電腦上的「{props.folder}」目錄裡，別的裝置看不到。
+    </p>
+  </div>
+);
+
 /** The note at `/n/<note path>` (ADR 0004), in the editor. */
 const NotePage = () => {
   const vault = useVault();
   const { autosaves } = useSaving();
   const recentNotes = useRecentNotes();
+  const remote = useRemoteStatus(vault);
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
     raw,
@@ -550,12 +569,19 @@ const NotePage = () => {
       return null;
     case "Opened":
       return <NoteEditor key={raw} path={state.path} file={state.file} />;
-    case "NotFound":
+    case "NotFound": {
+      const tooLarge = remote?.unsynced?.find(
+        (file) => file.path === raw && file.reason._tag === "TooLarge",
+      );
+      if (tooLarge !== undefined && remote?.localFolder !== undefined) {
+        return <OnlyOnThisComputer file={tooLarge} folder={remote.localFolder} />;
+      }
       return (
         <div className="main-hint">
           <p>找不到筆記</p>
         </div>
       );
+    }
     case "Unreadable":
       return (
         <div className="main-hint">
