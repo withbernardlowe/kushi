@@ -328,15 +328,18 @@ describe("a note over the size limit of a Kushi server", () => {
 
   /** Opens a.md, `# 甲\n`, in an app on a vault on a Kushi server with those limits. */
   const openOnServer = async () => {
-    const server = createMemoryServerVault({ files: { "a.md": "# 甲\n" } }, { limits });
+    const server = createMemoryServerVault(
+      { files: { "a.md": "# 甲\n", "b.md": "# 乙\n" } },
+      { limits },
+    );
     const clock = createManualClock();
-    await renderApp(
+    const { router } = await renderApp(
       "/n/a.md",
       fakeVaultSource({ start: { _tag: "Ready", vault: kushiServerVault("日記本", server) } }),
       { clock },
     );
     await expect.poll(editorText).toBe("# 甲\n");
-    return { server, clock };
+    return { server, clock, router };
   };
 
   /** The text of a.md on the server. */
@@ -374,6 +377,25 @@ describe("a note over the size limit of a Kushi server", () => {
     await expect.poll(() => onServer(server)).toBe("# 一二三四五六七八甲\n");
     await expect.poll(noticeText).toBe("");
     await expect.poll(asksToConfirmLeaving).toBe(false);
+  });
+
+  test("closed, its name in the notice opens it again, the changes still there to cut down", async () => {
+    const { server, clock, router } = await openOnServer();
+    await typeAtStart(tooMuch);
+    clock.advance(1000);
+    await expect.poll(noticeText).toBe(overLimit);
+    await router.navigate({ to: "/n/$", params: { _splat: "b.md" } });
+    await expect.poll(editorText).toBe("# 乙\n");
+    expect(noticeText()).toBe(overLimit);
+
+    await userEvent.click(noticeButton("a"));
+
+    await expect.poll(() => addressOf(router)).toBe("/n/a.md");
+    await expect.poll(editorText).toBe(`# ${tooMuch}甲\n`);
+    await typeAtStart("{Delete}{Delete}{Delete}");
+    clock.advance(1000);
+    await expect.poll(() => onServer(server)).toBe("# 四五六七八九十百甲\n");
+    await expect.poll(noticeText).toBe("");
   });
 });
 

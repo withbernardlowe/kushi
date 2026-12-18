@@ -40,7 +40,7 @@ import {
 } from "@kushi/core/lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
-import type { OpenNote } from "../vault/open-notes.ts";
+import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
@@ -96,6 +96,10 @@ type VaultServices = {
   readonly checkOnComingBack: (check: ComingBackCheck) => () => void;
   /** Leaves the open note for the main area's 「從左邊選一篇筆記。」. */
   readonly leave: () => void;
+  /** Opens the note at `path`. */
+  readonly open: (path: NotePath) => void;
+  /** The notes open in an editor, and the changes kept for notes closed before they were written. */
+  readonly openNotes: Pick<OpenNotes, "keepUnwritten" | "forgetUnwritten" | "takeUnwritten">;
   /** Adds the note's editor at `path` for edits from outside it; returns a function that removes it. */
   readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
 };
@@ -114,15 +118,15 @@ const showSaveFailed = (notices: Notices, path: NotePath, retry: () => void) =>
 /**
  * Says the note is over the vault's size limit and was not written; the
  * next change that takes it under the limit writes it. There is no 再試一次:
- * trying again would fail the same way.
+ * trying again would fail the same way. Its name opens it (`open`), closed
+ * too, so the changes can be cut down.
  */
-const showTooLarge = (notices: Notices, path: NotePath, limit: number) =>
+const showTooLarge = (notices: Notices, path: NotePath, limit: number, open: () => void) =>
   notices.show({
     key: saveFailedKey(path),
     tone: "danger",
-    text:
-      `「${shownName(path)}」超過 ${sizeLabel(limit)} 的上限，沒有存進去。` +
-      "刪掉一些內容就會再存。",
+    note: { label: shownName(path), run: open },
+    text: `超過 ${sizeLabel(limit)} 的上限，沒有存進去。刪掉一些內容就會再存。`,
   });
 
 const goneKey = (path: NotePath) => `gone:${path}`;
@@ -223,6 +227,8 @@ const editAndSave = (
     linkFiles,
     checkOnComingBack,
     leave,
+    open,
+    openNotes,
     addOpenNote,
   }: VaultServices,
 ): (() => void) => {
@@ -235,9 +241,16 @@ const editAndSave = (
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
     ...devEditorOptions,
   };
-  let view = mountEditor(host, opened.text, editorOptions);
+  // Changes the note was closed with, over the size limit: the editor starts from them and writes them.
+  const handed = openNotes.takeUnwritten(path);
+  handed?.release();
+  let view = mountEditor(host, handed?.text ?? opened.text, editorOptions);
   let hideInDev = showInDev(view);
-  let saved = opened.saved;
+  let saved = handed?.saved ?? opened.saved;
+  /** Whether the changes are over the size limit, as far as is known: the last write said so. */
+  let overLimit = handed !== undefined;
+  /** The changes kept for the next editor on the note, once closed over the limit. */
+  let kept: Unwritten | undefined;
   let whereabouts: Whereabouts = "there";
   /** Writes wait while the file moves (`OpenNote.hold`). */
   let holding = false;
@@ -267,7 +280,8 @@ const editAndSave = (
 
   /** Over the vault's size limit: tried again with the next change. */
   const tooLarge = ({ limit }: NoteTooLarge) => {
-    showTooLarge(notices, path, limit);
+    overLimit = true;
+    showTooLarge(notices, path, limit, () => open(path));
     return false;
   };
 
@@ -354,6 +368,8 @@ const editAndSave = (
     return match(await save(vault, saved, textNow(), clock.now()), {
       Ok: ({ value }) => {
         notices.dismiss(saveFailedKey(path));
+        overLimit = false;
+        if (kept !== undefined) openNotes.forgetUnwritten(path, kept);
         if (puttingBack) {
           whereabouts = "there";
           relistVault();
@@ -402,6 +418,10 @@ const editAndSave = (
   });
   const tracked = autosaves.track(autosave);
   let unsubscribe = view.onTextChange(autosave.changed);
+  if (handed !== undefined) {
+    autosave.changed();
+    void tracked.flush();
+  }
   const stopChecking = checkOnComingBack(checkFile);
   // Through the editor, an edit from outside is saved like typing, with what is not yet written.
   const thisNote: OpenNote = {
@@ -436,6 +456,11 @@ const editAndSave = (
     hideInDev();
     closedWith = view.text();
     view.destroy();
+    // Over the limit, the changes wait for the note to open again, to be cut down there.
+    if (overLimit && whereabouts === "there") {
+      kept = { text: closedWith, saved, release: () => tracked.drop() };
+      openNotes.keepUnwritten(path, kept);
+    }
     void tracked.close();
   };
 };
@@ -463,6 +488,8 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),
+        open: (at) => void router.navigate({ to: "/n/$", params: { _splat: at } }),
+        openNotes,
         addOpenNote: openNotes.add,
       },
     );
