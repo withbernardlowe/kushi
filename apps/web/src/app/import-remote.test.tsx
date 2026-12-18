@@ -200,4 +200,62 @@ describe("importing into a vault on a Kushi server", () => {
     );
     expect(await textOn(server, "Obsidian 筆記/a.md")).toBe("# a\n");
   });
+
+  test("a file the server refuses as too large is listed with its size; the vault stays online and the rest come in", async () => {
+    const server = fakeKushiServer({
+      vaults: work,
+      limits: { attachment: 20, note: 10, unhashedUpload: 20 },
+    });
+    await signIn(server);
+    await expect.element(page.getByRole("treeitem", { name: "專案" })).toBeVisible();
+    drop(blankOfTree(), [
+      droppedFolder("資料", [
+        droppedFile("a.png", "PNG"),
+        droppedFile("錄影.mp4", "x".repeat(30)),
+        droppedFile("b.png", "PNG"),
+        droppedFile("c.png", "PNG"),
+      ]),
+    ]);
+    await userEvent.click(dialog().getByRole("button", { name: "匯入" }));
+
+    await expect
+      .poll(noticeText)
+      .toBe(
+        "已把 3 個其他檔案匯入「工作」。這 1 個檔案超過 20 B 的上限，沒有匯入：錄影.mp4（30 B）關閉",
+      );
+    expect((await serverPaths(server)).filter((path) => path.startsWith("資料/"))).toEqual([
+      "資料/",
+      "資料/a.png",
+      "資料/b.png",
+      "資料/c.png",
+    ]);
+    await expect.poll(statusText).toBe("已同步");
+  });
+
+  test("a file the server errs on is not imported; the vault stays online and the rest come in", async () => {
+    const server = fakeKushiServer({ vaults: work });
+    await signIn(server);
+    server.failCreatesOf("資料/a.png");
+    await expect.element(page.getByRole("treeitem", { name: "專案" })).toBeVisible();
+    drop(blankOfTree(), [
+      droppedFolder("資料", [
+        droppedFile("a.png", "PNG"),
+        droppedFile("b.png", "PNG"),
+        droppedFile("c.png", "PNG"),
+        droppedFile("d.png", "PNG"),
+        droppedFile("e.png", "PNG"),
+      ]),
+    ]);
+    await userEvent.click(dialog().getByRole("button", { name: "匯入" }));
+
+    await expect.poll(noticeText).toBe("已把 4 個其他檔案匯入「工作」。1 個檔案沒有匯入。關閉");
+    expect((await serverPaths(server)).filter((path) => path.startsWith("資料/"))).toEqual([
+      "資料/",
+      "資料/b.png",
+      "資料/c.png",
+      "資料/d.png",
+      "資料/e.png",
+    ]);
+    await expect.poll(statusText).toBe("已同步");
+  });
 });

@@ -5,6 +5,10 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { mouse } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
+import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { createMemoryServerVault, type MemoryServerVault } from "@kushi/core/sync/index.ts";
+import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
 import { addressOf, asksToConfirmLeaving, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(unmountApps);
@@ -314,6 +318,62 @@ describe("a write that fails", () => {
     clock.advance(1000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(document.querySelectorAll(".notice")).toHaveLength(1);
+  });
+});
+
+describe("a note over the size limit of a Kushi server", () => {
+  // The server's limits made small, so a few characters go over: a note of 30 bytes at most.
+  const limits = { attachment: 1_000, note: 30, unhashedUpload: 1_000 };
+  const overLimit = "「a」超過 30 B 的上限，沒有存進去。刪掉一些內容就會再存。";
+
+  /** Opens a.md, `# 甲\n`, in an app on a vault on a Kushi server with those limits. */
+  const openOnServer = async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "# 甲\n" } }, { limits });
+    const clock = createManualClock();
+    await renderApp(
+      "/n/a.md",
+      fakeVaultSource({ start: { _tag: "Ready", vault: kushiServerVault("日記本", server) } }),
+      { clock },
+    );
+    await expect.poll(editorText).toBe("# 甲\n");
+    return { server, clock };
+  };
+
+  /** The text of a.md on the server. */
+  const onServer = async (server: MemoryServerVault) => {
+    const read = await server.read(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not on the server");
+    const text = decodeUtf8(read.value.content);
+    return text._tag === "Ok" ? text.value : panic("a.md is not text");
+  };
+
+  // Each character is 3 bytes of UTF-8: eleven of them take the note's 6 bytes past 30.
+  const tooMuch = "一二三四五六七八九十百";
+
+  test("keeps the change on screen with a danger notice that stays, and asks to confirm leaving", async () => {
+    const { server, clock } = await openOnServer();
+    await typeAtStart(tooMuch);
+    clock.advance(1000);
+    await expect.poll(noticeText).toBe(overLimit);
+    expect(document.querySelector(".notice")?.getAttribute("data-tone")).toBe("danger");
+    clock.advance(60_000);
+    expect(noticeText()).toBe(overLimit);
+    expect(editorText()).toBe(`# ${tooMuch}甲\n`);
+    expect(await onServer(server)).toBe("# 甲\n");
+    expect(asksToConfirmLeaving()).toBe(true);
+  });
+
+  test("is written once edits take it back under the limit, and the notice goes", async () => {
+    const { server, clock } = await openOnServer();
+    await typeAtStart(tooMuch);
+    clock.advance(1000);
+    await expect.poll(noticeText).toBe(overLimit);
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}");
+    await expect.poll(editorText).toBe("# 一二三四五六七八甲\n");
+    clock.advance(1000);
+    await expect.poll(() => onServer(server)).toBe("# 一二三四五六七八甲\n");
+    await expect.poll(noticeText).toBe("");
+    await expect.poll(asksToConfirmLeaving).toBe(false);
   });
 });
 

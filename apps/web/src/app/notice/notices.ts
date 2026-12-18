@@ -18,6 +18,8 @@ export type Notice = {
   readonly text: string;
   /** Notes the text is about, listed under it, each opening its note. */
   readonly notes?: readonly NoticeAction[];
+  /** Plain lines listed under the text, for what cannot be opened (files not in the vault). */
+  readonly lines?: readonly string[];
   /** Buttons under the text, in this order. */
   readonly actions?: readonly NoticeAction[];
 };

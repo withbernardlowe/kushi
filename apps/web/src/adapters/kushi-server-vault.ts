@@ -23,6 +23,7 @@ import {
   isWithin,
   nameOf,
   type NotePath,
+  NoteTooLarge,
   NotUtf8,
   type Vault,
   VaultAccessFailed,
@@ -52,6 +53,9 @@ import {
   serverCapabilities,
   type ServerVault,
   type ServerVersion,
+  exceededLimit,
+  SIZE_LIMITS,
+  type SizeLimits,
   type TooLarge,
   type VersionConflict,
   type Written,
@@ -108,14 +112,13 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
 
 const versionOf = (token: string): FileVersion => ({ token });
 
-/** A write's own refusal, as the vault names it. */
-const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestError) => {
+/** A refusal a write and a move share, as the vault names it. */
+const refusal = (error: VersionConflict | FileNotFound | RequestError) => {
   switch (error._tag) {
     case "VersionConflict":
       return new ChangedOutside(error.path);
     case "FileNotFound":
       return error;
-    case "TooLarge":
     case "Unauthenticated":
     case "Forbidden":
     case "IncompatibleApiVersion":
@@ -126,12 +129,16 @@ const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestEr
   }
 };
 
+/** A write's own refusal, as the vault names it. Only notes are written: TooLarge is over the note's limit. */
+const writeError = (error: VersionConflict | FileNotFound | TooLarge | RequestError) =>
+  error._tag === "TooLarge" ? new NoteTooLarge(error.path, error.limit) : refusal(error);
+
 const createError = (error: AlreadyExists | FileNotFound | TooLarge | RequestError) =>
   error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? error : accessFailed(error);
 
 /** A move's own refusal, as the vault names it. */
 const moveError = (error: VersionConflict | AlreadyExists | FileNotFound | RequestError) =>
-  error._tag === "AlreadyExists" ? error : writeError(error);
+  error._tag === "AlreadyExists" ? error : refusal(error);
 
 /** The paths a change touches. */
 const pathsOf = (event: ChangeEvent): NotePath[] => {
@@ -197,6 +204,8 @@ export type KushiServerAdapterOptions = {
   readonly vaultId?: string;
   /** Syncs the vault to a folder on this computer, where the browser can pick one. */
   readonly syncToFolder?: RemoteStatus["syncToFolder"];
+  /** The size limits the server holds files to; tests make them small. Every deployment's by default. */
+  readonly limits?: SizeLimits;
 };
 
 /** How many notes one batch read asks for. */
@@ -285,6 +294,7 @@ export const kushiServerAdapter = (
   const now = options.now ?? (() => new Date());
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
   const retryEvery = options.retryEvery ?? 15_000;
+  const limits = options.limits ?? SIZE_LIMITS;
 
   /** The file list as the server last gave it. */
   let listed: CachedListing | undefined;
@@ -811,6 +821,9 @@ export const kushiServerAdapter = (
       return read._tag === "Err" ? read : ok(read.value.content);
     },
     writeNote: async (path, text, expected) => {
+      // Over the limit, the server would refuse it, now or once sent: it never waits.
+      const limit = exceededLimit(path, encodeUtf8(text), limits);
+      if (limit !== undefined) return err(new NoteTooLarge(path, limit));
       await loaded();
       if (direct()) {
         const written = reached(await ownWrite(path, text, serverVersion(path, expected.token)));
@@ -865,18 +878,32 @@ export const kushiServerAdapter = (
       return ok(versionOf(token));
     },
     createFile: async (path, bytes) => {
-      // Text goes the way a new note does, offline too; other bytes only
-      // while the server is there, as the waiting list keeps text only.
+      // Text goes the way a new note does when the server cannot be reached,
+      // offline too; other bytes only while the server is there, as the
+      // waiting list keeps text only.
       const text = decodeUtf8(bytes);
-      if (text._tag === "Ok") return vault.createNote(path, text.value);
       await loaded();
-      if (!direct()) return err(new VaultAccessFailed(new Offline()));
-      const created = reached(await ownCreate(path, bytes));
-      if (created._tag === "Err") return err(createError(created.error));
-      const { version, hash } = created.value;
-      listedNow({ kind: "file", path, version, hash });
-      return ok(versionOf(version));
+      if (direct()) {
+        const created = await ownCreate(path, bytes);
+        if (created._tag === "Ok") {
+          reached(created);
+          const { version, hash } = created.value;
+          listedNow({ kind: "file", path, version, hash });
+          if (text._tag === "Ok") await keepNote({ path, text: text.value, version, hash });
+          return ok(versionOf(version));
+        }
+        if (!unreachableServer(created.error)) return err(createError(created.error));
+        // Either the server erred on this one file (a 5xx reads the same) or it
+        // cannot be reached: asked again, a server that answers keeps the vault
+        // online, and only this file fails.
+        if (reached(await server.apiVersion())._tag === "Ok") {
+          return err(createError(created.error));
+        }
+      }
+      if (text._tag === "Ok") return vault.createNote(path, text.value);
+      return err(new VaultAccessFailed(new Offline()));
     },
+
     readVersion: async (path) => {
       await loaded();
       const refreshed = await refresh();
