@@ -44,9 +44,14 @@ export default defineConfig({
         cloudflareTest({
           wrangler: { configPath: "./wrangler.jsonc" },
           remoteBindings: false,
-          // Stand-ins for the registration codes production keeps as secrets.
+          // Stand-ins for the registration codes production keeps as secrets,
+          // and size limits small enough that tests need not send 100 MB.
           miniflare: {
-            bindings: { SETUP_CODE: "test-setup-code", RECOVERY_CODE: "test-recovery-code" },
+            bindings: {
+              SETUP_CODE: "test-setup-code",
+              RECOVERY_CODE: "test-recovery-code",
+              TEST_SIZE_LIMITS: { note: 16_384, unhashedUpload: 32_768, attachment: 49_152 },
+            },
           },
         }),
       ],

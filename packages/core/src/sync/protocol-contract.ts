@@ -8,7 +8,9 @@ import {
   type Cursor,
   type ListEntry,
   type ServerVault,
+  TooLarge,
 } from "./protocol.ts";
+import type { SizeLimits } from "./limits.ts";
 
 /** What a vault on the server holds before a contract test: files and empty folders. */
 export type ProtocolSeed = {
@@ -32,6 +34,12 @@ export type OpenServerVault = (seed: ProtocolSeed) => Promise<ServerVault>;
 export type ProtocolHooks = {
   /** The same vault as `server`, opened by another device. */
   readonly anotherDevice: (server: ServerVault) => Promise<ServerVault>;
+  /**
+   * The size limits the server under test holds uploads to: made small, so
+   * the tests need not send 100 MB. An upload without a hash stays within
+   * `unhashedUpload`.
+   */
+  readonly limits: SizeLimits;
 };
 
 const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
@@ -836,6 +844,21 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       );
     });
 
+    test("an attachment's earlier version reads back byte for byte", async () => {
+      const server = await open({ files: {} });
+      const first = new Uint8Array([1, 2, 3, 0xff]);
+      unwrap(await server.create(notePath("附件/a.png"), first));
+      await later(11 * MINUTE);
+      const version = await versionAt(server, "附件/a.png");
+      unwrap(await server.write(notePath("附件/a.png"), new Uint8Array([4, 5]), version));
+
+      const [, earlier] = unwrap(await server.history(notePath("附件/a.png")));
+      const read = unwrap(await server.readVersion(notePath("附件/a.png"), earlier?.id ?? ""));
+
+      expect(read.content).toEqual(first);
+      expect(read.hash).toBe(earlier?.hash);
+    });
+
     test("history and reading a version fail with FileNotFound when there is no such file or version", async () => {
       const server = await open({ files: { "a.md": "" } });
       expect(failure(await server.history(notePath("missing.md")))).toEqual(
@@ -961,6 +984,64 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         written.hash,
       ]);
       expect(await versionTexts(server, "a.md")).toEqual(["二", "一"]);
+    });
+  });
+
+  describe("size limits", () => {
+    const { limits } = hooks;
+
+    test("an attachment over its limit is refused as too large, with the limit, and nothing is stored", async () => {
+      const server = await open({ files: { "附件/a.png": new Uint8Array([1]) } });
+      const big = new Uint8Array(limits.attachment + 1);
+      const version = await versionAt(server, "附件/a.png");
+
+      const created = await server.create(notePath("附件/b.png"), big);
+      const written = await server.write(notePath("附件/a.png"), big.slice(), version);
+
+      expect(failure(created)).toEqual(new TooLarge(notePath("附件/b.png"), limits.attachment));
+      expect(failure(written)).toEqual(new TooLarge(notePath("附件/a.png"), limits.attachment));
+      expect(await listedAt(server, "附件/b.png")).toBeUndefined();
+      expect(await versionAt(server, "附件/a.png")).toBe(version);
+    });
+
+    test("a note over its limit is refused as too large, with the note's limit", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      const big = bytes("字".repeat(Math.floor(limits.note / 3) + 1));
+      const version = await versionAt(server, "a.md");
+
+      const created = await server.create(notePath("b.md"), big);
+      const written = await server.write(notePath("a.md"), big.slice(), version);
+
+      expect(failure(created)).toEqual(new TooLarge(notePath("b.md"), limits.note));
+      expect(failure(written)).toEqual(new TooLarge(notePath("a.md"), limits.note));
+      expect(await textAt(server, "a.md")).toBe("");
+    });
+
+    test("a note right at its limit is taken", async () => {
+      const server = await open({ files: {} });
+      const text = "a".repeat(limits.note);
+
+      unwrap(await server.create(notePath("a.md"), bytes(text)));
+
+      expect(await textAt(server, "a.md")).toBe(text);
+    });
+
+    test("an attachment right at its limit is taken, and reads back the same", async () => {
+      const server = await open({ files: {} });
+      const content = Uint8Array.from({ length: limits.attachment }, (_, at) => (at * 31) % 256);
+
+      unwrap(await server.create(notePath("附件/a.pdf"), content));
+
+      expect(unwrap(await server.read(notePath("附件/a.pdf"))).content).toEqual(content);
+    });
+
+    test("a .md file that is not UTF-8 is held to an attachment's limit, not a note's", async () => {
+      const server = await open({ files: {} });
+      const latin1 = new Uint8Array(limits.note + 1).fill(0xe9);
+
+      unwrap(await server.create(notePath("latin1.md"), latin1));
+
+      expect(unwrap(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
     });
   });
 };

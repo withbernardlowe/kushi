@@ -58,7 +58,10 @@ export {
   type SkippedPath,
   type SkipReason,
   syncMirror,
+  type UnsyncedFile,
+  type UnsyncedReason,
 } from "./mirror.ts";
+export { nextRetryDelay } from "./retry-delay.ts";
 export {
   API_VERSION,
   type ChangeEvent,
@@ -84,9 +87,11 @@ export {
   type ReadNote,
   type RequestError,
   type RewrittenNote,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
   type ServerVersion,
+  TooLarge,
   type TrashedFile,
   Unauthenticated,
   type Untrashed,
@@ -94,3 +99,13 @@ export {
   type VersionContent,
   type Written,
 } from "./protocol.ts";
+export {
+  exceededLimit,
+  MAX_ATTACHMENT_BYTES,
+  MAX_NOTE_BYTES,
+  MAX_UNHASHED_UPLOAD_BYTES,
+  SIZE_LIMITS,
+  type SizeLimits,
+  sizeLabel,
+  tooLargeLabel,
+} from "./limits.ts";

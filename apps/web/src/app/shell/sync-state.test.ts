@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
 import type { RemoteView } from "../vault/remote-status.ts";
 import { agoLabel, type ImportProgress, syncLabel, syncStateOf, syncTone } from "./sync-state.ts";
 
@@ -71,6 +72,42 @@ describe("the sync status", () => {
       "同步暫停：需要許可",
       "warn",
     ]);
+  });
+});
+
+describe("the sync status with files that did not sync", () => {
+  const tooLarge: UnsyncedFile = {
+    path: "附件/講座錄影.mp4",
+    reason: { _tag: "TooLarge", size: 120_000_000, limit: 100_000_000 },
+  };
+  const failed: UnsyncedFile = {
+    path: "掃描/合約.pdf",
+    reason: { _tag: "ServerFailed", status: 500 },
+  };
+
+  test("too large for the server, is 已同步 with how many did not sync, a warning", () => {
+    expect(shown(remote({ unsynced: [tooLarge] }))).toEqual(["已同步 · 1 個檔案沒同步", "warn"]);
+  });
+
+  test("the server failed on some, is how many failed, a warning over the files too large", () => {
+    expect(shown(remote({ unsynced: [failed] }))).toEqual(["1 個檔案同步失敗", "warn"]);
+    expect(shown(remote({ unsynced: [tooLarge, failed] }))).toEqual(["1 個檔案同步失敗", "warn"]);
+  });
+
+  test("stays while syncing again, but not over offline or a folder waiting for permission", () => {
+    expect(shown(remote({ unsynced: [tooLarge], syncing: true, pending: 1 }))).toEqual([
+      "已同步 · 1 個檔案沒同步",
+      "warn",
+    ]);
+    expect(shown(remote({ unsynced: [failed], online: false }))).toEqual(["離線", "warn"]);
+    expect(shown(remote({ unsynced: [failed], needsPermission: true }))).toEqual([
+      "同步暫停：需要許可",
+      "warn",
+    ]);
+  });
+
+  test("with none left, is 已同步 again", () => {
+    expect(shown(remote({ unsynced: [] }))).toEqual(["已同步", "quiet"]);
   });
 });
 

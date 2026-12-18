@@ -18,6 +18,7 @@ import type {
   RequestError,
   ServerVault,
   ServerVersion,
+  TooLarge,
   VersionConflict,
   Written,
 } from "./protocol.ts";
@@ -149,7 +150,7 @@ export const writeRedoingRelinks = async (
   log: RelinkLog,
   catchUp: () => Promise<unknown>,
   write: { readonly path: NotePath; readonly text: string; readonly expected: ServerVersion },
-): AsyncResult<Written, VersionConflict | FileNotFound | RequestError> => {
+): AsyncResult<Written, VersionConflict | FileNotFound | TooLarge | RequestError> => {
   const carried = log.carried(write.expected);
   const sent = redoRelinks(carried, write.text);
   const written = await server.write(write.path, encodeUtf8(sent), write.expected);

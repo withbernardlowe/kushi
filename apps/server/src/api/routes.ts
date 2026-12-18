@@ -33,6 +33,7 @@ import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
 import { answer, badRequest, refuse, refusal } from "./answers.ts";
 import { appendToNote } from "./append.ts";
+import { contentResponse, storeUpload } from "./files.ts";
 
 /** Whether the client speaks a protocol version this server does. */
 const speaksOurVersion = (request: Request): boolean => {
@@ -304,30 +305,24 @@ class Api {
     switch (route) {
       case "POST append":
         return appendToNote(request, path, vault, this.actor());
-      case "GET files":
-        return answer(
-          await vault.read(path),
-          (file) =>
-            new Response(file.content, {
-              headers: {
-                ...NO_STORE,
-                "Content-Type": "application/octet-stream",
-                [VERSION_HEADER]: file.version,
-                [HASH_HEADER]: file.hash,
-              },
-            }),
-        );
+      case "GET files": {
+        const file = await vault.read(path);
+        if (file._tag === "Err") return refusal(file.error);
+        return contentResponse(this.env, file.value, {
+          ...NO_STORE,
+          "Content-Type": "application/octet-stream",
+          [VERSION_HEADER]: file.value.version,
+          [HASH_HEADER]: file.value.hash,
+        });
+      }
       case "PUT files": {
-        const content = new Uint8Array(await request.arrayBuffer());
-        if (createOnly) {
-          return answer(await vault.create(path, content, this.actor()), (written) =>
-            reply(201, written),
-          );
+        if (!createOnly && ifMatch === null) {
+          return badRequest("A write needs If-Match or If-None-Match: *.");
         }
-        if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
-        return answer(await vault.write(path, content, ifMatch, this.actor()), (written) =>
-          reply(200, written),
-        );
+        const landing = createOnly ? { create: true as const } : { expected: ifMatch ?? "" };
+        const stored = await storeUpload(request, this.env, vault, path, landing, this.actor());
+        if (stored instanceof Response) return stored;
+        return answer(stored, (written) => reply(createOnly ? 201 : 200, written));
       }
       case "GET history": {
         const history = await vault.history(path);
@@ -335,18 +330,15 @@ class Api {
         const versions = await namedVersions(this.env, this.credential.accountId, history.value);
         return reply(200, { versions });
       }
-      case "GET version":
-        return answer(
-          await vault.readVersion(path, url.searchParams.get("id") ?? ""),
-          (version) =>
-            new Response(version.content, {
-              headers: {
-                ...NO_STORE,
-                "Content-Type": "application/octet-stream",
-                [HASH_HEADER]: version.hash,
-              },
-            }),
-        );
+      case "GET version": {
+        const version = await vault.readVersion(path, url.searchParams.get("id") ?? "");
+        if (version._tag === "Err") return refusal(version.error);
+        return contentResponse(this.env, version.value, {
+          ...NO_STORE,
+          "Content-Type": "application/octet-stream",
+          [HASH_HEADER]: version.value.hash,
+        });
+      }
       case "POST version":
         if (ifMatch === null) return badRequest("A restore needs If-Match.");
         return answer(

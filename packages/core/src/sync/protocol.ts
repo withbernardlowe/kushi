@@ -118,6 +118,18 @@ export class VersionConflict {
   ) {}
 }
 
+/**
+ * The file is larger than the server takes (413 `too_large`): `limit` is the
+ * most it takes, in bytes (see `SIZE_LIMITS`). Only this file is refused.
+ */
+export class TooLarge {
+  readonly _tag = "TooLarge";
+  constructor(
+    readonly path: NotePath,
+    readonly limit: number,
+  ) {}
+}
+
 /** Nothing in the trash has this ID: never there, put back, or kept past 30 days. */
 export class NotInTrash {
   readonly _tag = "NotInTrash";
@@ -165,8 +177,22 @@ export class ServerUnreachable {
   constructor(readonly cause: unknown) {}
 }
 
+/**
+ * The server answered, but failed on the request (a 5xx answer, `status`):
+ * it can be reached, and another request, or the same one later, may work.
+ */
+export class ServerFailed {
+  readonly _tag = "ServerFailed";
+  constructor(readonly status: number) {}
+}
+
 /** What any request can fail with, besides what is particular to it. */
-export type RequestError = Unauthenticated | Forbidden | IncompatibleApiVersion | ServerUnreachable;
+export type RequestError =
+  | Unauthenticated
+  | Forbidden
+  | IncompatibleApiVersion
+  | ServerUnreachable
+  | ServerFailed;
 
 /** How a move treats the links to what it moves. */
 export type MoveOptions = {
@@ -233,7 +259,9 @@ export type ErrorCode =
   | "folder_not_empty"
   | "forbidden"
   | "incompatible_api_version"
-  | "cursor_expired";
+  | "cursor_expired"
+  | "too_large"
+  | "hash_mismatch";
 
 /**
  * One vault on a Kushi server, as the sync protocol offers it. Paths are
@@ -266,22 +294,23 @@ export interface ServerVault {
   readonly readMany: (paths: readonly NotePath[]) => AsyncResult<readonly ReadNote[], RequestError>;
   /**
    * Replaces the content of the existing file at `path`, only if it is
-   * still at `expected`. FileNotFound: no file is there.
+   * still at `expected`. FileNotFound: no file is there; TooLarge: the
+   * content is over its limit (see `SIZE_LIMITS`).
    */
   readonly write: (
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
     expected: ServerVersion,
-  ) => AsyncResult<Written, VersionConflict | FileNotFound | RequestError>;
+  ) => AsyncResult<Written, VersionConflict | FileNotFound | TooLarge | RequestError>;
   /**
    * Creates a file at `path`, with the folders above it that are missing,
    * only if nothing is there yet. FileNotFound: a file stands where one of
-   * the folders above should be.
+   * the folders above should be; TooLarge: as `write`.
    */
   readonly create: (
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
-  ) => AsyncResult<Written, AlreadyExists | FileNotFound | RequestError>;
+  ) => AsyncResult<Written, AlreadyExists | FileNotFound | TooLarge | RequestError>;
   /** Creates an empty folder at `path`, with the folders above it, as `create` does a file. */
   readonly createFolder: (
     path: NotePath,

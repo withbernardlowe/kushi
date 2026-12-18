@@ -13,6 +13,7 @@ import {
   tryCatch,
 } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import { sha256Hex } from "../lib/sha256/index.ts";
 import {
   AlreadyExists,
   FileNotFound,
@@ -24,6 +25,7 @@ import {
   API_VERSION,
   type ChangeEvent,
   type Changes,
+  type ContentHash,
   CursorExpired,
   type ErrorCode,
   Forbidden,
@@ -36,8 +38,10 @@ import {
   type Moved,
   NotInTrash,
   type RequestError,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
+  TooLarge,
   type TrashedFile,
   type Untrashed,
   VersionConflict,
@@ -48,8 +52,14 @@ import { isRecord } from "../lib/record/index.ts";
 
 /** The request header naming the protocol version the client speaks. */
 export const API_VERSION_HEADER = "Kushi-Api-Version";
-/** The response headers of a read: the file's version and content hash. */
+/** The response header of a read: the file's version. */
 export const VERSION_HEADER = "Kushi-Version";
+/**
+ * The SHA-256 of a file's bytes (`ContentHash`): a response header of a read,
+ * and a request header of an upload (PUT files). An upload without it is held
+ * to `SizeLimits.unhashedUpload`; one whose content does not match it is
+ * refused with hash_mismatch.
+ */
 export const HASH_HEADER = "Kushi-Hash";
 
 /** The body of an error response. */
@@ -63,6 +73,10 @@ export type ErrorBody = {
   readonly path?: string;
   /** forbidden, within reach: the ability (能力) the credential lacks. */
   readonly missing?: "read" | "append" | "write";
+  /** too_large: the most the server takes, in bytes. */
+  readonly limit?: number;
+  /** Why, in words, for whoever reads the response: too_large of an upload without a hash. */
+  readonly message?: string;
 };
 
 /** The body of a move: `POST` to `apiPaths.move`. */
@@ -215,6 +229,12 @@ export type HttpServerVaultOptions = {
   readonly apiVersion?: number;
   /** Opens the WebSocket of `subscribe`; without it, subscribing fails with ServerUnreachable. */
   readonly openSocket?: OpenSocket;
+  /**
+   * Hashes what an upload sends, for its `Kushi-Hash`. `@kushi/core`'s
+   * pure-JS SHA-256 by default; the app and the CLI pass a native one, so a
+   * large attachment does not hold the main thread.
+   */
+  readonly hash?: (content: Uint8Array<ArrayBuffer>) => Promise<ContentHash>;
 };
 
 // Parsing what the server sends --------------------------------------------
@@ -422,6 +442,8 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "forbidden",
   "incompatible_api_version",
   "cursor_expired",
+  "too_large",
+  "hash_mismatch",
 ];
 const isErrorCode = (value: unknown): value is ErrorCode =>
   ERROR_CODES.some((code) => code === value);
@@ -431,11 +453,13 @@ const parseErrorBody = (value: unknown): ErrorBody | undefined => {
   const current = stringAt(value, "current");
   const server = value["server"];
   const path = stringAt(value, "path");
+  const limit = value["limit"];
   return {
     error: value["error"],
     ...(current === undefined ? {} : { current }),
     ...(typeof server === "number" ? { server } : {}),
     ...(path === undefined ? {} : { path }),
+    ...(typeof limit === "number" ? { limit } : {}),
   };
 };
 
@@ -478,6 +502,15 @@ const createError = (path: NotePath, body: ErrorBody) =>
     : body.error === "not_found"
       ? new FileNotFound(path)
       : unexpected(body);
+/** An upload's error: the file is too large, or what `map` reads. A too_large without its limit is not the protocol. */
+const uploadError =
+  <E>(map: (path: NotePath, body: ErrorBody) => E) =>
+  (path: NotePath, body: ErrorBody) =>
+    body.error !== "too_large"
+      ? map(path, body)
+      : body.limit === undefined
+        ? unexpected(body)
+        : new TooLarge(path, body.limit);
 /** A move's error: about `from` unless the body names the path. */
 const moveError = (from: NotePath, body: ErrorBody) => {
   const path = body.path === undefined ? from : pathAt(body, "path");
@@ -494,6 +527,8 @@ const moveError = (from: NotePath, body: ErrorBody) => {
     case "forbidden":
     case "incompatible_api_version":
     case "cursor_expired":
+    case "too_large":
+    case "hash_mismatch":
       return unexpected(body);
     default:
       return unreachable(body.error);
@@ -520,11 +555,13 @@ const deleteFolderError = (path: NotePath, body: ErrorBody) =>
 /**
  * A vault on a Kushi server, over its HTTP API. Every request carries the
  * bearer token and the protocol version; a failure to reach the server, or
- * an answer that is not the protocol, is ServerUnreachable.
+ * an answer that is not the protocol, is ServerUnreachable; a 5xx answer is
+ * ServerFailed.
  */
 export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVault => {
   const client = options.apiVersion ?? API_VERSION;
   const vault = options.vault;
+  const hashOf = options.hash ?? (async (content: Uint8Array<ArrayBuffer>) => sha256Hex(content));
 
   /**
    * Sends a request. Ok with the response when it succeeded; the errors any
@@ -554,6 +591,8 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     if (response.status >= 200 && response.status < 300) return ok(response);
     // A token that is missing, expired or revoked.
     if (response.status === 401) return err(new Unauthenticated());
+    // The server failed on this request: it can be reached all the same.
+    if (response.status >= 500) return err(new ServerFailed(response.status));
     const body = await bodyOf(response, parseErrorBody);
     if (body._tag === "Err") return body;
     const code = body.value.error;
@@ -704,16 +743,16 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     },
     write: async (path, content, expected) =>
       parsed(
-        await send("PUT", apiPaths.file(vault, path), path, writeError, {
-          headers: { "If-Match": expected },
+        await send("PUT", apiPaths.file(vault, path), path, uploadError(writeError), {
+          headers: { "If-Match": expected, [HASH_HEADER]: await hashOf(content) },
           body: content,
         }),
         parseWritten,
       ),
     create: async (path, content) =>
       parsed(
-        await send("PUT", apiPaths.file(vault, path), path, createError, {
-          headers: { "If-None-Match": "*" },
+        await send("PUT", apiPaths.file(vault, path), path, uploadError(createError), {
+          headers: { "If-None-Match": "*", [HASH_HEADER]: await hashOf(content) },
           body: content,
         }),
         parseWritten,

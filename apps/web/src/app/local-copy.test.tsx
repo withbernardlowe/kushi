@@ -27,7 +27,10 @@ import {
 import {
   DEFAULT_IGNORE_TEXT,
   type MemoryServerSeed,
+  ServerFailed,
   ServerUnreachable,
+  type SizeLimits,
+  TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
 import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
@@ -338,8 +341,15 @@ const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
  * A server of its own for each test: a Local Copy syncs under a lock named
  * after its server and vault, and an app a test unmounted may still hold it.
  */
-const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) => {
-  const server = fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
+const newServer = (
+  vaults: Readonly<Record<string, MemoryServerSeed>> = diary(),
+  options: { readonly limits?: SizeLimits } = {},
+) => {
+  const server = fakeKushiServer({
+    origin: `https://${crypto.randomUUID()}.kushi.test`,
+    vaults,
+    ...options,
+  });
   // The fake server numbers its vaults vault-1, vault-2… in the order given.
   syncLocks.push(
     ...Object.keys(vaults).map(
@@ -362,6 +372,7 @@ const typeAtStart = async (text: string) => {
 
 const EVERY_FILE = [
   ".kushi/local/binding.json",
+  ".kushi/local/hashes.json",
   ".kushi/local/state.json",
   "a.md",
   "圖/p.png",
@@ -499,6 +510,43 @@ describe("同步到電腦上的目錄", () => {
     letThrough();
     await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
     await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("while the download goes on, a note from the server written over the limit says so", async () => {
+    // A note of 30 bytes at most, so a few characters go over.
+    const server = newServer(diary(), {
+      limits: { attachment: 1_000, note: 30, unhashedUpload: 1_000 },
+    });
+    const device = await newDevice();
+    // The picture comes down only once the test lets it: till then the note is one read from the server.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        read: async (path) => {
+          if (path === "圖/p.png") await held;
+          return inner.read(path);
+        },
+      };
+    };
+    const { clock } = await signIn(server, device, { openVault: holding });
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
+    await userEvent.click(page.getByRole("treeitem", { name: "日記" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }));
+
+    // Each character is 3 bytes of UTF-8: eleven take the note past 30.
+    await typeAtStart("一二三四五六七八九十百");
+    clock.advance(1000);
+
+    await expect
+      .poll(() => document.querySelector(".notice")?.textContent)
+      .toBe("「散步」超過 30 B 的上限，沒有存進去。刪掉一些內容就會再存。");
+    letThrough();
   });
 
   test("a download cut short goes on the next time Kushi opens", async () => {
@@ -936,6 +984,125 @@ describe("renaming and moving offline, with a folder on the computer", () => {
 
     await expect.poll(detailsText).toContain("恢復連線後自動送出。");
     expect(detailsText()).not.toContain("離線時無法改名");
+  });
+});
+
+// Files that did not sync (#219) ----------------------------------------------
+
+describe("a file in the folder that does not sync", () => {
+  /** The server, refusing the file at `path` as `refusal` says while it says so. */
+  const refusing =
+    (
+      server: FakeKushiServer,
+      path: string,
+      refusal: () => "tooLarge" | "failed" | undefined,
+    ): OpenServerVault =>
+    (vault) => {
+      const inner = server.openVault(vault);
+      const refused = () => {
+        const kind = refusal();
+        return kind === "tooLarge"
+          ? err(new TooLarge(notePath(path), 100_000_000))
+          : kind === "failed"
+            ? err(new ServerFailed(500))
+            : undefined;
+      };
+      return {
+        ...inner,
+        create: async (at, content) =>
+          (at === path ? refused() : undefined) ?? inner.create(at, content),
+        write: async (at, content, expected) =>
+          (at === path ? refused() : undefined) ?? inner.write(at, content, expected),
+      };
+    };
+
+  test("too large, it stays in the folder, the others sync, and the top bar says so until it goes", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device, {
+      openVault: refusing(server, "附件/錄影.mp4", () => "tooLarge"),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "附件/錄影.mp4", "very large");
+    await writeAt(device.folder, "b.md", "# 乙\n");
+
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+    await expect.poll(() => textOn(server, "b.md"), SYNCED).toBe("# 乙\n");
+    expect(await textOn(server, "附件/錄影.mp4")).toBeUndefined();
+    await userEvent.click(page.getByRole("button", { name: "已同步 · 1 個檔案沒同步" }));
+    expect(detailsText()).toContain("附件/錄影.mp4");
+
+    await removeAt(await device.folder.getDirectoryHandle("附件"), "錄影.mp4");
+
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("too large, the file tree marks it and says why, until it syncs", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    let tooLarge = true;
+    await signIn(server, device, {
+      openVault: refusing(server, "附件/錄影.mp4", () => (tooLarge ? "tooLarge" : undefined)),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "附件/錄影.mp4", "very large");
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+    await userEvent.click(page.getByRole("treeitem", { name: "附件" }));
+
+    const mark = page.getByRole("treeitem", { name: /錄影/ }).getByRole("img", { name: "沒同步" });
+    await expect.element(mark).toHaveAccessibleDescription(/^沒同步：.+，超過 100 MB 的上限$/);
+    expect(page.getByRole("img", { name: "沒同步" }).all()).toHaveLength(1);
+
+    tooLarge = false;
+    await writeAt(device.folder, "附件/錄影.mp4", "smaller now");
+
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    await expect.element(page.getByRole("img", { name: "沒同步" })).not.toBeInTheDocument();
+  });
+
+  test("too large, opened, the main area says it is only on this computer", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device, {
+      openVault: refusing(server, "附件/錄影.mp4", () => "tooLarge"),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "附件/錄影.mp4", "very large");
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+    await userEvent.click(page.getByRole("button", { name: "已同步 · 1 個檔案沒同步" }));
+    await userEvent.click(page.getByRole("button", { name: "附件/錄影.mp4" }));
+
+    const main = () => document.querySelector("main")?.textContent ?? "";
+    await expect.poll(main).toContain("錄影.mp4");
+    expect(main()).toContain(
+      "，超過 100 MB 的上限，沒有同步到伺服器。只在這台電腦上的「日記本」目錄裡，別的裝置看不到。",
+    );
+  });
+
+  test("the server failing on it, only it fails; 現在再試 tries again at once", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    let failing = true;
+    await signIn(server, device, {
+      openVault: refusing(server, "掃描/合約.pdf", () => (failing ? "failed" : undefined)),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "掃描/合約.pdf", "contract");
+
+    await expect.poll(statusText, SYNCED).toBe("1 個檔案同步失敗");
+    await userEvent.click(page.getByRole("button", { name: "1 個檔案同步失敗" }));
+    // 15 s after the first sync that failed, longer after each other.
+    expect(detailsText()).toMatch(/掃描\/合約\.pdf伺服器出錯，\d+ 秒後自動再試/);
+
+    failing = false;
+    await userEvent.click(page.getByRole("button", { name: "現在再試" }));
+
+    await expect.poll(() => textOn(server, "掃描/合約.pdf"), SYNCED).toBe("contract");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 });
 

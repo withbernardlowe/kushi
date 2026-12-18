@@ -72,7 +72,7 @@ export const followChanges = (
       return;
     }
     const error = subscribed.error;
-    if (error._tag === "ServerUnreachable") return again();
+    if (error._tag === "ServerUnreachable" || error._tag === "ServerFailed") return again();
     stopped = true;
     options.failed?.(error);
   };

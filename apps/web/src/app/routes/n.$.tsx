@@ -6,6 +6,7 @@ import {
   nameOf,
   type NoteFile,
   type NotePath,
+  type NoteTooLarge,
   parseNotePath,
   sameVersion,
   type Vault,
@@ -39,11 +40,14 @@ import {
 } from "@kushi/core/lib/result/index.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
-import type { OpenNote } from "../vault/open-notes.ts";
+import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
+import { useRemoteStatus } from "../vault/remote-status.ts";
+import { reasonLabel } from "../shell/sync-state.ts";
+import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
 
@@ -92,6 +96,10 @@ type VaultServices = {
   readonly checkOnComingBack: (check: ComingBackCheck) => () => void;
   /** Leaves the open note for the main area's 「從左邊選一篇筆記。」. */
   readonly leave: () => void;
+  /** Opens the note at `path`. */
+  readonly open: (path: NotePath) => void;
+  /** The notes open in an editor, and the changes kept for notes closed before they were written. */
+  readonly openNotes: Pick<OpenNotes, "keepUnwritten" | "forgetUnwritten" | "takeUnwritten">;
   /** Adds the note's editor at `path` for edits from outside it; returns a function that removes it. */
   readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
 };
@@ -105,6 +113,20 @@ const showSaveFailed = (notices: Notices, path: NotePath, retry: () => void) =>
     tone: "danger",
     text: `「${shownName(path)}」沒有存進去。`,
     actions: [{ label: "再試一次", run: retry }],
+  });
+
+/**
+ * Says the note is over the vault's size limit and was not written; the
+ * next change that takes it under the limit writes it. There is no 再試一次:
+ * trying again would fail the same way. Its name opens it (`open`), closed
+ * too, so the changes can be cut down.
+ */
+const showTooLarge = (notices: Notices, path: NotePath, limit: number, open: () => void) =>
+  notices.show({
+    key: saveFailedKey(path),
+    tone: "danger",
+    note: { label: shownName(path), run: open },
+    text: `超過 ${sizeLabel(limit)} 的上限，沒有存進去。刪掉一些內容就會再存。`,
   });
 
 const goneKey = (path: NotePath) => `gone:${path}`;
@@ -205,6 +227,8 @@ const editAndSave = (
     linkFiles,
     checkOnComingBack,
     leave,
+    open,
+    openNotes,
     addOpenNote,
   }: VaultServices,
 ): (() => void) => {
@@ -217,9 +241,16 @@ const editAndSave = (
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
     ...devEditorOptions,
   };
-  let view = mountEditor(host, opened.text, editorOptions);
+  // Changes the note was closed with, over the size limit: the editor starts from them and writes them.
+  const handed = openNotes.takeUnwritten(path);
+  handed?.release();
+  let view = mountEditor(host, handed?.text ?? opened.text, editorOptions);
   let hideInDev = showInDev(view);
-  let saved = opened.saved;
+  let saved = handed?.saved ?? opened.saved;
+  /** Whether the changes are over the size limit, as far as is known: the last write said so. */
+  let overLimit = handed !== undefined;
+  /** The changes kept for the next editor on the note, once closed over the limit. */
+  let kept: Unwritten | undefined;
   let whereabouts: Whereabouts = "there";
   /** Writes wait while the file moves (`OpenNote.hold`). */
   let holding = false;
@@ -244,6 +275,13 @@ const editAndSave = (
 
   const failed = () => {
     showSaveFailed(notices, path, () => void tracked.flush());
+    return false;
+  };
+
+  /** Over the vault's size limit: tried again with the next change. */
+  const tooLarge = ({ limit }: NoteTooLarge) => {
+    overLimit = true;
+    showTooLarge(notices, path, limit, () => open(path));
     return false;
   };
 
@@ -330,6 +368,8 @@ const editAndSave = (
     return match(await save(vault, saved, textNow(), clock.now()), {
       Ok: ({ value }) => {
         notices.dismiss(saveFailedKey(path));
+        overLimit = false;
+        if (kept !== undefined) openNotes.forgetUnwritten(path, kept);
         if (puttingBack) {
           whereabouts = "there";
           relistVault();
@@ -348,6 +388,7 @@ const editAndSave = (
             relistVault();
             return gone(true);
           },
+          NoteTooLarge: tooLarge,
           VaultAccessFailed: failed,
         }),
     });
@@ -377,6 +418,10 @@ const editAndSave = (
   });
   const tracked = autosaves.track(autosave);
   let unsubscribe = view.onTextChange(autosave.changed);
+  if (handed !== undefined) {
+    autosave.changed();
+    void tracked.flush();
+  }
   const stopChecking = checkOnComingBack(checkFile);
   // Through the editor, an edit from outside is saved like typing, with what is not yet written.
   const thisNote: OpenNote = {
@@ -411,6 +456,11 @@ const editAndSave = (
     hideInDev();
     closedWith = view.text();
     view.destroy();
+    // Over the limit, the changes wait for the note to open again, to be cut down there.
+    if (overLimit && whereabouts === "there") {
+      kept = { text: closedWith, saved, release: () => tracked.drop() };
+      openNotes.keepUnwritten(path, kept);
+    }
     void tracked.close();
   };
 };
@@ -438,6 +488,8 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),
+        open: (at) => void router.navigate({ to: "/n/$", params: { _splat: at } }),
+        openNotes,
         addOpenNote: openNotes.add,
       },
     );
@@ -475,11 +527,27 @@ type Loaded =
   | { readonly _tag: "NotFound" }
   | { readonly _tag: "Unreadable" };
 
+/**
+ * A file the sync to the folder on this computer left out for being too
+ * large, opened: it is only in that folder, and other devices do not see it.
+ */
+const OnlyOnThisComputer = (props: { readonly file: UnsyncedFile; readonly folder: string }) => (
+  <div className="main-hint main-hint-file">
+    <p className="main-hint-name">{props.file.path.split("/").at(-1)}</p>
+    <p>
+      {reasonLabel(props.file.reason)}，沒有同步到伺服器。
+      <br />
+      只在這台電腦上的「{props.folder}」目錄裡，別的裝置看不到。
+    </p>
+  </div>
+);
+
 /** The note at `/n/<note path>` (ADR 0004), in the editor. */
 const NotePage = () => {
   const vault = useVault();
   const { autosaves } = useSaving();
   const recentNotes = useRecentNotes();
+  const remote = useRemoteStatus(vault);
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
     raw,
@@ -517,12 +585,19 @@ const NotePage = () => {
       return null;
     case "Opened":
       return <NoteEditor key={raw} path={state.path} file={state.file} />;
-    case "NotFound":
+    case "NotFound": {
+      const tooLarge = remote?.unsynced?.find(
+        (file) => file.path === raw && file.reason._tag === "TooLarge",
+      );
+      if (tooLarge !== undefined && remote?.localFolder !== undefined) {
+        return <OnlyOnThisComputer file={tooLarge} folder={remote.localFolder} />;
+      }
       return (
         <div className="main-hint">
           <p>找不到筆記</p>
         </div>
       );
+    }
     case "Unreadable":
       return (
         <div className="main-hint">

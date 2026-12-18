@@ -16,8 +16,15 @@ export type Notice = {
   readonly key: string;
   readonly tone: "info" | "warn" | "danger";
   readonly text: string;
+  /**
+   * The note the notice is about, named in 「」 before `text` as a link that
+   * opens it: the way back to a note closed with changes not yet written.
+   */
+  readonly note?: NoticeAction;
   /** Notes the text is about, listed under it, each opening its note. */
   readonly notes?: readonly NoticeAction[];
+  /** Plain lines listed under the text, for what cannot be opened (files not in the vault). */
+  readonly lines?: readonly string[];
   /** Buttons under the text, in this order. */
   readonly actions?: readonly NoticeAction[];
 };

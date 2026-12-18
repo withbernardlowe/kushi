@@ -22,9 +22,12 @@ import {
   pruneExcludedOnServer,
   type SkippedPath,
   syncMirror,
+  type UnsyncedFile,
 } from "@kushi/core/sync/mirror.ts";
+import { nextRetryDelay } from "@kushi/core/sync/retry-delay.ts";
 import { followChanges } from "@kushi/core/sync/follow-changes.ts";
 import type { LocalFolder } from "@kushi/core/sync/local-folder.ts";
+import type { SizeLimits } from "@kushi/core/sync/limits.ts";
 import { checkApiVersion, type RequestError, type ServerVault } from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import {
@@ -36,8 +39,10 @@ import {
   fromMirrorError,
   fromRequestError,
   fromRevokeError,
+  describeUnsynced,
   Incompatible,
   MissingArgument,
+  NotAllSynced,
   NoVaultChosen,
   NoVaults,
   NotAUrl,
@@ -77,6 +82,8 @@ export type CliDeps = {
    * before connecting to the server again. Ends early when `signal` aborts.
    */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** The size limits a file is held to before it is sent; every deployment's by default. */
+  readonly limits?: SizeLimits;
   /** Stops `kushi sync --watch`. */
   readonly signal?: AbortSignal;
 };
@@ -96,7 +103,7 @@ const USAGE = `用法：
   1  其他失敗，要有人看訊息
   2  用法錯誤
   3  要重新登入或重新授權
-  4  連不上伺服器，可以稍後重試
+  4  連不上伺服器或伺服器出錯，可以稍後重試
   5  版本不相容，要更新 kushi 或伺服器`;
 
 const originOf = (url: string | undefined): Result<string, MissingArgument | NotAUrl> => {
@@ -357,7 +364,9 @@ const report = (deps: CliDeps, done: MirrorReport) => {
   const changed = counts
     .filter(([, count]) => count > 0)
     .map(([what, count]) => `${what} ${count} 個`);
-  deps.stdout(changed.length === 0 ? "已同步，沒有變更" : `已同步：${changed.join("、")}`);
+  // With files left out (listed on stderr), nothing changing is not everything synced.
+  const unchanged = done.unsynced.length === 0 ? "已同步，沒有變更" : "沒有變更";
+  deps.stdout(changed.length === 0 ? unchanged : `已同步：${changed.join("、")}`);
   for (const copy of done.conflictCopies)
     deps.stdout(`兩邊都改過，本機的版本另存成衝突副本：${copy}`);
   for (const skipped of done.skipped) deps.stderr(describeSkip(skipped));
@@ -376,19 +385,29 @@ const syncFolder = (
     const { binding, vault, local, ...opened } = yield* await open(deps, folder);
     let state = opened.state;
 
-    const once = (): AsyncResult<void, CliError> =>
+    const once = (): AsyncResult<MirrorReport, CliError> =>
       gen(async function* () {
         const done = yield* mapError(
-          await syncMirror({ local, remote: vault, base: state.base, now: deps.now }),
+          await syncMirror({
+            local,
+            remote: vault,
+            base: state.base,
+            now: deps.now,
+            ...(deps.limits === undefined ? {} : { limits: deps.limits }),
+          }),
           (error) => fromMirrorError(binding.server, error, binding.vault),
         );
         state = { cursor: done.cursor, base: done.base, skipped: done.skipped };
         yield* await deps.store.saveState(folder, state);
         report(deps, done);
+        return done;
       });
 
-    yield* await once();
-    if (!watch) return;
+    const first = yield* await once();
+    if (!watch) {
+      if (first.unsynced.length > 0) yield* fail(new NotAllSynced(first.unsynced));
+      return;
+    }
 
     // Watching: the server pushes its changes, and the local folder is looked
     // at every interval; something new on either side syncs again. A
@@ -419,6 +438,53 @@ const syncFolder = (
         },
       );
     let unfollow = follow();
+
+    // Files too large are told of once, and again only once they change:
+    // their hash when last told of, by path.
+    let toldTooLarge = new Map<string, string>();
+    /** The files the server failed on are due to be tried again. */
+    let retryDue = false;
+    let retryDelay: number | undefined;
+    let cancelRetry = () => {};
+    /** Tells of the files a sync in the watch left unsynced, and plans trying again. */
+    const afterSync = async (unsynced: readonly UnsyncedFile[]) => {
+      const listed = await local.list();
+      const hashes = new Map<string, string>(
+        listed._tag === "Ok"
+          ? listed.value.flatMap((entry) =>
+              entry.kind === "file" ? [[entry.path, entry.hash]] : [],
+            )
+          : [],
+      );
+      const tooLarge = new Map(
+        unsynced
+          .filter((file) => file.reason._tag === "TooLarge")
+          .map((file) => [file.path, hashes.get(file.path) ?? ""]),
+      );
+      const news = unsynced.filter(
+        (file) =>
+          file.reason._tag !== "TooLarge" ||
+          toldTooLarge.get(file.path) !== tooLarge.get(file.path),
+      );
+      toldTooLarge = tooLarge;
+      if (news.length > 0) deps.stderr(describeUnsynced(news));
+
+      cancelRetry();
+      retryDue = false;
+      retryDelay = nextRetryDelay(
+        retryDelay,
+        unsynced.some((file) => file.reason._tag === "ServerFailed"),
+      );
+      if (retryDelay === undefined) return;
+      const timer = new AbortController();
+      cancelRetry = () => timer.abort();
+      void deps.sleep(retryDelay, timer.signal).then(() => {
+        if (timer.signal.aborted) return;
+        retryDue = true;
+        wake();
+      });
+    };
+    await afterSync(first.unsynced);
     const fingerprint = async (): Promise<string | undefined> => {
       const listed = await local.list();
       if (listed._tag === "Err") return undefined;
@@ -435,7 +501,7 @@ const syncFolder = (
       let settling: string | undefined;
       let remoteWaiting = false;
       while (!stopped()) {
-        if (!pushed && refused === undefined && !expired) {
+        if (!pushed && !retryDue && refused === undefined && !expired) {
           const woken = new AbortController();
           const stop = () => woken.abort();
           wake = stop;
@@ -449,13 +515,13 @@ const syncFolder = (
         }
         if (expired) {
           expired = false;
-          yield* await once();
+          await afterSync((yield* await once()).unsynced);
           lastLocal = await fingerprint();
           unfollow();
           unfollow = follow();
           continue;
         }
-        remoteWaiting ||= pushed;
+        remoteWaiting ||= pushed || retryDue;
         pushed = false;
         const seen = await fingerprint();
         if (seen !== lastLocal && seen !== settling) {
@@ -465,10 +531,11 @@ const syncFolder = (
         if (!remoteWaiting && seen === lastLocal) continue;
         remoteWaiting = false;
         settling = undefined;
-        yield* await once();
+        await afterSync((yield* await once()).unsynced);
         lastLocal = await fingerprint();
       }
     } finally {
+      cancelRetry();
       unfollow();
     }
   });

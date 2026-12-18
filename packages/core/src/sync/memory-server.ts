@@ -31,8 +31,10 @@ import {
   type ServerVault,
   type ServerVersion,
   NotInTrash,
+  TooLarge,
   VersionConflict,
 } from "./protocol.ts";
+import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
@@ -77,6 +79,12 @@ type TrashedEntry = {
 /** The device a vault of the memory server writes as, unless opened with `asDevice`. */
 const THIS_DEVICE = "memory";
 
+/** How a memory server behaves beyond its seed. */
+export type MemoryServerOptions = {
+  /** The size limits it holds uploads to; tests make them small. Every deployment's by default. */
+  readonly limits?: SizeLimits;
+};
+
 /** A vault on the memory server: the sync protocol, and what tests do to the server itself. */
 export type MemoryServerVault = ServerVault & {
   /** The same vault, written to by the device `device`, as its history tells writes apart. */
@@ -97,7 +105,15 @@ export type MemoryServerVault = ServerVault & {
  * network, for the tests of the app, the CLI and the sync core.
  * Behaves like the real server (see `describeProtocolContract`).
  */
-export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVault => {
+export const createMemoryServerVault = (
+  seed: MemoryServerSeed,
+  { limits = SIZE_LIMITS }: MemoryServerOptions = {},
+): MemoryServerVault => {
+  /** TooLarge when `content` is over its limit at `path`. */
+  const withinLimit = (path: NotePath, content: Uint8Array): Result<void, TooLarge> => {
+    const limit = exceededLimit(path, content, limits);
+    return limit === undefined ? ok(undefined) : err(new TooLarge(path, limit));
+  };
   // Versions count up across the vault, so no two versions of a file are alike.
   let lastVersion = 0;
   const files = new Map<NotePath, StoredFile>();
@@ -317,7 +333,10 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
           return [{ path, text: text.value, version: file.version, hash: file.hash }];
         }),
       ),
+    // The size is checked first, as the real server checks it before it looks at the vault.
     write: async (path, content, expected) => {
+      const within = withinLimit(path, content);
+      if (within._tag === "Err") return within;
       const file = files.get(path);
       if (file === undefined) return err(new FileNotFound(path));
       if (file.version !== expected) return err(new VersionConflict(path, file.version));
@@ -327,6 +346,7 @@ export const createMemoryServerVault = (seed: MemoryServerSeed): MemoryServerVau
     },
     create: async (path, content) =>
       gen(function* () {
+        yield* withinLimit(path, content);
         addFolders(yield* placeFor(path));
         const { version, hash } = store(path, content, device, true);
         logged({ type: "create", entry: { kind: "file", path, version, hash } });

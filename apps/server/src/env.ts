@@ -1,3 +1,4 @@
+import type { SizeLimits } from "@kushi/core/sync/limits.ts";
 import type { AccountObject } from "./auth/account-object.ts";
 import type { VaultObject } from "./vault/vault-object.ts";
 
@@ -30,6 +31,11 @@ declare global {
        * the deploy wizard writes a new one for each recovery.
        */
       readonly RECOVERY_CODE?: string;
+      /**
+       * Size limits in place of every deployment's (`SIZE_LIMITS`): only the
+       * tests set them (vitest.config.ts), so they need not send 100 MB.
+       */
+      readonly TEST_SIZE_LIMITS?: SizeLimits;
     }
     interface GlobalProps {
       mainModule: typeof import("./index.ts");

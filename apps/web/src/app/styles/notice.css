@@ -63,8 +63,10 @@
 }
 
 /* The notes a notice is about, under its text: links as in the text (ink,
-   a faint underline), one to a line. */
-.notice-notes {
+   a faint underline), one to a line. Lines that open nothing (files not in
+   the vault) are listed the same way, as plain text. */
+.notice-notes,
+.notice-lines {
   grid-column: 2;
   margin: 0;
   padding: 0;
@@ -72,6 +74,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+.notice-lines > li {
+  overflow-wrap: anywhere;
 }
 
 .notice-note {

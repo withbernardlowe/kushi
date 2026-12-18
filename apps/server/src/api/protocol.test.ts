@@ -3,17 +3,26 @@
 // Plus what only HTTP has: the protocol version each request claims, and
 // attachments stored in R2 once per content.
 import { exports as worker, env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
-import { createHttpServerVault } from "@kushi/core/sync/http-server-vault.ts";
+import {
+  API_VERSION_HEADER,
+  apiPaths,
+  createHttpServerVault,
+  type ErrorBody,
+  HASH_HEADER,
+} from "@kushi/core/sync/http-server-vault.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
+import { SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
 import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
 import {
   API_VERSION,
   Forbidden,
   IncompatibleApiVersion,
+  ServerFailed,
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
@@ -29,6 +38,8 @@ import {
   signedInOwner,
 } from "../oauth/testing.ts";
 import { workerSockets } from "../vault/testing.ts";
+import handler from "../index.ts";
+import { sha256Hex as webCryptoSha256 } from "../sha256.ts";
 
 let owner: Browser;
 let token = "";
@@ -113,9 +124,27 @@ describeProtocolContract(open, {
     const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
     return client(vault, undefined, device(tokens.access_token));
   },
+  limits: env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS"),
 });
 
 describe("over HTTP", () => {
+  test("a server failing on a request (5xx) reaches the client as ServerFailed, not out of reach", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const failing = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: device(token),
+      fetch: async (url, init) =>
+        init.method === "PUT"
+          ? new Response("Internal Server Error", { status: 502 })
+          : worker.default.fetch(url, init),
+    });
+
+    const created = await failing.create(notePath("a.md"), encodeUtf8("a"));
+
+    expect(created._tag === "Err" ? created.error : undefined).toEqual(new ServerFailed(502));
+  });
+
   test("a client speaking a protocol version this server does not is refused, with the server's version", async () => {
     const vault = await createVault(token, crypto.randomUUID());
 
@@ -186,4 +215,242 @@ describe("attachments", () => {
 
     expect(must(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
   });
+});
+
+const limits = env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS");
+
+/** Uploads `body` to `path` over plain HTTP, creating it, with `headers` besides. */
+const put = async (vault: string, path: string, body: Uint8Array, headers = {}) =>
+  worker.default.fetch(`${ORIGIN}${apiPaths.file(vault, path)}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      [API_VERSION_HEADER]: String(API_VERSION),
+      "If-None-Match": "*",
+      ...headers,
+    },
+    body,
+  });
+
+describe("uploads without a Kushi-Hash", () => {
+  /** An attachment over the limit for uploads without a hash, but within an attachment's. */
+  const unhashedTooLarge = () => crypto.getRandomValues(new Uint8Array(limits.unhashedUpload + 1));
+
+  test("over their own limit are too large (413), saying to send the hash", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await put(vault, "附件/a.pdf", unhashedTooLarge());
+
+    expect(response.status).toBe(413);
+    const body = await response.json<ErrorBody>();
+    expect({ error: body.error, limit: body.limit }).toEqual({
+      error: "too_large",
+      limit: limits.unhashedUpload,
+    });
+    expect(body.message).toContain(HASH_HEADER);
+  });
+
+  test("within their own limit are taken and read back the same", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const content = crypto.getRandomValues(new Uint8Array(limits.unhashedUpload));
+
+    const response = await put(vault, "附件/a.pdf", content);
+
+    expect(response.status).toBe(201);
+    const read = must(await client(vault).read(notePath("附件/a.pdf")));
+    expect(read.content).toEqual(content);
+    expect(read.hash).toBe(sha256Hex(content));
+  });
+
+  test("a note without one is taken", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await put(vault, "a.md", encodeUtf8("一則筆記"));
+
+    expect(response.status).toBe(201);
+    expect(must(await client(vault).read(notePath("a.md"))).content).toEqual(
+      encodeUtf8("一則筆記"),
+    );
+  });
+
+  test("the same upload with a Kushi-Hash is taken", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const content = unhashedTooLarge();
+
+    const response = await put(vault, "附件/a.pdf", content, {
+      [HASH_HEADER]: sha256Hex(content),
+    });
+
+    expect(response.status).toBe(201);
+  });
+});
+
+/**
+ * A body of `size` bytes sent as a stream, so without a Content-Length;
+ * `pulled()` says how much of it the server read.
+ */
+const streamed = (size: number) => {
+  const chunk = 1024;
+  let sent = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      if (sent >= size) {
+        controller.close();
+        return;
+      }
+      const next = Math.min(chunk, size - sent);
+      sent += next;
+      controller.enqueue(crypto.getRandomValues(new Uint8Array(next)));
+    },
+  });
+  return { body, pulled: () => sent };
+};
+
+/** Uploads a stream to `path` over plain HTTP, creating it, with `headers` besides. */
+const putStream = async (
+  vault: string,
+  path: string,
+  body: ReadableStream<Uint8Array>,
+  headers = {},
+) =>
+  worker.default.fetch(`${ORIGIN}${apiPaths.file(vault, path)}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      [API_VERSION_HEADER]: String(API_VERSION),
+      "If-None-Match": "*",
+      ...headers,
+    },
+    body,
+  });
+
+describe("uploads without a Content-Length", () => {
+  test("without a Kushi-Hash, over their limit, are too large before the body is read to the end", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const upload = streamed(limits.unhashedUpload * 10);
+
+    const response = await putStream(vault, "附件/a.pdf", upload.body);
+
+    expect(response.status).toBe(413);
+    expect((await response.json<ErrorBody>()).limit).toBe(limits.unhashedUpload);
+    expect(upload.pulled()).toBeLessThan(limits.unhashedUpload * 2);
+  });
+
+  test("without a Kushi-Hash, within their limit, are taken", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await putStream(vault, "附件/a.pdf", streamed(limits.unhashedUpload).body);
+
+    expect(response.status).toBe(201);
+  });
+
+  test("of an attachment with a Kushi-Hash are a bad request, as R2 takes only a stream of known length", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const content = crypto.getRandomValues(new Uint8Array(1024));
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(content);
+        controller.close();
+      },
+    });
+
+    const response = await putStream(vault, "附件/a.png", body, {
+      [HASH_HEADER]: sha256Hex(content),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json<ErrorBody>()).toEqual(
+      expect.objectContaining({ error: "invalid_request" }),
+    );
+  });
+});
+
+describe("uploads with a Kushi-Hash", () => {
+  test("whose content is not that hash are refused (400, hash_mismatch), and nothing is stored", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const content = crypto.getRandomValues(new Uint8Array(1024));
+    const other = sha256Hex(crypto.getRandomValues(new Uint8Array(1024)));
+
+    const response = await put(vault, "附件/a.png", content, { [HASH_HEADER]: other });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "hash_mismatch" });
+    expect(await env.ATTACHMENTS.head(other)).toBeNull();
+    expect((await client(vault).read(notePath("附件/a.png")))._tag).toBe("Err");
+  });
+
+  test("naming content R2 already has are still checked, so a hash alone gets nobody that content", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const secret = crypto.getRandomValues(new Uint8Array(1024));
+    must(await (await open({ files: {} })).create(notePath("別人的.png"), secret));
+
+    const response = await put(vault, "偷看.png", new Uint8Array(1024), {
+      [HASH_HEADER]: sha256Hex(secret),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "hash_mismatch" });
+  });
+
+  test("of a note whose content is not that hash are refused too", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await put(vault, "a.md", encodeUtf8("一"), {
+      [HASH_HEADER]: sha256Hex(encodeUtf8("二")),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "hash_mismatch" });
+  });
+
+  test("that is not a SHA-256 in hex is a bad request", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+
+    const response = await put(vault, "附件/a.png", new Uint8Array(8), { [HASH_HEADER]: "abc" });
+
+    expect(response.status).toBe(400);
+    expect(await response.json<ErrorBody>()).toEqual(
+      expect.objectContaining({ error: "invalid_request" }),
+    );
+  });
+});
+
+describe("large attachments", () => {
+  /** Every deployment's limits, not the tests' small ones: the Worker as deployed. */
+  const deployed = { ...env, TEST_SIZE_LIMITS: SIZE_LIMITS };
+  const deployedFetch = async (url: string, { cf: _cf, ...init }: RequestInit) => {
+    // Over HTTP a body of bytes comes with its Content-Length; a Request made here has none.
+    const headers = new Headers(init.headers);
+    if (init.body instanceof Uint8Array) {
+      headers.set("Content-Length", String(init.body.byteLength));
+    }
+    return handler.fetch(
+      new Request(url, { ...init, headers }),
+      deployed,
+      createExecutionContext(),
+    );
+  };
+
+  test("a 40 MB attachment, more than one Durable Object RPC carries, uploads and reads back the same", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const server = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: async () => token,
+      fetch: deployedFetch,
+      hash: webCryptoSha256,
+    });
+    const content = new Uint8Array(40_000_000);
+    for (let at = 0; at < content.length; at += 65_536) {
+      crypto.getRandomValues(content.subarray(at, at + 65_536));
+    }
+
+    const created = must(await server.create(notePath("附件/大.pdf"), content));
+    const read = must(await server.read(notePath("附件/大.pdf")));
+
+    expect(read.hash).toBe(created.hash);
+    expect(read.content.byteLength).toBe(content.byteLength);
+    // Compared by hash: toEqual takes seconds over 40 MB.
+    expect(await webCryptoSha256(read.content)).toBe(await webCryptoSha256(content));
+  }, 60_000);
 });

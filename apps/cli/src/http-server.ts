@@ -1,5 +1,6 @@
 // A Kushi server over HTTP: the vault list and the API version here, each
 // vault through the sync protocol's HTTP client in @kushi/core.
+import { createHash } from "node:crypto";
 import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
 import {
   API_VERSION,
@@ -101,6 +102,7 @@ export const httpOpenServer =
           accessToken,
           fetch,
           ...(openSocket === undefined ? {} : { openSocket }),
+          hash: async (content) => createHash("sha256").update(content).digest("hex"),
         }),
     };
   };

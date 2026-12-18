@@ -11,6 +11,7 @@ import {
   readFile,
   rename,
   rmdir,
+  stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -23,6 +24,16 @@ import {
   parseNotePath,
 } from "@kushi/core/core/vault/index.ts";
 import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
+import {
+  cachedHash,
+  cacheTime,
+  type HashCache,
+  type HashCacheEntry,
+  hashCacheText,
+  LOCAL_HASH_CACHE_PATH,
+  parseHashCache,
+  sameHashCache,
+} from "@kushi/core/sync/hash-cache.ts";
 import {
   CannotHoldName,
   type LocalEntry,
@@ -88,6 +99,38 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
   const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
     onDisk.clear();
     const entries: LocalEntry[] = [];
+    const cachePath = join(root, ...LOCAL_HASH_CACHE_PATH.split("/"));
+    const cacheText = await fromPromise(readFile(cachePath, "utf8"), () => undefined);
+    const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
+    const nextCache = new Map<string, HashCacheEntry>();
+
+    /**
+     * The hash of the file at `absolutePath`, from the cache while its size
+     * and time are unchanged; undefined when it is gone. Its size and time
+     * are taken before it is read, so a change while reading shows next time.
+     */
+    const fileHash = async (
+      absolutePath: string,
+      path: NotePath,
+      spelled: string,
+    ): AsyncResult<ContentHash | undefined, LocalFolderFailed> => {
+      const stats = await fromPromise(stat(absolutePath), failed(spelled));
+      if (stats._tag === "Err") {
+        return codeOf(stats.error.cause) === "ENOENT" ? ok(undefined) : stats;
+      }
+      const size = stats.value.size;
+      const modified = cacheTime(stats.value.mtimeMs);
+      let hash = cachedHash(cache, path, size, modified);
+      if (hash === undefined) {
+        const content = await fromPromise(readFile(absolutePath), failed(spelled));
+        if (content._tag === "Err") {
+          return codeOf(content.error.cause) === "ENOENT" ? ok(undefined) : content;
+        }
+        hash = hashOf(content.value);
+      }
+      nextCache.set(path, { hash, size, modified });
+      return ok(hash);
+    };
     const walk = async (relative: string): AsyncResult<void, LocalFolderFailed> => {
       const dir = relative === "" ? root : join(root, ...relative.split("/"));
       const listed = await fromPromise(readdir(dir, { withFileTypes: true }), failed(relative));
@@ -104,20 +147,39 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
           const inner = await walk(spelled);
           if (inner._tag === "Err") return inner;
         } else if (dirent.isFile()) {
-          const content = await fromPromise(readFile(join(dir, dirent.name)), failed(spelled));
+          const hash = await fileHash(join(dir, dirent.name), path, spelled);
+          if (hash._tag === "Err") return hash;
           // Gone since the listing: as if it was never there.
-          if (content._tag === "Err") {
-            if (codeOf(content.error.cause) === "ENOENT") continue;
-            return content;
-          }
+          if (hash.value === undefined) continue;
           onDisk.set(path, spelled);
-          entries.push({ kind: "file", path, hash: hashOf(content.value) });
+          entries.push({ kind: "file", path, hash: hash.value });
         }
       }
       return ok(undefined);
     };
     const walked = await walk("");
-    return walked._tag === "Err" ? walked : ok(entries);
+    if (walked._tag === "Err") return walked;
+    if (!sameHashCache(cache, nextCache)) await saveCache(cachePath, nextCache);
+    return ok(entries);
+  };
+
+  /**
+   * Puts the cache in place by rename, so the app never reads half of it.
+   * A cache that cannot be saved only costs reading the files next time,
+   * so a failure here is not the listing's.
+   */
+  const saveCache = async (cachePath: string, cache: HashCache): Promise<void> => {
+    const tempDir = join(root, ...TEMP_FOLDER.split("/"));
+    const temp = join(tempDir, randomUUID());
+    const saved = await fromPromise(
+      (async () => {
+        await mkdir(tempDir, { recursive: true });
+        await writeFile(temp, hashCacheText(cache));
+        await rename(temp, cachePath);
+      })(),
+      (cause) => cause,
+    );
+    if (saved._tag === "Err") await fromPromise(unlink(temp), () => undefined);
   };
 
   const cannotHold = (path: NotePath): CannotHoldName | undefined => {

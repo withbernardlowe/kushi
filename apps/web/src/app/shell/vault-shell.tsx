@@ -1,4 +1,4 @@
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
@@ -56,6 +56,7 @@ export const VaultShell = (props: {
   useGlobalShortcut("quickSwitcher", openSwitcher);
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
+  const navigate = useNavigate();
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
   /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
@@ -151,7 +152,12 @@ export const VaultShell = (props: {
               <SidebarIcon />
             </button>
             <Breadcrumb />
-            <SyncStatus vaultName={props.vault.name} remote={remote} onAllowFolder={allowFolder} />
+            <SyncStatus
+              vaultName={props.vault.name}
+              remote={remote}
+              onAllowFolder={allowFolder}
+              onOpenFile={(path) => void navigate({ to: "/n/$", params: { _splat: path } })}
+            />
             <MoreMenu
               onQuickSwitcher={openSwitcher}
               onSwitchVault={props.onSwitchVault}

@@ -1,3 +1,4 @@
+import type { SavedNote } from "@kushi/core/core/saving/index.ts";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import type { Replacement } from "@kushi/core/editor/core/index.ts";
 
@@ -20,6 +21,18 @@ export type OpenNote = {
 };
 
 /**
+ * The changes of a note closed before they could be written (over the
+ * vault's size limit), for the next editor on it to start from.
+ */
+export type Unwritten = {
+  readonly text: string;
+  /** The note as last written, which the changes are based on. */
+  readonly saved: SavedNote;
+  /** Stops the closed note's own attempts to write them: the next editor writes them now. */
+  readonly release: () => void;
+};
+
+/**
  * The notes open in an editor, by path, so an edit Kushi makes to a note
  * from outside its editor (links a move rewrote) goes through the editor:
  * writing the file under it would have the next save keep both versions.
@@ -35,10 +48,17 @@ export type OpenNotes = {
    * for, and only until an editor on another note is added after it.
    */
   readonly focusOnceOpen: (path: NotePath) => void;
+  /** Keeps the changes of the note at `path`, closed before they could be written. */
+  readonly keepUnwritten: (path: NotePath, changes: Unwritten) => void;
+  /** Forgets `changes`, written after all, unless others were kept for `path` since. */
+  readonly forgetUnwritten: (path: NotePath, changes: Unwritten) => void;
+  /** The changes kept for the note at `path`, if any, no longer kept. */
+  readonly takeUnwritten: (path: NotePath) => Unwritten | undefined;
 };
 
 export const createOpenNotes = (): OpenNotes => {
   const notes = new Map<NotePath, OpenNote>();
+  const unwritten = new Map<NotePath, Unwritten>();
   let toFocus: NotePath | undefined;
   /** Whether the editor on `toFocus` was focused yet. */
   let focused = false;
@@ -60,6 +80,17 @@ export const createOpenNotes = (): OpenNotes => {
     focusOnceOpen: (path) => {
       toFocus = path;
       focused = false;
+    },
+    keepUnwritten: (path, changes) => {
+      unwritten.set(path, changes);
+    },
+    forgetUnwritten: (path, changes) => {
+      if (unwritten.get(path) === changes) unwritten.delete(path);
+    },
+    takeUnwritten: (path) => {
+      const changes = unwritten.get(path);
+      unwritten.delete(path);
+      return changes;
     },
   };
 };

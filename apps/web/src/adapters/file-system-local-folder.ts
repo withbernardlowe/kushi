@@ -19,8 +19,17 @@ import {
   parseNotePath,
 } from "@kushi/core/core/vault/index.ts";
 import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
-import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
+import {
+  cachedHash,
+  cacheTime,
+  type HashCache,
+  type HashCacheEntry,
+  hashCacheText,
+  LOCAL_HASH_CACHE_PATH,
+  parseHashCache,
+  sameHashCache,
+} from "@kushi/core/sync/hash-cache.ts";
 import {
   CannotHoldName,
   type LocalEntry,
@@ -29,6 +38,7 @@ import {
   LocalFolderFailed,
 } from "@kushi/core/sync/local-folder.ts";
 import type { ContentHash } from "@kushi/core/sync/protocol.ts";
+import { sha256Hex } from "./sha256.ts";
 
 /** Where temporary files wait before they are moved into place. */
 const TEMP_FOLDER = `${LOCAL_STATE_FOLDER}/tmp`;
@@ -174,10 +184,10 @@ export const openFileSystemLocalFolder = async (
     if (found.value.kind === "folder") return ok(FOLDER_HASH);
     const { handle } = found.value;
     const content = await fromPromise(
-      () => bytesOf(handle),
+      async () => sha256Hex(await bytesOf(handle)),
       (cause) => cause,
     );
-    if (content._tag === "Ok") return ok(sha256Hex(content.value));
+    if (content._tag === "Ok") return ok(content.value);
     return isMissing(content.error)
       ? ok(undefined)
       : err(new LocalFolderFailed(path, content.error));
@@ -212,9 +222,57 @@ export const openFileSystemLocalFolder = async (
     }, failed(TEMP_FOLDER));
   };
 
+  /** The file at `LOCAL_HASH_CACHE_PATH`, made with its folders when `create`. */
+  const cacheFile = async (create: boolean): Promise<FileSystemFileHandle> => {
+    const segments = LOCAL_HASH_CACHE_PATH.split("/");
+    const name = segments.pop() ?? "";
+    let folder = root;
+    for (const segment of segments) folder = await folder.getDirectoryHandle(segment, { create });
+    return folder.getFileHandle(name, { create });
+  };
+
+  /**
+   * Saves the cache through `createWritable`, which swaps the whole file in
+   * on close, so the CLI never reads half of it. A cache that cannot be
+   * saved only costs reading the files next time, so a failure here is not
+   * the listing's.
+   */
+  const saveCache = async (cache: HashCache): Promise<void> => {
+    await fromPromise(
+      async () => {
+        const writable = await (await cacheFile(true)).createWritable();
+        await writable.write(hashCacheText(cache));
+        await writable.close();
+      },
+      () => undefined,
+    );
+  };
+
   const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
     onDisk.clear();
     const entries: LocalEntry[] = [];
+    const cacheText = await fromPromise(
+      async () => (await (await cacheFile(false)).getFile()).text(),
+      () => undefined,
+    );
+    const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
+    const nextCache = new Map<string, HashCacheEntry>();
+
+    /**
+     * The hash of the file `handle`, from the cache while its size and time
+     * are unchanged. The File's size and time are those of the bytes read
+     * from it, so a change while reading shows next time.
+     */
+    const fileHash = async (handle: FileSystemFileHandle, path: NotePath): Promise<ContentHash> => {
+      const file = await handle.getFile();
+      const size = file.size;
+      const modified = cacheTime(file.lastModified);
+      const hash =
+        cachedHash(cache, path, size, modified) ??
+        (await sha256Hex(new Uint8Array(await file.arrayBuffer())));
+      nextCache.set(path, { hash, size, modified });
+      return hash;
+    };
     const walk = async (
       folder: FileSystemDirectoryHandle,
       relative: string,
@@ -233,23 +291,25 @@ export const openFileSystemLocalFolder = async (
           const inner = await walk(handle, spelled);
           if (inner._tag === "Err") return inner;
         } else {
-          const content = await fromPromise(
-            () => bytesOf(handle),
+          const hash = await fromPromise(
+            () => fileHash(handle, path),
             (cause) => cause,
           );
-          if (content._tag === "Err") {
+          if (hash._tag === "Err") {
             // Gone since the listing: as if it was never there.
-            if (isMissing(content.error)) continue;
-            return err(new LocalFolderFailed(spelled, content.error));
+            if (isMissing(hash.error)) continue;
+            return err(new LocalFolderFailed(spelled, hash.error));
           }
           onDisk.set(path, spelled);
-          entries.push({ kind: "file", path, hash: sha256Hex(content.value) });
+          entries.push({ kind: "file", path, hash: hash.value });
         }
       }
       return ok(undefined);
     };
     const walked = await walk(root, "");
-    return walked._tag === "Err" ? walked : ok(entries);
+    if (walked._tag === "Err") return walked;
+    if (!sameHashCache(cache, nextCache)) await saveCache(nextCache);
+    return ok(entries);
   };
 
   const write: LocalFolder["write"] = async (path, content, expected) => {

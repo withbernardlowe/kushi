@@ -138,8 +138,8 @@ describe("the link index", () => {
     const text = await runInDurableObject(vault, async (object) => {
       const moved = object.move(notePath("想法.md"), notePath("靈感.md"), { links: "rewrite" });
       expect(moved._tag).toBe("Ok");
-      const read = await object.read(notePath("a.md"));
-      return read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : undefined;
+      const read = object.read(notePath("a.md"));
+      return read._tag === "Ok" ? read.value.text : undefined;
     });
 
     expect(text).toBe("見 [[靈感]]");
@@ -163,8 +163,8 @@ describe("history", () => {
       const history = object.history(notePath("舊.md"));
       const [only] = history._tag === "Ok" ? history.value : [];
       expect(history._tag === "Ok" ? history.value : []).toHaveLength(1);
-      const read = await object.readVersion(notePath("舊.md"), only?.id ?? "");
-      return read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : undefined;
+      const read = object.readVersion(notePath("舊.md"), only?.id ?? "");
+      return read._tag === "Ok" ? read.value.text : undefined;
     });
 
     expect(text).toBe("以前寫的");

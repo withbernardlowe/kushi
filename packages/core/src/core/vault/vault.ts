@@ -64,6 +64,31 @@ export class ChangedOutside {
   constructor(readonly path: NotePath) {}
 }
 
+/**
+ * The note is larger than the vault takes (`limit`, in bytes of UTF-8):
+ * a Kushi server holds a note to 1.5 MB. Nothing was written.
+ */
+export class NoteTooLarge {
+  readonly _tag = "NoteTooLarge";
+  constructor(
+    readonly path: NotePath,
+    readonly limit: number,
+  ) {}
+}
+
+/**
+ * The file is larger than the vault takes (`limit`, in bytes): a Kushi
+ * server holds a note to 1.5 MB and any other file to 100 MB. Nothing was
+ * created.
+ */
+export class FileTooLarge {
+  readonly _tag = "FileTooLarge";
+  constructor(
+    readonly path: NotePath,
+    readonly limit: number,
+  ) {}
+}
+
 /** Something is already at the path a new note or a moved file was to go to. */
 export class AlreadyExists {
   readonly _tag = "AlreadyExists";
@@ -79,9 +104,12 @@ export class FolderNotEmpty {
 export type ListTreeError = VaultAccessFailed;
 export type ReadNoteError = FileNotFound | NotUtf8 | VaultAccessFailed;
 export type ReadBytesError = FileNotFound | VaultAccessFailed;
-export type WriteNoteError = ChangedOutside | FileNotFound | VaultAccessFailed;
+/** NoteTooLarge: the vault does not take a note that large. */
+export type WriteNoteError = ChangedOutside | FileNotFound | NoteTooLarge | VaultAccessFailed;
 /** FileNotFound: a file stands where one of the folders above the note should be. */
 export type CreateNoteError = AlreadyExists | FileNotFound | VaultAccessFailed;
+/** FileTooLarge: the vault does not take a file that large. */
+export type CreateFileError = CreateNoteError | FileTooLarge;
 export type ReadVersionError = FileNotFound | VaultAccessFailed;
 /**
  * AlreadyExists: something is at the destination. FileNotFound: nothing is
@@ -141,7 +169,7 @@ export interface Vault {
   readonly createFile: (
     path: NotePath,
     bytes: Uint8Array<ArrayBuffer>,
-  ) => AsyncResult<FileVersion, CreateNoteError>;
+  ) => AsyncResult<FileVersion, CreateFileError>;
   /** The version of the file at `path`, any kind of file, without reading its content. */
   readonly readVersion: (path: NotePath) => AsyncResult<FileVersion, ReadVersionError>;
   /**

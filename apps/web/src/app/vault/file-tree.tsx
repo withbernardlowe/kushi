@@ -26,6 +26,8 @@ import { isShortcut } from "../../editor/view/index.ts";
 import { type DroppedEntry, isDroppedEntry } from "../../adapters/dropped-entries.ts";
 import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
+import { SIZE_LIMITS, type UnsyncedReason } from "@kushi/core/sync/index.ts";
+import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import { ImportDialog } from "./import-dialog.tsx";
@@ -42,7 +44,7 @@ import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts
 import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { useNotices } from "../notice/notices.ts";
-import { OFFLINE_RENAME, useMovingWaits, useNewKeyPage } from "./remote-status.ts";
+import { OFFLINE_RENAME, useMovingWaits, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
@@ -131,6 +133,40 @@ const FileName = (props: { readonly name: string }) => {
   );
 };
 
+/**
+ * A file the last sync to the folder on this computer left unsynced: a warn
+ * triangle named 沒同步, saying why on hover.
+ */
+const UnsyncedMark = (props: { readonly reason: UnsyncedReason }) => (
+  <span
+    role="img"
+    aria-label="沒同步"
+    title={`沒同步：${reasonLabel(props.reason)}`}
+    className="file-tree-unsynced"
+  >
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 2.5 14.5 13.5h-13z" />
+      <path d="M8 6.5v3M8 11.5v.01" />
+    </svg>
+  </span>
+);
+
+/** A file's name in its row, with the mark when it did not sync. */
+const FileRowName = (props: {
+  readonly name: string;
+  readonly unsynced: UnsyncedReason | undefined;
+}) =>
+  props.unsynced === undefined ? (
+    <FileName name={props.name} />
+  ) : (
+    <>
+      <span className="file-tree-name">
+        <FileName name={props.name} />
+      </span>
+      <UnsyncedMark reason={props.unsynced} />
+    </>
+  );
+
 /** Each level indents by 1.25em (FileTree in docs/design-system.md). */
 const indent = (depth: number) => ({
   paddingInlineStart: `calc(var(--space-2) + ${depth * 1.25}em)`,
@@ -154,6 +190,8 @@ type LevelProps = {
   readonly openMenu: (entry: VaultEntry, event: MouseEvent<HTMLElement>) => void;
   /** The folder files dragged in from the computer would be imported into, lit with what is in it. */
   readonly dropFolder: NotePath | undefined;
+  /** Why each file the last sync to a folder on this computer left unsynced did not sync, by path. */
+  readonly unsynced: ReadonlyMap<string, UnsyncedReason>;
 };
 
 const Entries = (props: LevelProps) =>
@@ -207,6 +245,8 @@ const Entries = (props: LevelProps) =>
         </li>
       );
     }
+    const unsynced = props.unsynced.get(entry.path);
+    const marked = unsynced === undefined ? undefined : "file-tree-row-marked";
     return (
       <li key={entry.path} role="none">
         {isNote(entry.path) ? (
@@ -215,12 +255,12 @@ const Entries = (props: LevelProps) =>
             to="/n/$"
             params={{ _splat: entry.path }}
             role="treeitem"
-            className="file-tree-row"
+            className={["file-tree-row", marked].filter(Boolean).join(" ")}
             tabIndex={tabIndex}
             aria-current={entry.path === props.current ? "page" : undefined}
             onContextMenu={(event) => props.openMenu(entry, event)}
           >
-            <FileName name={entry.name} />
+            <FileRowName name={entry.name} unsynced={unsynced} />
           </Link>
         ) : (
           // Listed so the tree shows the whole vault, but it cannot be opened
@@ -230,10 +270,11 @@ const Entries = (props: LevelProps) =>
             role="treeitem"
             aria-disabled
             tabIndex={-1}
-            className="file-tree-row file-tree-other"
+            className={["file-tree-row file-tree-other", marked].filter(Boolean).join(" ")}
+            aria-current={entry.path === props.current ? "page" : undefined}
             onContextMenu={(event) => props.openMenu(entry, event)}
           >
-            <FileName name={entry.name} />
+            <FileRowName name={entry.name} unsynced={unsynced} />
           </span>
         )}
       </li>
@@ -294,14 +335,9 @@ export const FileTree = () => {
   if (listed !== undefined && listed !== opened.checked) {
     setOpened({ ...forgetGoneFolders(opened, new Set(folderPaths(listed))), checked: listed });
   }
-  // Opening a note, from the tree or an address, opens the folders above it,
+  // Opening a file, from the tree, an address or the sync details, opens the folders above it,
   // once: closing one of them afterwards keeps it closed.
-  if (
-    current !== undefined &&
-    current !== opened.revealed &&
-    isNote(current) &&
-    isListed(entries, current)
-  ) {
+  if (current !== undefined && current !== opened.revealed && isListed(entries, current)) {
     setOpened({
       ...opened,
       folders: new Set([...opened.folders, ...foldersAbove(current)]),
@@ -309,6 +345,10 @@ export const FileTree = () => {
     });
   }
   const expanded = opened.folders;
+  const remoteView = useRemoteStatus(vault);
+  const unsynced = new Map(
+    (remoteView?.unsynced ?? []).map((file): [string, UnsyncedReason] => [file.path, file.reason]),
+  );
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
   const moveEntry = useMoveEntry();
@@ -536,10 +576,15 @@ export const FileTree = () => {
         listingNow = false;
       });
     };
+    const remote = remoteOf(vault);
     void importInto(vault, confirmed.pending, target, at, {
       // On a server each file is a request: a few at a time.
-      concurrency: remoteOf(vault) === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
+      concurrency: remote === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
       onProgress,
+      // Straight to a server, a file too large is held back before it is sent;
+      // synced to a folder on this computer, it goes into the folder, and the
+      // sync tells it apart.
+      ...(remote !== undefined && remote.localFolder === undefined ? { limits: SIZE_LIMITS } : {}),
     }).then(async (done) => {
       await listing.list();
       importRun.set(undefined);
@@ -625,6 +670,7 @@ export const FileTree = () => {
           renaming={renaming}
           endRenaming={endRenaming}
           dropFolder={dropAt?.folder}
+          unsynced={unsynced}
           openMenu={(entry, event) => {
             event.preventDefault();
             const from = event.currentTarget.getBoundingClientRect();

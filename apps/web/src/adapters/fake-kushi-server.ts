@@ -9,7 +9,9 @@ import {
   createMemoryServerVault,
   type MemoryServerSeed,
   type MemoryServerVault,
+  ServerFailed,
   ServerUnreachable,
+  type SizeLimits,
   Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import type { OpenServerVault } from "./kushi-server-source.ts";
@@ -49,12 +51,20 @@ export const fakeKushiServer = (options: {
   readonly origin?: string;
   readonly apiVersion?: number;
   readonly vaults: Readonly<Record<string, MemoryServerSeed>>;
+  /** The size limits its vaults hold uploads to; every deployment's by default. */
+  readonly limits?: SizeLimits;
 }) => {
   const origin = options.origin ?? "https://kushi.test";
   const vaults = new Map<string, { name: string; vault: MemoryServerVault }>();
   const addVault = (name: string, seed: MemoryServerSeed) => {
     const id = `vault-${vaults.size + 1}`;
-    vaults.set(id, { name, vault: createMemoryServerVault(seed) });
+    vaults.set(id, {
+      name,
+      vault: createMemoryServerVault(
+        seed,
+        options.limits === undefined ? {} : { limits: options.limits },
+      ),
+    });
     return { id, name };
   };
   for (const [name, seed] of Object.entries(options.vaults)) addVault(name, seed);
@@ -70,6 +80,8 @@ export const fakeKushiServer = (options: {
   let offline = false;
   /** How many more files the server creates before it holds creates; undefined: no limit. */
   let createsLeft: number | undefined;
+  /** The paths whose creates the server fails, as when it errs (5xx) on one file. */
+  const failingCreates = new Set<string>();
   /** The creates held, each going through when let go. */
   let held: (() => void)[] = [];
   let issued = 0;
@@ -189,6 +201,7 @@ export const fakeKushiServer = (options: {
       create: guarded(async (...args: Parameters<typeof inner.create>) => {
         if (createsLeft === 0) await new Promise<void>((resolve) => held.push(resolve));
         else if (createsLeft !== undefined) createsLeft -= 1;
+        if (failingCreates.has(args[0])) return err(new ServerFailed(500));
         return inner.create(...args);
       }),
       createFolder: guarded(inner.createFolder),
@@ -223,6 +236,10 @@ export const fakeKushiServer = (options: {
      */
     holdCreatesAfter: (count: number) => {
       createsLeft = count;
+    },
+    /** The server errs on every create of `path`, as a 500 would, and answers the rest. */
+    failCreatesOf: (path: string) => {
+      failingCreates.add(path);
     },
     /** Creates are answered again, the held ones first. */
     releaseCreates: () => {
