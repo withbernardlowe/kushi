@@ -12,7 +12,6 @@ import {
   HASH_HEADER,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { exceededLimit, SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
@@ -34,6 +33,7 @@ import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
 import { answer, badRequest, refuse, refusal } from "./answers.ts";
 import { appendToNote } from "./append.ts";
+import { contentResponse, storeUpload } from "./files.ts";
 
 /** Whether the client speaks a protocol version this server does. */
 const speaksOurVersion = (request: Request): boolean => {
@@ -229,25 +229,6 @@ class Api {
     });
   }
 
-  /**
-   * The refusal of an upload larger than the server takes (413 too_large),
-   * or undefined when it is within the limits: its own limit, a note's or an
-   * attachment's, then the one for uploads without a `Kushi-Hash`.
-   */
-  private tooLarge(request: Request, path: NotePath, content: Uint8Array): Response | undefined {
-    const limits = this.env.TEST_SIZE_LIMITS ?? SIZE_LIMITS;
-    const limit = exceededLimit(path, content, limits);
-    if (limit !== undefined) return refusal({ error: "too_large", limit });
-    if (request.headers.has(HASH_HEADER) || content.byteLength <= limits.unhashedUpload) {
-      return undefined;
-    }
-    return refusal({
-      error: "too_large",
-      limit: limits.unhashedUpload,
-      message: `An upload without ${HASH_HEADER} (the SHA-256 of its content) takes at most ${limits.unhashedUpload} bytes; send ${HASH_HEADER} to upload more.`,
-    });
-  }
-
   /** Moves a file or folder: the body is a `MoveBody`. */
   private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
     const body = await fromPromise(
@@ -324,32 +305,24 @@ class Api {
     switch (route) {
       case "POST append":
         return appendToNote(request, path, vault, this.actor());
-      case "GET files":
-        return answer(
-          await vault.read(path),
-          (file) =>
-            new Response(file.content, {
-              headers: {
-                ...NO_STORE,
-                "Content-Type": "application/octet-stream",
-                [VERSION_HEADER]: file.version,
-                [HASH_HEADER]: file.hash,
-              },
-            }),
-        );
+      case "GET files": {
+        const file = await vault.read(path);
+        if (file._tag === "Err") return refusal(file.error);
+        return contentResponse(this.env, file.value, {
+          ...NO_STORE,
+          "Content-Type": "application/octet-stream",
+          [VERSION_HEADER]: file.value.version,
+          [HASH_HEADER]: file.value.hash,
+        });
+      }
       case "PUT files": {
-        const content = new Uint8Array(await request.arrayBuffer());
-        const tooLarge = this.tooLarge(request, path, content);
-        if (tooLarge !== undefined) return tooLarge;
-        if (createOnly) {
-          return answer(await vault.create(path, content, this.actor()), (written) =>
-            reply(201, written),
-          );
+        if (!createOnly && ifMatch === null) {
+          return badRequest("A write needs If-Match or If-None-Match: *.");
         }
-        if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
-        return answer(await vault.write(path, content, ifMatch, this.actor()), (written) =>
-          reply(200, written),
-        );
+        const landing = createOnly ? { create: true as const } : { expected: ifMatch ?? "" };
+        const stored = await storeUpload(request, this.env, vault, path, landing, this.actor());
+        if (stored instanceof Response) return stored;
+        return answer(stored, (written) => reply(createOnly ? 201 : 200, written));
       }
       case "GET history": {
         const history = await vault.history(path);
@@ -357,18 +330,15 @@ class Api {
         const versions = await namedVersions(this.env, this.credential.accountId, history.value);
         return reply(200, { versions });
       }
-      case "GET version":
-        return answer(
-          await vault.readVersion(path, url.searchParams.get("id") ?? ""),
-          (version) =>
-            new Response(version.content, {
-              headers: {
-                ...NO_STORE,
-                "Content-Type": "application/octet-stream",
-                [HASH_HEADER]: version.hash,
-              },
-            }),
-        );
+      case "GET version": {
+        const version = await vault.readVersion(path, url.searchParams.get("id") ?? "");
+        if (version._tag === "Err") return refusal(version.error);
+        return contentResponse(this.env, version.value, {
+          ...NO_STORE,
+          "Content-Type": "application/octet-stream",
+          [HASH_HEADER]: version.value.hash,
+        });
+      }
       case "POST version":
         if (ifMatch === null) return badRequest("A restore needs If-Match.");
         return answer(
