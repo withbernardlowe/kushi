@@ -123,6 +123,8 @@ export interface RemoteStatus {
   readonly stopSync?: (access: BrowserOfflineAccess) => AsyncResult<SyncedAdapter, StopSyncFailed>;
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
+  /** How far a sync into the folder after the first has gone; undefined when none is going on. */
+  readonly transfer?: () => Progress | undefined;
   /**
    * The files the last sync to the folder on this computer left unsynced
    * (沒同步的檔案), and why: too large for the server, or the server failed

@@ -31,6 +31,8 @@ export type RemoteView = {
   readonly localFolder?: string;
   /** How far the first download into that folder has gone, while it goes on. */
   readonly download?: Progress;
+  /** How far a sync after the first has gone, while it goes on. */
+  readonly transfer?: Progress;
   /** Whether that folder waits for the browser's permission again (同步暫停：需要許可). */
   readonly needsPermission?: boolean;
   /** Asks for that folder again; the vault read and written there once allowed. */
@@ -69,6 +71,8 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
           remote.offlineAccess(),
           remote.download?.()?.done,
           remote.download?.()?.total,
+          remote.transfer?.()?.done,
+          remote.transfer?.()?.total,
           remote.needsPermission?.(),
           JSON.stringify(remote.unsynced?.() ?? []),
           remote.retryAt?.()?.getTime(),
@@ -76,6 +80,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
   );
   if (remote === undefined || snapshot === "") return undefined;
   const download = remote.download?.();
+  const transfer = remote.transfer?.();
   const unsynced = remote.unsynced?.();
   const retryAt = remote.retryAt?.();
   return {
@@ -90,6 +95,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     ...(remote.syncToFolder === undefined ? {} : { syncToFolder: remote.syncToFolder }),
     ...(remote.localFolder === undefined ? {} : { localFolder: remote.localFolder }),
     ...(download === undefined ? {} : { download }),
+    ...(transfer === undefined ? {} : { transfer }),
     ...(remote.needsPermission?.() === true ? { needsPermission: true } : {}),
     ...(remote.allowFolder === undefined ? {} : { allowFolder: remote.allowFolder }),
     ...(remote.stopSync === undefined ? {} : { stopSync: remote.stopSync }),
