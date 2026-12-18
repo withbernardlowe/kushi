@@ -380,10 +380,12 @@ export const localCopyAdapter = (
   const look = async (settle: boolean) => {
     if (running !== undefined || looking !== undefined || lastLocal === undefined) return;
     let seen: string | undefined;
-    looking = (async () => {
+    // Listing saves the hash cache into the folder: it runs under the same
+    // lock as a sync, so no other writer sees the folder mid-write.
+    looking = exclusively(async () => {
       const opened = await local;
       if (opened?._tag === "Ok") seen = await fingerprintOf(opened.value);
-    })();
+    });
     await looking;
     looking = undefined;
     if (seen === undefined || seen === lastLocal) {
