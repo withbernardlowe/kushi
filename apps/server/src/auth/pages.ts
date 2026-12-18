@@ -383,9 +383,12 @@ if (keyForm) {
     });
     if (!created.ok) return say(await problemOf(created));
     const key = await created.json();
-    const names = all ? "全部筆記庫" : ticked().map((box) => box.dataset.name).join("、");
-    const where =
-      reach === "vault" ? names + " · 整個筆記庫" : names + " › " + path + (reach === "folder" ? "/" : "");
+    const names = ticked().map((box) => box.dataset.name).join("、");
+    const where = all
+      ? "全部筆記庫"
+      : reach === "vault"
+        ? names + " · 整個筆記庫"
+        : names + " › " + path + (reach === "folder" ? "/" : "");
     const can =
       abilities.length === 1 && abilities[0] === "append"
         ? "只能追加"
