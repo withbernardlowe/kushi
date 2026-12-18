@@ -54,3 +54,23 @@ export const exceededLimit = (
   if (size > limits.note && isNote(path) && decodeUtf8(content)._tag === "Ok") return limits.note;
   return size > limits.attachment ? limits.attachment : undefined;
 };
+
+const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+/**
+ * A size in bytes as Kushi writes it: in powers of 1000, as the limits are
+ * set, to one decimal at most: `6 B`, `12 KB`, `1.5 MB`, `120 MB`.
+ */
+export const sizeLabel = (bytes: number): string => {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < SIZE_UNITS.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  return `${value.toLocaleString("zh-TW", { maximumFractionDigits: 1 })} ${SIZE_UNITS[unit] ?? ""}`;
+};
+
+/** Why a file too large did not sync: its `size` and the `limit` it is over. */
+export const tooLargeLabel = (size: number, limit: number): string =>
+  `${sizeLabel(size)}，超過 ${sizeLabel(limit)} 的上限`;

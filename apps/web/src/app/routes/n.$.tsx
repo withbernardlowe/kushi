@@ -47,7 +47,7 @@ import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
-import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
+import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
 
@@ -111,17 +111,6 @@ const showSaveFailed = (notices: Notices, path: NotePath, retry: () => void) =>
     actions: [{ label: "再試一次", run: retry }],
   });
 
-/** A size limit as the notices say it, in decimal units as limits are set: `1.5 MB`, `30 B`. */
-const limitText = (bytes: number): string => {
-  const [size, unit] =
-    bytes >= 1_000_000
-      ? [bytes / 1_000_000, "MB"]
-      : bytes >= 1_000
-        ? [bytes / 1_000, "KB"]
-        : [bytes, "B"];
-  return `${Math.round(size * 10) / 10} ${unit}`;
-};
-
 /**
  * Says the note is over the vault's size limit and was not written; the
  * next change that takes it under the limit writes it. There is no 再試一次:
@@ -132,7 +121,7 @@ const showTooLarge = (notices: Notices, path: NotePath, limit: number) =>
     key: saveFailedKey(path),
     tone: "danger",
     text:
-      `「${shownName(path)}」超過 ${limitText(limit)} 的上限，沒有存進去。` +
+      `「${shownName(path)}」超過 ${sizeLabel(limit)} 的上限，沒有存進去。` +
       "刪掉一些內容就會再存。",
   });
 
