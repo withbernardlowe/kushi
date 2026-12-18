@@ -31,7 +31,7 @@ import type { Env } from "../env.ts";
 import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
-import { answer, badRequest, refuse } from "./answers.ts";
+import { answer, badRequest, refuse, refusal } from "./answers.ts";
 import { appendToNote } from "./append.ts";
 
 /** Whether the client speaks a protocol version this server does. */
@@ -331,7 +331,7 @@ class Api {
       }
       case "GET history": {
         const history = await vault.history(path);
-        if (history._tag === "Err") return answer(history, () => reply(200, {}));
+        if (history._tag === "Err") return refusal(history.error);
         const versions = await namedVersions(this.env, this.credential.accountId, history.value);
         return reply(200, { versions });
       }
