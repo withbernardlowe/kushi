@@ -38,6 +38,7 @@ import {
   type Moved,
   NotInTrash,
   type RequestError,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
   TooLarge,
@@ -554,7 +555,8 @@ const deleteFolderError = (path: NotePath, body: ErrorBody) =>
 /**
  * A vault on a Kushi server, over its HTTP API. Every request carries the
  * bearer token and the protocol version; a failure to reach the server, or
- * an answer that is not the protocol, is ServerUnreachable.
+ * an answer that is not the protocol, is ServerUnreachable; a 5xx answer is
+ * ServerFailed.
  */
 export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVault => {
   const client = options.apiVersion ?? API_VERSION;
@@ -589,6 +591,8 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     if (response.status >= 200 && response.status < 300) return ok(response);
     // A token that is missing, expired or revoked.
     if (response.status === 401) return err(new Unauthenticated());
+    // The server failed on this request: it can be reached all the same.
+    if (response.status >= 500) return err(new ServerFailed(response.status));
     const body = await bodyOf(response, parseErrorBody);
     if (body._tag === "Err") return body;
     const code = body.value.error;

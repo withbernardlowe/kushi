@@ -5,6 +5,7 @@
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
+import type { UnsyncedFile } from "@kushi/core/sync/mirror.ts";
 
 /** Stops what a subscription started. */
 export type Unsubscribe = () => void;
@@ -122,6 +123,16 @@ export interface RemoteStatus {
   readonly stopSync?: (access: BrowserOfflineAccess) => AsyncResult<SyncedAdapter, StopSyncFailed>;
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
+  /**
+   * The files the last sync to the folder on this computer left unsynced
+   * (沒同步的檔案), and why: too large for the server, or the server failed
+   * on them. The rest synced all the same.
+   */
+  readonly unsynced?: () => readonly UnsyncedFile[];
+  /** When the files the server failed on are tried again; undefined when none wait. */
+  readonly retryAt?: () => Date | undefined;
+  /** Syncs now, not waiting for the next try (現在再試). */
+  readonly retryNow?: () => void;
   /**
    * The SHA-256 (lowercase hex) of each file as the server last listed it,
    * by path; a file not listed yet, or with a change waiting to be sent, is

@@ -1,9 +1,11 @@
-import { type ReactNode, type ToggleEvent, useId, useState } from "react";
+import { type ReactNode, type ToggleEvent, useId, useRef, useState } from "react";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
+import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
 import { useImportProgress } from "../vault/import-progress.ts";
 import { OFFLINE_RENAME, type RemoteView } from "../vault/remote-status.ts";
 import {
   agoLabel,
+  reasonLabel,
   serverLabel,
   type SyncState,
   syncLabel,
@@ -23,9 +25,12 @@ export const SyncStatus = (props: {
   readonly remote: RemoteView | undefined;
   /** 繼續使用「〈目錄〉」: asks the browser for the folder on the computer again. */
   readonly onAllowFolder?: () => void;
+  /** Opens the file at `path`, a file that did not sync. */
+  readonly onOpenFile?: (path: string) => void;
 }) => {
   const importing = useImportProgress();
   const detailsId = useId();
+  const details = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // Read when the details open, so 上次同步 is current each time.
   const [openedAt, setOpenedAt] = useState(() => new Date());
@@ -66,6 +71,7 @@ export const SyncStatus = (props: {
       </button>
       <div
         id={detailsId}
+        ref={details}
         className="sync-details"
         popover="auto"
         role="dialog"
@@ -80,6 +86,10 @@ export const SyncStatus = (props: {
             remote={props.remote}
             now={openedAt}
             {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
+            onOpenFile={(path) => {
+              details.current?.hidePopover();
+              props.onOpenFile?.(path);
+            }}
           />
         )}
       </div>
@@ -94,6 +104,7 @@ const SyncDetails = (props: {
   readonly remote: RemoteView;
   readonly now: Date;
   readonly onAllowFolder?: () => void;
+  readonly onOpenFile: (path: string) => void;
 }) => {
   const { state, remote } = props;
   const facts: (readonly [string, string])[] = [];
@@ -115,7 +126,22 @@ const SyncDetails = (props: {
           </p>
         </>
       )}
+      {(state._tag === "Unsynced" || state._tag === "SyncFailed") && (
+        <UnsyncedFiles
+          files={state.files}
+          now={props.now}
+          retryAt={state._tag === "SyncFailed" ? state.retryAt : undefined}
+          onOpen={props.onOpenFile}
+        />
+      )}
       {noteOf(state, remote.localFolder)}
+      {state._tag === "SyncFailed" && remote.retryNow !== undefined && (
+        <p>
+          <button type="button" className="button" onClick={remote.retryNow}>
+            現在再試
+          </button>
+        </p>
+      )}
       {state._tag === "NeedsPermission" && (
         <p>
           <button type="button" className="button" onClick={props.onAllowFolder}>
@@ -140,6 +166,40 @@ const SyncDetails = (props: {
             Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
           </p>
         )}
+    </>
+  );
+};
+
+/** How many files the details list at most; the rest are counted. */
+const MAX_LISTED = 5;
+
+/** The files that did not sync, one a row: the name, which opens it, and why. */
+const UnsyncedFiles = (props: {
+  readonly files: readonly UnsyncedFile[];
+  readonly now: Date;
+  readonly retryAt: Date | undefined;
+  readonly onOpen: (path: string) => void;
+}) => {
+  const rest = props.files.length - MAX_LISTED;
+  return (
+    <>
+      <ul className="sync-details-files">
+        {props.files.slice(0, MAX_LISTED).map((file) => (
+          <li key={file.path}>
+            <button
+              type="button"
+              className="sync-details-file"
+              onClick={() => props.onOpen(file.path)}
+            >
+              {file.path}
+            </button>
+            <span className="sync-details-reason">
+              {reasonLabel(file.reason, props.now, props.retryAt)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {rest > 0 && <p className="sync-details-note">還有 {rest} 個</p>}
     </>
   );
 };
@@ -213,6 +273,10 @@ const headingOf = (state: SyncState, vaultName: string, folder?: string): string
       return "離線中";
     case "NeedsPermission":
       return "同步暫停：需要許可";
+    case "Unsynced":
+      return `「${vaultName}」已同步，${state.files.length} 個檔案沒同步`;
+    case "SyncFailed":
+      return `${state.failed} 個檔案同步失敗`;
     default:
       return unreachable(state);
   }
@@ -253,6 +317,18 @@ const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
         <p className="sync-details-note">
           要繼續同步「{localFolder}」，需要瀏覽器的許可。在許可之前，修改會先存在 Kushi 裡。
         </p>
+      );
+    case "Unsynced":
+    case "SyncFailed":
+      return (
+        <>
+          {state.files.some((file) => file.reason._tag === "TooLarge") && (
+            <p className="sync-details-note">
+              這些檔案留在電腦上的「{localFolder}」目錄裡，不會送到伺服器，別的裝置看不到。
+            </p>
+          )}
+          {state._tag === "SyncFailed" && <p className="sync-details-note">其他檔案照常同步。</p>}
+        </>
       );
     default:
       return unreachable(state);

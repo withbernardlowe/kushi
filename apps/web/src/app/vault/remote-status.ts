@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
+import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
 import {
   type OfflineAccess,
   type Progress,
@@ -36,6 +37,12 @@ export type RemoteView = {
   readonly allowFolder?: NonNullable<RemoteStatus["allowFolder"]>;
   /** Stops syncing to that folder (停止同步); absent when the vault syncs to none. */
   readonly stopSync?: NonNullable<RemoteStatus["stopSync"]>;
+  /** The files the last sync to that folder left unsynced (沒同步的檔案), and why. */
+  readonly unsynced?: readonly UnsyncedFile[];
+  /** When the files the server failed on are tried again; absent when none wait. */
+  readonly retryAt?: Date;
+  /** Syncs now, not waiting for the next try (現在再試). */
+  readonly retryNow?: () => void;
 };
 
 const noSubscription = () => () => undefined;
@@ -63,10 +70,14 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
           remote.download?.()?.done,
           remote.download?.()?.total,
           remote.needsPermission?.(),
+          JSON.stringify(remote.unsynced?.() ?? []),
+          remote.retryAt?.()?.getTime(),
         ].join(" "),
   );
   if (remote === undefined || snapshot === "") return undefined;
   const download = remote.download?.();
+  const unsynced = remote.unsynced?.();
+  const retryAt = remote.retryAt?.();
   return {
     online: remote.online(),
     pending: remote.pending(),
@@ -82,6 +93,9 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     ...(remote.needsPermission?.() === true ? { needsPermission: true } : {}),
     ...(remote.allowFolder === undefined ? {} : { allowFolder: remote.allowFolder }),
     ...(remote.stopSync === undefined ? {} : { stopSync: remote.stopSync }),
+    ...(unsynced === undefined || unsynced.length === 0 ? {} : { unsynced }),
+    ...(retryAt === undefined ? {} : { retryAt }),
+    ...(remote.retryNow === undefined ? {} : { retryNow: remote.retryNow }),
   };
 };
 

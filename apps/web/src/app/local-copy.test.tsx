@@ -27,7 +27,9 @@ import {
 import {
   DEFAULT_IGNORE_TEXT,
   type MemoryServerSeed,
+  ServerFailed,
   ServerUnreachable,
+  TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
 import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
@@ -937,6 +939,81 @@ describe("renaming and moving offline, with a folder on the computer", () => {
 
     await expect.poll(detailsText).toContain("恢復連線後自動送出。");
     expect(detailsText()).not.toContain("離線時無法改名");
+  });
+});
+
+// Files that did not sync (#219) ----------------------------------------------
+
+describe("a file in the folder that does not sync", () => {
+  /** The server, refusing the file at `path` as `refusal` says while it says so. */
+  const refusing =
+    (
+      server: FakeKushiServer,
+      path: string,
+      refusal: () => "tooLarge" | "failed" | undefined,
+    ): OpenServerVault =>
+    (vault) => {
+      const inner = server.openVault(vault);
+      const refused = () => {
+        const kind = refusal();
+        return kind === "tooLarge"
+          ? err(new TooLarge(notePath(path), 100_000_000))
+          : kind === "failed"
+            ? err(new ServerFailed(500))
+            : undefined;
+      };
+      return {
+        ...inner,
+        create: async (at, content) =>
+          (at === path ? refused() : undefined) ?? inner.create(at, content),
+        write: async (at, content, expected) =>
+          (at === path ? refused() : undefined) ?? inner.write(at, content, expected),
+      };
+    };
+
+  test("too large, it stays in the folder, the others sync, and the top bar says so until it goes", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device, {
+      openVault: refusing(server, "附件/錄影.mp4", () => "tooLarge"),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "附件/錄影.mp4", "very large");
+    await writeAt(device.folder, "b.md", "# 乙\n");
+
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+    await expect.poll(() => textOn(server, "b.md"), SYNCED).toBe("# 乙\n");
+    expect(await textOn(server, "附件/錄影.mp4")).toBeUndefined();
+    await userEvent.click(page.getByRole("button", { name: "已同步 · 1 個檔案沒同步" }));
+    expect(detailsText()).toContain("附件/錄影.mp4");
+
+    await removeAt(await device.folder.getDirectoryHandle("附件"), "錄影.mp4");
+
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("the server failing on it, only it fails; 現在再試 tries again at once", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    let failing = true;
+    await signIn(server, device, {
+      openVault: refusing(server, "掃描/合約.pdf", () => (failing ? "failed" : undefined)),
+    });
+    await syncToFolderAndSettle();
+
+    await writeAt(device.folder, "掃描/合約.pdf", "contract");
+
+    await expect.poll(statusText, SYNCED).toBe("1 個檔案同步失敗");
+    await userEvent.click(page.getByRole("button", { name: "1 個檔案同步失敗" }));
+    // 15 s after the first sync that failed, longer after each other.
+    expect(detailsText()).toMatch(/掃描\/合約\.pdf伺服器出錯，\d+ 秒後自動再試/);
+
+    failing = false;
+    await userEvent.click(page.getByRole("button", { name: "現在再試" }));
+
+    await expect.poll(() => textOn(server, "掃描/合約.pdf"), SYNCED).toBe("contract");
+    await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 });
 

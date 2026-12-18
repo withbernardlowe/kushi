@@ -58,7 +58,10 @@ export {
   type SkippedPath,
   type SkipReason,
   syncMirror,
+  type UnsyncedFile,
+  type UnsyncedReason,
 } from "./mirror.ts";
+export { nextRetryDelay } from "./retry-delay.ts";
 export {
   API_VERSION,
   type ChangeEvent,
@@ -84,6 +87,7 @@ export {
   type ReadNote,
   type RequestError,
   type RewrittenNote,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
   type ServerVersion,

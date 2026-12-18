@@ -242,6 +242,8 @@ export const fromRequestError = (
       return new Incompatible(origin, error.server);
     case "ServerUnreachable":
       return new Unreachable(origin, error.cause);
+    case "ServerFailed":
+      return new Unreachable(origin, error);
     default:
       return unreachable(error);
   }
