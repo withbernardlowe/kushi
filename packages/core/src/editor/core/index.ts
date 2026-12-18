@@ -83,3 +83,10 @@ export {
   rewriteLinks,
 } from "./link-rewrite.ts";
 export { replaceRanges } from "./replacing.ts";
+export {
+  type Appended,
+  appendToSection,
+  type Heading,
+  InvalidHeading,
+  parseHeading,
+} from "./append.ts";

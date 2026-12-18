@@ -124,6 +124,21 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       Date.now(),
     );
   },
+  // What an append (追加) sent with an Idempotency-Key answered, by the
+  // credential that sent it and the key, so the same append sent again is
+  // answered the same without appending twice.
+  (sql) => {
+    sql.exec(`
+      CREATE TABLE appends (
+        credential TEXT NOT NULL,
+        key TEXT NOT NULL,
+        appended_at INTEGER NOT NULL,
+        result TEXT NOT NULL,
+        PRIMARY KEY (credential, key)
+      ) WITHOUT ROWID
+    `);
+    sql.exec("CREATE INDEX appends_by_time ON appends (appended_at)");
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

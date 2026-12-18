@@ -8,9 +8,19 @@ import {
   type NotePath,
   parseNotePath,
 } from "@kushi/core/core/vault/index.ts";
-import { type MovePlan, type NoteToCheck, rewriteLinks } from "@kushi/core/editor/core/index.ts";
+import {
+  appendToSection,
+  type Heading,
+  type MovePlan,
+  type NoteToCheck,
+  rewriteLinks,
+} from "@kushi/core/editor/core/index.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "@kushi/core/sync/server-move.ts";
-import { type ErrorBody, parseChangeEvent } from "@kushi/core/sync/http-server-vault.ts";
+import {
+  type AppendResult,
+  type ErrorBody,
+  parseChangeEvent,
+} from "@kushi/core/sync/http-server-vault.ts";
 import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
 import type {
   ChangeEvent,
@@ -95,6 +105,31 @@ const refused = (error: ErrorBody["error"], extra: Partial<ErrorBody> = {}): Out
   _tag: "Err",
   error: { error, ...extra },
 });
+
+/** How long what an append with an Idempotency-Key answered is kept: 30 days. */
+const APPEND_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** What an append answered, as kept for its Idempotency-Key. */
+const appendResultOf = (stored: string): AppendResult => {
+  const value: unknown = JSON.parse(stored);
+  return typeof value === "object" &&
+    value !== null &&
+    "version" in value &&
+    typeof value.version === "string" &&
+    "hash" in value &&
+    typeof value.hash === "string" &&
+    "created" in value &&
+    typeof value.created === "boolean" &&
+    "headingAdded" in value &&
+    typeof value.headingAdded === "boolean"
+    ? {
+        version: value.version,
+        hash: value.hash,
+        created: value.created,
+        headingAdded: value.headingAdded,
+      }
+    : panic(`A kept append result is broken: ${stored}`);
+};
 
 /** How long a ticket for a live connection can be used. */
 const TICKET_LIFETIME_MS = 60_000;
@@ -659,6 +694,70 @@ export class VaultObject extends DurableObject {
       const version = this.storeFile(path, hash, text, device, true);
       this.log({ type: "create", entry: { kind: "file", path, version, hash } });
       return done({ version, hash });
+    });
+  }
+
+  /**
+   * Appends (追加) `text` to the end of the section `heading` opens in the
+   * note at `path` (`appendToSection`), creating the note, and the folders
+   * above it, when there is none; all in one transaction, so no other write
+   * comes in between. `device` is the credential appending: with an
+   * `idempotencyKey`, an append that credential already made with that key
+   * in the last 30 days is answered as it was, and nothing is appended.
+   * Something other than a note with text at `path` (a folder, a note not
+   * in UTF-8) is already_exists.
+   */
+  append(
+    path: NotePath,
+    heading: Heading | undefined,
+    text: string,
+    device: string,
+    idempotencyKey?: string,
+  ): Outcome<AppendResult> {
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      this.sql.exec("DELETE FROM appends WHERE appended_at < ?", now - APPEND_KEPT_MS);
+      if (idempotencyKey !== undefined) {
+        const kept = this.sql
+          .exec<{ result: string }>(
+            "SELECT result FROM appends WHERE credential = ? AND key = ?",
+            device,
+            idempotencyKey,
+          )
+          .toArray()[0];
+        if (kept !== undefined) return done(appendResultOf(kept.result));
+      }
+      const row = this.row(path);
+      if (row !== undefined && (row.kind !== "file" || row.text === null)) {
+        return refused("already_exists");
+      }
+      const place = row === undefined ? this.placeFor(path) : done([]);
+      if (place._tag === "Err") return place;
+      const appended = appendToSection(row?.text ?? undefined, heading, text);
+      const hash = sha256HexNow(encodeUtf8(appended.text));
+      this.addFolders(place.value);
+      const version = this.storeFile(path, hash, appended.text, device, appended.created);
+      this.log(
+        appended.created
+          ? { type: "create", entry: { kind: "file", path, version, hash } }
+          : { type: "write", path, version, hash, reason: "edit" },
+      );
+      const result: AppendResult = {
+        version,
+        hash,
+        created: appended.created,
+        headingAdded: appended.headingAdded,
+      };
+      if (idempotencyKey !== undefined) {
+        this.sql.exec(
+          "INSERT INTO appends (credential, key, appended_at, result) VALUES (?, ?, ?, ?)",
+          device,
+          idempotencyKey,
+          now,
+          JSON.stringify(result),
+        );
+      }
+      return done(result);
     });
   }
 

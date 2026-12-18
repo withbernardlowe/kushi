@@ -29,6 +29,7 @@ import type { Env } from "../env.ts";
 import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
+import { appendToNote } from "./append.ts";
 
 const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
   reply(status, body, headers);
@@ -58,7 +59,7 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append)$/;
 
 /**
  * What a request needs: reading, or changing something. A ticket for a live
@@ -310,6 +311,8 @@ class Api {
     const createOnly = request.headers.get("If-None-Match") === "*";
 
     switch (route) {
+      case "POST append":
+        return appendToNote(request, path, vault, this.device());
       case "GET files":
         return answer(
           await vault.read(path),
