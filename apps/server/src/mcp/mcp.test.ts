@@ -4,8 +4,11 @@
 import { exports as worker } from "cloudflare:workers";
 import type { CallToolResult, Client } from "@modelcontextprotocol/client";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { z } from "zod";
 import { API_VERSION } from "@kushi/core/sync/protocol.ts";
+import { apiPaths } from "@kushi/core/sync/http-server-vault.ts";
 import {
+  api,
   authorize,
   type Browser,
   createVault,
@@ -14,6 +17,7 @@ import {
   signedInOwner,
 } from "../oauth/testing.ts";
 import {
+  APPENDED,
   HISTORY,
   LISTING,
   mcpClient,
@@ -268,6 +272,90 @@ describe("search", () => {
 const readNote = async (mcp: Client, vault: string, path: string) =>
   parsed(await mcp.callTool({ name: "read_note", arguments: { vault, path } }), NOTE);
 
+describe("appending", () => {
+  test("creates the note with the heading and the text when there is none", async () => {
+    const { vault, mcp } = await agentWith({});
+
+    const appended = await mcp.callTool({
+      name: "append_note",
+      arguments: { vault, path: "inbox/pebble.md", heading: "# records", text: "- 09:30 hello" },
+    });
+
+    const note = await readNote(mcp, vault, "inbox/pebble.md");
+    expect(note.content).toBe("# records\n- 09:30 hello\n");
+    expect(parsed(appended, APPENDED)).toEqual(
+      expect.objectContaining({ version: note.version, created: true, headingAdded: true }),
+    );
+  });
+
+  test("appends to a section, or adds the heading, the same as the API does", async () => {
+    const before = "intro\n\n# records\n- one\n\n# later\n- x\n";
+    const { vault, mcp } = await agentWith({ "mcp.md": before, "api.md": before });
+    const both = async (heading: string, text: string) => ({
+      mcp: await mcp.callTool({
+        name: "append_note",
+        arguments: { vault, path: "mcp.md", heading, text },
+      }),
+      api: await api(ownerToken, "POST", apiPaths.append(vault, "api.md"), { heading, text }),
+    });
+
+    const section = await both("# records", "- two");
+    const added = await both("## new", "- a");
+
+    const flags = ({ created, headingAdded }: z.infer<typeof APPENDED>) => ({
+      created,
+      headingAdded,
+    });
+    for (const { mcp: viaMcp, api: viaApi } of [section, added]) {
+      expect(flags(parsed(viaMcp, APPENDED))).toEqual(
+        flags(APPENDED.parse(await viaApi.json())),
+      );
+    }
+    expect(parsed(section.mcp, APPENDED)).toMatchObject({ created: false, headingAdded: false });
+    expect(parsed(added.mcp, APPENDED)).toMatchObject({ created: false, headingAdded: true });
+    const note = await readNote(mcp, vault, "mcp.md");
+    expect(note.content).toBe("intro\n\n# records\n- one\n- two\n\n# later\n- x\n\n## new\n- a\n");
+    expect(note.content).toBe((await readNote(mcp, vault, "api.md")).content);
+    expect(parsed(added.mcp, APPENDED).version).toBe(note.version);
+  });
+
+  test("sent again with the same idempotency_key, answers as the first time and appends once", async () => {
+    const { vault, mcp } = await agentWith({});
+    const send = (key: string) =>
+      mcp.callTool({
+        name: "append_note",
+        arguments: { vault, path: "log.md", heading: "# r", text: "- a", idempotency_key: key },
+      });
+
+    const first = await send("pebble-1");
+    const again = await send("pebble-1");
+    await send("pebble-2");
+
+    expect(again.structuredContent).toEqual(first.structuredContent);
+    expect((await readNote(mcp, vault, "log.md")).content).toBe("# r\n- a\n- a\n");
+  });
+
+  test("refuses a heading that is not one, and a path that is not a note", async () => {
+    const { vault, mcp } = await agentWith({});
+
+    const answers = await Promise.all([
+      mcp.callTool({
+        name: "append_note",
+        arguments: { vault, path: "log.md", heading: "records", text: "x" },
+      }),
+      mcp.callTool({ name: "append_note", arguments: { vault, path: "log.md", text: "" } }),
+      mcp.callTool({ name: "append_note", arguments: { vault, path: "photo.png", text: "x" } }),
+    ]);
+
+    for (const answer of answers) {
+      expect(answer.isError).toBe(true);
+      expect(answer.structuredContent).toEqual({ error: "invalid_request" });
+    }
+    const listed = await mcp.callTool({ name: "list_notes", arguments: { vault } });
+    expect(parsed(listed, LISTING).entries).toEqual([]);
+  });
+});
+
 describe("moving, history and the trash", () => {
   test("renames a note, and the server rewrites the links to it", async () => {
     const { vault, mcp } = await agentWith({ "想法.md": "", "日記/a.md": "見 [[想法]]" });
@@ -416,6 +504,7 @@ describe("what the grant allows", () => {
         arguments: { vault, path: "keep.md", id: "1", version },
       }),
       mcp.callTool({ name: "restore_from_trash", arguments: { vault, id: "1" } }),
+      mcp.callTool({ name: "append_note", arguments: { vault, path: "keep.md", text: "x" } }),
     ]);
 
     for (const attempt of attempts) {
