@@ -33,7 +33,7 @@ export const parseGrantProps = (value: unknown): GrantProps | undefined => {
 export const grantCredential = (
   auth: OAuthResourceAuth,
   rawProps: unknown,
-): Credential | undefined => {
+): Extract<Credential, { readonly _tag: "Grant" }> | undefined => {
   const props = parseGrantProps(rawProps);
   const grant = grantOf(auth.token);
   if (props === undefined || grant === undefined) return undefined;
