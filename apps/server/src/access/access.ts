@@ -14,7 +14,8 @@ import type { SavedVersion } from "../vault/vault-object.ts";
 
 /**
  * What a credential may do. `write` (overwrite, create, delete) includes
- * `append`; `read` is apart, so an append-only key reads nothing.
+ * `append`; `read` is apart, so an append-only key reads nothing. A new
+ * integration key may be given any non-empty mix of them.
  */
 export const ABILITIES = ["read", "append", "write"] as const;
 export type Ability = (typeof ABILITIES)[number];

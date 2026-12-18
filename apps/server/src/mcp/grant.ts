@@ -11,8 +11,8 @@ import type { VaultObject } from "../vault/vault-object.ts";
 /** The grant behind the token of the request a tool answers. */
 export type McpGrant = {
   readonly env: Env;
-  /** Always an OAuth grant: /mcp takes no integration key. */
-  readonly credential: Credential;
+  /** An OAuth grant: /mcp takes no integration key. */
+  readonly credential: Extract<Credential, { readonly _tag: "Grant" }>;
 };
 
 /** A tool's answer: `value` as structured content, and as JSON text for clients that read only text. */

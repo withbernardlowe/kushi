@@ -790,6 +790,48 @@ describe("a key's lifetime", () => {
 
     expect((await listedKey(created.id))?.lastUsedAt).toBeGreaterThan(first);
   });
+
+  test("a refused or failed request does not count as a use", async () => {
+    const vault = await vaultWith();
+    const other = await vaultWith();
+    const created = await createIntegrationKey(owner, {
+      name: "refused",
+      vaults: [vault],
+      abilities: ["read"],
+    });
+
+    const refused = [
+      await call(created.key, "GET", `/api/vaults/${other}/list`),
+      await call(created.key, "PUT", `/api/vaults/${vault}/files?path=a.md`, "x", {
+        "If-None-Match": "*",
+      }),
+      await call(created.key, "GET", `/api/vaults/${vault}/history?path=a.md`),
+      await call(created.key, "POST", "/mcp"),
+      await call(created.key, "GET", `/api/vaults/${vault}/files?path=missing.md`),
+    ];
+
+    expect(refused.map((response) => response.status)).toEqual([403, 403, 403, 403, 404]);
+    expect((await listedKey(created.id))?.lastUsedAt).toBeNull();
+  });
+
+  test("an expired key is told it has expired", async () => {
+    const vault = await vaultWith();
+    const expiresAt = Date.now() + DAY_MS;
+    const created = await createIntegrationKey(owner, {
+      name: "short-lived",
+      vaults: [vault],
+      abilities: ["read"],
+      expiresAt,
+    });
+    vi.setSystemTime(expiresAt + 1);
+
+    const response = await call(created.key, "GET", `/api/vaults/${vault}/list`);
+
+    expect(response.status).toBe(401);
+    expect((await response.json<{ error_description: string }>()).error_description).toMatch(
+      /expired/,
+    );
+  });
 });
 
 test("the account page's form offers an expiry, and each key a rename", async () => {

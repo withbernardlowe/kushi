@@ -9,11 +9,11 @@ import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import {
   API_VERSION_HEADER,
-  type ErrorBody,
   HASH_HEADER,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
 import { grantCredential, scopesFor } from "../oauth/grant.ts";
 import {
@@ -28,31 +28,11 @@ import {
   reachedVaults,
 } from "../access/access.ts";
 import type { Env } from "../env.ts";
-import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
+import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
+import { answer, badRequest, refuse, refusal } from "./answers.ts";
 import { appendToNote } from "./append.ts";
-
-const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
-  reply(status, body, headers);
-
-/** A request that does not fit the API at all: a client defect, not a protocol answer. */
-const badRequest = (message: string): Response => reply(400, { error: "invalid_request", message });
-
-const STATUS_OF: Record<ErrorBody["error"], number> = {
-  not_found: 404,
-  not_in_trash: 404,
-  already_exists: 409,
-  folder_not_empty: 409,
-  version_conflict: 412,
-  forbidden: 403,
-  incompatible_api_version: 400,
-  cursor_expired: 410,
-};
-
-/** The response for what a vault operation gave. */
-const answer = <T>(outcome: Outcome<T>, ok: (value: T) => Response): Response =>
-  outcome._tag === "Ok" ? ok(outcome.value) : refuse(STATUS_OF[outcome.error.error], outcome.error);
 
 /** Whether the client speaks a protocol version this server does. */
 const speaksOurVersion = (request: Request): boolean => {
@@ -193,12 +173,12 @@ class Api {
     return match(created, {
       Created: ({ vault }) => reply(201, vault),
       NameTaken: () => refuse(409, { error: "already_exists" }),
-      InvalidName: () => badRequest("A vault's name is 1 to 64 characters."),
+      InvalidName: () => badRequest(`A vault's name is 1 to ${MAX_NAME_LENGTH} characters.`),
     });
   }
 
   /** Who the request comes from, for the vault's history. */
-  private device(): string {
+  private actor(): string {
     return actorOf(this.credential);
   }
 
@@ -271,7 +251,7 @@ class Api {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options, this.device()), (moved) => reply(200, moved));
+    return answer(await vault.move(from, to, options, this.actor()), (moved) => reply(200, moved));
   }
 
   private async vaultRoute(
@@ -294,7 +274,7 @@ class Api {
       if (cursor !== null && (await vault.changesSince(cursor)) === undefined) {
         return refuse(410, { error: "cursor_expired" });
       }
-      return reply(201, { ticket: await vault.issueTicket(this.device()) });
+      return reply(201, { ticket: await vault.issueTicket(this.actor()) });
     }
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
@@ -310,7 +290,7 @@ class Api {
     if (route === "GET trash") return reply(200, { files: await vault.trash() });
     if (route === "POST trash") {
       const id = url.searchParams.get("id") ?? "";
-      return answer(await vault.restoreTrashed(id, this.device()), (restored) =>
+      return answer(await vault.restoreTrashed(id, this.actor()), (restored) =>
         reply(201, restored),
       );
     }
@@ -323,7 +303,7 @@ class Api {
 
     switch (route) {
       case "POST append":
-        return appendToNote(request, path, vault, this.device());
+        return appendToNote(request, path, vault, this.actor());
       case "GET files":
         return answer(
           await vault.read(path),
@@ -340,18 +320,18 @@ class Api {
       case "PUT files": {
         const content = new Uint8Array(await request.arrayBuffer());
         if (createOnly) {
-          return answer(await vault.create(path, content, this.device()), (written) =>
+          return answer(await vault.create(path, content, this.actor()), (written) =>
             reply(201, written),
           );
         }
         if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
-        return answer(await vault.write(path, content, ifMatch, this.device()), (written) =>
+        return answer(await vault.write(path, content, ifMatch, this.actor()), (written) =>
           reply(200, written),
         );
       }
       case "GET history": {
         const history = await vault.history(path);
-        if (history._tag === "Err") return answer(history, () => reply(200, {}));
+        if (history._tag === "Err") return refusal(history.error);
         const versions = await namedVersions(this.env, this.credential.accountId, history.value);
         return reply(200, { versions });
       }
@@ -370,12 +350,7 @@ class Api {
       case "POST version":
         if (ifMatch === null) return badRequest("A restore needs If-Match.");
         return answer(
-          await vault.restoreVersion(
-            path,
-            url.searchParams.get("id") ?? "",
-            ifMatch,
-            this.device(),
-          ),
+          await vault.restoreVersion(path, url.searchParams.get("id") ?? "", ifMatch, this.actor()),
           (written) => reply(200, written),
         );
       case "DELETE files":

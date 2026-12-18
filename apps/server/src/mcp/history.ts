@@ -15,7 +15,7 @@ const VERSION_ID = z.string().describe("The version's ID, from note_history.");
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export const registerHistoryTools = (server: McpServer, grant: McpGrant): void => {
-  const device = actorOf(grant.credential);
+  const actor = actorOf(grant.credential);
 
   server.registerTool(
     "move",
@@ -43,7 +43,7 @@ export const registerHistoryTools = (server: McpServer, grant: McpGrant): void =
       }
       const opened = await openVault(grant, id, "write");
       if ("refusal" in opened) return opened.refusal;
-      const moved = await opened.vault.move(from.value, to.value, { links: "rewrite" }, device);
+      const moved = await opened.vault.move(from.value, to.value, { links: "rewrite" }, actor);
       if (moved._tag === "Err") return refusal(moved.error, moved.error.path ?? rawFrom);
       return success({ rewritten: moved.value.rewritten.map((note) => note.path) });
     },
@@ -100,7 +100,7 @@ export const registerHistoryTools = (server: McpServer, grant: McpGrant): void =
     },
     async ({ vault: id, path: raw, id: versionId, version }) =>
       atNote(grant, id, raw, "write", async (vault, path) => {
-        const restored = await vault.restoreVersion(path, versionId, version, device);
+        const restored = await vault.restoreVersion(path, versionId, version, actor);
         return restored._tag === "Ok"
           ? success({ version: restored.value.version })
           : refusal(restored.error, raw);
@@ -145,7 +145,7 @@ export const registerHistoryTools = (server: McpServer, grant: McpGrant): void =
     async ({ vault: id, id: trashedId }) => {
       const opened = await openVault(grant, id, "write");
       if ("refusal" in opened) return opened.refusal;
-      const restored = await opened.vault.restoreTrashed(trashedId, device);
+      const restored = await opened.vault.restoreTrashed(trashedId, actor);
       if (restored._tag === "Err") {
         return refusal(restored.error, restored.error.path ?? trashedId);
       }

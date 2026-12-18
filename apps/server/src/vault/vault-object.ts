@@ -712,8 +712,8 @@ export class VaultObject extends DurableObject {
    * Appends (追加) `text` to the end of the section `heading` opens in the
    * note at `path` (`appendToSection`), creating the note, and the folders
    * above it, when there is none; all in one transaction, so no other write
-   * comes in between. `device` is the credential appending: with an
-   * `idempotencyKey`, an append that credential already made with that key
+   * comes in between. `actor` is who appends (`actorOf`): with an
+   * `idempotencyKey`, an append that actor already made with that key
    * in the last 30 days is answered as it was, and nothing is appended.
    * Something other than a note with text at `path` (a folder, a note not
    * in UTF-8) is already_exists.
@@ -722,7 +722,7 @@ export class VaultObject extends DurableObject {
     path: NotePath,
     heading: Heading | undefined,
     text: string,
-    device: string,
+    actor: string,
     idempotencyKey?: string,
   ): Outcome<AppendResult> {
     return this.ctx.storage.transactionSync(() => {
@@ -732,7 +732,7 @@ export class VaultObject extends DurableObject {
         const kept = this.sql
           .exec<{ result: string }>(
             "SELECT result FROM appends WHERE credential = ? AND key = ?",
-            device,
+            actor,
             idempotencyKey,
           )
           .toArray()[0];
@@ -747,7 +747,7 @@ export class VaultObject extends DurableObject {
       const appended = appendToSection(row?.text ?? undefined, heading, text);
       const hash = sha256HexNow(encodeUtf8(appended.text));
       this.addFolders(place.value);
-      const version = this.storeFile(path, hash, appended.text, device, appended.created);
+      const version = this.storeFile(path, hash, appended.text, actor, appended.created);
       this.log(
         appended.created
           ? { type: "create", entry: { kind: "file", path, version, hash } }
@@ -762,7 +762,7 @@ export class VaultObject extends DurableObject {
       if (idempotencyKey !== undefined) {
         this.sql.exec(
           "INSERT INTO appends (credential, key, appended_at, result) VALUES (?, ?, ?, ?)",
-          device,
+          actor,
           idempotencyKey,
           now,
           JSON.stringify(result),

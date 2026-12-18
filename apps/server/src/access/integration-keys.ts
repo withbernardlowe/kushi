@@ -4,7 +4,8 @@
 // (../auth/account-object.ts), by SHA-256 only.
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { parseNotePath } from "@kushi/core/core/vault/index.ts";
-import { type Ability, isAbility, type Reach, reachedVaults } from "./access.ts";
+import { err, ok, type Result } from "@kushi/core/lib/result/index.ts";
+import { ABILITIES, type Ability, isAbility, type Reach, reachedVaults } from "./access.ts";
 
 /** Every key starts so: people and secret scanners can tell it is Kushi's. */
 export const KEY_PREFIX = "kushi_ik_";
@@ -30,12 +31,6 @@ export const newKey = (): string => {
 
 /** Whether a bearer token is an integration key rather than an OAuth token. */
 export const isIntegrationKey = (token: string): boolean => token.startsWith(KEY_PREFIX);
-
-/**
- * The abilities a new key may be given, in any non-empty mix. Writing
- * includes appending; a key that only appends reads nothing.
- */
-export const KEY_ABILITIES: readonly Ability[] = ["read", "append", "write"];
 
 /** A key as the account page and its routes show it: never the key itself. */
 export type KeyView = {
@@ -91,12 +86,14 @@ export type KeyForm = {
   readonly expiresAt: number | null;
 };
 
-/** The form, or why it is not one, in words for the owner. */
-export type ParsedKeyForm =
-  | { readonly _tag: "Form"; readonly form: KeyForm }
-  | { readonly _tag: "Invalid"; readonly message: string };
+/** The form is not one; `message` says why, in words for the owner. */
+export class InvalidKeyForm {
+  readonly _tag = "InvalidKeyForm";
+  constructor(readonly message: string) {}
+}
 
-const invalid = (message: string): ParsedKeyForm => ({ _tag: "Invalid", message });
+const invalid = (message: string): Result<never, InvalidKeyForm> =>
+  err(new InvalidKeyForm(message));
 
 /**
  * The form's JSON body: `{ name, vaults: "all" | string[], abilities,
@@ -106,7 +103,7 @@ const invalid = (message: string): ParsedKeyForm => ({ _tag: "Invalid", message 
  * owner's time zone, in milliseconds since the epoch. The name and the
  * vaults are checked against the account when the key is made.
  */
-export const parseKeyForm = (value: unknown): ParsedKeyForm => {
+export const parseKeyForm = (value: unknown): Result<KeyForm, InvalidKeyForm> => {
   const incomplete = invalid("整合金鑰要有名稱、至少一個筆記庫和一種能力。");
   if (!isRecord(value)) return incomplete;
   const name = value["name"];
@@ -124,15 +121,13 @@ export const parseKeyForm = (value: unknown): ParsedKeyForm => {
   if (typeof name !== "string" || !Array.isArray(abilities) || abilities.length === 0) {
     return incomplete;
   }
-  const chosen = KEY_ABILITIES.filter((ability) => abilities.includes(ability));
+  const chosen = ABILITIES.filter((ability) => abilities.includes(ability));
   if (chosen.length !== new Set(abilities).size) return incomplete;
   if (kind !== "vault" && kind !== "folder" && kind !== "file") {
     return invalid("範圍是整個筆記庫、一個目錄或單一檔案。");
   }
-  const form = (reach: Reach): ParsedKeyForm => ({
-    _tag: "Form",
-    form: { name, reach, abilities: chosen, expiresAt },
-  });
+  const form = (reach: Reach): Result<KeyForm, never> =>
+    ok({ name, reach, abilities: chosen, expiresAt });
   if (vaults !== "all" && !Array.isArray(vaults)) return incomplete;
   const ids = vaults === "all" ? [] : vaults.filter((id) => typeof id === "string");
   if (vaults !== "all" && (ids.length === 0 || ids.length !== vaults.length)) return incomplete;

@@ -27,15 +27,13 @@ const LEVELS = [1, 2, 3, 4, 5, 6] as const;
 /** A heading's optional closing `#`s, and the spaces before and after them. */
 const CLOSING = /(?:^|[ \t])#+[ \t]*$/;
 
-/** `#` to `######`, spaces or tabs, then the heading's text on one line. */
-const HEADING = /^(#{1,6})[ \t]+([^\r\n]*)$/;
-
-/** A heading written in Markdown, such as `# records`; spaces around it do not count. */
+/**
+ * A heading written in Markdown, such as `# records`; spaces around it do
+ * not count. It is read as a heading line of a note is.
+ */
 export const parseHeading = (raw: string): Result<Heading, InvalidHeading> => {
-  const match = HEADING.exec(raw.trim());
-  const level = LEVELS[(match?.[1]?.length ?? 0) - 1];
-  const text = match?.[2]?.replace(CLOSING, "").trim() ?? "";
-  return level === undefined || text === "" ? err(new InvalidHeading(raw)) : ok({ level, text });
+  const heading = /[\r\n]/.test(raw) ? undefined : headingOn(raw.trim());
+  return heading === undefined || heading.text === "" ? err(new InvalidHeading(raw)) : ok(heading);
 };
 
 /** The heading's line as appending writes it. */
