@@ -5,7 +5,7 @@
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { err, ok, type Result } from "@kushi/core/lib/result/index.ts";
-import { type Ability, isAbility, type Reach, reachedVaults } from "./access.ts";
+import { ABILITIES, type Ability, isAbility, type Reach, reachedVaults } from "./access.ts";
 
 /** Every key starts so: people and secret scanners can tell it is Kushi's. */
 export const KEY_PREFIX = "kushi_ik_";
@@ -31,12 +31,6 @@ export const newKey = (): string => {
 
 /** Whether a bearer token is an integration key rather than an OAuth token. */
 export const isIntegrationKey = (token: string): boolean => token.startsWith(KEY_PREFIX);
-
-/**
- * The abilities a new key may be given, in any non-empty mix. Writing
- * includes appending; a key that only appends reads nothing.
- */
-export const KEY_ABILITIES: readonly Ability[] = ["read", "append", "write"];
 
 /** A key as the account page and its routes show it: never the key itself. */
 export type KeyView = {
@@ -127,7 +121,7 @@ export const parseKeyForm = (value: unknown): Result<KeyForm, InvalidKeyForm> =>
   if (typeof name !== "string" || !Array.isArray(abilities) || abilities.length === 0) {
     return incomplete;
   }
-  const chosen = KEY_ABILITIES.filter((ability) => abilities.includes(ability));
+  const chosen = ABILITIES.filter((ability) => abilities.includes(ability));
   if (chosen.length !== new Set(abilities).size) return incomplete;
   if (kind !== "vault" && kind !== "folder" && kind !== "file") {
     return invalid("範圍是整個筆記庫、一個目錄或單一檔案。");
