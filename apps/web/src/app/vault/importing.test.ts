@@ -189,4 +189,19 @@ describe("importing into a vault on a Kushi server", () => {
     expect(vault.remote.online()).toBe(true);
     return undefined;
   });
+
+  test("names a file the server refuses as too large, though it was within the limits checked", async () => {
+    const { server } = recordingServer({ ...LIMITS, attachment: 2 });
+    const vault = kushiServerVault("工作", server);
+    const pending = await readDrop(vault, [droppedFile("小.png", "PNG")], undefined);
+    if (pending._tag === "Err") return panic("the drop reads", pending.error);
+
+    const imported = await importInto(vault, pending.value, undefined, new Date(), {
+      limits: LIMITS,
+    });
+
+    expect(imported.tooLarge.map(({ file, limit }) => [file.to, limit])).toEqual([["小.png", 2]]);
+    expect(vault.remote.online()).toBe(true);
+    return undefined;
+  });
 });

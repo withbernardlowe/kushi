@@ -1,11 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
-import { NoteTooLarge } from "@kushi/core/core/vault/index.ts";
+import { FileTooLarge, NoteTooLarge } from "@kushi/core/core/vault/index.ts";
 import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   createMemoryServerVault,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
   Unauthenticated,
@@ -193,5 +194,57 @@ describe("a note over the size limit of a Kushi server", () => {
     expect(written).toEqual(err(new NoteTooLarge(notePath("a.md"), 30)));
     expect(vault.remote.pending()).toBe(0);
     return undefined;
+  });
+});
+
+describe("creating a file on a Kushi server", () => {
+  test("a file the server takes as too large is refused as too large, with the limit", async () => {
+    const limits = { attachment: 3, note: 3, unhashedUpload: 3 };
+    const { vault } = kushiServerAdapter(
+      "筆記",
+      createMemoryServerVault({ files: {} }, { limits }),
+    );
+
+    const created = await vault.createFile(notePath("大.png"), new Uint8Array([1, 2, 3, 4]));
+
+    expect(created).toEqual(err(new FileTooLarge(notePath("大.png"), 3)));
+    expect(vault.remote.online()).toBe(true);
+  });
+
+  test("a server that fails on the file fails only that file, without asking the server again", async () => {
+    const memory = createMemoryServerVault({ files: {} });
+    const asked: string[] = [];
+    const server: ServerVault = {
+      ...memory,
+      create: async () => err(new ServerFailed(500)),
+      apiVersion: async () => {
+        asked.push("apiVersion");
+        return memory.apiVersion();
+      },
+    };
+    const { vault } = kushiServerAdapter("筆記", server, { events: new EventTarget() });
+    await vault.listTree();
+
+    const created = await vault.createFile(notePath("圖.png"), new Uint8Array([0xff]));
+
+    expect(created._tag).toBe("Err");
+    expect(vault.remote.online()).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  test("a server that cannot be reached takes the vault offline", async () => {
+    const memory = createMemoryServerVault({ files: {} });
+    const server: ServerVault = {
+      ...memory,
+      create: async () => err(new ServerUnreachable("offline")),
+      apiVersion: async () => err(new ServerUnreachable("offline")),
+    };
+    const { vault } = kushiServerAdapter("筆記", server, { events: new EventTarget() });
+    await vault.listTree();
+
+    const created = await vault.createFile(notePath("圖.png"), new Uint8Array([0xff]));
+
+    expect(created._tag).toBe("Err");
+    expect(vault.remote.online()).toBe(false);
   });
 });

@@ -5,6 +5,7 @@
 // `describe`, at the very end of a command, turns one into words and an exit
 // code: the exit codes are a promise to the scripts calling `kushi`.
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
+import { tooLargeLabel } from "@kushi/core/sync/limits.ts";
 import type { LocalFolderFailed } from "@kushi/core/sync/local-folder.ts";
 import type { MirrorError, UnsyncedFile, UnsyncedReason } from "@kushi/core/sync/mirror.ts";
 import { API_VERSION, type RequestError } from "@kushi/core/sync/protocol.ts";
@@ -314,14 +315,10 @@ export const fromRevokeError = (
   }
 };
 
-/** A size in bytes as megabytes, to one decimal at most: 120 MB, 1.5 MB. */
-const megabytes = (bytes: number): string =>
-  `${(bytes / 1_000_000).toLocaleString("zh-TW", { maximumFractionDigits: 1 })} MB`;
-
 const describeReason = (reason: UnsyncedReason): string => {
   switch (reason._tag) {
     case "TooLarge":
-      return `${megabytes(reason.size)}，超過 ${megabytes(reason.limit)} 的上限`;
+      return tooLargeLabel(reason.size, reason.limit);
     case "ServerFailed":
       return "伺服器出錯，下次同步再試";
     default:

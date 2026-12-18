@@ -22,14 +22,21 @@ import {
   type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, fromPromise, ok, panic } from "@kushi/core/lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  ok,
+  panic,
+  unreachable,
+} from "@kushi/core/lib/result/index.ts";
 import {
   DEFAULT_IGNORE_TEXT,
   type ExcludedPaths,
   IGNORE_FILE_PATH,
   parseExcludedPaths,
 } from "@kushi/core/sync/excluded-paths.ts";
-import { exceededLimit, type SizeLimits, TooLarge } from "@kushi/core/sync/index.ts";
+import { exceededLimit, type SizeLimits, sizeLabel } from "@kushi/core/sync/index.ts";
 import {
   type Dropped,
   type DroppedEntry,
@@ -238,12 +245,19 @@ export const importInto = async (
       createFolder: (path) => vault.createFolder(path),
       createFile: async (path, bytes) => {
         const created = await vault.createFile(path, bytes);
-        // The server's word is final: it may hold a file to a smaller limit.
-        if (created._tag === "Err" && created.error._tag === "VaultAccessFailed") {
-          const { cause } = created.error;
-          if (cause instanceof TooLarge) overLimit.set(path, cause.limit);
+        if (created._tag === "Ok") return created;
+        switch (created.error._tag) {
+          // The server's word is final: it may hold a file to a smaller limit.
+          case "FileTooLarge":
+            overLimit.set(path, created.error.limit);
+            return created;
+          case "AlreadyExists":
+          case "FileNotFound":
+          case "VaultAccessFailed":
+            return created;
+          default:
+            return unreachable(created.error);
         }
-        return created;
       },
     },
     read: async (from): AsyncResult<Uint8Array<ArrayBuffer>, DroppedFileUnreadable | OverLimit> => {
@@ -285,19 +299,6 @@ const importedText = (notes: number, others: number): string =>
     ...(others > 0 ? [`${counted(others)} 個其他檔案`] : []),
   ].join("和 ");
 
-/** A size in bytes as the limits are written: `150 MB`, `1.5 MB`, in powers of 1000. */
-const sizeText = (bytes: number): string => {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  const shown = unit === 0 || value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
-  return `${shown.toLocaleString("zh-TW")} ${units[unit] ?? ""}`;
-};
-
 /** How many files too large the notice lists by name; the rest are counted. */
 const TOO_LARGE_LISTED = 5;
 
@@ -307,18 +308,18 @@ const tooLargeText = (tooLarge: readonly TooLargeFile[]): string => {
   const limits = [...new Set(tooLarge.map(({ limit }) => limit))].toSorted((a, b) => a - b);
   const [only] = limits;
   if (limits.length === 1 && only !== undefined) {
-    return `這 ${count} 個檔案超過 ${sizeText(only)} 的上限，沒有匯入：`;
+    return `這 ${count} 個檔案超過 ${sizeLabel(only)} 的上限，沒有匯入：`;
   }
   const limitOf = (notes: boolean) =>
     tooLarge.find(({ file }) => isNote(file.to) === notes)?.limit ?? 0;
-  return `這 ${count} 個檔案超過上限（筆記 ${sizeText(limitOf(true))}、其他檔案 ${sizeText(limitOf(false))}），沒有匯入：`;
+  return `這 ${count} 個檔案超過上限（筆記 ${sizeLabel(limitOf(true))}、其他檔案 ${sizeLabel(limitOf(false))}），沒有匯入：`;
 };
 
 /** The files too large, one line each with its size, the first few; then how many more. */
 const tooLargeLines = (tooLarge: readonly TooLargeFile[]): string[] => [
   ...tooLarge
     .slice(0, TOO_LARGE_LISTED)
-    .map(({ file }) => `${nameOf(file.to)}（${sizeText(file.size)}）`),
+    .map(({ file }) => `${nameOf(file.to)}（${sizeLabel(file.size)}）`),
   ...(tooLarge.length > TOO_LARGE_LISTED
     ? [`還有 ${counted(tooLarge.length - TOO_LARGE_LISTED)} 個`]
     : []),

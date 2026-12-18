@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { type NotePath, parseNotePath, type VaultEntry } from "@kushi/core/core/vault/index.ts";
+import { sizeLabel } from "@kushi/core/sync/index.ts";
 import {
   type PendingImport,
   previewImport,
@@ -7,19 +8,6 @@ import {
   sourceText,
   summaryOf,
 } from "./importing.ts";
-
-/** A size in bytes as people read it: `6 B`, `12 KB`, `1.5 MB`. */
-const sizeText = (bytes: number): string => {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const shown = unit === 0 || value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
-  return `${shown.toLocaleString("zh-TW")} ${units[unit] ?? ""}`;
-};
 
 const counted = (count: number): string => count.toLocaleString("zh-TW");
 
@@ -152,7 +140,7 @@ export const ImportDialog = (props: ImportDialogProps) => {
             </div>
             <div>
               <dt>總大小</dt>
-              <dd>{sizeText(summary.bytes)}</dd>
+              <dd>{sizeLabel(summary.bytes)}</dd>
             </div>
             {summary.leftOut > 0 && (
               <div>

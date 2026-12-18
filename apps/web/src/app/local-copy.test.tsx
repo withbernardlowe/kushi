@@ -29,6 +29,7 @@ import {
   type MemoryServerSeed,
   ServerFailed,
   ServerUnreachable,
+  type SizeLimits,
   TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
@@ -340,8 +341,15 @@ const diary = (): Readonly<Record<string, MemoryServerSeed>> => ({
  * A server of its own for each test: a Local Copy syncs under a lock named
  * after its server and vault, and an app a test unmounted may still hold it.
  */
-const newServer = (vaults: Readonly<Record<string, MemoryServerSeed>> = diary()) => {
-  const server = fakeKushiServer({ origin: `https://${crypto.randomUUID()}.kushi.test`, vaults });
+const newServer = (
+  vaults: Readonly<Record<string, MemoryServerSeed>> = diary(),
+  options: { readonly limits?: SizeLimits } = {},
+) => {
+  const server = fakeKushiServer({
+    origin: `https://${crypto.randomUUID()}.kushi.test`,
+    vaults,
+    ...options,
+  });
   // The fake server numbers its vaults vault-1, vault-2… in the order given.
   syncLocks.push(
     ...Object.keys(vaults).map(
@@ -502,6 +510,43 @@ describe("同步到電腦上的目錄", () => {
     letThrough();
     await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
     await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("while the download goes on, a note from the server written over the limit says so", async () => {
+    // A note of 30 bytes at most, so a few characters go over.
+    const server = newServer(diary(), {
+      limits: { attachment: 1_000, note: 30, unhashedUpload: 1_000 },
+    });
+    const device = await newDevice();
+    // The picture comes down only once the test lets it: till then the note is one read from the server.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        read: async (path) => {
+          if (path === "圖/p.png") await held;
+          return inner.read(path);
+        },
+      };
+    };
+    const { clock } = await signIn(server, device, { openVault: holding });
+    await syncToFolder();
+    await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
+    await userEvent.click(page.getByRole("treeitem", { name: "日記" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }));
+
+    // Each character is 3 bytes of UTF-8: eleven take the note past 30.
+    await typeAtStart("一二三四五六七八九十百");
+    clock.advance(1000);
+
+    await expect
+      .poll(() => document.querySelector(".notice")?.textContent)
+      .toBe("「散步」超過 30 B 的上限，沒有存進去。刪掉一些內容就會再存。");
+    letThrough();
   });
 
   test("a download cut short goes on the next time Kushi opens", async () => {

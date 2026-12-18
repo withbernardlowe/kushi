@@ -1,5 +1,5 @@
 import { unreachable } from "@kushi/core/lib/result/index.ts";
-import type { UnsyncedFile, UnsyncedReason } from "@kushi/core/sync/index.ts";
+import { tooLargeLabel, type UnsyncedFile, type UnsyncedReason } from "@kushi/core/sync/index.ts";
 import type { RemoteView } from "../vault/remote-status.ts";
 
 /**
@@ -138,10 +138,6 @@ export const agoLabel = (then: Date, now: Date): string => {
   return `${Math.floor(elapsed / DAY)} 天前`;
 };
 
-/** A size in bytes as megabytes, to one decimal at most: 120 MB, 1.5 MB. */
-export const megabytes = (bytes: number): string =>
-  `${(bytes / 1_000_000).toLocaleString("zh-TW", { maximumFractionDigits: 1 })} MB`;
-
 /** How long until `at`, from `now`, as the reason says it: 〈n〉 秒後, 〈n〉 分鐘後. */
 const untilLabel = (at: Date, now: Date): string => {
   const seconds = Math.max(0, Math.ceil((at.getTime() - now.getTime()) / 1000));
@@ -158,7 +154,7 @@ export const reasonLabel = (
 ): string => {
   switch (reason._tag) {
     case "TooLarge":
-      return `${megabytes(reason.size)}，超過 ${megabytes(reason.limit)} 的上限`;
+      return tooLargeLabel(reason.size, reason.limit);
     case "ServerFailed":
       return retry?.at === undefined
         ? "伺服器出錯，稍後自動再試"
