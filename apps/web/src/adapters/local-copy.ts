@@ -500,6 +500,7 @@ export const localCopyAdapter = (
       syncing: () => syncing,
       lastSynced: () => lastSynced,
       server: options.origin,
+      vaultId: options.vaultId,
       localFolder: folder.name,
       download: () => progress,
       offlineAccess: () => "folder",

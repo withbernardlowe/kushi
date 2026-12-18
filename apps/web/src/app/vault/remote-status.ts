@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { Vault } from "@kushi/core/core/vault/index.ts";
+import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import {
   type OfflineAccess,
   type Progress,
@@ -20,6 +20,8 @@ export type RemoteView = {
   readonly lastSynced: Date | undefined;
   /** The server's origin, where it is known. */
   readonly server: string | undefined;
+  /** The vault's ID on that server, where it is known. */
+  readonly vaultId?: string;
   readonly offlineAccess: OfflineAccess;
   readonly setOfflineAccess: (access: OfflineAccess) => void;
   /** Syncs the vault to a folder on this computer; absent where the browser cannot. */
@@ -71,6 +73,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     syncing: remote.syncing(),
     lastSynced: remote.lastSynced(),
     server: remote.server,
+    ...(remote.vaultId === undefined ? {} : { vaultId: remote.vaultId }),
     offlineAccess: remote.offlineAccess(),
     setOfflineAccess: remote.setOfflineAccess,
     ...(remote.syncToFolder === undefined ? {} : { syncToFolder: remote.syncToFolder }),
@@ -95,3 +98,50 @@ export const useMovingWaits = (): boolean => {
 
 /** Why renaming and moving are off, as the menu and the notice say it. */
 export const OFFLINE_RENAME = "離線時無法改名";
+
+/** Why creating an integration key is off, as the menu says it. */
+export const OFFLINE_NEW_KEY = "離線時無法建立整合金鑰";
+
+/**
+ * Where a vault on a Kushi server makes integration keys: the account
+ * page's address with the form for a new key filled in for an entry, and
+ * whether the server cannot be reached now.
+ */
+export type NewKeyPage = {
+  readonly address: (path: NotePath, folder: boolean) => string;
+  readonly offline: boolean;
+};
+
+/**
+ * The account page on `server`, its form for a new integration key filled
+ * in for the file or folder at `path` in the vault `vaultId`.
+ */
+export const newKeyAddress = (
+  server: string,
+  vaultId: string,
+  path: NotePath,
+  folder: boolean,
+): string => {
+  const address = new URL("/account", server);
+  address.search = new URLSearchParams({
+    vault: vaultId,
+    reach: folder ? "folder" : "file",
+    path,
+  }).toString();
+  return address.href;
+};
+
+/**
+ * Where the open vault makes integration keys; undefined when it is not on
+ * a Kushi server (a folder on this computer), which has none.
+ */
+export const useNewKeyPage = (): NewKeyPage | undefined => {
+  const remote = useRemoteStatus(useVault());
+  const server = remote?.server;
+  const vaultId = remote?.vaultId;
+  if (remote === undefined || server === undefined || vaultId === undefined) return undefined;
+  return {
+    address: (path, folder) => newKeyAddress(server, vaultId, path, folder),
+    offline: !remote.online,
+  };
+};

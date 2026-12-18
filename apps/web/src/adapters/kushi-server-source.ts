@@ -459,6 +459,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
       cache: cacheOf(server, vault),
       server,
+      vaultId: vault.id,
       offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
       ...(options.reconnectWait === undefined ? {} : { reconnectWait: options.reconnectWait }),
       ...(options.picker?.showDirectoryPicker === undefined

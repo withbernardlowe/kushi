@@ -1,50 +1,38 @@
 // The API under /api/: vaults and the sync protocol over HTTP, in the wire
-// format of @kushi/core/sync/http-server-vault.ts. The OAuth provider has
-// checked the bearer token before a request gets here and answers CORS for
-// any origin; this checks the protocol version, the vault and the scope.
+// format of @kushi/core/sync/http-server-vault.ts. Two kinds of bearer get
+// here (ADR 0014): an OAuth token the provider has checked (and answers CORS
+// for), and an integration key ../access/key-requests.ts has checked. This
+// checks the protocol version, then the credential's reach and abilities.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { insufficientScope, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import {
   API_VERSION_HEADER,
-  type ErrorBody,
   HASH_HEADER,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
+import { grantCredential, scopesFor } from "../oauth/grant.ts";
 import {
-  grantedVaults,
-  grantIdOf,
-  parseGrantProps,
-  type Scope,
-  vaultAccess,
-} from "../oauth/grant.ts";
-import { type Outcome, READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
+  type Ability,
+  abilitiesOf,
+  access,
+  actorOf,
+  namedVersions,
+  type Credential,
+  inReach,
+  reachableVaults,
+  reachedVaults,
+} from "../access/access.ts";
+import type { Env } from "../env.ts";
+import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
-
-const refuse = (status: number, body: ErrorBody, headers: HeadersInit = {}): Response =>
-  reply(status, body, headers);
-
-/** A request that does not fit the API at all: a client defect, not a protocol answer. */
-const badRequest = (message: string): Response => reply(400, { error: "invalid_request", message });
-
-const STATUS_OF: Record<ErrorBody["error"], number> = {
-  not_found: 404,
-  not_in_trash: 404,
-  already_exists: 409,
-  folder_not_empty: 409,
-  version_conflict: 412,
-  forbidden: 403,
-  incompatible_api_version: 400,
-  cursor_expired: 410,
-};
-
-/** The response for what a vault operation gave. */
-const answer = <T>(outcome: Outcome<T>, ok: (value: T) => Response): Response =>
-  outcome._tag === "Ok" ? ok(outcome.value) : refuse(STATUS_OF[outcome.error.error], outcome.error);
+import { answer, badRequest, refuse, refusal } from "./answers.ts";
+import { appendToNote } from "./append.ts";
 
 /** Whether the client speaks a protocol version this server does. */
 const speaksOurVersion = (request: Request): boolean => {
@@ -53,36 +41,89 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append)$/;
 
 /**
- * What a request needs: reading, or changing something. A ticket for a live
- * connection only lets the client follow the changes, and a batch read is
- * POSTed but only reads: both are reading.
+ * What a request needs: reading, appending, or changing something. A ticket
+ * for a live connection only lets the client follow the changes, and a batch
+ * read is POSTed but only reads: both are reading.
  */
-const scopeFor = (method: string, resource: string): Scope =>
+const abilityFor = (method: string, resource: string): Ability =>
   method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
     ? "read"
-    : "write";
+    : resource === "append"
+      ? "append"
+      : "write";
 
-/** The API's handler, behind the OAuth provider. */
+/**
+ * The routes an integration key may call (ADR 0014); every other one, and
+ * creating a vault, refuses keys.
+ */
+const KEY_ROUTES: ReadonlySet<string> = new Set([
+  "GET list",
+  "GET search",
+  "GET files",
+  "PUT files",
+  "DELETE files",
+  "POST append",
+]);
+
+/** The routes about one file or folder, named by `?path=`. */
+const PATH_RESOURCES: ReadonlySet<string> = new Set([
+  "files",
+  "folders",
+  "history",
+  "version",
+  "append",
+]);
+
+/** The refusal of a request within reach that needs an ability the credential lacks. */
+const missingAbility = (credential: Credential, missing: Ability): Response => {
+  // An OAuth client hears which scope to ask for.
+  const headers =
+    credential._tag === "Grant"
+      ? insufficientScope(credential.auth, [...scopesFor(missing)]).headers
+      : {};
+  return refuse(403, { error: "forbidden", missing }, headers);
+};
+
+/** The API's handler for OAuth tokens, behind the OAuth provider. */
 export class ApiHandler extends WorkerEntrypoint {
   declare readonly ctx: OAuthResourceContext<Record<string, unknown>>;
 
   override async fetch(request: Request): Promise<Response> {
+    const credential = grantCredential(this.ctx.auth, this.ctx.props);
+    if (credential === undefined) {
+      return speaksOurVersion(request)
+        ? refuse(403, { error: "forbidden" })
+        : refuse(400, { error: "incompatible_api_version", server: API_VERSION });
+    }
+    return answerApi(request, this.env, credential);
+  }
+}
+
+/** Answers an API request made with `credential`, already checked to be valid. */
+export const answerApi = (request: Request, env: Env, credential: Credential): Promise<Response> =>
+  new Api(env, credential).fetch(request);
+
+/** The API for one request's credential. */
+class Api {
+  constructor(
+    private readonly env: Env,
+    private readonly credential: Credential,
+  ) {}
+
+  async fetch(request: Request): Promise<Response> {
     if (!speaksOurVersion(request)) {
       return refuse(400, { error: "incompatible_api_version", server: API_VERSION });
     }
-    const props = parseGrantProps(this.ctx.props);
-    if (props === undefined) return refuse(403, { error: "forbidden" });
-    const auth = this.ctx.auth;
     const url = new URL(request.url);
 
     if (url.pathname === "/api/vaults") {
       if (request.method === "GET") {
-        return reply(200, { vaults: await grantedVaults(this.env, auth, props) });
+        return reply(200, { vaults: await reachableVaults(this.env, this.credential) });
       }
-      if (request.method === "POST") return this.createVault(request, props.vaults === "all");
+      if (request.method === "POST") return this.createVault(request);
       return reply(405, { error: "method_not_allowed" }, { Allow: "GET, POST" });
     }
 
@@ -91,27 +132,35 @@ export class ApiHandler extends WorkerEntrypoint {
       return reply(404, { error: "no_such_route" });
     }
     const vaultId = decodeURIComponent(route[1]);
-    const access = await vaultAccess(
-      this.env,
-      auth,
-      props,
-      vaultId,
-      scopeFor(request.method, route[2]),
-    );
-    if (access._tag === "NotGranted") return refuse(403, { error: "forbidden" });
-    if (access._tag === "InsufficientScope") {
-      // The challenge tells an OAuth client which scope to ask for.
-      const challenge = insufficientScope(auth, [...access.needed]);
-      return refuse(403, { error: "forbidden" }, challenge.headers);
+    const resource = route[2];
+    if (
+      this.credential._tag === "IntegrationKey" &&
+      !KEY_ROUTES.has(`${request.method} ${resource}`)
+    ) {
+      return refuse(403, { error: "forbidden" });
     }
-    return this.vaultRoute(request, url, vaultId, route[2]);
+    const parsedPath = PATH_RESOURCES.has(resource)
+      ? parseNotePath(url.searchParams.get("path") ?? "")
+      : undefined;
+    const allowed = await access(this.env, this.credential, {
+      vault: vaultId,
+      need: abilityFor(request.method, resource),
+      ...(parsedPath?._tag === "Ok" ? { path: parsedPath.value } : {}),
+    });
+    if (allowed._tag === "OutOfReach") return refuse(403, { error: "forbidden" });
+    if (allowed._tag === "MissingAbility") return missingAbility(this.credential, allowed.missing);
+    return this.vaultRoute(request, url, vaultId, resource);
   }
 
-  /** Creates a vault: only for a grant that can write to every vault, as the new one is among them. */
-  private async createVault(request: Request, allVaults: boolean): Promise<Response> {
-    const auth = this.ctx.auth;
-    if (!allVaults || !auth.scope.includes("write") || auth.userId === undefined) {
-      const challenge = insufficientScope(auth, ["read", "write"]);
+  /**
+   * Creates a vault: only for a grant that can write to every vault, as the
+   * new one is among them. Integration keys never do.
+   */
+  private async createVault(request: Request): Promise<Response> {
+    const credential = this.credential;
+    if (credential._tag === "IntegrationKey") return refuse(403, { error: "forbidden" });
+    if (reachedVaults(credential.reach) !== "all" || !abilitiesOf(credential).includes("write")) {
+      const challenge = insufficientScope(credential.auth, ["read", "write"]);
       return refuse(403, { error: "forbidden" }, challenge.headers);
     }
     const body = await fromPromise(
@@ -120,17 +169,23 @@ export class ApiHandler extends WorkerEntrypoint {
     );
     const name = body._tag === "Ok" && isRecord(body.value) ? body.value["name"] : undefined;
     if (typeof name !== "string") return badRequest("A vault needs a name.");
-    const created = await accounts(this.env).createVault(auth.userId, name);
+    const created = await accounts(this.env).createVault(credential.accountId, name);
     return match(created, {
       Created: ({ vault }) => reply(201, vault),
       NameTaken: () => refuse(409, { error: "already_exists" }),
-      InvalidName: () => badRequest("A vault's name is 1 to 64 characters."),
+      InvalidName: () => badRequest(`A vault's name is 1 to ${MAX_NAME_LENGTH} characters.`),
     });
   }
 
-  /** The device the request comes from, for the vault's history. */
-  private device(): string {
-    return grantIdOf(this.ctx.auth);
+  /** Who the request comes from, for the vault's history. */
+  private actor(): string {
+    return actorOf(this.credential);
+  }
+
+  /** Whether the credential's reach takes in `path` of the vault `vaultId`. */
+  private reaches(vaultId: string, path: string): boolean {
+    const parsed = parseNotePath(path);
+    return parsed._tag === "Ok" && inReach(this.credential.reach, vaultId, parsed.value);
   }
 
   /**
@@ -196,7 +251,7 @@ export class ApiHandler extends WorkerEntrypoint {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options, this.device()), (moved) => reply(200, moved));
+    return answer(await vault.move(from, to, options, this.actor()), (moved) => reply(200, moved));
   }
 
   private async vaultRoute(
@@ -208,21 +263,26 @@ export class ApiHandler extends WorkerEntrypoint {
     const vault = this.env.VAULT.get(this.env.VAULT.idFromName(vaultId));
     const route = `${request.method} ${resource}`;
 
-    if (route === "GET list") return reply(200, await vault.list());
+    if (route === "GET list") {
+      const listing = await vault.list();
+      const entries = listing.entries.filter((entry) => this.reaches(vaultId, entry.path));
+      return reply(200, { ...listing, entries });
+    }
     if (route === "POST live") {
       // A cursor, when given, is checked now: the WebSocket could only say no without why.
       const cursor = url.searchParams.get("cursor");
       if (cursor !== null && (await vault.changesSince(cursor)) === undefined) {
         return refuse(410, { error: "cursor_expired" });
       }
-      return reply(201, { ticket: await vault.issueTicket(this.device()) });
+      return reply(201, { ticket: await vault.issueTicket(this.actor()) });
     }
     if (route === "GET changes") {
       const changes = await vault.changesSince(url.searchParams.get("cursor") ?? "");
       return changes === undefined ? refuse(410, { error: "cursor_expired" }) : reply(200, changes);
     }
     if (route === "GET search") {
-      return reply(200, { hits: await vault.search(url.searchParams.get("q") ?? "") });
+      const hits = await vault.search(url.searchParams.get("q") ?? "");
+      return reply(200, { hits: hits.filter((hit) => this.reaches(vaultId, hit.path)) });
     }
 
     if (route === "POST notes") return this.readNotes(request, vault);
@@ -230,7 +290,7 @@ export class ApiHandler extends WorkerEntrypoint {
     if (route === "GET trash") return reply(200, { files: await vault.trash() });
     if (route === "POST trash") {
       const id = url.searchParams.get("id") ?? "";
-      return answer(await vault.restoreTrashed(id, this.device()), (restored) =>
+      return answer(await vault.restoreTrashed(id, this.actor()), (restored) =>
         reply(201, restored),
       );
     }
@@ -242,6 +302,8 @@ export class ApiHandler extends WorkerEntrypoint {
     const createOnly = request.headers.get("If-None-Match") === "*";
 
     switch (route) {
+      case "POST append":
+        return appendToNote(request, path, vault, this.actor());
       case "GET files":
         return answer(
           await vault.read(path),
@@ -258,17 +320,21 @@ export class ApiHandler extends WorkerEntrypoint {
       case "PUT files": {
         const content = new Uint8Array(await request.arrayBuffer());
         if (createOnly) {
-          return answer(await vault.create(path, content, this.device()), (written) =>
+          return answer(await vault.create(path, content, this.actor()), (written) =>
             reply(201, written),
           );
         }
         if (ifMatch === null) return badRequest("A write needs If-Match or If-None-Match: *.");
-        return answer(await vault.write(path, content, ifMatch, this.device()), (written) =>
+        return answer(await vault.write(path, content, ifMatch, this.actor()), (written) =>
           reply(200, written),
         );
       }
-      case "GET history":
-        return answer(await vault.history(path), (versions) => reply(200, { versions }));
+      case "GET history": {
+        const history = await vault.history(path);
+        if (history._tag === "Err") return refusal(history.error);
+        const versions = await namedVersions(this.env, this.credential.accountId, history.value);
+        return reply(200, { versions });
+      }
       case "GET version":
         return answer(
           await vault.readVersion(path, url.searchParams.get("id") ?? ""),
@@ -284,12 +350,7 @@ export class ApiHandler extends WorkerEntrypoint {
       case "POST version":
         if (ifMatch === null) return badRequest("A restore needs If-Match.");
         return answer(
-          await vault.restoreVersion(
-            path,
-            url.searchParams.get("id") ?? "",
-            ifMatch,
-            this.device(),
-          ),
+          await vault.restoreVersion(path, url.searchParams.get("id") ?? "", ifMatch, this.actor()),
           (written) => reply(200, written),
         );
       case "DELETE files":

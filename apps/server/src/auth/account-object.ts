@@ -13,7 +13,7 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
-import { fromPromise } from "@kushi/core/lib/result/index.ts";
+import { fromPromise, panic } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 import { migrate } from "../vault/migrations.ts";
 import {
@@ -25,6 +25,16 @@ import {
 } from "./algorithms.ts";
 import { ACCOUNT_MIGRATIONS } from "./account-migrations.ts";
 import { sha256Hex } from "../sha256.ts";
+import { type Ability, type Reach, reachedVaults } from "../access/access.ts";
+import {
+  type KeyForm,
+  type KeyView,
+  newKey,
+  parseStoredAbilities,
+  parseStoredReach,
+  storedAbilities,
+  storedReach,
+} from "../access/integration-keys.ts";
 
 /** Where the passkeys are bound: the server's hostname, and its origin. */
 export type RelyingParty = { readonly id: string; readonly origin: string };
@@ -87,10 +97,49 @@ export type VaultCreated =
   | { readonly _tag: "NameTaken" }
   | { readonly _tag: "InvalidName" };
 
+export type KeyCreated =
+  | { readonly _tag: "Created"; readonly key: string; readonly view: KeyView }
+  | { readonly _tag: "InvalidName" }
+  /** The form names a vault the account does not own. */
+  | { readonly _tag: "UnknownVault" }
+  /** The day picked has already ended. */
+  | { readonly _tag: "AlreadyExpired" };
+export type KeyRevoked = { readonly _tag: "Revoked" } | { readonly _tag: "NotFound" };
+export type KeyRenamed =
+  | { readonly _tag: "Renamed"; readonly view: KeyView }
+  | { readonly _tag: "InvalidName" }
+  | { readonly _tag: "NotFound" };
+
+/** A key that works: whose it is, where it reaches, what it may do. */
+export type ActiveKey = {
+  readonly id: string;
+  readonly accountId: string;
+  readonly reach: Reach;
+  readonly abilities: readonly Ability[];
+};
+
+type KeyRow = {
+  id: string;
+  account_id: string;
+  name: string;
+  reach: string;
+  abilities: string;
+  created_at: number;
+  last_used_at: number | null;
+  expires_at: number | null;
+};
+
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_NAME = "owner";
-const MAX_NAME_LENGTH = 64;
+/** The longest name of an account, a vault or an integration key. */
+export const MAX_NAME_LENGTH = 64;
+
+/** A name as kept, trimmed; undefined when it is empty or too long. */
+const validName = (name: string): string | undefined => {
+  const trimmed = name.trim();
+  return trimmed === "" || trimmed.length > MAX_NAME_LENGTH ? undefined : trimmed;
+};
 
 /** What a challenge was handed out for, and what finishing it needs. */
 type Challenge = {
@@ -117,6 +166,19 @@ const parseTransports = (text: string): string[] => {
   const parsed: unknown = JSON.parse(text);
   return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
 };
+
+const reachOf = (row: KeyRow): Reach =>
+  parseStoredReach(row.reach) ?? panic(`Key ${row.id} has a broken reach: ${row.reach}`);
+
+const keyView = (row: KeyRow): KeyView => ({
+  id: row.id,
+  name: row.name,
+  reach: reachOf(row),
+  abilities: parseStoredAbilities(row.abilities),
+  createdAt: row.created_at,
+  lastUsedAt: row.last_used_at,
+  expiresAt: row.expires_at,
+});
 
 const failed = (cause: unknown): VerificationFailed => ({
   _tag: "VerificationFailed",
@@ -508,8 +570,8 @@ export class AccountObject extends DurableObject {
 
   /** Renames the account. Names are unique on the server. */
   rename(accountId: string, name: string): Renamed {
-    const trimmed = name.trim();
-    if (trimmed === "" || trimmed.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const trimmed = validName(name);
+    if (trimmed === undefined) return { _tag: "InvalidName" };
     const taken = this.sql
       .exec("SELECT 1 FROM accounts WHERE name = ? AND id != ?", trimmed, accountId)
       .toArray();
@@ -533,8 +595,8 @@ export class AccountObject extends DurableObject {
 
   /** Creates a vault the account owns. Names are unique within the account. */
   createVault(accountId: string, name: string): VaultCreated {
-    const trimmed = name.trim();
-    if (trimmed === "" || trimmed.length > MAX_NAME_LENGTH) return { _tag: "InvalidName" };
+    const trimmed = validName(name);
+    if (trimmed === undefined) return { _tag: "InvalidName" };
     const taken = this.sql
       .exec("SELECT 1 FROM vaults WHERE account_id = ? AND name = ?", accountId, trimmed)
       .toArray();
@@ -635,5 +697,114 @@ export class AccountObject extends DurableObject {
   forgetGrant(grantId: string): void {
     this.sql.exec("DELETE FROM grants WHERE id = ?", grantId);
     this.sql.exec("DELETE FROM retired_refresh_tokens WHERE grant_id = ?", grantId);
+  }
+
+  // Integration keys -----------------------------------------------------
+  // Keys the owner gives services that cannot sign in (ADR 0014). The key
+  // itself is shown once, in what `createKey` returns; only its SHA-256 stays.
+
+  /** Creates a key for the account, within the account's vaults. */
+  async createKey(accountId: string, form: KeyForm): Promise<KeyCreated> {
+    const name = validName(form.name);
+    if (name === undefined) return { _tag: "InvalidName" };
+    const owned = new Set(this.vaults(accountId).map((vault) => vault.id));
+    const vaults = reachedVaults(form.reach);
+    if (vaults !== "all" && !vaults.every((id) => owned.has(id))) return { _tag: "UnknownVault" };
+    const now = Date.now();
+    if (form.expiresAt !== null && form.expiresAt <= now) return { _tag: "AlreadyExpired" };
+    const key = newKey();
+    const row: KeyRow = {
+      id: crypto.randomUUID(),
+      account_id: accountId,
+      name,
+      reach: storedReach(form.reach),
+      abilities: storedAbilities(form.abilities),
+      created_at: now,
+      last_used_at: null,
+      expires_at: form.expiresAt,
+    };
+    this.sql.exec(
+      "INSERT INTO integration_keys (id, account_id, name, key_hash, reach, abilities, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      accountId,
+      row.name,
+      await sha256Hex(key),
+      row.reach,
+      row.abilities,
+      row.created_at,
+      row.expires_at,
+    );
+    return { _tag: "Created", key, view: keyView(row) };
+  }
+
+  /** The account's keys not revoked, newest first; expired ones too, so the page can say so. */
+  integrationKeys(accountId: string): KeyView[] {
+    return this.sql
+      .exec<KeyRow>(
+        "SELECT * FROM integration_keys WHERE account_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
+        accountId,
+      )
+      .toArray()
+      .map(keyView);
+  }
+
+  /** Renames one of the account's keys not revoked. The name is all that may change. */
+  renameKey(accountId: string, keyId: string, newName: string): KeyRenamed {
+    const name = validName(newName);
+    if (name === undefined) return { _tag: "InvalidName" };
+    const row = this.sql
+      .exec<KeyRow>(
+        "UPDATE integration_keys SET name = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL RETURNING *",
+        name,
+        keyId,
+        accountId,
+      )
+      .toArray()[0];
+    return row === undefined ? { _tag: "NotFound" } : { _tag: "Renamed", view: keyView(row) };
+  }
+
+  /** Revokes one of the account's keys: it stops working at once. */
+  revokeKey(accountId: string, keyId: string): KeyRevoked {
+    const revoked = this.sql.exec(
+      "UPDATE integration_keys SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL",
+      Date.now(),
+      keyId,
+      accountId,
+    );
+    return revoked.rowsWritten > 0 ? { _tag: "Revoked" } : { _tag: "NotFound" };
+  }
+
+  /** The key a bearer token is, if it is one that works. */
+  async activeKey(key: string): Promise<ActiveKey | undefined> {
+    const row = this.sql
+      .exec<KeyRow>(
+        "SELECT * FROM integration_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+        await sha256Hex(key),
+        Date.now(),
+      )
+      .toArray()[0];
+    if (row === undefined) return undefined;
+    const { id, reach, abilities } = keyView(row);
+    return { id, accountId: row.account_id, reach, abilities };
+  }
+
+  /**
+   * The names of the account's keys among `ids`, revoked ones too: a vault's
+   * history still names a key after it stops working.
+   */
+  keyNames(accountId: string, ids: readonly string[]): Record<string, string> {
+    const rows = this.sql
+      .exec<{ id: string; name: string }>(
+        `SELECT id, name FROM integration_keys WHERE account_id = ? AND id IN (${ids.map(() => "?").join(", ")})`,
+        accountId,
+        ...ids,
+      )
+      .toArray();
+    return Object.fromEntries(rows.map((row) => [row.id, row.name]));
+  }
+
+  /** Records that a service used the key `keyId` just now. */
+  keyUsed(keyId: string): void {
+    this.sql.exec("UPDATE integration_keys SET last_used_at = ? WHERE id = ?", Date.now(), keyId);
   }
 }

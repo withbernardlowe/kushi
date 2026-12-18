@@ -42,7 +42,7 @@ import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts
 import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { useNotices } from "../notice/notices.ts";
-import { OFFLINE_RENAME, useMovingWaits } from "./remote-status.ts";
+import { OFFLINE_RENAME, useMovingWaits, useNewKeyPage } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
@@ -315,6 +315,7 @@ export const FileTree = () => {
   const notices = useNotices();
   /** Offline on a remote vault, renaming and moving wait for the connection. */
   const movingWaits = useMovingWaits();
+  const newKey = useNewKeyPage();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   /** The entry the move dialog (搬移到…) is open for. */
@@ -669,6 +670,7 @@ export const FileTree = () => {
         onRename={startRenaming}
         onMove={startMoving}
         offline={movingWaits}
+        newKey={newKey}
         onClose={(path) => {
           setMenu(undefined);
           focusRow(path);

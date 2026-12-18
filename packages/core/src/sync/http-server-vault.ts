@@ -61,6 +61,8 @@ export type ErrorBody = {
   readonly server?: number;
   /** not_found and already_exists of a move: the path, `from` or `to`, the error is about. */
   readonly path?: string;
+  /** forbidden, within reach: the ability (能力) the credential lacks. */
+  readonly missing?: "read" | "append" | "write";
 };
 
 /** The body of a move: `POST` to `apiPaths.move`. */
@@ -69,6 +71,20 @@ export type MoveBody = {
   readonly to: string;
   readonly links: "rewrite" | "keep";
   readonly expected?: string;
+};
+
+/**
+ * The body of an append: the text, and the heading (`# records`) of the
+ * section it goes at the end of; without one it goes at the end of the note.
+ */
+export type AppendBody = { readonly heading?: string; readonly text: string };
+
+/** What an append did: the note's new version and hash, and whether it made the note or the heading. */
+export type AppendResult = {
+  readonly version: string;
+  readonly hash: string;
+  readonly created: boolean;
+  readonly headingAdded: boolean;
 };
 
 /** A vault on a server, as `GET /api/vaults` lists it. */
@@ -106,6 +122,12 @@ export const apiPaths = {
    */
   notes: (vault: string) => `${vaultPath(vault)}/notes`,
   move: (vault: string) => `${vaultPath(vault)}/move`,
+  /**
+   * POST: appends to a note (追加), the body an `AppendBody`, answering an
+   * `AppendResult`: 201 when it created the note, else 200.
+   */
+  append: (vault: string, path: string) =>
+    `${vaultPath(vault)}/append?path=${encodeURIComponent(path)}`,
   search: (vault: string, query: string) =>
     `${vaultPath(vault)}/search?q=${encodeURIComponent(query)}`,
   /** GET: the file's history, as `{ versions }`. */

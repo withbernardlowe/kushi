@@ -4,17 +4,17 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env.ts";
 import { accountGrants, type GrantView } from "../oauth/grants.ts";
-import type { AccountView, PasskeySummary } from "./account-object.ts";
+import { type AccountView, MAX_NAME_LENGTH, type PasskeySummary } from "./account-object.ts";
 import { accounts, currentAccount } from "./session.ts";
-
-/** `text` safe inside HTML text and attribute values. */
-export const escape = (text: string): string =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { KeyView } from "../access/integration-keys.ts";
+import { escape } from "./html.ts";
+import {
+  KEYS_SCRIPT,
+  keysMissingTargets,
+  keysSection,
+  prefillKeyForm,
+} from "./integration-keys-page.ts";
 
 // The design system's tokens (apps/web/src/app/styles/tokens.css) these
 // pages use, copied: the server cannot reach the app's built CSS.
@@ -79,10 +79,10 @@ input {
   background: var(--paper-raised);
   color: var(--ink);
 }
-form.inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+form.inline:not([hidden]) { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
 label { display: grid; gap: 4px; font: var(--ui-section); color: var(--ink-muted); }
-ul.passkeys, ul.grants { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
-ul.passkeys li, ul.grants li {
+ul.passkeys, ul.grants, ul.keys { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--line); }
+ul.passkeys li, ul.grants li, ul.keys li {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -90,8 +90,36 @@ ul.passkeys li, ul.grants li {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
-.passkey-name, .grant-name { font: var(--ui-body); color: var(--ink); }
-.passkey-meta, .grant-meta { font: var(--ui-section); color: var(--ink-muted); }
+.passkey-name, .grant-name, .key-name { font: var(--ui-body); color: var(--ink); }
+.passkey-meta, .grant-meta, .key-meta { font: var(--ui-section); color: var(--ink-muted); }
+.key-meta.warn { color: var(--warn); }
+.key-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.key-rename { margin: 4px 0; }
+.nested { padding-inline-start: 24px; }
+.hint { font: var(--ui-section); color: var(--ink-quote); margin: 0; }
+.path-field:not([hidden]) { display: grid; gap: 4px; padding-inline-start: 24px; }
+.path-field input { font-family: var(--font-mono); }
+label.choice:has(input:disabled) { color: var(--ink-muted); opacity: 0.6; }
+form.card:not([hidden]) {
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+}
+form.card fieldset { margin: 0; }
+.card-title { font: var(--ui-body); font-weight: 600; color: var(--ink); }
+.key-shown { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; }
+.key-shown code {
+  flex: 1;
+  min-width: 0;
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
 .weak {
   font: var(--ui-section);
   color: var(--warn);
@@ -185,10 +213,10 @@ const run = (button, action) => {
   });
 };
 for (const time of document.querySelectorAll("time[datetime]")) {
-  time.textContent = new Date(time.dateTime).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  time.textContent = new Date(time.dateTime).toLocaleString(
+    undefined,
+    "day" in time.dataset ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" },
+  );
 }
 
 const page = document.body.dataset.page;
@@ -200,7 +228,7 @@ for (const button of document.querySelectorAll("[data-revoke-grant]")) {
     location.reload();
   });
 }
-if (!supported()) {
+${KEYS_SCRIPT}if (!supported()) {
   for (const button of document.querySelectorAll("[data-passkey]")) button.disabled = true;
   say("這個瀏覽器不支援 passkey。請改用新版的 Chrome、Edge、Safari 或 Firefox。");
 } else if (page === "setup") {
@@ -304,6 +332,12 @@ export type PageOptions = {
   readonly formTargets?: readonly string[];
   /** Whether the page runs the passkey script; only the passkey pages need it. */
   readonly script?: boolean;
+  /**
+   * Whether the title starts with Kushi. 1Password names a new passkey after
+   * the page's title rather than `rp.name`, so the pages that register one put
+   * Kushi first.
+   */
+  readonly kushiFirst?: boolean;
 };
 
 /** A page of the server's own, in the design system's look. */
@@ -323,7 +357,7 @@ export const page = (
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>${escape(title)} – Kushi</title>
+<title>${options.kushiFirst === true ? `Kushi – ${escape(title)}` : `${escape(title)} – Kushi`}</title>
 <style nonce="${nonce}">${STYLE}</style>
 </head>
 <body${attributes}>
@@ -362,6 +396,7 @@ const setupPage = (): Response =>
 <p>用這個網址為這台 Kushi 伺服器註冊一把 passkey。網址只能用一次，之後都用 passkey 登入。</p>
 <p class="muted">passkey 綁定這個網域。之後換網域，要用部署精靈重新註冊。</p>
 <button type="button" class="primary" id="register" data-passkey>註冊 passkey</button>`,
+    { kushiFirst: true },
   );
 
 /** Where to go after signing in: a path on this server, nothing else. */
@@ -450,9 +485,13 @@ kushi import &lt;資料夾&gt; --server ${escape(origin)} --create &lt;名稱&gt
 const accountPage = (
   account: AccountView,
   grants: readonly GrantView[],
+  keys: readonly KeyView[],
+  missing: ReadonlySet<string>,
+  vaults: readonly VaultSummary[],
   rpId: string,
-  firstVault: string | undefined,
+  origin: string,
 ): Response => {
+  const firstVault = vaults.length === 0 ? firstVaultSection(origin) : undefined;
   const only = account.passkeys.length === 1;
   const anyWeak = account.passkeys.some((passkey) => passkey.weak);
   return page(
@@ -465,7 +504,7 @@ ${
     : ""
 }
 <form id="rename" class="inline">
-<label>帳號名稱<input name="name" value="${escape(account.name)}" required maxlength="64" autocomplete="username"></label>
+<label>帳號名稱<input name="name" value="${escape(account.name)}" required maxlength="${MAX_NAME_LENGTH}" autocomplete="username"></label>
 <button type="submit">改名</button>
 </form>
 <p class="muted">已經存進 passkey 管理工具的名稱不會跟著改。</p>
@@ -477,6 +516,7 @@ ${anyWeak ? `<p class="muted">標成「較弱」的 passkey 用 256-bit 曲線�
 <button type="button" id="add" data-passkey>新增 passkey</button>
 ${firstVault ?? ""}
 ${grantsSection(grants)}
+${keysSection(keys, vaults, missing, Date.now())}
 <footer><button type="button" id="logout">登出</button></footer>`,
   );
 };
@@ -496,15 +536,25 @@ export const authPage = async (
       return loginPage(url);
     case "/account": {
       const account = await currentAccount(request, env);
-      if (account === undefined) return Response.redirect(`${url.origin}/login`, 303);
+      if (account === undefined) {
+        // Signed in, the form is still filled in from the address.
+        const next =
+          url.search === "" ? "" : `?next=${encodeURIComponent(`/account${url.search}`)}`;
+        return Response.redirect(`${url.origin}/login${next}`, 303);
+      }
       const store = accounts(env);
       const vaults = await store.vaults(account.id);
-      return accountPage(
+      const keys = await store.integrationKeys(account.id);
+      const shown = accountPage(
         await store.account(account.id),
         await accountGrants(env, oauth, account.id),
+        keys,
+        await keysMissingTargets(env, keys),
+        vaults,
         url.hostname,
-        vaults.length === 0 ? firstVaultSection(url.origin) : undefined,
+        url.origin,
       );
+      return prefillKeyForm(shown, url, vaults);
     }
     default:
       return undefined;
