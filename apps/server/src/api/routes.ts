@@ -21,6 +21,7 @@ import {
   abilitiesOf,
   access,
   actorOf,
+  namedVersions,
   type Credential,
   inReach,
   reachableVaults,
@@ -348,8 +349,12 @@ class Api {
           reply(200, written),
         );
       }
-      case "GET history":
-        return answer(await vault.history(path), (versions) => reply(200, { versions }));
+      case "GET history": {
+        const history = await vault.history(path);
+        if (history._tag === "Err") return answer(history, () => reply(200, {}));
+        const versions = await namedVersions(this.env, this.credential.accountId, history.value);
+        return reply(200, { versions });
+      }
       case "GET version":
         return answer(
           await vault.readVersion(path, url.searchParams.get("id") ?? ""),

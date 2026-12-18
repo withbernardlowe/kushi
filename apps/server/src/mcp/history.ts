@@ -5,7 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { isWithin, parseNotePath } from "@kushi/core/core/vault/index.ts";
-import { actorOf } from "../access/access.ts";
+import { actorOf, namedVersions } from "../access/access.ts";
 import { failure, type McpGrant, openVault, success } from "./grant.ts";
 import { atNote, PATH, refusal, VAULT_ID, VERSION } from "./notes.ts";
 
@@ -63,8 +63,9 @@ export const registerHistoryTools = (server: McpServer, grant: McpGrant): void =
       atNote(grant, id, raw, "read", async (vault, path) => {
         const history = await vault.history(path);
         if (history._tag === "Err") return refusal(history.error, raw);
+        const versions = await namedVersions(grant.env, grant.credential.accountId, history.value);
         return success({
-          versions: history.value.map((version) => ({ ...version, savedAt: iso(version.savedAt) })),
+          versions: versions.map((version) => ({ ...version, savedAt: iso(version.savedAt) })),
         });
       }),
   );

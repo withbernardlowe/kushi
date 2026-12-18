@@ -6,9 +6,11 @@
 import type { OAuthResourceAuth } from "@cloudflare/workers-oauth-provider";
 import { isWithin, type NotePath } from "@kushi/core/core/vault/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { HistoryVersion } from "@kushi/core/sync/protocol.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { Env } from "../env.ts";
 import { accounts } from "../auth/session.ts";
+import type { SavedVersion } from "../vault/vault-object.ts";
 
 /**
  * What a credential may do. `write` (overwrite, create, delete) includes
@@ -73,6 +75,8 @@ export const abilitiesOf = (credential: Credential): readonly Ability[] => {
   }
 };
 
+const KEY_ACTOR = "key:";
+
 /**
  * Who changed a file, for a vault's history and its live connections: the
  * grant, or the key with a prefix that no grant ID has.
@@ -82,11 +86,15 @@ export const actorOf = (credential: Credential): string => {
     case "Grant":
       return credential.grantId;
     case "IntegrationKey":
-      return `key:${credential.keyId}`;
+      return `${KEY_ACTOR}${credential.keyId}`;
     default:
       return unreachable(credential);
   }
 };
+
+/** The integration key behind an actor `actorOf` gave, if it was one. */
+export const keyOfActor = (actor: string): string | undefined =>
+  actor.startsWith(KEY_ACTOR) ? actor.slice(KEY_ACTOR.length) : undefined;
 
 /**
  * Whether the reach takes in the vault `vaultId` and, when given, the path
@@ -138,4 +146,32 @@ export const access = async (
   return abilitiesOf(credential).includes(request.need)
     ? { _tag: "Allowed" }
     : { _tag: "MissingAbility", missing: request.need };
+};
+
+/** A version of a file as the API and MCP give it: the key that saved it, by name, if a key did. */
+export type NamedVersion = HistoryVersion & {
+  readonly integrationKey?: { readonly id: string; readonly name: string };
+};
+
+/**
+ * The versions of a vault of `accountId`, with each key that saved one
+ * named as it is called now; who else saved a version stays unsaid.
+ */
+export const namedVersions = async (
+  env: Env,
+  accountId: string,
+  versions: readonly SavedVersion[],
+): Promise<NamedVersion[]> => {
+  const ids = [
+    ...new Set(versions.map((version) => keyOfActor(version.device) ?? "").filter(Boolean)),
+  ];
+  const names: Record<string, string> =
+    ids.length === 0 ? {} : await accounts(env).keyNames(accountId, ids);
+  return versions.map(({ device, ...version }) => {
+    const id = keyOfActor(device);
+    const name = id === undefined ? undefined : names[id];
+    return id === undefined || name === undefined
+      ? version
+      : { ...version, integrationKey: { id, name } };
+  });
 };

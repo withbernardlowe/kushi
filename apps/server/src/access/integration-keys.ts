@@ -45,7 +45,13 @@ export type KeyView = {
   readonly abilities: readonly Ability[];
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
+  /** When the key stops working by itself; null: never. */
+  readonly expiresAt: number | null;
 };
+
+/** Whether the key has stopped working by itself at `now`. */
+export const isExpired = (key: Pick<KeyView, "expiresAt">, now: number): boolean =>
+  key.expiresAt !== null && key.expiresAt <= now;
 
 /** A key's reach and abilities as stored, in JSON. */
 export const storedReach = (reach: Reach): string => JSON.stringify(reach);
@@ -81,6 +87,8 @@ export type KeyForm = {
   readonly name: string;
   readonly reach: Reach;
   readonly abilities: readonly Ability[];
+  /** When the key stops working, in milliseconds since the epoch; null: never. */
+  readonly expiresAt: number | null;
 };
 
 /** The form, or why it is not one, in words for the owner. */
@@ -92,8 +100,10 @@ const invalid = (message: string): ParsedKeyForm => ({ _tag: "Invalid", message 
 
 /**
  * The form's JSON body: `{ name, vaults: "all" | string[], abilities,
- * reach?: "vault" | "folder" | "file", path? }`. A reach of a folder or a
- * file needs exactly one vault and a note path in it. The name and the
+ * reach?: "vault" | "folder" | "file", path?, expiresAt?: number | null }`.
+ * A reach of a folder or a file needs exactly one vault and a note path in
+ * it. The page sends the expiry as the end of the day picked, in the
+ * owner's time zone, in milliseconds since the epoch. The name and the
  * vaults are checked against the account when the key is made.
  */
 export const parseKeyForm = (value: unknown): ParsedKeyForm => {
@@ -102,6 +112,14 @@ export const parseKeyForm = (value: unknown): ParsedKeyForm => {
   const name = value["name"];
   const vaults = value["vaults"];
   const abilities = value["abilities"];
+  const expiry = value["expiresAt"] ?? null;
+  const expiresAt =
+    expiry === null
+      ? null
+      : typeof expiry === "number" && Number.isSafeInteger(expiry)
+        ? expiry
+        : undefined;
+  if (expiresAt === undefined) return invalid("到期日要是一天的結束時間，或不設。");
   const kind = value["reach"] ?? "vault";
   if (typeof name !== "string" || !Array.isArray(abilities) || abilities.length === 0) {
     return incomplete;
@@ -113,7 +131,7 @@ export const parseKeyForm = (value: unknown): ParsedKeyForm => {
   }
   const form = (reach: Reach): ParsedKeyForm => ({
     _tag: "Form",
-    form: { name, reach, abilities: chosen },
+    form: { name, reach, abilities: chosen, expiresAt },
   });
   if (vaults !== "all" && !Array.isArray(vaults)) return incomplete;
   const ids = vaults === "all" ? [] : vaults.filter((id) => typeof id === "string");
@@ -131,8 +149,8 @@ export const parseKeyForm = (value: unknown): ParsedKeyForm => {
   return form({ _tag: kind === "folder" ? "Folder" : "File", vault, path: path.value });
 };
 
-/** A key as the routes answer it: the form's shape, with what the server adds. */
-export const keyJson = (key: KeyView): Record<string, unknown> => ({
+/** A key as the routes answer it at `now`: the form's shape, with what the server adds. */
+export const keyJson = (key: KeyView, now: number): Record<string, unknown> => ({
   id: key.id,
   name: key.name,
   vaults: reachedVaults(key.reach),
@@ -142,4 +160,6 @@ export const keyJson = (key: KeyView): Record<string, unknown> => ({
   abilities: key.abilities,
   createdAt: key.createdAt,
   lastUsedAt: key.lastUsedAt,
+  expiresAt: key.expiresAt,
+  expired: isExpired(key, now),
 });

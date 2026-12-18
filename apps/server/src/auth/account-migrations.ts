@@ -107,4 +107,9 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
     `);
     sql.exec("CREATE INDEX integration_keys_by_account ON integration_keys (account_id)");
   },
+  (sql) => {
+    // When a key stops working by itself: the end of the day the owner
+    // picked, in milliseconds since the epoch. NULL: never.
+    sql.exec("ALTER TABLE integration_keys ADD COLUMN expires_at INTEGER");
+  },
 ];

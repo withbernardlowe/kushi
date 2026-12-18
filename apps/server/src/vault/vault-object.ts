@@ -71,6 +71,12 @@ type FileRow = {
   text: string | null;
 };
 
+/**
+ * A version in a file's history, and who saved it: the `device` the
+ * write came with (see `actorOf`), "" when nobody said.
+ */
+export type SavedVersion = HistoryVersion & { readonly device: string };
+
 type HistoryRow = {
   seq: number;
   path: string;
@@ -567,17 +573,22 @@ export class VaultObject extends DurableObject {
     return done({ content, version: row.version, hash: row.hash });
   }
 
-  /** The history of the file at `path`, newest first. */
-  history(path: NotePath): Outcome<HistoryVersion[]> {
+  /** The history of the file at `path`, newest first, with who saved each version. */
+  history(path: NotePath): Outcome<SavedVersion[]> {
     if (this.row(path)?.kind !== "file") return refused("not_found");
     this.purge();
     const versions = this.sql
       .exec<HistoryRow>(
-        "SELECT seq, saved_at, hash FROM history WHERE path = ? ORDER BY seq DESC",
+        "SELECT seq, saved_at, hash, device FROM history WHERE path = ? ORDER BY seq DESC",
         path,
       )
       .toArray()
-      .map((row) => ({ id: String(row.seq), savedAt: row.saved_at, hash: row.hash }));
+      .map((row) => ({
+        id: String(row.seq),
+        savedAt: row.saved_at,
+        hash: row.hash,
+        device: row.device,
+      }));
     return done(versions);
   }
 
