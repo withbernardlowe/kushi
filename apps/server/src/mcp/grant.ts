@@ -23,12 +23,13 @@ export const success = (value: Record<string, unknown>): CallToolResult => ({
 
 /**
  * Why a tool refused: an error of the sync protocol, or one only tools have
- * (a path that cannot be in a vault, a file that is not UTF-8 text, arguments
+ * (a path that cannot be in a vault, a file that is not a note or not UTF-8 text, arguments
  * the API would answer `invalid_request` to).
  */
 export type ToolError =
   | Pick<ErrorBody, "error" | "current">
-  | { readonly error: "invalid_path" | "not_text" | "invalid_request" };
+  | { readonly error: "invalid_path" | "not_a_note" | "not_text" | "invalid_request" }
+  | { readonly error: "too_large"; readonly size: number; readonly limit: number };
 
 /** A tool's refusal: its error code, and a sentence an agent can act on. */
 export const failure = (body: ToolError, message: string): CallToolResult => ({

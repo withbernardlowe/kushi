@@ -96,16 +96,22 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     "read_note",
     {
       description:
-        "Reads a note's text and its version. Pass the version to write_note or " +
+        "Reads a note's (`.md`) text and its version; read any other file with read_file. Pass the version to write_note or " +
         "delete_note, so they change the note only if nobody else did meanwhile.",
       inputSchema: z.object({ vault: VAULT_ID, path: PATH }),
       annotations: { readOnlyHint: true },
     },
     async ({ vault: id, path: raw }) =>
       atNote(grant, id, raw, "read", async (vault, path) => {
+        if (!isNote(path)) {
+          return failure(
+            { error: "not_a_note" },
+            `"${raw}" is not a note (\`.md\`); read it with read_file.`,
+          );
+        }
         const read = await vault.read(path);
         if (read._tag === "Err") return refusal(read.error, raw);
-        // An attachment, or a .md file not in UTF-8, has no text.
+        // A .md file not in UTF-8 is an attachment, with no text.
         const text = read.value.text;
         if (text === null) {
           return failure({ error: "not_text" }, `"${raw}" is not UTF-8 text.`);
