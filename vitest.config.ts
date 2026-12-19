@@ -51,6 +51,7 @@ export default defineConfig({
               SETUP_CODE: "test-setup-code",
               RECOVERY_CODE: "test-recovery-code",
               TEST_SIZE_LIMITS: { note: 16_384, unhashedUpload: 32_768, attachment: 49_152 },
+              TEST_READ_LIMITS: { text: 1_000, image: 2_000, other: 4_000 },
             },
           },
         }),

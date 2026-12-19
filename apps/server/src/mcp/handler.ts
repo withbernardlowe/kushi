@@ -7,6 +7,7 @@ import type { OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { grantCredential } from "../oauth/grant.ts";
+import { registerFileTools } from "./files.ts";
 import type { McpGrant } from "./grant.ts";
 import { registerHistoryTools } from "./history.ts";
 import { registerNoteTools } from "./notes.ts";
@@ -18,6 +19,7 @@ export const MCP_ROUTE = "/mcp";
 const kushiMcpServer = (grant: McpGrant): McpServer => {
   const server = new McpServer({ name: "kushi", version: "1.0.0" });
   registerNoteTools(server, grant);
+  registerFileTools(server, grant);
   registerSearchTools(server, grant);
   registerHistoryTools(server, grant);
   return server;

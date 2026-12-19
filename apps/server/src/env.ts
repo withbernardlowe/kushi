@@ -1,5 +1,6 @@
 import type { SizeLimits } from "@kushi/core/sync/limits.ts";
 import type { AccountObject } from "./auth/account-object.ts";
+import type { ReadLimits } from "./mcp/files.ts";
 import type { VaultObject } from "./vault/vault-object.ts";
 
 // What wrangler.jsonc gives the Worker, declared where the Workers types look
@@ -36,6 +37,11 @@ declare global {
        * tests set them (vitest.config.ts), so they need not send 100 MB.
        */
       readonly TEST_SIZE_LIMITS?: SizeLimits;
+      /**
+       * Limits of what MCP's read_file gives in place of `READ_LIMITS`: only
+       * the tests set them (vitest.config.ts).
+       */
+      readonly TEST_READ_LIMITS?: ReadLimits;
     }
     interface GlobalProps {
       mainModule: typeof import("./index.ts");

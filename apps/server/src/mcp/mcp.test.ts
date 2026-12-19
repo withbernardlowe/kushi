@@ -64,7 +64,7 @@ describe("vaults", () => {
 
 /** A vault holding `files`, put there through the API, and an agent's MCP client granted `access` to it. */
 const agentWith = async (
-  files: Record<string, string>,
+  files: Record<string, string | Uint8Array<ArrayBuffer>>,
   access: "read" | "write" = "write",
 ): Promise<{ vault: string; mcp: Client }> => {
   const vault = await createVault(ownerToken, crypto.randomUUID());
@@ -137,6 +137,30 @@ describe("notes", () => {
       content: "# 今天\n天氣很好",
       version: versionIn(listed, "日記/今天.md"),
     });
+  });
+
+  test("reading a file that is not a note points to read_file, even when it is UTF-8 text", async () => {
+    const { vault, mcp } = await agentWith({ "lib/note-png.ts": "export const a = 1;\n" });
+
+    const read = await mcp.callTool({
+      name: "read_note",
+      arguments: { vault, path: "lib/note-png.ts" },
+    });
+
+    expect(read.isError).toBe(true);
+    expect(read.structuredContent).toEqual({ error: "not_a_note" });
+    expect(read.content).toEqual([
+      { type: "text", text: '"lib/note-png.ts" is not a note (`.md`); read it with read_file.' },
+    ]);
+  });
+
+  test("reading a .md file that is not UTF-8 says it has no text", async () => {
+    const { vault, mcp } = await agentWith({ "odd.md": new Uint8Array([0xff, 0xfe, 0x00]) });
+
+    const read = await mcp.callTool({ name: "read_note", arguments: { vault, path: "odd.md" } });
+
+    expect(read.isError).toBe(true);
+    expect(read.structuredContent).toEqual({ error: "not_text" });
   });
 
   test("reading a note that is not there says so", async () => {
@@ -218,6 +242,154 @@ describe("notes", () => {
     expect(deleted.isError).toBeFalsy();
     const listed = await mcp.callTool({ name: "list_notes", arguments: { vault } });
     expect(parsed(listed, LISTING).entries).toEqual([]);
+  });
+});
+
+describe("files", () => {
+  test("reads a text file that is not a note, and a note, with their versions", async () => {
+    const { vault, mcp } = await agentWith(
+      {
+        "lib/supernote/note-png.ts": "export const 點 = 1;\n",
+        Dockerfile: "FROM node\n",
+        "日記/今天.md": "# 今天",
+      },
+      "read",
+    );
+    const listed = await mcp.callTool({ name: "list_notes", arguments: { vault } });
+
+    const read = async (path: string) =>
+      (await mcp.callTool({ name: "read_file", arguments: { vault, path } })).structuredContent;
+
+    expect(await read("lib/supernote/note-png.ts")).toEqual({
+      path: "lib/supernote/note-png.ts",
+      kind: "text",
+      content: "export const 點 = 1;\n",
+      version: versionIn(listed, "lib/supernote/note-png.ts"),
+    });
+    expect(await read("Dockerfile")).toMatchObject({ kind: "text", content: "FROM node\n" });
+    expect(await read("日記/今天.md")).toMatchObject({ kind: "text", content: "# 今天" });
+  });
+  test("gives an image as an image an agent can see", async () => {
+    // The first bytes of a PNG: not UTF-8, so not text.
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { vault, mcp } = await agentWith({ "圖/Photo.PNG": png }, "read");
+    const listed = await mcp.callTool({ name: "list_notes", arguments: { vault } });
+
+    const read = await mcp.callTool({
+      name: "read_file",
+      arguments: { vault, path: "圖/Photo.PNG" },
+    });
+
+    expect(read.isError).toBeFalsy();
+    expect(read.content).toEqual([{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }]);
+    expect(read.structuredContent).toEqual({
+      path: "圖/Photo.PNG",
+      kind: "image",
+      mimeType: "image/png",
+      size: 8,
+      version: versionIn(listed, "圖/Photo.PNG"),
+    });
+  });
+  test("gives any other file as its bytes, with a MIME type told by its extension", async () => {
+    // Not UTF-8: a lone continuation byte.
+    const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x80]);
+    const { vault, mcp } = await agentWith({ "doc/報告.pdf": bytes, "data.bin": bytes }, "read");
+    const listed = await mcp.callTool({ name: "list_notes", arguments: { vault } });
+
+    const pdf = await mcp.callTool({
+      name: "read_file",
+      arguments: { vault, path: "doc/報告.pdf" },
+    });
+    const unknown = await mcp.callTool({
+      name: "read_file",
+      arguments: { vault, path: "data.bin" },
+    });
+
+    expect(pdf.isError).toBeFalsy();
+    expect(pdf.content).toEqual([
+      {
+        type: "resource",
+        resource: {
+          uri: `kushi://${vault}/doc/%E5%A0%B1%E5%91%8A.pdf`,
+          mimeType: "application/pdf",
+          blob: "JVBERoA=",
+        },
+      },
+    ]);
+    expect(pdf.structuredContent).toEqual({
+      path: "doc/報告.pdf",
+      kind: "binary",
+      mimeType: "application/pdf",
+      size: 5,
+      version: versionIn(listed, "doc/報告.pdf"),
+    });
+    expect(unknown.structuredContent).toMatchObject({
+      kind: "binary",
+      mimeType: "application/octet-stream",
+    });
+  });
+  test("gives no content over its limit, with the file's size and the limit", async () => {
+    // vitest.config.ts sets TEST_READ_LIMITS to 1,000 B of text, 2,000 B of image, 4,000 B else.
+    const text = "a".repeat(1_001);
+    const png = new Uint8Array(2_001).fill(0x89);
+    const other = new Uint8Array(4_001).fill(0x80);
+    const { vault, mcp } = await agentWith(
+      {
+        "big.ts": text,
+        "big.md": text,
+        "big.png": png,
+        "big.pdf": other,
+        "fits.pdf": other.subarray(1),
+      },
+      "read",
+    );
+
+    const read = async (path: string) =>
+      await mcp.callTool({ name: "read_file", arguments: { vault, path } });
+
+    const tooLarge = await read("big.ts");
+    expect(tooLarge.isError).toBe(true);
+    expect(tooLarge.structuredContent).toEqual({ error: "too_large", size: 1_001, limit: 1_000 });
+    expect(tooLarge.content).toEqual([
+      {
+        type: "text",
+        text: '"big.ts" is 1,001 bytes; read_file gives text of at most 1,000 bytes.',
+      },
+    ]);
+    expect((await read("big.md")).structuredContent).toEqual({
+      error: "too_large",
+      size: 1_001,
+      limit: 1_000,
+    });
+    expect((await read("big.png")).structuredContent).toEqual({
+      error: "too_large",
+      size: 2_001,
+      limit: 2_000,
+    });
+    expect((await read("big.pdf")).structuredContent).toEqual({
+      error: "too_large",
+      size: 4_001,
+      limit: 4_000,
+    });
+    expect((await read("fits.pdf")).structuredContent).toMatchObject({
+      kind: "binary",
+      size: 4_000,
+    });
+  });
+
+  test("a file not there, or in a vault the grant does not list, is not found", async () => {
+    const { vault, mcp } = await agentWith({ "a.ts": "x" }, "read");
+    const other = await createVault(ownerToken, crypto.randomUUID());
+
+    const answers = await Promise.all([
+      mcp.callTool({ name: "read_file", arguments: { vault, path: "nope.ts" } }),
+      mcp.callTool({ name: "read_file", arguments: { vault: other, path: "a.ts" } }),
+    ]);
+
+    for (const answer of answers) {
+      expect(answer.isError).toBe(true);
+      expect(answer.structuredContent).toEqual({ error: "not_found" });
+    }
   });
 });
 
