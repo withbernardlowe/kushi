@@ -21,7 +21,7 @@ import {
   type ErrorBody,
   parseChangeEvent,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
+import { changesKeptSince, keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
 import { activityEventOf } from "@kushi/core/sync/activity.ts";
 import type {
   ActivityEvent,
@@ -548,11 +548,33 @@ export class VaultObject extends DurableObject {
     return { entries, cursor: this.cursor() };
   }
 
-  /** The changes after `cursor`; undefined when this vault never gave that cursor. */
+  /**
+   * Forgets the changes made 90 days ago (`CHANGES_KEPT_MS`), and those
+   * logged before changes had a time. The newest change stays whatever its
+   * age: the cursor counts to it, and a client that saw it still follows on.
+   * Changes are logged in time order, so the ones forgotten are the oldest.
+   */
+  private forgetOldChanges(): void {
+    this.sql.exec(
+      `DELETE FROM changes WHERE seq < COALESCE(
+         (SELECT MIN(seq) FROM changes WHERE at >= ?),
+         (SELECT MAX(seq) FROM changes))`,
+      changesKeptSince(Date.now()),
+    );
+  }
+
+  /**
+   * The changes after `cursor`; undefined when this vault never gave that
+   * cursor, or the changes after it are forgotten.
+   */
   changesSince(cursor: string): Changes | undefined {
+    this.forgetOldChanges();
     const seen = Number(cursor);
     const last = Number(this.cursor());
-    if (!/^\d+$/.test(cursor) || seen > last) return undefined;
+    const oldest = this.sql
+      .exec<{ seq: number | null }>("SELECT MIN(seq) AS seq FROM changes")
+      .one().seq;
+    if (!/^\d+$/.test(cursor) || seen > last || seen < (oldest ?? 1) - 1) return undefined;
     const changes = this.sql
       .exec<{ event: string }>("SELECT event FROM changes WHERE seq > ? ORDER BY seq", seen)
       .toArray()
@@ -923,12 +945,15 @@ export class VaultObject extends DurableObject {
   ): { entries: LoggedActivity[]; more: boolean } {
     const below = before === undefined ? Number.MAX_SAFE_INTEGER : Number(before);
     if (!Number.isSafeInteger(below)) return { entries: [], more: false };
+    this.forgetOldChanges();
+    // The newest change outlives the 90 days (see `forgetOldChanges`), but not here.
     const rows = this.sql
       .exec<{ seq: number; event: string; actor: string; at: number }>(
         `SELECT seq, event, actor, at FROM changes
-         WHERE seq < ? AND actor IS NOT NULL AND at IS NOT NULL
+         WHERE seq < ? AND actor IS NOT NULL AND at >= ?
          ORDER BY seq DESC LIMIT ?`,
         below,
+        changesKeptSince(Date.now()),
         limit + 1,
       )
       .toArray();

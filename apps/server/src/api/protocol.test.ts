@@ -20,6 +20,7 @@ import { SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
 import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
 import {
   API_VERSION,
+  CursorExpired,
   Forbidden,
   IncompatibleApiVersion,
   ServerFailed,
@@ -225,6 +226,31 @@ describe("over HTTP", () => {
     const read = await client(vault, undefined, async () => key).activity();
 
     expect(read._tag === "Err" ? read.error : undefined).toEqual(new Forbidden());
+  });
+
+  test("changes logged before changes had a device and a time are not in the activity log, and are forgotten", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    // As the change log held them before the migration that added `actor` and `at`.
+    await runInDurableObject(env.VAULT.get(env.VAULT.idFromName(vault)), (_object, state) => {
+      for (const path of ["舊.md", "更舊.md"]) {
+        state.storage.sql.exec(
+          "INSERT INTO changes (event) VALUES (?)",
+          JSON.stringify({ type: "create", entry: { kind: "folder", path } }),
+        );
+      }
+    });
+    const server = client(vault);
+    must(await server.create(notePath("新.md"), encodeUtf8("一")));
+
+    const read = must(await server.activity());
+    const fromBefore = await server.changesSince("0");
+
+    expect(read.entries.map(({ event }) => ("path" in event ? event.path : event.from))).toEqual([
+      "新.md",
+    ]);
+    expect(fromBefore._tag === "Err" ? fromBefore.error : undefined).toEqual(
+      new CursorExpired("0"),
+    );
   });
 
   test("a cursor this vault never gave is gone (410, cursor_expired)", async () => {

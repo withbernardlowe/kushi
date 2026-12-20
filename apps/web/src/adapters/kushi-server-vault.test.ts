@@ -86,6 +86,46 @@ describe("a vault whose server no longer knows the cursor", () => {
     ]);
   });
 
+  test("keeps the changes waiting to be sent, and sends them, rather than taking them as deleted", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } });
+    let reachable = true;
+    const offline = () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : offline()),
+      changesSince: async (cursor) => (reachable ? memory.changesSince(cursor) : offline()),
+      write: async (path, content, expected) =>
+        reachable ? memory.write(path, content, expected) : offline(),
+      create: async (path, content) => (reachable ? memory.create(path, content) : offline()),
+    };
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events });
+    await vault.listTree();
+    const a = await vault.readNote(notePath("a.md"));
+    if (a._tag === "Err") return panic("a.md is not readable");
+
+    reachable = false;
+    await vault.writeNote(notePath("a.md"), "二", a.value.version);
+    await vault.createNote(notePath("新.md"), "這台寫的");
+    memory.forgetCursors();
+    reachable = true;
+    events.dispatchEvent(new Event("online"));
+    const tree = await vault.listTree();
+
+    expect(tree._tag === "Ok" ? tree.value.map((node) => node.name) : tree).toEqual([
+      "a.md",
+      "新.md",
+    ]);
+    const textOnServer = async (raw: string) => {
+      const read = await memory.read(notePath(raw));
+      return read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : read;
+    };
+    await vi.waitFor(async () => {
+      expect([await textOnServer("a.md"), await textOnServer("新.md")]).toEqual(["二", "這台寫的"]);
+    });
+    return undefined;
+  });
+
   test("is watched again from a new listing", async () => {
     const server = createMemoryServerVault({ files: { "a.md": "一" } });
     const { capabilities } = kushiServerAdapter("筆記", server, { reconnectWait: async () => {} });
