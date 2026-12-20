@@ -198,7 +198,6 @@ export const localCopyAdapter = (
   const { folder, server } = options;
   const files = fileSystemVault(folder);
   const now = options.now ?? (() => new Date());
-  const reportsToSend = reportQueue(server, now);
   const syncDelay = options.syncDelay ?? 500;
   const retryEvery = options.retryEvery ?? 15_000;
   const lookEvery = options.lookEvery ?? 10_000;
@@ -207,6 +206,18 @@ export const localCopyAdapter = (
     options.exclusively ??
     (<T>(run: () => Promise<T>): Promise<T> =>
       navigator.locks.request(`kushi-local-copy ${options.origin} ${options.vaultId}`, run));
+  // Reports such as an import's result are kept with the folder's sync state,
+  // which each sync sends what is left of: after a reload, or once back online.
+  const reportsKept = reportQueue(server, now, {
+    update: (change) =>
+      exclusively(async () => {
+        const read = await readSyncState(folder);
+        if (read._tag === "Err") return undefined;
+        const next = { ...read.value, reports: change(read.value.reports) };
+        const written = await writeSyncState(folder, next);
+        return written._tag === "Err" ? undefined : next.reports;
+      }),
+  });
 
   let online = true;
   let syncing = false;
@@ -342,7 +353,6 @@ export const localCopyAdapter = (
           fromServer.clear();
           lastSynced = now();
           options.synced?.(lastSynced);
-          reportsToSend.send();
           const { report, sent } = synced.value;
           // A file the sync leaves out is changed in the folder all the
           // same, by another program: the first sync to leave it out says so.
@@ -555,7 +565,7 @@ export const localCopyAdapter = (
       retryAt: () => retryAt,
       retryNow: () => void sync(),
       activity: (query) => server.activity(query),
-      report: reportsToSend.report,
+      report: (event) => void reportsKept.report(event),
       offlineAccess: () => "folder",
       setOfflineAccess: (access) => {
         options.offlineAccess.write(access);

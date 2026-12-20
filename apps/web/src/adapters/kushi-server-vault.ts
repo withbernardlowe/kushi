@@ -51,8 +51,6 @@ import {
   type ReportState,
   type MoveOptions,
   NO_REPORT_STATE,
-  reportOf,
-  sendReports,
   type UnsyncedReason,
   writeRedoingRelinks,
   type Unsubscribe,
@@ -77,7 +75,7 @@ import {
   type PendingChange,
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
-import type { ReportEvent } from "@kushi/core/sync/protocol.ts";
+import { reportQueue } from "./report-queue.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
@@ -409,7 +407,7 @@ export const kushiServerAdapter = (
     try {
       const refreshed = await refreshList();
       if (refreshed._tag === "Ok" && pending.length === 0) lastSynced = now();
-      if (refreshed._tag === "Ok") void sendUnsentReports();
+      if (refreshed._tag === "Ok") void reportsKept.send();
       return refreshed;
     } finally {
       refreshing -= 1;
@@ -667,10 +665,14 @@ export const kushiServerAdapter = (
 
   // Reports (回報) of changes the server will not take ------------------------
 
-  const keepReports = async (next: ReportState) => {
-    reports = next;
-    await cache.writeReports(reports);
-  };
+  const reportsKept = reportQueue(server, now, {
+    update: async (change) => {
+      await loaded();
+      reports = change(reports);
+      await cache.writeReports(reports);
+      return reports;
+    },
+  });
 
   /**
    * Reports the change waiting at `path` as not synced, for `reason`, when
@@ -678,58 +680,26 @@ export const kushiServerAdapter = (
    * only reason a change waits for here (a server failing takes the vault
    * offline), so a reported change never needs reporting anew.
    */
-  const reportUnsynced = async (path: NotePath, reason: UnsyncedReason) => {
-    if (reports.reported.some((each) => each.path === path)) return;
-    const at = now().getTime();
-    await keepReports({
-      reported: [...reports.reported, { path, reason: reason._tag }],
-      unsent: [...reports.unsent, reportOf({ type: "unsynced", path, reason }, at)],
-    });
-    void sendUnsentReports();
-  };
+  const reportUnsynced = (path: NotePath, reason: UnsyncedReason) =>
+    void reportsKept.update((reported) =>
+      reported.some((each) => each.path === path)
+        ? { reported, events: [] }
+        : {
+            reported: [...reported, { path, reason: reason._tag }],
+            events: [{ type: "unsynced", path, reason }],
+          },
+    );
 
   /** Reports the change at `path`, reported as not synced, as gone to the server. */
-  const reportResolved = async (path: NotePath) => {
-    if (!reports.reported.some((each) => each.path === path)) return;
-    const at = now().getTime();
-    await keepReports({
-      reported: reports.reported.filter((each) => each.path !== path),
-      unsent: [...reports.unsent, reportOf({ type: "resolved", path, how: "synced" }, at)],
-    });
-    void sendUnsentReports();
-  };
-
-  /** Reports `event`, such as an import's result, which happened now: kept until sent. */
-  const reportEvent = (event: ReportEvent) => {
-    void (async () => {
-      await loaded();
-      await keepReports({
-        ...reports,
-        unsent: [...reports.unsent, reportOf(event, now().getTime())],
-      });
-      await sendUnsentReports();
-    })();
-  };
-
-  /** Sends the reports not sent yet; those that do not get there wait for the next time. */
-  let reporting: Promise<void> | undefined;
-  const sendUnsentReports = (): Promise<void> => {
-    reporting ??= (async () => {
-      while (reports.unsent.length > 0) {
-        const sending = reports.unsent;
-        const left = new Set((await sendReports(server, sending)).map((report) => report.id));
-        const gone = new Set(sending.flatMap((report) => (left.has(report.id) ? [] : [report.id])));
-        await keepReports({
-          ...reports,
-          unsent: reports.unsent.filter((report) => !gone.has(report.id)),
-        });
-        if (left.size > 0) return;
-      }
-    })().finally(() => {
-      reporting = undefined;
-    });
-    return reporting;
-  };
+  const reportResolved = (path: NotePath) =>
+    void reportsKept.update((reported) =>
+      reported.some((each) => each.path === path)
+        ? {
+            reported: reported.filter((each) => each.path !== path),
+            events: [{ type: "resolved", path, how: "synced" }],
+          }
+        : { reported, events: [] },
+    );
 
   /** Sends the pending list in order, one change at a time; one run at once. */
   let sending: Promise<void> | undefined;
@@ -745,12 +715,12 @@ export const kushiServerAdapter = (
         if (outcome._tag === "stop") {
           if (outcome.tooLarge !== undefined && "text" in change) {
             const size = encodeUtf8(change.text).byteLength;
-            await reportUnsynced(change.path, { _tag: "TooLarge", size, limit: outcome.tooLarge });
+            reportUnsynced(change.path, { _tag: "TooLarge", size, limit: outcome.tooLarge });
           }
           return;
         }
         settle(change, outcome.version);
-        if ("text" in change) await reportResolved(change.path);
+        if ("text" in change) reportResolved(change.path);
         sentAny = true;
         await savePending();
       }
@@ -1140,7 +1110,7 @@ export const kushiServerAdapter = (
       },
       ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
       activity: (query) => server.activity(query),
-      report: reportEvent,
+      report: (event) => void reportsKept.report(event),
     },
   };
   /** Offline, a move by the server waits for the connection too. */
