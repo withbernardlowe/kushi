@@ -2,11 +2,21 @@
 // notes downloaded so far, and the changes not yet sent (待送清單), kept in
 // the browser so the vault opens and can be written offline. It is never
 // the only copy: the server holds everything but the changes waiting, and
-// a cache the browser cleared is built again from the server.
+// a cache the browser cleared is built again from the server. Beside them,
+// what the pending list reported (回報) to the activity log, and the
+// reports not sent yet.
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { parseListEntry } from "@kushi/core/sync/http-server-vault.ts";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
-import type { ContentHash, Cursor, ListEntry, ServerVersion } from "@kushi/core/sync/index.ts";
+import {
+  type ContentHash,
+  type Cursor,
+  type ListEntry,
+  type MirrorReports,
+  NO_MIRROR_REPORTS,
+  type ServerVersion,
+} from "@kushi/core/sync/index.ts";
+import { parseMirrorReports } from "@kushi/core/sync/local-state.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** A note as last downloaded or sent: its text, and the server's version of it. */
@@ -61,6 +71,12 @@ export interface LocalCache {
   readonly writeNotes: (notes: readonly CachedNote[]) => Promise<void>;
   readonly readPending: () => Promise<readonly PendingChange[]>;
   readonly writePending: (pending: readonly PendingChange[]) => Promise<void>;
+  /**
+   * The changes waiting that were reported (回報) as not synced, and the
+   * reports not sent yet: kept so that a page loaded again reports nothing twice.
+   */
+  readonly readReports: () => Promise<MirrorReports>;
+  readonly writeReports: (reports: MirrorReports) => Promise<void>;
 }
 
 /** A cache kept in memory only: for tests, and where nothing is to outlive the page. */
@@ -68,6 +84,7 @@ export const memoryCache = (): LocalCache => {
   let listing: CachedListing | undefined;
   const notes = new Map<NotePath, CachedNote>();
   let pending: readonly PendingChange[] = [];
+  let reports = NO_MIRROR_REPORTS;
   return {
     readListing: async () => listing,
     writeListing: async (value) => {
@@ -82,12 +99,17 @@ export const memoryCache = (): LocalCache => {
     writePending: async (value) => {
       pending = value;
     },
+    readReports: async () => reports,
+    writeReports: async (value) => {
+      reports = value;
+    },
   };
 };
 
 const LISTINGS = "listings";
 const NOTES = "notes";
 const PENDING = "pending";
+const REPORTS = "reports";
 /** The note store's index of its vault, to list one vault's notes. */
 const BY_VAULT = "byVault";
 
@@ -111,12 +133,15 @@ class CacheUnavailable {
 }
 
 const openDatabase = (name: string): Promise<IDBDatabase> => {
-  const request = indexedDB.open(name, 1);
-  request.addEventListener("upgradeneeded", () => {
+  const request = indexedDB.open(name, 2);
+  request.addEventListener("upgradeneeded", (event) => {
     const db = request.result;
-    db.createObjectStore(LISTINGS);
-    db.createObjectStore(PENDING);
-    db.createObjectStore(NOTES, { keyPath: ["vault", "path"] }).createIndex(BY_VAULT, "vault");
+    if (event.oldVersion < 1) {
+      db.createObjectStore(LISTINGS);
+      db.createObjectStore(PENDING);
+      db.createObjectStore(NOTES, { keyPath: ["vault", "path"] }).createIndex(BY_VAULT, "vault");
+    }
+    if (event.oldVersion < 2) db.createObjectStore(REPORTS);
   });
   return settled(request);
 };
@@ -295,6 +320,23 @@ export const indexedDbCache = (database: string, vault: string): LocalCache => {
         "readwrite",
         async (transaction) => {
           transaction.objectStore(PENDING).put(pending, vault);
+        },
+        undefined,
+      ),
+    readReports: () =>
+      run(
+        [REPORTS],
+        "readonly",
+        async (transaction) =>
+          parseMirrorReports(await settled(transaction.objectStore(REPORTS).get(vault))),
+        NO_MIRROR_REPORTS,
+      ),
+    writeReports: (reports) =>
+      run(
+        [REPORTS],
+        "readwrite",
+        async (transaction) => {
+          transaction.objectStore(REPORTS).put(reports, vault);
         },
         undefined,
       ),

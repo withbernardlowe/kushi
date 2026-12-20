@@ -2,11 +2,13 @@ import { describe, expect, test, vi } from "vitest";
 import type { ImportPlan, PlannedFile } from "@kushi/core/core/import/index.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import type { Notice } from "../notice/notices.ts";
-import { kushiServerVault } from "../../adapters/kushi-server-vault.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { kushiServerAdapter, kushiServerVault } from "../../adapters/kushi-server-vault.ts";
+import { err, panic } from "@kushi/core/lib/result/index.ts";
 import {
   createMemoryServerVault,
   type MemoryServerVault,
+  ServerUnreachable,
+  type ServerVault,
   type SizeLimits,
 } from "@kushi/core/sync/index.ts";
 import type { DroppedEntry } from "../../adapters/dropped-entries.ts";
@@ -279,6 +281,49 @@ describe("the result of an import, in the activity log", () => {
         failed: [],
       });
       expect(all.value.problems).toBe(0);
+      return undefined;
+    });
+    return undefined;
+  });
+
+  test("a note too large, imported while offline, is one problem: the import's, not a change left waiting", async () => {
+    const memory = createMemoryServerVault({ files: {} }, { limits: LIMITS });
+    let reachable = true;
+    const offline = async () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : offline()),
+      create: async (...args) => (reachable ? memory.create(...args) : offline()),
+      write: async (...args) => (reachable ? memory.write(...args) : offline()),
+      report: async (reports) => (reachable ? memory.report(reports) : offline()),
+    };
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("工作", server, { limits: LIMITS, events });
+    await vault.listTree();
+    const pending = await readDrop(
+      vault,
+      [droppedFile("短.md", "短"), droppedFile("長.md", "很長很長很長")],
+      undefined,
+    );
+    if (pending._tag === "Err") return panic("the drop reads", pending.error);
+
+    reachable = false;
+    await importInto(vault, pending.value, undefined, new Date(), { limits: LIMITS });
+    reachable = true;
+    events.dispatchEvent(new Event("online"));
+
+    await vi.waitFor(async () => {
+      const problems = await memory.activity({ problems: true });
+      if (problems._tag === "Err") return panic("the activity log reads", problems.error);
+      expect(problems.value.entries.map((entry) => entry.event)).toEqual([
+        {
+          type: "imported",
+          imported: 1,
+          notImported: 1,
+          failed: [{ path: "長.md", reason: { _tag: "TooLarge", size: 18, limit: 10 } }],
+        },
+      ]);
+      expect(await pathsOn(memory)).toEqual(["短.md"]);
       return undefined;
     });
     return undefined;

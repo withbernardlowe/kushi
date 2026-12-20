@@ -13,6 +13,8 @@ import {
   Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter, kushiServerVault } from "./kushi-server-vault.ts";
+import { memoryCache } from "./local-cache.ts";
+import type { RemoteVault } from "./remote-vault.ts";
 
 describeVaultContract(async (seed) =>
   kushiServerVault(
@@ -394,6 +396,153 @@ describe("a report (回報) to the activity log of a vault on a Kushi server", (
     await vault.listTree();
     const again = await memory.activity();
     expect(again._tag === "Ok" ? again.value.entries.length : again).toBe(1);
+    return undefined;
+  });
+});
+
+describe("a change waiting that the server will not take (送不出去的修改)", () => {
+  // The server takes notes of 30 bytes at most; this device does not know it.
+  const limits = { attachment: 1_000, note: 30, unhashedUpload: 1_000 };
+  const tooLarge = "一".repeat(11);
+
+  /** What the server's activity log holds of `path`'s reports, oldest first. */
+  const reportsOn = async (server: ServerVault) => {
+    const read = await server.activity();
+    if (read._tag === "Err") return read;
+    return read.value.entries
+      .map((entry) => entry.event)
+      .filter((event) => event.type === "unsynced" || event.type === "resolved")
+      .toReversed();
+  };
+
+  /** A server that `reachable` takes off the network and back, reports included. */
+  const flaky = (memory: ServerVault) => {
+    const state = { reachable: true, reports: true };
+    const offline = async () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (state.reachable ? memory.list() : offline()),
+      changesSince: async (cursor) => (state.reachable ? memory.changesSince(cursor) : offline()),
+      write: async (...args) => (state.reachable ? memory.write(...args) : offline()),
+      create: async (...args) => (state.reachable ? memory.create(...args) : offline()),
+      apiVersion: async () => (state.reachable ? memory.apiVersion() : offline()),
+      report: async (reports) =>
+        state.reachable && state.reports ? memory.report(reports) : offline(),
+    };
+    return { server, state };
+  };
+
+  /** Writes `text` into `a.md` offline, so it waits, and comes back online. */
+  const writeOffline = async (
+    vault: RemoteVault,
+    state: { reachable: boolean },
+    events: EventTarget,
+    text: string,
+  ) => {
+    await vault.listTree();
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    state.reachable = false;
+    const written = await vault.writeNote(notePath("a.md"), text, read.value.version);
+    if (written._tag === "Err") return panic("a.md was not written");
+    state.reachable = true;
+    events.dispatchEvent(new Event("online"));
+    return written.value;
+  };
+
+  test("too large is reported once, when it starts", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } }, { limits });
+    const { server, state } = flaky(memory);
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events });
+
+    await writeOffline(vault, state, events, tooLarge);
+    await vi.waitFor(async () => expect(await reportsOn(memory)).toHaveLength(1));
+    await vault.listTree();
+    await vault.createNote(notePath("b.md"), "乙");
+
+    expect(await reportsOn(memory)).toEqual([
+      {
+        type: "unsynced",
+        path: "a.md",
+        reason: { _tag: "TooLarge", size: 33, limit: 30 },
+      },
+    ]);
+    const problems = await memory.activity({ problems: true });
+    expect(problems._tag === "Ok" ? problems.value.problems : problems).toBe(1);
+    return undefined;
+  });
+
+  test("once sent after all, is reported resolved", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } }, { limits });
+    const { server, state } = flaky(memory);
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events });
+    const waiting = await writeOffline(vault, state, events, tooLarge);
+    await vi.waitFor(async () => expect(await reportsOn(memory)).toHaveLength(1));
+
+    await vault.writeNote(notePath("a.md"), "短", waiting);
+
+    await vi.waitFor(async () =>
+      expect(await reportsOn(memory)).toEqual([
+        { type: "unsynced", path: "a.md", reason: { _tag: "TooLarge", size: 33, limit: 30 } },
+        { type: "resolved", path: "a.md", how: "synced" },
+      ]),
+    );
+    expect(vault.remote.pending()).toBe(0);
+    return undefined;
+  });
+
+  test("is reported once the server can be reached, when it could not be then", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } }, { limits });
+    const { server, state } = flaky(memory);
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events });
+    state.reports = false;
+    await writeOffline(vault, state, events, tooLarge);
+    await vi.waitFor(async () => {
+      await vault.listTree();
+      expect(vault.remote.pending()).toBe(1);
+    });
+    expect(await reportsOn(memory)).toEqual([]);
+
+    state.reports = true;
+    state.reachable = false;
+    await vault.listTree();
+    state.reachable = true;
+    events.dispatchEvent(new Event("online"));
+
+    await vi.waitFor(async () =>
+      expect(await reportsOn(memory)).toEqual([
+        { type: "unsynced", path: "a.md", reason: { _tag: "TooLarge", size: 33, limit: 30 } },
+      ]),
+    );
+    return undefined;
+  });
+
+  test("is not reported again once the page is loaded again", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } }, { limits });
+    const { server, state } = flaky(memory);
+    const cache = memoryCache();
+    const events = new EventTarget();
+    const before = kushiServerAdapter("筆記", server, { events, cache }).vault;
+    await writeOffline(before, state, events, tooLarge);
+    await vi.waitFor(async () => expect(await reportsOn(memory)).toHaveLength(1));
+
+    const { vault } = kushiServerAdapter("筆記", server, { events: new EventTarget(), cache });
+    await vault.listTree();
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    const larger = await vault.writeNote(notePath("a.md"), "一".repeat(12), read.value.version);
+    if (larger._tag === "Err") return panic("a.md was not written");
+    await vault.listTree();
+
+    expect(vault.remote.pending()).toBe(1);
+    expect(await reportsOn(memory)).toEqual([
+      { type: "unsynced", path: "a.md", reason: { _tag: "TooLarge", size: 33, limit: 30 } },
+    ]);
+    await vault.writeNote(notePath("a.md"), "短", larger.value);
+    await vi.waitFor(async () => expect(await reportsOn(memory)).toHaveLength(2));
     return undefined;
   });
 });
