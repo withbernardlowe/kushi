@@ -1073,13 +1073,15 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
             ? `${event.type} ${event.from} -> ${event.to}`
             : event.type === "write"
               ? `write ${event.path} ${event.reason}`
-              : `${event.type} ${event.kind} ${event.path}`;
+              : event.type === "conflictCopy"
+                ? `conflictCopy ${event.path} of ${event.from}`
+                : `${event.type} ${event.kind} ${event.path}`;
         return `${(at - start) / MINUTE} ${who}: ${what}`;
       });
 
     test("has nothing for what the vault held before", async () => {
       const server = await open({ files: { "a.md": "一", "日記/b.md": "" }, folders: ["空的"] });
-      expect(unwrap(await server.activity())).toEqual({ entries: [] });
+      expect(unwrap(await server.activity())).toEqual({ entries: [], problems: 0 });
     });
 
     test("logs each change to a file or folder, newest first, with when and which device made it", async () => {
@@ -1168,6 +1170,74 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       expect(described(unwrap(await server.activity()).entries, start)).toEqual([
         "0 key 早晨排程: create file a.md",
       ]);
+    });
+
+    test("logs a file created as a conflict copy as one, with the file it was copied from", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "日記/a.md": "一", "附件/b.png": bytes("一") } });
+      const start = Date.now();
+      unwrap(
+        await server.create(notePath("日記/a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("日記/a.md"),
+        }),
+      );
+      unwrap(
+        await server.create(notePath("附件/b 衝突副本.png"), bytes("二"), {
+          conflictOf: notePath("附件/b.png"),
+        }),
+      );
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${opened}: conflictCopy 附件/b 衝突副本.png of 附件/b.png`,
+        `0 ${opened}: conflictCopy 日記/a 衝突副本.md of 日記/a.md`,
+      ]);
+    });
+
+    test("tells a client following the change log that a create is a conflict copy, and of which file", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const { cursor } = unwrap(await server.list());
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      const [created] = unwrap(await server.changesSince(cursor)).changes;
+      expect(created).toMatchObject({
+        type: "create",
+        entry: { kind: "file", path: "a 衝突副本.md" },
+        conflictOf: "a.md",
+      });
+    });
+
+    test("reads only the problems when asked, and counts them on every page", async () => {
+      const server = await open({ files: { "a.md": "一", "b.md": "一" } });
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      unwrap(await server.create(notePath("c.md"), bytes("三")));
+      unwrap(
+        await server.create(notePath("b 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("b.md"),
+        }),
+      );
+      unwrap(await server.create(notePath("d.md"), bytes("四")));
+      const paths = (entries: readonly ActivityEntry[]) =>
+        entries.map(({ event }) => ("path" in event ? event.path : event.type));
+
+      const all = unwrap(await server.activity());
+      const first = unwrap(await server.activity({ problems: true, limit: 1 }));
+      const second = unwrap(
+        await server.activity({ problems: true, limit: 1, before: first.next ?? "" }),
+      );
+
+      expect(paths(all.entries)).toEqual(["d.md", "b 衝突副本.md", "c.md", "a 衝突副本.md"]);
+      expect([paths(first.entries), paths(second.entries)]).toEqual([
+        ["b 衝突副本.md"],
+        ["a 衝突副本.md"],
+      ]);
+      expect(second.next).toBeUndefined();
+      expect([all.problems, first.problems, second.problems]).toEqual([2, 2, 2]);
     });
 
     test("reads a page at a time, each page going on from where the one before it ended", async () => {

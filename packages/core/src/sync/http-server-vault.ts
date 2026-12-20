@@ -131,8 +131,13 @@ export const apiPaths = {
   list: (vault: string) => `${vaultPath(vault)}/list`,
   changes: (vault: string, cursor: string) =>
     `${vaultPath(vault)}/changes?cursor=${encodeURIComponent(cursor)}`,
-  file: (vault: string, path: string) =>
-    `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}`,
+  /**
+   * GET, PUT, DELETE: the file at `path`. A PUT that creates a conflict copy
+   * (衝突副本) says of which file with `conflictOf`; a server that does not
+   * know it ignores it.
+   */
+  file: (vault: string, path: string, conflictOf?: string) =>
+    `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}${conflictOf === undefined ? "" : `&conflictOf=${encodeURIComponent(conflictOf)}`}`,
   folder: (vault: string, path: string) =>
     `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
   /**
@@ -164,6 +169,7 @@ export const apiPaths = {
     const search = [
       ...(query.before === undefined ? [] : [`before=${encodeURIComponent(query.before)}`]),
       ...(query.limit === undefined ? [] : [`limit=${query.limit}`]),
+      ...(query.problems === true ? ["problems=1"] : []),
     ].join("&");
     return `${vaultPath(vault)}/activity${search === "" ? "" : `?${search}`}`;
   },
@@ -369,6 +375,12 @@ const parseActivityEvent = (value: unknown): ActivityEvent | undefined => {
       if (from === undefined || to === undefined) return undefined;
       return { type: value["type"], from, to };
     }
+    case "conflictCopy": {
+      const path = pathAt(value, "path");
+      const from = pathAt(value, "from");
+      if (path === undefined || from === undefined) return undefined;
+      return { type: "conflictCopy", path, from };
+    }
     default:
       return undefined;
   }
@@ -396,7 +408,10 @@ const parseActivityPage = (value: unknown): ActivityPage | undefined => {
     return entry === undefined ? [] : [entry];
   });
   const next = stringAt(value, "next");
-  return next === undefined ? { entries } : { entries, next };
+  // A server from before problems were counted has none to count.
+  const counted = value["problems"];
+  const problems = typeof counted === "number" && Number.isSafeInteger(counted) ? counted : 0;
+  return next === undefined ? { entries, problems } : { entries, next, problems };
 };
 
 /** A change event as JSON gives it back; undefined when it is not one. */
@@ -413,7 +428,11 @@ export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
     }
     case "create": {
       const entry = parseEntry(value["entry"]);
-      return entry === undefined ? undefined : { type: "create", entry };
+      if (entry === undefined) return undefined;
+      const conflictOf = pathAt(value, "conflictOf");
+      return conflictOf === undefined
+        ? { type: "create", entry }
+        : { type: "create", entry, conflictOf };
     }
     case "delete": {
       const path = pathAt(value, "path");
@@ -826,9 +845,9 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
         }),
         parseWritten,
       ),
-    create: async (path, content) =>
+    create: async (path, content, { conflictOf } = {}) =>
       parsed(
-        await send("PUT", apiPaths.file(vault, path), path, uploadError(createError), {
+        await send("PUT", apiPaths.file(vault, path, conflictOf), path, uploadError(createError), {
           headers: { "If-None-Match": "*", [HASH_HEADER]: await hashOf(content) },
           body: content,
         }),

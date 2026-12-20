@@ -79,6 +79,23 @@ describe("a full mirror between a local folder and a vault on a server", () => {
     expect(report.conflictCopies).toEqual(["散步（Kushi 衝突 12-10 09.05）.md"]);
   });
 
+  test("the conflict copy is logged on the server as one, of the file both sides changed", async () => {
+    const remote = createMemoryServerVault({ files: { "散步.md": "v0" } });
+    const local = createMemoryLocalFolder({});
+    const { base } = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await local.write(path("散步.md"), encodeUtf8("mine"), base.files["散步.md"]);
+    await writeOnServer(remote, "散步.md", "theirs");
+
+    await sync(local, remote, base);
+
+    const problems = await remote.activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([
+      { type: "conflictCopy", path: "散步（Kushi 衝突 12-10 09.05）.md", from: "散步.md" },
+    ]);
+  });
+
   test("an attachment's conflict copy keeps its extension", async () => {
     const remote = createMemoryServerVault({ files: { "img/a.png": "v0" } });
     const local = createMemoryLocalFolder({});

@@ -113,6 +113,14 @@ export type LoggedActivity = {
   readonly event: ActivityEvent;
 };
 
+/** The SQL condition on `changes` for a change the activity log shows: one with who and when. */
+const LOGGED_ACTIVITY = "actor IS NOT NULL AND at IS NOT NULL";
+/**
+ * The SQL condition on `changes` for a problem, as `isProblem` tells it of
+ * the event the change becomes: a conflict copy.
+ */
+const A_PROBLEM = "json_extract(event, '$.conflictOf') IS NOT NULL";
+
 /** What a `delete` in the change log took away, as it is kept beside the event. */
 const deletedKindOf = (stored: unknown): "file" | "folder" =>
   typeof stored === "object" && stored !== null && "kind" in stored && stored.kind === "folder"
@@ -744,26 +752,44 @@ export class VaultObject extends DurableObject {
     });
   }
 
+  /** Creates a file at `path`; with `conflictOf`, a conflict copy (衝突副本) of that file. */
   async create(
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
     device = "",
+    conflictOf?: NotePath,
   ): Promise<Outcome<Written>> {
-    return this.createStored(path, await this.prepare(path, content), device);
+    return this.createStored(path, await this.prepare(path, content), device, conflictOf);
   }
 
-  /** Creates a file at `path` holding the attachment already in R2 under `hash`. */
-  createAttachment(path: NotePath, hash: ContentHash, device = ""): Outcome<Written> {
-    return this.createStored(path, { hash, text: null }, device);
+  /** Creates a file at `path` holding the attachment already in R2 under `hash`, as `create`. */
+  createAttachment(
+    path: NotePath,
+    hash: ContentHash,
+    device = "",
+    conflictOf?: NotePath,
+  ): Outcome<Written> {
+    return this.createStored(path, { hash, text: null }, device, conflictOf);
   }
 
-  private createStored(path: NotePath, { hash, text }: StoredContent, device: string) {
+  private createStored(
+    path: NotePath,
+    { hash, text }: StoredContent,
+    device: string,
+    conflictOf: NotePath | undefined,
+  ) {
     return this.ctx.storage.transactionSync((): Outcome<Written> => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
       this.addFolders(place.value, device);
       const version = this.storeFile(path, hash, text, device, true);
-      this.log({ type: "create", entry: { kind: "file", path, version, hash } }, device);
+      const entry = { kind: "file" as const, path, version, hash };
+      this.log(
+        conflictOf === undefined
+          ? { type: "create", entry }
+          : { type: "create", entry, conflictOf },
+        device,
+      );
       return done({ version, hash });
     });
   }
@@ -915,18 +941,26 @@ export class VaultObject extends DurableObject {
    * A page of the activity log (活動紀錄), newest first: up to `limit` of
    * the changes logged before the entry `before` (from the newest when
    * undefined) with who made them and when, and whether older ones remain.
-   * Changes logged before the vault kept who and when are left out.
+   * Changes logged before the vault kept who and when are left out. With
+   * `problems`, only the problems (`isProblem`); either way, how many
+   * problems the whole log holds.
    */
   activity(
     before: string | undefined,
     limit: number,
-  ): { entries: LoggedActivity[]; more: boolean } {
+    problems = false,
+  ): { entries: LoggedActivity[]; more: boolean; problems: number } {
+    const counted = this.sql
+      .exec<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM changes WHERE ${LOGGED_ACTIVITY} AND ${A_PROBLEM}`,
+      )
+      .one().count;
     const below = before === undefined ? Number.MAX_SAFE_INTEGER : Number(before);
-    if (!Number.isSafeInteger(below)) return { entries: [], more: false };
+    if (!Number.isSafeInteger(below)) return { entries: [], more: false, problems: counted };
     const rows = this.sql
       .exec<{ seq: number; event: string; actor: string; at: number }>(
         `SELECT seq, event, actor, at FROM changes
-         WHERE seq < ? AND actor IS NOT NULL AND at IS NOT NULL
+         WHERE seq < ? AND ${LOGGED_ACTIVITY} ${problems ? `AND ${A_PROBLEM}` : ""}
          ORDER BY seq DESC LIMIT ?`,
         below,
         limit + 1,
@@ -942,6 +976,6 @@ export class VaultObject extends DurableObject {
         event: activityEventOf(event, deletedKindOf(stored)),
       };
     });
-    return { entries, more: rows.length > limit };
+    return { entries, more: rows.length > limit, problems: counted };
   }
 }

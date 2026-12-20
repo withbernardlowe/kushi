@@ -21,6 +21,9 @@ const TODAY = new Date(2026, 11, 10, 9, 5);
 const at = (day: number, hours: number, minutes: number) =>
   new Date(2026, 11, day, hours, minutes).getTime();
 
+/** The conflict copy the CLI made of today's diary. */
+const COPY = "日記/2026-12-10（Kushi 衝突 12-10 08.52）.md";
+
 /**
  * A vault on a memory server whose clock `setNow` sets, with a few
  * changes logged over three days by two devices and an integration key.
@@ -49,6 +52,12 @@ const vaultWithActivity = async () => {
       encodeUtf8("今天"),
       await versionOf("日記/2026-12-10.md"),
     ),
+  );
+  now = at(10, 8, 52);
+  must(
+    await cli.create(notePath(COPY), encodeUtf8("在 CLI 寫的"), {
+      conflictOf: notePath("日記/2026-12-10.md"),
+    }),
   );
   return kushiServerVault("日記本", server);
 };
@@ -80,7 +89,14 @@ describe("the activity log", () => {
     await expect.poll(screenText).toEqual([
       {
         day: "今天 · 12 月 10 日",
-        entries: [["08:40", "改了 日記/2026-12-10.md", "Kushi · macOS 上的 Chrome"]],
+        entries: [
+          [
+            "08:52",
+            `日記/2026-12-10.md 兩邊都改過，這台裝置的版本另存成 ${COPY}`,
+            "Kushi CLI · macOS",
+          ],
+          ["08:40", "改了 日記/2026-12-10.md", "Kushi · macOS 上的 Chrome"],
+        ],
       },
       {
         day: "昨天 · 12 月 9 日",
@@ -101,7 +117,8 @@ describe("the activity log", () => {
   test("a path opens its file", async () => {
     const { router } = await openActivity();
 
-    await userEvent.click(page.getByRole("link", { name: "日記/2026-12-10.md" }));
+    const edited = page.getByRole("listitem").filter({ hasText: "改了 日記/2026-12-10.md" });
+    await userEvent.click(edited.getByRole("link", { name: "日記/2026-12-10.md" }));
 
     await expect.poll(() => addressOf(router)).toBe("/n/日記/2026-12-10.md");
   });
@@ -115,6 +132,58 @@ describe("the activity log", () => {
     await userEvent.keyboard("{Enter}");
 
     await expect.poll(() => addressOf(router)).toBe("/n/專案/活動紀錄.md");
+  });
+
+  test("a conflict copy is marked as a problem, the note and its copy each a link", async () => {
+    const { router } = await openActivity();
+    const copied = page.getByRole("listitem").filter({ hasText: "兩邊都改過" });
+
+    await expect.element(copied.getByRole("img", { name: "問題" })).toBeVisible();
+    expect(page.getByRole("img", { name: "問題" }).all()).toHaveLength(1);
+    await expect.element(copied.getByRole("link", { name: "日記/2026-12-10.md" })).toBeVisible();
+    await userEvent.click(copied.getByRole("link", { name: COPY }));
+
+    await expect.poll(() => addressOf(router)).toBe(`/n/${COPY}`);
+  });
+
+  test("只看問題 shows how many problems there are, and only them; 全部 shows everything again", async () => {
+    await openActivity();
+    const all = page.getByRole("button", { name: "全部" });
+    const problems = page.getByRole("button", { name: "只看問題 · 1" });
+    await expect.element(problems).toHaveAttribute("aria-pressed", "false");
+    await expect.element(all).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(problems);
+
+    await expect.element(problems).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(screenText).toEqual([
+      {
+        day: "今天 · 12 月 10 日",
+        entries: [
+          [
+            "08:52",
+            `日記/2026-12-10.md 兩邊都改過，這台裝置的版本另存成 ${COPY}`,
+            "Kushi CLI · macOS",
+          ],
+        ],
+      },
+    ]);
+
+    await userEvent.click(all);
+
+    await expect.poll(() => screenText().flatMap((day) => day.entries)).toHaveLength(5);
+  });
+
+  test("只看問題 is reached from the keyboard", async () => {
+    await openActivity();
+    const problems = page.getByRole("button", { name: /只看問題/ });
+    await expect.element(problems).toBeVisible();
+
+    problems.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(problems).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => screenText().flatMap((day) => day.entries)).toHaveLength(1);
   });
 
   test("the top bar names the screen", async () => {

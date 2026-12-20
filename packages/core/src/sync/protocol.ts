@@ -56,8 +56,13 @@ export type ChangeEvent =
       readonly hash: ContentHash;
       readonly reason: ChangeReason;
     }
-  /** A file or folder appeared. A file's missing folders come first, each an event of its own. */
-  | { readonly type: "create"; readonly entry: ListEntry }
+  /**
+   * A file or folder appeared. A file's missing folders come first, each an
+   * event of its own. `conflictOf`: the file is a conflict copy (衝突副本)
+   * of the file there, made by the client that created it. A client that
+   * does not know the field ignores it.
+   */
+  | { readonly type: "create"; readonly entry: ListEntry; readonly conflictOf?: NotePath }
   /** A file or an empty folder went away. */
   | { readonly type: "delete"; readonly path: NotePath }
   /** A file moved, its content and version unchanged. */
@@ -194,6 +199,12 @@ export type RequestError =
   | ServerUnreachable
   | ServerFailed;
 
+/** How a file is created. */
+export type CreateOptions = {
+  /** The file is a conflict copy (衝突副本) of the file at this path. */
+  readonly conflictOf?: NotePath;
+};
+
 /** How a move treats the links to what it moves. */
 export type MoveOptions = {
   /**
@@ -264,6 +275,11 @@ export type ActivityActor = {
 export type ActivityEvent =
   /** A file or folder appeared: created, or put back from the trash. */
   | { readonly type: "create"; readonly kind: "file" | "folder"; readonly path: NotePath }
+  /**
+   * A client kept its version of the file at `from`, which both sides had
+   * changed, in a new file at `path`: a conflict copy (衝突副本). A problem.
+   */
+  | { readonly type: "conflictCopy"; readonly path: NotePath; readonly from: NotePath }
   /** A file got new content, written by a client or rewritten for a rename (`reason`). */
   | { readonly type: "write"; readonly path: NotePath; readonly reason: ChangeReason }
   /** A file went to the trash, or an empty folder went away. */
@@ -289,12 +305,19 @@ export type ActivityQuery = {
   readonly before?: string;
   /** At most this many entries (`ACTIVITY_PAGE` when absent, never more than `ACTIVITY_PAGE_MAX`). */
   readonly limit?: number;
+  /** Only the problems (問題, see `isProblem`). */
+  readonly problems?: boolean;
 };
 
-/** A page of the activity log, newest first; `next` reads the page after it, absent on the last. */
+/**
+ * A page of the activity log, newest first; `next` reads the page after it,
+ * absent on the last. `problems`: how many problems the whole log holds,
+ * whichever page this is.
+ */
 export type ActivityPage = {
   readonly entries: readonly ActivityEntry[];
   readonly next?: string;
+  readonly problems: number;
 };
 
 /** How many entries a page of the activity log holds when the query does not say. */
@@ -361,11 +384,13 @@ export interface ServerVault {
   /**
    * Creates a file at `path`, with the folders above it that are missing,
    * only if nothing is there yet. FileNotFound: a file stands where one of
-   * the folders above should be; TooLarge: as `write`.
+   * the folders above should be; TooLarge: as `write`. With `conflictOf`,
+   * the change log and the activity log tell it is a conflict copy of that file.
    */
   readonly create: (
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
+    options?: CreateOptions,
   ) => AsyncResult<Written, AlreadyExists | FileNotFound | TooLarge | RequestError>;
   /** Creates an empty folder at `path`, with the folders above it, as `create` does a file. */
   readonly createFolder: (
@@ -438,7 +463,7 @@ export interface ServerVault {
   /**
    * The activity log (活動紀錄), newest first, a page at a time: each change
    * to a file or folder, when and by whom, the same for every device. Every
-   * save is an entry of its own. What was logged before the server kept who
+   * save is an entry of its own. With `problems`, only the problems. What was logged before the server kept who
    * and when is left out.
    */
   readonly activity: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;

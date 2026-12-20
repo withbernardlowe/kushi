@@ -42,7 +42,7 @@ import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
-import { activityEventOf } from "./activity.ts";
+import { activityEventOf, isProblem } from "./activity.ts";
 
 /** What a vault on the memory server starts with: files (content by path) and empty folders. */
 export type MemoryServerSeed = {
@@ -371,12 +371,18 @@ export const createMemoryServerVault = (
         logged({ type: "write", path, version, hash, reason: "edit" }, actor);
         return ok({ version, hash });
       },
-      create: async (path, content) =>
+      create: async (path, content, { conflictOf } = {}) =>
         gen(function* () {
           yield* withinLimit(path, content);
           addFolders(yield* placeFor(path), actor);
           const { version, hash } = store(path, content, device, true);
-          logged({ type: "create", entry: { kind: "file", path, version, hash } }, actor);
+          const entry = { kind: "file" as const, path, version, hash };
+          logged(
+            conflictOf === undefined
+              ? { type: "create", entry }
+              : { type: "create", entry, conflictOf },
+            actor,
+          );
           return { version, hash };
         }),
       createFolder: async (path) =>
@@ -492,14 +498,18 @@ export const createMemoryServerVault = (
       },
       activity: async (query = {}) => {
         const before = query.before === undefined ? activity.length : Number(query.before) - 1;
-        const older = activity.slice(0, Math.max(before, 0)).toReversed();
+        const older = activity
+          .slice(0, Math.max(before, 0))
+          .filter((entry) => query.problems !== true || isProblem(entry.event))
+          .toReversed();
         const limit = activityLimit(query);
         const page = older.slice(0, limit);
         const last = page.at(-1);
+        const problems = activity.filter((entry) => isProblem(entry.event)).length;
         return ok(
           older.length > limit && last !== undefined
-            ? { entries: page, next: last.id }
-            : { entries: page },
+            ? { entries: page, next: last.id, problems }
+            : { entries: page, problems },
         );
       },
     };

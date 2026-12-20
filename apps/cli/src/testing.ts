@@ -98,7 +98,8 @@ export const createMemoryServers = (): MemoryServers => {
       readMany: async (paths) => ((await allowed()) ? vault.readMany(paths) : refused),
       write: async (path, content, expected) =>
         (await allowed()) ? vault.write(path, content, expected) : refused,
-      create: async (path, content) => ((await allowed()) ? vault.create(path, content) : refused),
+      create: async (path, content, options) =>
+        (await allowed()) ? vault.create(path, content, options) : refused,
       createFolder: async (path) => ((await allowed()) ? vault.createFolder(path) : refused),
       deleteFile: async (path, expected) =>
         (await allowed()) ? vault.deleteFile(path, expected) : refused,

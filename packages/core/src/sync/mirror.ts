@@ -400,7 +400,7 @@ export const syncMirror = async (
         skip(path, "changedDuringSync");
         return;
       }
-      const keptRemotely = yield* soft(await remote.create(copy, content));
+      const keptRemotely = yield* soft(await remote.create(copy, content, { conflictOf: path }));
       // Ok or not, the copy is local; the next sync sends it if it did not get there.
       if (keptRemotely._tag === "Ok") nextFiles.set(copy, keptRemotely.value.hash);
       conflictCopies.push(copy);

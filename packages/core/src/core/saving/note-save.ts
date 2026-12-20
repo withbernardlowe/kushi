@@ -84,7 +84,7 @@ const createConflictCopy = async (
   const taken = new Set<string>();
   for (;;) {
     const copy = besides(path, conflictCopyName(nameOf(path), at, taken));
-    const created = await vault.createNote(copy, text);
+    const created = await vault.createNote(copy, text, { conflictOf: path });
     if (created._tag === "Ok") return ok({ path: copy, version: created.value });
     if (created.error._tag !== "AlreadyExists") return err(created.error);
     taken.add(nameOf(copy));
