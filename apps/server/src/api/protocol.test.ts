@@ -24,6 +24,7 @@ import {
   Forbidden,
   IncompatibleApiVersion,
   ServerFailed,
+  type Report,
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
@@ -226,6 +227,57 @@ describe("over HTTP", () => {
     const read = await client(vault, undefined, async () => key).activity();
 
     expect(read._tag === "Err" ? read.error : undefined).toEqual(new Forbidden());
+  });
+
+  /** A report that `raw` did not sync, too large, now. */
+  const tooLarge = (id: string, raw: string): Report => ({
+    id,
+    at: Date.now(),
+    event: {
+      type: "unsynced",
+      path: notePath(raw),
+      reason: { _tag: "TooLarge", size: 9, limit: 8 },
+    },
+  });
+
+  test("reports to a vault the token was not given are forbidden (403)", async () => {
+    const given = await createVault(token, crypto.randomUUID());
+    const other = await createVault(token, crypto.randomUUID());
+    const { access_token: one } = await authorize(owner, { access: "write", vaults: [given] });
+
+    const sent = await client(other, undefined, async () => one).report([tooLarge("r1", "a.md")]);
+
+    expect(sent._tag === "Err" ? sent.error : undefined).toEqual(new Forbidden());
+    expect(must(await client(other).activity()).entries).toEqual([]);
+  });
+
+  test("a device that only reads reports all the same", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const { access_token: reader } = await authorize(owner, { access: "read", vaults: [vault] });
+
+    must(await client(vault, undefined, async () => reader).report([tooLarge("r1", "a.md")]));
+
+    const read = must(await client(vault).activity());
+    expect(read.entries.map(({ event }) => event.type)).toEqual(["unsynced"]);
+  });
+
+  test("a report of a kind the server does not know is left out, and the others logged", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const unknown = { id: "r0", at: Date.now(), event: { type: "importFinished", path: "a" } };
+
+    const response = await worker.default.fetch(`${ORIGIN}${apiPaths.reports(vault)}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(API_VERSION),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ reports: [unknown, tooLarge("r1", "a.md")] }),
+    });
+
+    expect(response.status).toBe(204);
+    const read = must(await client(vault).activity());
+    expect(read.entries.map(({ event }) => event.type)).toEqual(["unsynced"]);
   });
 
   test("changes logged before changes had a device and a time are not in the activity log, and are forgotten", async () => {

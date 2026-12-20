@@ -3,8 +3,10 @@
 // No React here, so the wording stays in one place as more kinds of entry
 // come (merged edits, conflict copies, reports).
 import { folderOf, type NotePath } from "@kushi/core/core/vault/index.ts";
+import { unreachable } from "@kushi/core/lib/result/index.ts";
 import { isProblem } from "@kushi/core/sync/activity.ts";
-import type { ActivityActor, ActivityEntry } from "@kushi/core/sync/protocol.ts";
+import { tooLargeLabel } from "@kushi/core/sync/limits.ts";
+import type { ActivityActor, ActivityEntry, ReportEvent } from "@kushi/core/sync/protocol.ts";
 
 /** A piece of an entry's sentence: text, or a path that opens its file. */
 export type SentencePart =
@@ -83,6 +85,43 @@ const rewrote = (
         list: { label: "更新了連結的筆記", paths: rewritten },
       };
 
+/** What a report (回報) of a file that did not sync says, and what more there is to say. */
+const reported = (event: ReportEvent): { sentence: SentencePart[]; detail?: string } => {
+  switch (event.type) {
+    case "unsynced": {
+      const { reason, keptIn } = event;
+      if (reason._tag === "ServerFailed") {
+        return {
+          sentence: [file(event.path), text(" 同步失敗")],
+          detail: `伺服器出錯（${reason.status}），之後會自動再試。`,
+        };
+      }
+      const kept = keptIn === undefined ? "" : `留在電腦上的「${keptIn}」目錄裡。`;
+      return {
+        sentence: [file(event.path), text(" 沒同步")],
+        detail: `${tooLargeLabel(reason.size, reason.limit)}。${kept}`,
+      };
+    }
+    case "resolved":
+      switch (event.how) {
+        case "synced":
+          return { sentence: [file(event.path), text(" 已同步")] };
+        case "excluded":
+          return {
+            sentence: [file(event.path), text(" 不再同步")],
+            detail: "排除規則（.kushi/ignore）排除了它。",
+          };
+        case "deleted":
+          // Gone, so not a link.
+          return { sentence: [text(`${event.path} 刪掉了，不必再同步`)] };
+        default:
+          return unreachable(event.how);
+      }
+    default:
+      return unreachable(event);
+  }
+};
+
 /** What happened, in a sentence, and what more there is to say. */
 const told = (
   entry: ActivityEntry,
@@ -125,6 +164,9 @@ const told = (
       return {
         sentence: [file(event.from), text(" 兩邊都改過，這台裝置的版本另存成 "), file(event.path)],
       };
+    case "unsynced":
+    case "resolved":
+      return reported(event);
     default:
       return { sentence: [] };
   }
@@ -175,6 +217,10 @@ const summed = (entry: ActivityEntry): string | undefined => {
       return `搬了 ${counted("folder", event.to)}`;
     case "conflictCopy":
       return "另存 1 份衝突副本";
+    case "unsynced":
+      return `${counted("file", event.path)}${event.reason._tag === "TooLarge" ? "沒同步" : "同步失敗"}`;
+    case "resolved":
+      return `${counted("file", event.path)}${event.how === "synced" ? "已同步" : "不再同步"}`;
     default:
       return undefined;
   }

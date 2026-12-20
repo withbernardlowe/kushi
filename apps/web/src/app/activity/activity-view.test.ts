@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import type { ActivityEvent } from "@kushi/core/sync/protocol.ts";
-import { latestSummary } from "./activity-view.ts";
+import { daysOf, latestSummary, type SentencePart } from "./activity-view.ts";
 
 const NOW = new Date(2026, 11, 10, 9, 30);
 
@@ -36,6 +36,80 @@ describe("the latest entry, summed up for the sync status", () => {
     expect(summary(write, new Date(2026, 11, 9, 23, 10))).toBe("最近：昨天 23:10 改了 1 篇筆記");
     expect(summary(write, new Date(2026, 11, 2, 8, 5))).toBe(
       "最近：12 月 2 日 08:05 改了 1 篇筆記",
+    );
+  });
+});
+
+describe("a report (回報) of a file that did not sync", () => {
+  /** The one entry `event` makes: its sentence as text, paths in 〈〉, its detail, whether a problem. */
+  const shown = (event: ActivityEvent) => {
+    const entry = {
+      id: "1",
+      at: new Date(2026, 11, 10, 9, 12).getTime(),
+      actor: { kind: "device" as const, name: "Kushi CLI · macOS" },
+      event,
+    };
+    const view = daysOf([entry], NOW)[0]?.entries[0];
+    const sentence = (view?.sentence ?? [])
+      .map((part: SentencePart) => (part._tag === "File" ? `〈${part.path}〉` : part.text))
+      .join("");
+    return { sentence, detail: view?.detail, problem: view?.problem };
+  };
+
+  test("too large: says the file did not sync, how large it is, and where it stays; a problem", () => {
+    expect(
+      shown({
+        type: "unsynced",
+        path: notePath("附件/講座錄影.mp4"),
+        reason: { _tag: "TooLarge", size: 300_000_000, limit: 100_000_000 },
+        keptIn: "筆記",
+      }),
+    ).toEqual({
+      sentence: "〈附件/講座錄影.mp4〉 沒同步",
+      detail: "300 MB，超過 100 MB 的上限。留在電腦上的「筆記」目錄裡。",
+      problem: true,
+    });
+  });
+
+  test("the server failed: says the sync failed, and that it is tried again; a problem", () => {
+    expect(
+      shown({
+        type: "unsynced",
+        path: notePath("a.md"),
+        reason: { _tag: "ServerFailed", status: 503 },
+      }),
+    ).toEqual({
+      sentence: "〈a.md〉 同步失敗",
+      detail: "伺服器出錯（503），之後會自動再試。",
+      problem: true,
+    });
+  });
+
+  test("resolved: says how, and is no problem", () => {
+    const resolved = (how: "synced" | "excluded" | "deleted") =>
+      shown({ type: "resolved", path: notePath("附件/講座錄影.mp4"), how });
+
+    expect([resolved("synced"), resolved("excluded"), resolved("deleted")]).toEqual([
+      { sentence: "〈附件/講座錄影.mp4〉 已同步", detail: undefined, problem: false },
+      {
+        sentence: "〈附件/講座錄影.mp4〉 不再同步",
+        detail: "排除規則（.kushi/ignore）排除了它。",
+        problem: false,
+      },
+      { sentence: "附件/講座錄影.mp4 刪掉了，不必再同步", detail: undefined, problem: false },
+    ]);
+  });
+
+  test("is summed up for the sync status", () => {
+    expect(
+      summary({
+        type: "unsynced",
+        path: notePath("a.mp4"),
+        reason: { _tag: "TooLarge", size: 300, limit: 100 },
+      }),
+    ).toBe("最近：09:12 1 個檔案沒同步");
+    expect(summary({ type: "resolved", path: notePath("a.mp4"), how: "synced" })).toBe(
+      "最近：09:12 1 個檔案已同步",
     );
   });
 });

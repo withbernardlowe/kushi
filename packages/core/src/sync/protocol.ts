@@ -271,8 +271,62 @@ export type ActivityActor = {
   readonly name?: string;
 };
 
+/**
+ * Why a file did not sync (沒同步的檔案). It stays as it is on both sides,
+ * and the next sync tries it again.
+ */
+export type UnsyncedReason =
+  /**
+   * Larger than the server takes: `size` bytes, over `limit` (see
+   * `SIZE_LIMITS`). It is not sent until it shrinks, goes, or is excluded.
+   */
+  | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
+  /** The server failed on this file (a 5xx answer, `status`); tried again later. */
+  | { readonly _tag: "ServerFailed"; readonly status: number };
+
+/**
+ * What a client reports (回報) to the activity log: what only it knows,
+ * which no change on the server tells.
+ */
+export type ReportEvent =
+  /**
+   * The file at `path` did not sync, for `reason`: a problem. `keptIn`: the
+   * name of the folder it stays in, on the device that reported it.
+   */
+  | {
+      readonly type: "unsynced";
+      readonly path: NotePath;
+      readonly reason: UnsyncedReason;
+      readonly keptIn?: string;
+    }
+  /**
+   * The file at `path`, reported as not synced, no longer is: it synced,
+   * the rules exclude it now, or it was deleted.
+   */
+  | {
+      readonly type: "resolved";
+      readonly path: NotePath;
+      readonly how: "synced" | "excluded" | "deleted";
+    };
+
+/**
+ * A report as a client sends it: `id`, which the client makes, unique, so
+ * sending it again logs it once; `at`, when it happened, in milliseconds
+ * since the epoch.
+ */
+export type Report = {
+  readonly id: string;
+  readonly at: number;
+  readonly event: ReportEvent;
+};
+
+/** The most reports one `report` call sends. */
+export const REPORTS_MAX = 100;
+
 /** What happened to the vault's files, in one entry of the activity log. */
 export type ActivityEvent =
+  /** What a client reported (`ServerVault.report`). */
+  | ReportEvent
   /** A file or folder appeared: created, or put back from the trash. */
   | { readonly type: "create"; readonly kind: "file" | "folder"; readonly path: NotePath }
   /**
@@ -478,11 +532,21 @@ export interface ServerVault {
   ) => AsyncResult<Untrashed, NotInTrash | AlreadyExists | FileNotFound | RequestError>;
   /**
    * The activity log (活動紀錄), newest first, a page at a time: each change
-   * to a file or folder, when and by whom, the same for every device. Every
-   * save is an entry of its own. With `problems`, only the problems. What was logged before the server kept who
-   * and when is left out.
+   * to a file or folder, when and by whom, and the reports clients sent,
+   * merged by time; the same for every device. With `problems`, only the
+   * problems. What was logged before the server kept who and when is left out.
    */
   readonly activity: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+  /**
+   * Logs `reports` (回報) in the activity log, by the device sending them:
+   * at most `REPORTS_MAX`, more is a defect of the client. A report whose ID
+   * was logged before is not logged again, so a client sends again what it
+   * is not sure got there. A report is logged at its `at`, or now when that
+   * is later; one older than the activity log keeps is not logged. Only a
+   * device reports: an integration key is Forbidden. A report of a kind the
+   * server does not know is left out.
+   */
+  readonly report: (reports: readonly Report[]) => AsyncResult<void, RequestError>;
 }
 
 /** The oldest server version this client still speaks: the one before the current. */

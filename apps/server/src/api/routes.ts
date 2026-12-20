@@ -10,9 +10,16 @@ import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/i
 import {
   API_VERSION_HEADER,
   HASH_HEADER,
+  parseReport,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { activityLimit, API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import {
+  activityLimit,
+  API_VERSION,
+  checkApiVersion,
+  type Report,
+  REPORTS_MAX,
+} from "@kushi/core/sync/protocol.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
 import { grantCredential, scopesFor } from "../oauth/grant.ts";
@@ -43,15 +50,20 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append|activity)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append|activity|reports)$/;
 
 /**
  * What a request needs: reading, appending, or changing something. A ticket
  * for a live connection only lets the client follow the changes, and a batch
- * read is POSTed but only reads: both are reading.
+ * read is POSTed but only reads: both are reading. Reports (回報) tell what
+ * happened on a device that syncs, which a device that only reads does too.
  */
 const abilityFor = (method: string, resource: string): Ability =>
-  method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
+  method === "GET" ||
+  method === "HEAD" ||
+  resource === "live" ||
+  resource === "notes" ||
+  resource === "reports"
     ? "read"
     : resource === "append"
       ? "append"
@@ -230,6 +242,32 @@ class Api {
     });
   }
 
+  /**
+   * Logs the reports (回報) in the body, `{ "reports": [...] }`: at most
+   * `REPORTS_MAX`. One of a kind this server does not know, or about a path
+   * out of the credential's reach, is left out.
+   */
+  private async report(
+    request: Request,
+    vaultId: string,
+    vault: DurableObjectStub<VaultObject>,
+  ): Promise<Response> {
+    const body = await fromPromise(
+      () => request.json<unknown>(),
+      () => undefined,
+    );
+    const raw = body._tag === "Ok" && isRecord(body.value) ? body.value["reports"] : undefined;
+    if (!Array.isArray(raw) || raw.length > REPORTS_MAX) {
+      return badRequest(`Reports come as \`reports\`, an array of at most ${REPORTS_MAX}.`);
+    }
+    const reports = raw.flatMap((each: unknown): Report[] => {
+      const report = parseReport(each);
+      return report !== undefined && this.reaches(vaultId, report.event.path) ? [report] : [];
+    });
+    if (reports.length > 0) await vault.report(reports, this.actor());
+    return new Response(null, { status: 204 });
+  }
+
   /** Moves a file or folder: the body is a `MoveBody`. */
   private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
     const body = await fromPromise(
@@ -289,6 +327,7 @@ class Api {
 
     if (route === "POST notes") return this.readNotes(request, vault);
     if (route === "POST move") return this.move(request, vault);
+    if (route === "POST reports") return this.report(request, vaultId, vault);
     if (route === "GET trash") return reply(200, { files: await vault.trash() });
     if (route === "GET activity") {
       const limit = Number(url.searchParams.get("limit") ?? undefined);

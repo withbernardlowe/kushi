@@ -7,6 +7,8 @@ import {
   type ChangeEvent,
   CursorExpired,
   type Cursor,
+  Forbidden,
+  type Report,
   type ActivityEntry,
   type ListEntry,
   type ServerVault,
@@ -1080,7 +1082,11 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
               ? `write ${event.path} ${event.reason}`
               : event.type === "conflictCopy"
                 ? `conflictCopy ${event.path} of ${event.from}`
-                : `${event.type} ${event.kind} ${event.path}`;
+                : event.type === "unsynced"
+                  ? `unsynced ${event.path} ${event.reason._tag}`
+                  : event.type === "resolved"
+                    ? `resolved ${event.path} ${event.how}`
+                    : `${event.type} ${event.kind} ${event.path}`;
         const when = `${since === undefined ? "" : `${(since - start) / MINUTE}–`}${(at - start) / MINUTE}`;
         return `${when} ${who}: ${what}`;
       });
@@ -1377,6 +1383,192 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         `3 ${opened}: conflictCopy a 衝突副本.md of a.md`,
       ]);
       expect([all.problems, problems.problems, problems.next]).toEqual([1, 1, undefined]);
+    });
+  });
+
+  describe("reports (回報) in the activity log", () => {
+    const MINUTE = 60 * 1000;
+    const DAY = 24 * 60 * MINUTE;
+    const MB = 1024 * 1024;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    /** A report that `raw` did not sync, being too large, at `at`. */
+    const tooLarge = (id: string, at: number, raw: string): Report => ({
+      id,
+      at,
+      event: {
+        type: "unsynced",
+        path: notePath(raw),
+        reason: { _tag: "TooLarge", size: 300 * MB, limit: 100 * MB },
+        keptIn: "筆記",
+      },
+    });
+
+    /** A report that `raw` synced after all, at `at`. */
+    const synced = (id: string, at: number, raw: string): Report => ({
+      id,
+      at,
+      event: { type: "resolved", path: notePath(raw), how: "synced" },
+    });
+
+    /** Each entry as `<minutes after start> <who>: <what>`, newest first. */
+    const described = (entries: readonly ActivityEntry[], start: number): string[] =>
+      entries.map(({ at, actor, event }) => {
+        const what =
+          event.type === "unsynced"
+            ? `unsynced ${event.path} ${event.reason._tag}`
+            : event.type === "resolved"
+              ? `resolved ${event.path} ${event.how}`
+              : "path" in event
+                ? `${event.type} ${event.path}`
+                : `${event.type} ${event.to}`;
+        return `${(at - start) / MINUTE} ${actor.name ?? "?"}: ${what}`;
+      });
+
+    test("logs what a device reports, by that device, merged with the changes by when it happened", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      later(2 * MINUTE);
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      later(1 * MINUTE);
+      const device = await hooks.anotherDevice(server);
+
+      unwrap(
+        await device.report([
+          tooLarge("r1", start + 1 * MINUTE, "錄影.mp4"),
+          synced("r2", Date.now(), "錄影.mp4"),
+        ]),
+      );
+      const read = unwrap(await server.activity());
+
+      expect(described(read.entries, start)).toEqual([
+        `3 ${another}: resolved 錄影.mp4 synced`,
+        `2 ${opened}: create b.md`,
+        `1 ${another}: unsynced 錄影.mp4 TooLarge`,
+        `0 ${opened}: create a.md`,
+      ]);
+      expect(read.entries[2]?.event).toEqual(tooLarge("r1", 0, "錄影.mp4").event);
+    });
+
+    test("logs a report sent again once", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      const sent = [tooLarge("r1", start, "錄影.mp4")];
+
+      unwrap(await server.report(sent));
+      unwrap(await server.report([...sent, synced("r2", start, "錄影.mp4")]));
+      unwrap(await server.report(sent));
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 synced`,
+        `0 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`,
+      ]);
+    });
+
+    test("logs a report from later than now as made now", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+
+      unwrap(await server.report([tooLarge("r1", start + 1 * DAY, "錄影.mp4")]));
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`,
+      ]);
+    });
+
+    test("counts a file not synced as a problem, and reads it with the problems, but not its resolution", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      const start = Date.now();
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("乙"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      later(1 * MINUTE);
+      unwrap(
+        await server.report([
+          tooLarge("r1", Date.now(), "錄影.mp4"),
+          synced("r2", Date.now(), "錄影.mp4"),
+        ]),
+      );
+
+      const first = unwrap(await server.activity({ problems: true, limit: 1 }));
+      const second = unwrap(
+        await server.activity({ problems: true, limit: 1, before: first.next ?? "" }),
+      );
+
+      expect([described(first.entries, start), described(second.entries, start)]).toEqual([
+        [`1 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`],
+        [`0 ${hooks.deviceNames.opened}: conflictCopy a 衝突副本.md`],
+      ]);
+      expect(second.next).toBeUndefined();
+      expect([first.problems, second.problems]).toEqual([2, 2]);
+    });
+
+    test("reads reports and changes a page at a time alike", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      later(2 * MINUTE);
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      unwrap(
+        await server.report([
+          tooLarge("r1", start + 1 * MINUTE, "錄影.mp4"),
+          tooLarge("r2", Date.now(), "長.md"),
+        ]),
+      );
+
+      const pages: string[][] = [];
+      let before: string | undefined;
+      do {
+        const page = unwrap(
+          await server.activity(before === undefined ? { limit: 1 } : { limit: 1, before }),
+        );
+        pages.push(described(page.entries, start));
+        before = page.next;
+      } while (before !== undefined);
+
+      expect(pages).toEqual([
+        [`2 ${opened}: unsynced 長.md TooLarge`],
+        [`2 ${opened}: create b.md`],
+        [`1 ${opened}: unsynced 錄影.mp4 TooLarge`],
+        [`0 ${opened}: create a.md`],
+      ]);
+    });
+
+    test("forgets a report made more than 90 days ago, and does not log one sent that late", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.report([tooLarge("r1", start, "錄影.mp4")]));
+      later(91 * DAY);
+
+      unwrap(await server.report([tooLarge("r2", start, "長.md")]));
+      const read = unwrap(await server.activity());
+
+      expect(read).toEqual({ entries: [], problems: 0 });
+    });
+
+    test("an integration key cannot report", async () => {
+      const server = await open({ files: {} });
+      const key = await hooks.integrationKey(server, "早晨排程");
+
+      const reported = await key.report([tooLarge("r1", Date.now(), "錄影.mp4")]);
+
+      expect(failure(reported)).toEqual(new Forbidden());
+      expect(unwrap(await server.activity()).entries).toEqual([]);
     });
   });
 

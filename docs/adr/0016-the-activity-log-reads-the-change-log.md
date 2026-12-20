@@ -22,3 +22,4 @@
 - 同步協定多一個操作 `activity`，HTTP 是 `GET /api/vaults/:id/activity?before=&limit=`，回 `{ entries, next? }`。舊的 client 不呼叫它，不受影響。
 - 變更紀錄裡的每一筆都多存了 `actor` 與 `at`；`delete` 的事件 JSON 多一個 `kind`，同步協定不會送出去。
 - 合併、回報、「只看問題」、保留期限都建在這份紀錄上，不需要再搬一次資料。
+- 同步協定多一個操作 `report`，HTTP 是 `POST /api/vaults/:id/reports`，body `{ reports }`，回 204。每筆回報的 ID 由 client 產生，伺服器照 ID 只記一次；時間由 client 給（離線排隊的回報記的是發生的時間），比現在晚就記成現在，超過 90 天的不記。伺服器不認得的回報種類直接略過，讓新的 client 在舊的伺服器上不會卡住。活動紀錄的 ID 改成同時記時間和來自哪張表（`<at>c<seq>`、`<at>r<seq>`），分頁才能在兩張表之間接下去；ID 對 client 本來就不透明，所以可以換。

@@ -192,6 +192,48 @@ describe("the activity log", () => {
     await expect.poll(() => addressOf(router)).toBe(`/n/${COPY}`);
   });
 
+  test("a file a device reported as not synced is a problem, and its resolution is not", async () => {
+    const server = createMemoryServerVault({ files: {} }, { now: () => TODAY.getTime() });
+    const path = notePath("附件/講座錄影.mp4");
+    const reported = await server.asDevice("Kushi CLI · macOS").report([
+      {
+        id: "r1",
+        at: at(10, 8, 30),
+        event: {
+          type: "unsynced",
+          path,
+          reason: { _tag: "TooLarge", size: 300_000_000, limit: 100_000_000 },
+          keptIn: "筆記",
+        },
+      },
+      { id: "r2", at: at(10, 9, 2), event: { type: "resolved", path, how: "synced" } },
+    ]);
+    expect(reported._tag).toBe("Ok");
+    const vault = kushiServerVault("日記本", server);
+    await renderApp("/activity", fakeVaultSource({ start: { _tag: "Ready", vault } }), {
+      clock: createManualClock(TODAY),
+    });
+
+    await expect.poll(screenText).toEqual([
+      {
+        day: "今天 · 12 月 10 日",
+        entries: [
+          ["09:02", "附件/講座錄影.mp4 已同步", "Kushi CLI · macOS"],
+          [
+            "08:30",
+            "附件/講座錄影.mp4 沒同步",
+            "300 MB，超過 100 MB 的上限。留在電腦上的「筆記」目錄裡。",
+            "Kushi CLI · macOS",
+          ],
+        ],
+      },
+    ]);
+    const unsynced = page.getByRole("listitem").filter({ hasText: "沒同步" });
+    await expect.element(unsynced.getByRole("img", { name: "問題" })).toBeVisible();
+    expect(page.getByRole("img", { name: "問題" }).all()).toHaveLength(1);
+    await expect.element(page.getByRole("button", { name: "只看問題 · 1" })).toBeVisible();
+  });
+
   test("只看問題 shows how many problems there are, and only them; 全部 shows everything again", async () => {
     await openActivity();
     const all = page.getByRole("button", { name: "全部" });

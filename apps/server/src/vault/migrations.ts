@@ -147,6 +147,23 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     sql.exec("ALTER TABLE changes ADD COLUMN actor TEXT");
     sql.exec("ALTER TABLE changes ADD COLUMN at INTEGER");
   },
+  // The reports (回報) devices send to the activity log: what only a client
+  // knows. `id` is the client's, so a report sent again is logged once;
+  // `problem` is whether `isProblem` takes its event for one, as it was
+  // logged.
+  (sql) => {
+    sql.exec(`
+      CREATE TABLE reports (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        actor TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        event TEXT NOT NULL,
+        problem INTEGER NOT NULL
+      )
+    `);
+    sql.exec("CREATE INDEX reports_by_time ON reports (at, seq)");
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

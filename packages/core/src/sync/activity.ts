@@ -35,10 +35,83 @@ export const activityEventOf = (
 
 /**
  * Whether `event` is a problem (問題), which "只看問題" keeps: something the
- * user may have to deal with. A conflict copy is one; the reports clients
- * send (#236) add theirs here.
+ * user may have to deal with. A conflict copy is one, and so is a file
+ * reported as not synced; its resolution is not.
  */
-export const isProblem = (event: ActivityEvent): boolean => event.type === "conflictCopy";
+export const isProblem = (event: ActivityEvent): boolean => {
+  switch (event.type) {
+    case "conflictCopy":
+    case "unsynced":
+      return true;
+    case "create":
+    case "write":
+    case "delete":
+    case "moveFile":
+    case "moveFolder":
+    case "resolved":
+      return false;
+    default:
+      return unreachable(event);
+  }
+};
+
+/**
+ * Where an entry of the activity log stands among the others: when it
+ * happened, which log holds it (the change log, or the reports clients
+ * sent), and its place in that log. The log reads newest first by `at`,
+ * then a report before a change, then the one logged last first.
+ */
+export type ActivityPlace = {
+  readonly at: number;
+  readonly log: "change" | "report";
+  readonly seq: number;
+};
+
+/** The ID of the entry at `place`: what `activityPlace` reads back. */
+export const activityId = ({ at, log, seq }: ActivityPlace): string =>
+  `${at}${log === "change" ? "c" : "r"}${seq}`;
+
+/** The place an ID `activityId` made stands for; undefined when it is not one. */
+export const activityPlace = (id: string): ActivityPlace | undefined => {
+  const parts = /^(\d+)([cr])(\d+)$/.exec(id);
+  if (parts?.[1] === undefined || parts[2] === undefined || parts[3] === undefined)
+    return undefined;
+  const at = Number(parts[1]);
+  const seq = Number(parts[3]);
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(seq)) return undefined;
+  return { at, log: parts[2] === "c" ? "change" : "report", seq };
+};
+
+/** Whether the entry at `one` reads after the entry at `other`: it is older. */
+export const isOlder = (one: ActivityPlace, other: ActivityPlace): boolean =>
+  one.at !== other.at
+    ? one.at < other.at
+    : one.log !== other.log
+      ? one.log === "change"
+      : one.seq < other.seq;
+
+/**
+ * The logged `changes` and `reports`, each newest first, as one, newest
+ * first (see `ActivityPlace`): it reads each no further than it is asked to.
+ */
+export function* newestFirst<Actor>(
+  changes: Iterable<LoggedChange<Actor>>,
+  reports: Iterable<LoggedChange<Actor>>,
+): Generator<LoggedChange<Actor>> {
+  const fromChanges = changes[Symbol.iterator]();
+  const fromReports = reports[Symbol.iterator]();
+  let change = fromChanges.next();
+  let report = fromReports.next();
+  while (!change.done || !report.done) {
+    if (!change.done && (report.done === true || change.value.at > report.value.at)) {
+      yield change.value;
+      change = fromChanges.next();
+    } else if (!report.done) {
+      yield report.value;
+      report = fromReports.next();
+    }
+  }
+}
 
 /** A change as a server logged it, by `actor` as the server keeps who made it. */
 export type LoggedChange<Actor> = {
@@ -74,8 +147,10 @@ const madeAt = (event: ActivityEvent): NotePath | undefined => {
       return event.to;
     case "write":
     case "delete":
-    // A conflict copy, a problem, stands alone.
+    // A conflict copy and a report stand alone.
     case "conflictCopy":
+    case "unsynced":
+    case "resolved":
       return undefined;
     default:
       return unreachable(event);

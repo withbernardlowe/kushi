@@ -40,6 +40,8 @@ import {
   type Listing,
   type HistoryVersion,
   type ReadNote,
+  type Report,
+  type ReportEvent,
   type Moved,
   NotInTrash,
   type RequestError,
@@ -48,6 +50,7 @@ import {
   type ServerVault,
   TooLarge,
   type TrashedFile,
+  type UnsyncedReason,
   type Untrashed,
   VersionConflict,
   type Written,
@@ -164,6 +167,8 @@ export const apiPaths = {
   trash: (vault: string) => `${vaultPath(vault)}/trash`,
   /** POST: puts a file back from the trash, answering an `Untrashed`. */
   untrash: (vault: string, id: string) => `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
+  /** POST: logs reports (回報), the body `{ "reports": [...] }`, answering 204. */
+  reports: (vault: string) => `${vaultPath(vault)}/reports`,
   /** GET: a page of the activity log (活動紀錄), as an `ActivityPage`. */
   activity: (vault: string, query: ActivityQuery = {}) => {
     const search = [
@@ -352,9 +357,84 @@ const parseActivityActor = (value: unknown): ActivityActor | undefined => {
 const parseFileOrFolder = (value: unknown): "file" | "folder" | undefined =>
   value === "file" || value === "folder" ? value : undefined;
 
+const parseUnsyncedReason = (value: unknown): UnsyncedReason | undefined => {
+  if (!isRecord(value)) return undefined;
+  const count = (key: string) => {
+    const number = value[key];
+    return typeof number === "number" && Number.isSafeInteger(number) && number >= 0
+      ? number
+      : undefined;
+  };
+  switch (value["_tag"]) {
+    case "TooLarge": {
+      const size = count("size");
+      const limit = count("limit");
+      return size === undefined || limit === undefined
+        ? undefined
+        : { _tag: "TooLarge", size, limit };
+    }
+    case "ServerFailed": {
+      const status = count("status");
+      return status === undefined ? undefined : { _tag: "ServerFailed", status };
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** The longest folder name a report of a file not synced tells. */
+const KEPT_IN_MAX = 255;
+
+/**
+ * What a client reported (回報), as JSON gives it; undefined when it is not
+ * one, or of a kind this code does not know.
+ */
+const parseReportEvent = (value: unknown): ReportEvent | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  if (path === undefined) return undefined;
+  switch (value["type"]) {
+    case "unsynced": {
+      const reason = parseUnsyncedReason(value["reason"]);
+      const keptIn = value["keptIn"];
+      if (reason === undefined) return undefined;
+      if (keptIn === undefined) return { type: "unsynced", path, reason };
+      if (typeof keptIn !== "string" || keptIn.length > KEPT_IN_MAX) return undefined;
+      return { type: "unsynced", path, reason, keptIn };
+    }
+    case "resolved": {
+      const how = value["how"];
+      if (how !== "synced" && how !== "excluded" && how !== "deleted") return undefined;
+      return { type: "resolved", path, how };
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** The longest report ID a server takes. */
+const REPORT_ID_MAX = 100;
+
+/**
+ * A report as a client sends it in JSON; undefined when it is not one, or
+ * of a kind this code does not know, which a server leaves out.
+ */
+export const parseReport = (value: unknown): Report | undefined => {
+  if (!isRecord(value)) return undefined;
+  const id = stringAt(value, "id");
+  const at = value["at"];
+  const event = parseReportEvent(value["event"]);
+  if (id === undefined || id === "" || id.length > REPORT_ID_MAX) return undefined;
+  if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) return undefined;
+  return event === undefined ? undefined : { id, at, event };
+};
+
 const parseActivityEvent = (value: unknown): ActivityEvent | undefined => {
   if (!isRecord(value)) return undefined;
   switch (value["type"]) {
+    case "unsynced":
+    case "resolved":
+      return parseReportEvent(value);
     case "create":
     case "delete": {
       const path = pathAt(value, "path");
@@ -923,5 +1003,14 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
     },
     activity: async (query) =>
       parsed(plain(await request("GET", apiPaths.activity(vault, query))), parseActivityPage),
+    report: async (reports) => {
+      const response = plain(
+        await request("POST", apiPaths.reports(vault), {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reports }),
+        }),
+      );
+      return response._tag === "Err" ? response : ok(undefined);
+    },
   };
 };
