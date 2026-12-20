@@ -24,7 +24,11 @@ export const namedActivity = async (
   env: Env,
   origin: string,
   accountId: string,
-  logged: { readonly entries: readonly LoggedActivity[]; readonly more: boolean },
+  logged: {
+    readonly entries: readonly LoggedActivity[];
+    readonly more: boolean;
+    readonly problems: number;
+  },
 ): Promise<ActivityPage> => {
   const actors = new Set(logged.entries.map((entry) => entry.actor));
   const keyIds = [...actors].flatMap((actor) => keyOfActor(actor) ?? []);
@@ -49,5 +53,8 @@ export const namedActivity = async (
     event,
   }));
   const last = entries.at(-1);
-  return logged.more && last !== undefined ? { entries, next: last.id } : { entries };
+  const { problems } = logged;
+  return logged.more && last !== undefined
+    ? { entries, next: last.id, problems }
+    : { entries, problems };
 };

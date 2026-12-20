@@ -253,6 +253,29 @@ describe("over HTTP", () => {
     );
   });
 
+  test("a conflict copy's create keeps the shape a client from before conflict copies reads, the new field beside it", async () => {
+    const server = await open({ files: { "a.md": "一" } });
+    const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
+    const { cursor } = must(await server.list());
+    must(
+      await server.create(notePath("a 衝突副本.md"), bytes("二"), { conflictOf: notePath("a.md") }),
+    );
+
+    const response = await worker.default.fetch(`${ORIGIN}${apiPaths.changes(vault, cursor)}`, {
+      headers: { Authorization: `Bearer ${token}`, [API_VERSION_HEADER]: String(API_VERSION) },
+    });
+
+    const { changes } = await response.json<{ changes: Record<string, unknown>[] }>();
+    // What a client from before reads of a create: its type and its entry, nothing else.
+    const { conflictOf, ...known } = changes[0] ?? {};
+    const version = (await listedVersion(server, "a 衝突副本.md")) ?? panic("no conflict copy");
+    expect(known).toEqual({
+      type: "create",
+      entry: { kind: "file", path: "a 衝突副本.md", version, hash: sha256Hex(bytes("二")) },
+    });
+    expect(conflictOf).toBe("a.md");
+  });
+
   test("a cursor this vault never gave is gone (410, cursor_expired)", async () => {
     const vault = await createVault(token, crypto.randomUUID());
 
@@ -264,6 +287,12 @@ describe("over HTTP", () => {
     expect(await response.json()).toEqual({ error: "cursor_expired" });
   });
 });
+
+/** The version the file list gives the file at `path`. */
+const listedVersion = async (server: ServerVault, path: string) => {
+  const entry = must(await server.list()).entries.find((each) => each.path === path);
+  return entry?.kind === "file" ? entry.version : undefined;
+};
 
 describe("attachments", () => {
   test("go to R2 once per content, however many files hold it, and read back the same", async () => {

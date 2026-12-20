@@ -511,19 +511,24 @@ export const kushiServerAdapter = (
 
   /**
    * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
-   * offline kept when the server's note changed meanwhile. False when the
-   * server cannot be reached, to try again later.
+   * offline kept when the server's note changed meanwhile, logged as a copy
+   * of `of` (`path` itself unless told). False when the server cannot be
+   * reached, to try again later.
    */
-  const sendConflictCopy = async (path: NotePath, text: string): Promise<boolean> => {
+  const sendConflictCopy = async (
+    path: NotePath,
+    text: string,
+    of: NotePath = path,
+  ): Promise<boolean> => {
     const copy = conflictCopyPath(path, now(), takenPaths());
-    const created = reached(await ownCreate(copy, encodeUtf8(text)));
+    const created = reached(await ownCreate(copy, encodeUtf8(text), { conflictOf: of }));
     if (created._tag === "Ok") {
       listedNow({ kind: "file", path: copy, ...created.value });
       return true;
     }
     // A file stands where a folder above should be: the copy goes to the top.
     if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
-      return sendConflictCopy(childPath(undefined, nameOf(path)), text);
+      return sendConflictCopy(childPath(undefined, nameOf(path)), text, of);
     }
     return !(
       created.error._tag === "TooLarge" ||
@@ -553,8 +558,15 @@ export const kushiServerAdapter = (
       ? { _tag: "stop" }
       : undefined;
 
-  const createSent = async (path: NotePath, text: string, token: string): Promise<Sent> => {
-    const created = reached(await ownCreate(path, encodeUtf8(text)));
+  const createSent = async (
+    path: NotePath,
+    text: string,
+    token: string,
+    conflictOf?: NotePath,
+  ): Promise<Sent> => {
+    const created = reached(
+      await ownCreate(path, encodeUtf8(text), conflictOf === undefined ? {} : { conflictOf }),
+    );
     if (created._tag === "Ok") {
       const { version, hash } = created.value;
       listedNow({ kind: "file", path, version, hash });
@@ -564,7 +576,7 @@ export const kushiServerAdapter = (
     }
     const error = created.error;
     if (error._tag === "AlreadyExists" || error._tag === "FileNotFound") {
-      return (await sendConflictCopy(path, text)) ? sent() : { _tag: "stop" };
+      return (await sendConflictCopy(path, text, conflictOf)) ? sent() : { _tag: "stop" };
     }
     return stopOn(error) ?? sent();
   };
@@ -590,7 +602,7 @@ export const kushiServerAdapter = (
         return stopOn(error) ?? sent();
       }
       case "create":
-        return createSent(change.path, change.text, change.token);
+        return createSent(change.path, change.text, change.token, change.conflictOf);
       case "createFolder": {
         const created = reached(await server.createFolder(change.path));
         if (created._tag === "Ok" || !isRequestError(created.error)) return sent();
@@ -621,7 +633,15 @@ export const kushiServerAdapter = (
     if (replaced === undefined || !("text" in replaced)) return;
     pending[later] =
       version === undefined
-        ? { type: "create", path: replaced.path, text: replaced.text, token: replaced.token }
+        ? {
+            type: "create",
+            path: replaced.path,
+            text: replaced.text,
+            token: replaced.token,
+            ...(replaced.type === "create" && replaced.conflictOf !== undefined
+              ? { conflictOf: replaced.conflictOf }
+              : {}),
+          }
         : {
             type: "write",
             path: replaced.path,
@@ -892,10 +912,12 @@ export const kushiServerAdapter = (
       }
       return ok(versionOf(token));
     },
-    createNote: async (path, text) => {
+    createNote: async (path, text, { conflictOf } = {}) => {
       await loaded();
       if (direct()) {
-        const created = reached(await ownCreate(path, encodeUtf8(text)));
+        const created = reached(
+          await ownCreate(path, encodeUtf8(text), conflictOf === undefined ? {} : { conflictOf }),
+        );
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
           listedNow({ kind: "file", path, version, hash });
@@ -910,7 +932,11 @@ export const kushiServerAdapter = (
         return err(new FileNotFound(path));
       }
       const token = `offline-${crypto.randomUUID()}`;
-      await enqueue({ type: "create", path, text, token });
+      await enqueue(
+        conflictOf === undefined
+          ? { type: "create", path, text, token }
+          : { type: "create", path, text, token, conflictOf },
+      );
       return ok(versionOf(token));
     },
     createFile: async (path, bytes) => {

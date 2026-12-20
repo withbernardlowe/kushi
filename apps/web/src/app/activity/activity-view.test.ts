@@ -22,6 +22,13 @@ describe("the latest entry, summed up for the sync status", () => {
     expect(summary({ type: "moveFile", from: notePath("a.md"), to: notePath("封存/a.md") })).toBe(
       "最近：09:12 搬了 1 篇筆記",
     );
+    expect(
+      summary({
+        type: "conflictCopy",
+        path: notePath("a（Kushi 衝突）.md"),
+        from: notePath("a.md"),
+      }),
+    ).toBe("最近：09:12 另存 1 份衝突副本");
   });
 
   test("names the day when it was not today", () => {

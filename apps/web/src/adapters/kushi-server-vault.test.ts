@@ -4,6 +4,7 @@ import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-co
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { openForEditing, saveNote } from "@kushi/core/core/saving/index.ts";
 import {
   createMemoryServerVault,
   ServerFailed,
@@ -286,5 +287,76 @@ describe("creating a file on a Kushi server", () => {
 
     expect(created._tag).toBe("Err");
     expect(vault.remote.online()).toBe(false);
+  });
+});
+
+describe("a conflict copy made on a Kushi server", () => {
+  const AT = new Date(2026, 11, 10, 9, 5);
+  const COPY = "a（Kushi 衝突 12-10 09.05）.md";
+
+  /** The problems the server's activity log holds, newest first. */
+  const problemsOn = async (server: ServerVault) => {
+    const read = await server.activity({ problems: true });
+    return read._tag === "Ok" ? read.value.entries.map((entry) => entry.event) : read;
+  };
+
+  test("by the waiting list, for an edit made offline that the server changed meanwhile, is logged as one", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } });
+    let reachable = false;
+    const offline = async () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : offline()),
+      write: async (...args) => (reachable ? memory.write(...args) : offline()),
+      apiVersion: async () => (reachable ? memory.apiVersion() : offline()),
+    };
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events, now: () => AT });
+    reachable = true;
+    await vault.listTree();
+    const a = await vault.readNote(notePath("a.md"));
+    if (a._tag === "Err") return panic("a.md is not readable");
+    reachable = false;
+    await vault.writeNote(notePath("a.md"), "這裡", a.value.version);
+    const phone = memory.asDevice("phone");
+    const listed = await phone.list();
+    const version = listed._tag === "Ok" ? listed.value.entries[0] : undefined;
+    await phone.write(
+      notePath("a.md"),
+      encodeUtf8("手機"),
+      version?.kind === "file" ? version.version : "",
+    );
+
+    reachable = true;
+    events.dispatchEvent(new Event("online"));
+
+    await vi.waitFor(async () =>
+      expect(await problemsOn(memory)).toEqual([
+        { type: "conflictCopy", path: COPY, from: "a.md" },
+      ]),
+    );
+    return undefined;
+  });
+
+  test("by the editor, for a note changed elsewhere since it was opened, is logged as one", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } });
+    const { vault } = kushiServerAdapter("筆記", memory, { events: new EventTarget() });
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    const opened = openForEditing(notePath("a.md"), read.value).saved;
+    const phone = memory.asDevice("phone");
+    const listed = await phone.list();
+    const version = listed._tag === "Ok" ? listed.value.entries[0] : undefined;
+    await phone.write(
+      notePath("a.md"),
+      encodeUtf8("手機"),
+      version?.kind === "file" ? version.version : "",
+    );
+
+    const saved = await saveNote(vault, opened, "這裡", AT);
+
+    expect(saved._tag === "Ok" ? saved.value._tag : saved).toBe("KeptBoth");
+    expect(await problemsOn(memory)).toEqual([{ type: "conflictCopy", path: COPY, from: "a.md" }]);
+    return undefined;
   });
 });

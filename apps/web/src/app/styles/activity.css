@@ -134,3 +134,61 @@
     border-radius: var(--radius-item);
   }
 }
+
+/* 全部／只看問題: two buttons joined in one outline, the one shown pressed. */
+.activity-filter {
+  display: flex;
+  align-self: flex-start;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+
+  & button {
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border: none;
+    background: transparent;
+    font: var(--ui-body);
+    white-space: nowrap;
+    color: var(--ink-muted);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--ink);
+    }
+
+    &[aria-pressed="true"] {
+      background: var(--label);
+      color: var(--ink);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: -2px;
+    }
+
+    @media (pointer: coarse) {
+      min-block-size: var(--touch-target);
+      padding-inline: var(--space-4);
+      font: var(--ui-touch);
+    }
+  }
+
+  & button + button {
+    border-inline-start: 1px solid var(--line-strong);
+  }
+}
+
+/* A problem's mark in the dot's place: a 14px warn triangle. */
+.activity-problem {
+  display: flex;
+  justify-self: center;
+  align-self: start;
+  margin-block-start: calc(0.75em - 7px);
+  color: var(--warn);
+
+  & svg {
+    inline-size: 14px;
+    block-size: 14px;
+  }
+}

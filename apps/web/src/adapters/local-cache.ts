@@ -41,6 +41,8 @@ export type PendingChange =
       readonly path: NotePath;
       readonly text: string;
       readonly token: string;
+      /** The note is a conflict copy (衝突副本) of the note at this path. */
+      readonly conflictOf?: NotePath;
     }
   | { readonly type: "createFolder"; readonly path: NotePath }
   | { readonly type: "removeFolder"; readonly path: NotePath };
@@ -153,10 +155,13 @@ const parsePendingChange = (value: unknown): PendingChange | undefined => {
         ? undefined
         : { type: "write", path, text, base, token };
     }
-    case "create":
-      return text === undefined || token === undefined
-        ? undefined
-        : { type: "create", path, text, token };
+    case "create": {
+      if (text === undefined || token === undefined) return undefined;
+      const conflictOf = pathOf(value["conflictOf"]);
+      return conflictOf === undefined
+        ? { type: "create", path, text, token }
+        : { type: "create", path, text, token, conflictOf };
+    }
     case "createFolder":
     case "removeFolder":
       return { type: value["type"], path };

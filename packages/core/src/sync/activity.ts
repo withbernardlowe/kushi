@@ -16,7 +16,9 @@ export const activityEventOf = (
 ): ActivityEvent => {
   switch (event.type) {
     case "create":
-      return { type: "create", kind: event.entry.kind, path: event.entry.path };
+      return event.conflictOf === undefined
+        ? { type: "create", kind: event.entry.kind, path: event.entry.path }
+        : { type: "conflictCopy", path: event.entry.path, from: event.conflictOf };
     case "write":
       return { type: "write", path: event.path, reason: event.reason };
     case "delete":
@@ -28,3 +30,10 @@ export const activityEventOf = (
       return unreachable(event);
   }
 };
+
+/**
+ * Whether `event` is a problem (問題), which "只看問題" keeps: something the
+ * user may have to deal with. A conflict copy is one; the reports clients
+ * send (#236) add theirs here.
+ */
+export const isProblem = (event: ActivityEvent): boolean => event.type === "conflictCopy";

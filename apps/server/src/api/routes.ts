@@ -295,6 +295,7 @@ class Api {
       const logged = await vault.activity(
         url.searchParams.get("before") ?? undefined,
         activityLimit(Number.isFinite(limit) ? { limit } : {}),
+        url.searchParams.get("problems") === "1",
       );
       return reply(
         200,
@@ -331,7 +332,12 @@ class Api {
         if (!createOnly && ifMatch === null) {
           return badRequest("A write needs If-Match or If-None-Match: *.");
         }
-        const landing = createOnly ? { create: true as const } : { expected: ifMatch ?? "" };
+        const conflictOf = parseNotePath(url.searchParams.get("conflictOf") ?? "");
+        const landing = !createOnly
+          ? { expected: ifMatch ?? "" }
+          : conflictOf._tag === "Ok"
+            ? { create: true as const, conflictOf: conflictOf.value }
+            : { create: true as const };
         const stored = await storeUpload(request, this.env, vault, path, landing, this.actor());
         if (stored instanceof Response) return stored;
         return answer(stored, (written) => reply(createOnly ? 201 : 200, written));

@@ -3,6 +3,7 @@
 // No React here, so the wording stays in one place as more kinds of entry
 // come (merged edits, conflict copies, reports).
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { isProblem } from "@kushi/core/sync/activity.ts";
 import type { ActivityActor, ActivityEntry } from "@kushi/core/sync/protocol.ts";
 
 /** A piece of an entry's sentence: text, or a path that opens its file. */
@@ -20,6 +21,8 @@ export type EntryView = {
   readonly detail?: string;
   /** Who made it. */
   readonly actor: string;
+  /** Whether it is a problem (問題), marked as one. */
+  readonly problem: boolean;
 };
 
 /** A day of the log: its heading, and its entries, newest first. */
@@ -84,6 +87,10 @@ const told = (entry: ActivityEntry, now: Date): { sentence: SentencePart[]; deta
       return { sentence: [text(`把 ${event.from} 搬到 `), file(event.to)] };
     case "moveFolder":
       return { sentence: [text(`把目錄 ${event.from} 搬到 ${event.to}`)] };
+    case "conflictCopy":
+      return {
+        sentence: [file(event.from), text(" 兩邊都改過，這台裝置的版本另存成 "), file(event.path)],
+      };
     default:
       return { sentence: [] };
   }
@@ -102,6 +109,7 @@ export const daysOf = (entries: readonly ActivityEntry[], now: Date): DayView[] 
       sentence,
       ...(detail === undefined ? {} : { detail }),
       actor: actorLabel(entry.actor),
+      problem: isProblem(entry.event),
     };
     const last = days.at(-1);
     if (last?.label === label) last.entries.push(view);
@@ -130,6 +138,8 @@ const summed = (entry: ActivityEntry): string | undefined => {
       return `搬了 ${counted("file", event.to)}`;
     case "moveFolder":
       return `搬了 ${counted("folder", event.to)}`;
+    case "conflictCopy":
+      return "另存 1 份衝突副本";
     default:
       return undefined;
   }
