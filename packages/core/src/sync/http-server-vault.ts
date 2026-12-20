@@ -22,6 +22,11 @@ import {
   parseNotePath,
 } from "../core/vault/index.ts";
 import {
+  type ActivityActor,
+  type ActivityEntry,
+  type ActivityEvent,
+  type ActivityPage,
+  type ActivityQuery,
   API_VERSION,
   type ChangeEvent,
   type Changes,
@@ -154,6 +159,14 @@ export const apiPaths = {
   trash: (vault: string) => `${vaultPath(vault)}/trash`,
   /** POST: puts a file back from the trash, answering an `Untrashed`. */
   untrash: (vault: string, id: string) => `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
+  /** GET: a page of the activity log (活動紀錄), as an `ActivityPage`. */
+  activity: (vault: string, query: ActivityQuery = {}) => {
+    const search = [
+      ...(query.before === undefined ? [] : [`before=${encodeURIComponent(query.before)}`]),
+      ...(query.limit === undefined ? [] : [`limit=${query.limit}`]),
+    ].join("&");
+    return `${vaultPath(vault)}/activity${search === "" ? "" : `?${search}`}`;
+  },
 } as const;
 
 /** The body of a ticket for a live connection. */
@@ -320,6 +333,70 @@ const parseUntrashed = (value: unknown): Untrashed | undefined => {
   const written = parseWritten(value);
   const path = isRecord(value) ? pathAt(value, "path") : undefined;
   return written === undefined || path === undefined ? undefined : { path, ...written };
+};
+
+const parseActivityActor = (value: unknown): ActivityActor | undefined => {
+  if (!isRecord(value)) return undefined;
+  const kind = value["kind"];
+  if (kind !== "device" && kind !== "integrationKey") return undefined;
+  const name = stringAt(value, "name");
+  return name === undefined ? { kind } : { kind, name };
+};
+
+const parseFileOrFolder = (value: unknown): "file" | "folder" | undefined =>
+  value === "file" || value === "folder" ? value : undefined;
+
+const parseActivityEvent = (value: unknown): ActivityEvent | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["type"]) {
+    case "create":
+    case "delete": {
+      const path = pathAt(value, "path");
+      const kind = parseFileOrFolder(value["kind"]);
+      if (path === undefined || kind === undefined) return undefined;
+      return { type: value["type"], kind, path };
+    }
+    case "write": {
+      const path = pathAt(value, "path");
+      const reason = value["reason"];
+      if (path === undefined || (reason !== "edit" && reason !== "renameLinks")) return undefined;
+      return { type: "write", path, reason };
+    }
+    case "moveFile":
+    case "moveFolder": {
+      const from = pathAt(value, "from");
+      const to = pathAt(value, "to");
+      if (from === undefined || to === undefined) return undefined;
+      return { type: value["type"], from, to };
+    }
+    default:
+      return undefined;
+  }
+};
+
+const parseActivityEntry = (value: unknown): ActivityEntry | undefined => {
+  if (!isRecord(value)) return undefined;
+  const id = stringAt(value, "id");
+  const at = value["at"];
+  const actor = parseActivityActor(value["actor"]);
+  const event = parseActivityEvent(value["event"]);
+  if (id === undefined || typeof at !== "number") return undefined;
+  return actor === undefined || event === undefined ? undefined : { id, at, actor, event };
+};
+
+/**
+ * A page of the activity log as JSON gives it back; undefined when it is
+ * not one. An entry of a kind this client does not know yet is left out,
+ * so a newer server can log more kinds.
+ */
+const parseActivityPage = (value: unknown): ActivityPage | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["entries"])) return undefined;
+  const entries = value["entries"].flatMap((each: unknown) => {
+    const entry = parseActivityEntry(each);
+    return entry === undefined ? [] : [entry];
+  });
+  const next = stringAt(value, "next");
+  return next === undefined ? { entries } : { entries, next };
 };
 
 /** A change event as JSON gives it back; undefined when it is not one. */
@@ -814,5 +891,7 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
       }
       return bodyOf(response.value, parseUntrashed);
     },
+    activity: async (query) =>
+      parsed(plain(await request("GET", apiPaths.activity(vault, query))), parseActivityPage),
   };
 };

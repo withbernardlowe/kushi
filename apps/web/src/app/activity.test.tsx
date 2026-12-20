@@ -1,0 +1,170 @@
+// The activity log (活動紀錄) screen, on a vault of a memory server opened
+// as the app opens one on a Kushi server, and its entry in the ⋯ menu.
+import { afterEach, describe, expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { createSampleVault } from "@kushi/core/core/vault/sample-vault.ts";
+import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { createMemoryServerVault, type MemoryServerVault } from "@kushi/core/sync/index.ts";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
+import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+
+afterEach(() => {
+  unmountApps();
+});
+
+/** Where the manual clock starts: 2026-12-10 09:05 here. */
+const TODAY = new Date(2026, 11, 10, 9, 5);
+const at = (day: number, hours: number, minutes: number) =>
+  new Date(2026, 11, day, hours, minutes).getTime();
+
+/**
+ * A vault on a memory server whose clock `setNow` sets, with a few
+ * changes logged over three days by two devices and an integration key.
+ */
+const vaultWithActivity = async () => {
+  let now = TODAY.getTime();
+  const server: MemoryServerVault = createMemoryServerVault(
+    { files: { "草稿/想法.md": "想法", "日記/2026-12-10.md": "" } },
+    { device: "Kushi · macOS 上的 Chrome", now: () => now },
+  );
+  const must = <T,>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
+    result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
+  const versionOf = async (raw: string) => must(await server.read(notePath(raw))).version;
+
+  now = at(8, 21, 3);
+  must(
+    await server.asIntegrationKey("早晨排程").create(notePath("專案/活動紀錄.md"), encodeUtf8("")),
+  );
+  now = at(9, 10, 48);
+  const cli = server.asDevice("Kushi CLI · macOS");
+  must(await cli.deleteFile(notePath("草稿/想法.md"), await versionOf("草稿/想法.md")));
+  now = at(10, 8, 40);
+  must(
+    await server.write(
+      notePath("日記/2026-12-10.md"),
+      encodeUtf8("今天"),
+      await versionOf("日記/2026-12-10.md"),
+    ),
+  );
+  return kushiServerVault("日記本", server);
+};
+
+const openActivity = async (path = "/activity") =>
+  renderApp(path, fakeVaultSource({ start: { _tag: "Ready", vault: await vaultWithActivity() } }), {
+    clock: createManualClock(TODAY),
+  });
+
+/** Each day's heading, then each entry's lines, as the screen reads them. */
+const screenText = () =>
+  [...document.querySelectorAll(".activity-day")].map((day) => ({
+    day: day.querySelector("h2")?.textContent,
+    entries: [...day.querySelectorAll(".activity-entry")].map((entry) =>
+      [...entry.querySelectorAll(".activity-time, .activity-line > *")].map(
+        (line) => line.textContent,
+      ),
+    ),
+  }));
+
+describe("the activity log", () => {
+  test("shows each change grouped by day, newest first: when, what, and the device that made it", async () => {
+    await openActivity();
+
+    await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
+    await expect
+      .element(page.getByText("「日記本」最近 90 天發生的事，每台裝置看到的都一樣。"))
+      .toBeVisible();
+    await expect.poll(screenText).toEqual([
+      {
+        day: "今天 · 12 月 10 日",
+        entries: [["08:40", "改了 日記/2026-12-10.md", "Kushi · macOS 上的 Chrome"]],
+      },
+      {
+        day: "昨天 · 12 月 9 日",
+        entries: [
+          ["10:48", "刪除 草稿/想法.md", "在垃圾桶裡，30 天內可以還原。", "Kushi CLI · macOS"],
+        ],
+      },
+      {
+        day: "12 月 8 日",
+        entries: [
+          ["21:03", "建立 專案/活動紀錄.md", "整合金鑰「早晨排程」"],
+          ["21:03", "建立目錄 專案", "整合金鑰「早晨排程」"],
+        ],
+      },
+    ]);
+  });
+
+  test("a path opens its file", async () => {
+    const { router } = await openActivity();
+
+    await userEvent.click(page.getByRole("link", { name: "日記/2026-12-10.md" }));
+
+    await expect.poll(() => addressOf(router)).toBe("/n/日記/2026-12-10.md");
+  });
+
+  test("a path opens its file from the keyboard", async () => {
+    const { router } = await openActivity();
+    const link = page.getByRole("link", { name: "專案/活動紀錄.md" });
+    await expect.element(link).toBeVisible();
+
+    link.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => addressOf(router)).toBe("/n/專案/活動紀錄.md");
+  });
+
+  test("the top bar names the screen", async () => {
+    await openActivity();
+    await expect.poll(() => document.querySelector(".breadcrumb")?.textContent).toBe("活動紀錄");
+  });
+});
+
+describe("the ⋯ menu's 活動紀錄", () => {
+  const more = () => page.getByRole("button", { name: "更多" });
+
+  test("comes after 離線存取… and opens the activity log", async () => {
+    const { router } = await openActivity("/");
+
+    await userEvent.click(more());
+    const item = page.getByRole("menuitem", { name: "活動紀錄" });
+    await expect.element(item).toBeVisible();
+    const menu = item.element().closest('[role="menu"]') ?? panic("no menu");
+    const items = [...menu.querySelectorAll('[role="menuitem"]')].map(
+      (each) => each.textContent?.replace(/\s+/g, " ").trim() ?? "",
+    );
+    expect(items.indexOf("活動紀錄")).toBe(items.indexOf("離線存取…") + 1);
+    await userEvent.click(item);
+
+    await expect.poll(() => addressOf(router)).toBe("/activity");
+    await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
+  });
+
+  test("is reached from the keyboard", async () => {
+    const { router } = await openActivity("/");
+
+    more().element().focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(page.getByRole("menuitem", { name: "活動紀錄" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => addressOf(router)).toBe("/activity");
+  });
+
+  test("is not there for a vault on this computer, which has no activity log", async () => {
+    const { router } = await renderApp(
+      "/activity",
+      fakeVaultSource({ start: { _tag: "Ready", vault: createSampleVault() } }),
+    );
+
+    await expect.poll(() => addressOf(router)).toBe("/");
+    await userEvent.click(more());
+    await expect.element(page.getByRole("menuitem", { name: "切換筆記庫…" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "活動紀錄" }).query()).toBeNull();
+  });
+});

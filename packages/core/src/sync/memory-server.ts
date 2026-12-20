@@ -19,6 +19,10 @@ import {
   rewriteLinks,
 } from "../editor/core/index.ts";
 import {
+  type ActivityActor,
+  type ActivityEntry,
+  type ActivityEvent,
+  activityLimit,
   API_VERSION,
   type ChangeEvent,
   type ChangeListener,
@@ -38,6 +42,7 @@ import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
+import { activityEventOf } from "./activity.ts";
 
 /** What a vault on the memory server starts with: files (content by path) and empty folders. */
 export type MemoryServerSeed = {
@@ -76,19 +81,28 @@ type TrashedEntry = {
   readonly hash: ContentHash;
 };
 
-/** The device a vault of the memory server writes as, unless opened with `asDevice`. */
-const THIS_DEVICE = "memory";
-
 /** How a memory server behaves beyond its seed. */
 export type MemoryServerOptions = {
   /** The size limits it holds uploads to; tests make them small. Every deployment's by default. */
   readonly limits?: SizeLimits;
+  /**
+   * The name of the device (裝置) the vault writes as unless opened with
+   * `asDevice`, as the activity log shows it; "memory" by default.
+   */
+  readonly device?: string;
+  /** The time now, in milliseconds since the epoch, which the activity log records; `Date.now` by default. */
+  readonly now?: () => number;
 };
 
 /** A vault on the memory server: the sync protocol, and what tests do to the server itself. */
 export type MemoryServerVault = ServerVault & {
-  /** The same vault, written to by the device `device`, as its history tells writes apart. */
+  /**
+   * The same vault, written to by the device named `device`, as its history
+   * and activity log tell writes apart.
+   */
   readonly asDevice: (device: string) => ServerVault;
+  /** The same vault, written to through the integration key named `name`. */
+  readonly asIntegrationKey: (name: string) => ServerVault;
   /** Drops every subscription's connection, as a network outage would: each is told it is lost. */
   readonly dropConnections: () => void;
   /** How many subscriptions are in place. */
@@ -107,7 +121,11 @@ export type MemoryServerVault = ServerVault & {
  */
 export const createMemoryServerVault = (
   seed: MemoryServerSeed,
-  { limits = SIZE_LIMITS }: MemoryServerOptions = {},
+  {
+    limits = SIZE_LIMITS,
+    device: thisDevice = "memory",
+    now: clock = Date.now,
+  }: MemoryServerOptions = {},
 ): MemoryServerVault => {
   /** TooLarge when `content` is over its limit at `path`. */
   const withinLimit = (path: NotePath, content: Uint8Array): Result<void, TooLarge> => {
@@ -133,6 +151,8 @@ export const createMemoryServerVault = (
   let era = 0;
   /** The cursor after the first `seen` events of the log. */
   const cursorAt = (seen: number): string => (era === 0 ? String(seen) : `${era}.${seen}`);
+  /** The activity log: each change of `log` with who made it and when, oldest first. */
+  const activity: ActivityEntry[] = [];
   /** Each subscription, and how many events of the log it has been given. */
   const subscribers = new Map<ChangeListener, { seen: number }>();
 
@@ -147,9 +167,14 @@ export const createMemoryServerVault = (
       }
     });
 
-  /** Adds `event` to the change log, and pushes it. */
-  const logged = (event: ChangeEvent) => {
+  /**
+   * Adds `event`, made by `actor`, to the change log and the activity log,
+   * and pushes it; `deleted` says what a `delete` took away.
+   */
+  const logged = (event: ChangeEvent, actor: ActivityActor, deleted?: "file" | "folder") => {
     log.push(event);
+    const told: ActivityEvent = activityEventOf(event, deleted);
+    activity.push({ id: String(activity.length + 1), at: clock(), actor, event: told });
     push();
   };
 
@@ -244,11 +269,11 @@ export const createMemoryServerVault = (
     return ok(above.filter((folder) => !folders.has(folder)));
   };
 
-  /** Adds the folders, logging each as created. */
-  const addFolders = (missing: readonly NotePath[]) => {
+  /** Adds the folders, logging each as created by `actor`. */
+  const addFolders = (missing: readonly NotePath[], actor: ActivityActor) => {
     for (const path of missing) {
       folders.add(path);
-      logged({ type: "create", entry: { kind: "folder", path } });
+      logged({ type: "create", entry: { kind: "folder", path } }, actor);
     }
   };
 
@@ -275,8 +300,8 @@ export const createMemoryServerVault = (
     });
   };
 
-  /** Moves everything at or inside `from` to `to`, logged as one move. */
-  const moveEntries = (from: NotePath, to: NotePath, folder: boolean) => {
+  /** Moves everything at or inside `from` to `to`, logged as one move by `actor`. */
+  const moveEntries = (from: NotePath, to: NotePath, folder: boolean, actor: ActivityActor) => {
     for (const [path, file] of [...files].filter(([each]) => isWithin(each, from))) {
       files.delete(path);
       files.set(movedAlong(path, from, to), file);
@@ -289,7 +314,7 @@ export const createMemoryServerVault = (
       history.delete(path);
       history.set(movedAlong(path, from, to), versions);
     }
-    logged({ type: folder ? "moveFolder" : "moveFile", from, to });
+    logged({ type: folder ? "moveFolder" : "moveFile", from, to }, actor);
   };
 
   const entries = (): ListEntry[] => [
@@ -302,168 +327,188 @@ export const createMemoryServerVault = (
     })),
   ];
 
-  /** The vault as the device `device` uses it. */
-  const vaultAs = (device: string): ServerVault => ({
-    apiVersion: async () => ok(API_VERSION),
-    list: async () => ok({ entries: entries(), cursor: cursorAt(log.length) }),
-    changesSince: async (cursor) => {
-      const seen = seenAt(cursor);
-      if (seen._tag === "Err") return seen;
-      return ok({ changes: log.slice(seen.value), cursor: cursorAt(log.length) });
-    },
-    subscribe: async (cursor, listener) => {
-      const seen = seenAt(cursor);
-      if (seen._tag === "Err") return seen;
-      subscribers.set(listener, { seen: seen.value });
-      push();
-      return ok(() => subscribers.delete(listener));
-    },
-    read: async (path) => {
-      const file = files.get(path);
-      if (file === undefined) return err(new FileNotFound(path));
-      return ok({ content: file.content.slice(), version: file.version, hash: file.hash });
-    },
-    readMany: async (paths) =>
-      ok(
-        paths.flatMap((path): ReadNote[] => {
-          const file = files.get(path);
-          if (file === undefined || !isNote(path)) return [];
-          const text = decodeUtf8(file.content);
-          if (text._tag === "Err") return [];
-          return [{ path, text: text.value, version: file.version, hash: file.hash }];
+  /** The vault as `actor` uses it; its history tells actors apart by `device`. */
+  const vaultAs = (actor: ActivityActor): ServerVault => {
+    const device = `${actor.kind}:${actor.name ?? ""}`;
+    return {
+      apiVersion: async () => ok(API_VERSION),
+      list: async () => ok({ entries: entries(), cursor: cursorAt(log.length) }),
+      changesSince: async (cursor) => {
+        const seen = seenAt(cursor);
+        if (seen._tag === "Err") return seen;
+        return ok({ changes: log.slice(seen.value), cursor: cursorAt(log.length) });
+      },
+      subscribe: async (cursor, listener) => {
+        const seen = seenAt(cursor);
+        if (seen._tag === "Err") return seen;
+        subscribers.set(listener, { seen: seen.value });
+        push();
+        return ok(() => subscribers.delete(listener));
+      },
+      read: async (path) => {
+        const file = files.get(path);
+        if (file === undefined) return err(new FileNotFound(path));
+        return ok({ content: file.content.slice(), version: file.version, hash: file.hash });
+      },
+      readMany: async (paths) =>
+        ok(
+          paths.flatMap((path): ReadNote[] => {
+            const file = files.get(path);
+            if (file === undefined || !isNote(path)) return [];
+            const text = decodeUtf8(file.content);
+            if (text._tag === "Err") return [];
+            return [{ path, text: text.value, version: file.version, hash: file.hash }];
+          }),
+        ),
+      // The size is checked first, as the real server checks it before it looks at the vault.
+      write: async (path, content, expected) => {
+        const within = withinLimit(path, content);
+        if (within._tag === "Err") return within;
+        const file = files.get(path);
+        if (file === undefined) return err(new FileNotFound(path));
+        if (file.version !== expected) return err(new VersionConflict(path, file.version));
+        const { version, hash } = store(path, content, device);
+        logged({ type: "write", path, version, hash, reason: "edit" }, actor);
+        return ok({ version, hash });
+      },
+      create: async (path, content) =>
+        gen(function* () {
+          yield* withinLimit(path, content);
+          addFolders(yield* placeFor(path), actor);
+          const { version, hash } = store(path, content, device, true);
+          logged({ type: "create", entry: { kind: "file", path, version, hash } }, actor);
+          return { version, hash };
         }),
-      ),
-    // The size is checked first, as the real server checks it before it looks at the vault.
-    write: async (path, content, expected) => {
-      const within = withinLimit(path, content);
-      if (within._tag === "Err") return within;
-      const file = files.get(path);
-      if (file === undefined) return err(new FileNotFound(path));
-      if (file.version !== expected) return err(new VersionConflict(path, file.version));
-      const { version, hash } = store(path, content, device);
-      logged({ type: "write", path, version, hash, reason: "edit" });
-      return ok({ version, hash });
-    },
-    create: async (path, content) =>
-      gen(function* () {
-        yield* withinLimit(path, content);
-        addFolders(yield* placeFor(path));
-        const { version, hash } = store(path, content, device, true);
-        logged({ type: "create", entry: { kind: "file", path, version, hash } });
-        return { version, hash };
-      }),
-    createFolder: async (path) =>
-      gen(function* () {
-        addFolders([...(yield* placeFor(path)), path]);
-      }),
-    deleteFile: async (path, expected) => {
-      const file = files.get(path);
-      if (file === undefined) return err(new FileNotFound(path));
-      if (file.version !== expected) return err(new VersionConflict(path, file.version));
-      files.delete(path);
-      trash.push({
-        id: newId(),
-        path,
-        deletedAt: Date.now(),
-        content: file.content,
-        hash: file.hash,
-      });
-      logged({ type: "delete", path });
-      return ok(undefined);
-    },
-    move: async (from, to, options) => {
-      if (to !== from && isWithin(to, from)) return panic(`Moving "${from}" inside itself`);
-      const file = files.get(from);
-      const folder = folders.has(from);
-      if (file === undefined && (!folder || options.expected !== undefined)) {
-        return err(new FileNotFound(from));
-      }
-      if (
-        file !== undefined &&
-        options.expected !== undefined &&
-        file.version !== options.expected
-      ) {
-        return err(new VersionConflict(from, file.version));
-      }
-      const place = placeFor(to);
-      if (place._tag === "Err") return place;
-      const plan = planServerMove([...files.keys()], from, to);
-      const toCheck = options.links === "rewrite" ? notesToCheck(plan) : [];
-      addFolders(place.value);
-      moveEntries(from, to, folder);
-      const rewritten = rewriteLinks(plan, toCheck).map((rewrite): RewrittenNote => {
-        const path = plan.moves.get(rewrite.path) ?? rewrite.path;
-        const { version, hash } = store(path, encodeUtf8(rewrite.text), device);
-        logged({ type: "write", path, version, hash, reason: "renameLinks" });
-        return { path, version, hash };
-      });
-      return ok({ rewritten });
-    },
-    deleteFolder: async (path) => {
-      if (!folders.has(path)) return err(new FileNotFound(path));
-      const inside = (entry: NotePath) => isWithin(entry, path) && entry !== path;
-      if ([...files.keys(), ...folders].some(inside)) return err(new FolderNotEmpty(path));
-      folders.delete(path);
-      logged({ type: "delete", path });
-      return ok(undefined);
-    },
-    search: async (query) => {
-      // Notes are the `.md` files that are UTF-8, as the real server keeps their text.
-      const notes = [...files].flatMap(([path, file]) => {
-        if (!isNote(path)) return [];
-        const text = decodeUtf8(file.content);
-        return text._tag === "Ok" ? [{ path, text: text.value }] : [];
-      });
-      return ok(searchNotes(notes, query));
-    },
-    history: async (path) => {
-      if (!files.has(path)) return err(new FileNotFound(path));
-      purge();
-      return ok(
-        (history.get(path) ?? [])
-          .map(({ id, savedAt, hash }): HistoryVersion => ({ id, savedAt, hash }))
-          .toReversed(),
-      );
-    },
-    readVersion: async (path, id) => {
-      purge();
-      const found = files.has(path) ? history.get(path)?.find((each) => each.id === id) : undefined;
-      if (found === undefined) return err(new FileNotFound(path));
-      return ok({ content: found.content.slice(), hash: found.hash });
-    },
-    restoreVersion: async (path, id, expected) => {
-      purge();
-      const file = files.get(path);
-      const found = history.get(path)?.find((each) => each.id === id);
-      if (file === undefined || found === undefined) return err(new FileNotFound(path));
-      if (file.version !== expected) return err(new VersionConflict(path, file.version));
-      const { version, hash } = store(path, found.content, device, true);
-      logged({ type: "write", path, version, hash, reason: "edit" });
-      return ok({ version, hash });
-    },
-    trash: async () => {
-      purge();
-      return ok(
-        trash.map(({ id, path, deletedAt, hash }) => ({ id, path, deletedAt, hash })).toReversed(),
-      );
-    },
-    restoreTrashed: async (id) => {
-      purge();
-      const entry = trash.find((each) => each.id === id);
-      if (entry === undefined) return err(new NotInTrash(id));
-      const place = placeFor(entry.path);
-      if (place._tag === "Err") return place;
-      addFolders(place.value);
-      trash = trash.filter((each) => each !== entry);
-      const { version, hash } = store(entry.path, entry.content, device, true);
-      logged({ type: "create", entry: { kind: "file", path: entry.path, version, hash } });
-      return ok({ path: entry.path, version, hash });
-    },
-  });
+      createFolder: async (path) =>
+        gen(function* () {
+          addFolders([...(yield* placeFor(path)), path], actor);
+        }),
+      deleteFile: async (path, expected) => {
+        const file = files.get(path);
+        if (file === undefined) return err(new FileNotFound(path));
+        if (file.version !== expected) return err(new VersionConflict(path, file.version));
+        files.delete(path);
+        trash.push({
+          id: newId(),
+          path,
+          deletedAt: Date.now(),
+          content: file.content,
+          hash: file.hash,
+        });
+        logged({ type: "delete", path }, actor, "file");
+        return ok(undefined);
+      },
+      move: async (from, to, options) => {
+        if (to !== from && isWithin(to, from)) return panic(`Moving "${from}" inside itself`);
+        const file = files.get(from);
+        const folder = folders.has(from);
+        if (file === undefined && (!folder || options.expected !== undefined)) {
+          return err(new FileNotFound(from));
+        }
+        if (
+          file !== undefined &&
+          options.expected !== undefined &&
+          file.version !== options.expected
+        ) {
+          return err(new VersionConflict(from, file.version));
+        }
+        const place = placeFor(to);
+        if (place._tag === "Err") return place;
+        const plan = planServerMove([...files.keys()], from, to);
+        const toCheck = options.links === "rewrite" ? notesToCheck(plan) : [];
+        addFolders(place.value, actor);
+        moveEntries(from, to, folder, actor);
+        const rewritten = rewriteLinks(plan, toCheck).map((rewrite): RewrittenNote => {
+          const path = plan.moves.get(rewrite.path) ?? rewrite.path;
+          const { version, hash } = store(path, encodeUtf8(rewrite.text), device);
+          logged({ type: "write", path, version, hash, reason: "renameLinks" }, actor);
+          return { path, version, hash };
+        });
+        return ok({ rewritten });
+      },
+      deleteFolder: async (path) => {
+        if (!folders.has(path)) return err(new FileNotFound(path));
+        const inside = (entry: NotePath) => isWithin(entry, path) && entry !== path;
+        if ([...files.keys(), ...folders].some(inside)) return err(new FolderNotEmpty(path));
+        folders.delete(path);
+        logged({ type: "delete", path }, actor, "folder");
+        return ok(undefined);
+      },
+      search: async (query) => {
+        // Notes are the `.md` files that are UTF-8, as the real server keeps their text.
+        const notes = [...files].flatMap(([path, file]) => {
+          if (!isNote(path)) return [];
+          const text = decodeUtf8(file.content);
+          return text._tag === "Ok" ? [{ path, text: text.value }] : [];
+        });
+        return ok(searchNotes(notes, query));
+      },
+      history: async (path) => {
+        if (!files.has(path)) return err(new FileNotFound(path));
+        purge();
+        return ok(
+          (history.get(path) ?? [])
+            .map(({ id, savedAt, hash }): HistoryVersion => ({ id, savedAt, hash }))
+            .toReversed(),
+        );
+      },
+      readVersion: async (path, id) => {
+        purge();
+        const found = files.has(path)
+          ? history.get(path)?.find((each) => each.id === id)
+          : undefined;
+        if (found === undefined) return err(new FileNotFound(path));
+        return ok({ content: found.content.slice(), hash: found.hash });
+      },
+      restoreVersion: async (path, id, expected) => {
+        purge();
+        const file = files.get(path);
+        const found = history.get(path)?.find((each) => each.id === id);
+        if (file === undefined || found === undefined) return err(new FileNotFound(path));
+        if (file.version !== expected) return err(new VersionConflict(path, file.version));
+        const { version, hash } = store(path, found.content, device, true);
+        logged({ type: "write", path, version, hash, reason: "edit" }, actor);
+        return ok({ version, hash });
+      },
+      trash: async () => {
+        purge();
+        return ok(
+          trash
+            .map(({ id, path, deletedAt, hash }) => ({ id, path, deletedAt, hash }))
+            .toReversed(),
+        );
+      },
+      restoreTrashed: async (id) => {
+        purge();
+        const entry = trash.find((each) => each.id === id);
+        if (entry === undefined) return err(new NotInTrash(id));
+        const place = placeFor(entry.path);
+        if (place._tag === "Err") return place;
+        addFolders(place.value, actor);
+        trash = trash.filter((each) => each !== entry);
+        const { version, hash } = store(entry.path, entry.content, device, true);
+        logged({ type: "create", entry: { kind: "file", path: entry.path, version, hash } }, actor);
+        return ok({ path: entry.path, version, hash });
+      },
+      activity: async (query = {}) => {
+        const before = query.before === undefined ? activity.length : Number(query.before) - 1;
+        const older = activity.slice(0, Math.max(before, 0)).toReversed();
+        const limit = activityLimit(query);
+        const page = older.slice(0, limit);
+        const last = page.at(-1);
+        return ok(
+          older.length > limit && last !== undefined
+            ? { entries: page, next: last.id }
+            : { entries: page },
+        );
+      },
+    };
+  };
 
   return {
-    ...vaultAs(THIS_DEVICE),
-    asDevice: vaultAs,
+    ...vaultAs({ kind: "device", name: thisDevice }),
+    asDevice: (name) => vaultAs({ kind: "device", name }),
+    asIntegrationKey: (name) => vaultAs({ kind: "integrationKey", name }),
     subscribers: () => subscribers.size,
     dropConnections: () => {
       const dropped = [...subscribers.keys()];

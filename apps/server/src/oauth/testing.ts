@@ -8,6 +8,7 @@ import { vi } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { softwarePasskey, type SoftwarePasskey } from "../auth/testing.ts";
 import { APP_CLIENT_PATH, APP_REDIRECT_PATH, CLI_CLIENT_PATH } from "./clients.ts";
+import type { GrantMetadata } from "./grants.ts";
 import { oauthHelpers } from "./provider.ts";
 
 export const ORIGIN = "https://kushi.test";
@@ -200,12 +201,14 @@ export const authorize = async (
 /**
  * A new grant for the account `accountId`, as `consent` says, made with the
  * provider's own helpers rather than a signed-in browser: for a test that
- * has moved the clock past the browser's session and the tokens' lifetime.
+ * has moved the clock past the browser's session and the tokens' lifetime,
+ * or one that names its device (`metadata`).
  */
 export const grantDirectly = async (
   accountId: string,
   consent: Consent,
   client: Client = APP,
+  metadata: GrantMetadata = { clientName: "test" },
 ): Promise<Tokens> => {
   const oauth = oauthHelpers(ORIGIN, env, async () => new Response(null, { status: 404 }));
   const { verifier, challenge } = await pkce();
@@ -215,7 +218,7 @@ export const grantDirectly = async (
   const { redirectTo } = await oauth.completeAuthorization({
     request,
     userId: accountId,
-    metadata: { clientName: "test" },
+    metadata,
     scope: consent.access === "write" ? ["read", "write"] : ["read"],
     props: { vaults: consent.vaults },
   });

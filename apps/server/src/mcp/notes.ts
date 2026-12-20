@@ -171,7 +171,7 @@ export const registerNoteTools = (server: McpServer, grant: McpGrant): void => {
     },
     async ({ vault: id, path: raw, version }) =>
       atNote(grant, id, raw, "write", async (vault, path) => {
-        const deleted = await vault.deleteFile(path, version);
+        const deleted = await vault.deleteFile(path, version, actorOf(grant.credential));
         return deleted._tag === "Ok" ? success({}) : refusal(deleted.error, raw);
       }),
   );

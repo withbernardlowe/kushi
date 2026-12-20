@@ -1026,6 +1026,7 @@ export const kushiServerAdapter = (
         return () => listeners.delete(listener);
       },
       ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
+      activity: (query) => server.activity(query),
     },
   };
   /** Offline, a move by the server waits for the connection too. */

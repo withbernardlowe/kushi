@@ -12,7 +12,7 @@ import {
   HASH_HEADER,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import { activityLimit, API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
 import { grantCredential, scopesFor } from "../oauth/grant.ts";
@@ -32,6 +32,7 @@ import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
 import { answer, badRequest, refuse, refusal } from "./answers.ts";
+import { namedActivity } from "./activity.ts";
 import { appendToNote } from "./append.ts";
 import { contentResponse, storeUpload } from "./files.ts";
 
@@ -42,7 +43,7 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append|activity)$/;
 
 /**
  * What a request needs: reading, appending, or changing something. A ticket
@@ -289,6 +290,17 @@ class Api {
     if (route === "POST notes") return this.readNotes(request, vault);
     if (route === "POST move") return this.move(request, vault);
     if (route === "GET trash") return reply(200, { files: await vault.trash() });
+    if (route === "GET activity") {
+      const limit = Number(url.searchParams.get("limit") ?? undefined);
+      const logged = await vault.activity(
+        url.searchParams.get("before") ?? undefined,
+        activityLimit(Number.isFinite(limit) ? { limit } : {}),
+      );
+      return reply(
+        200,
+        await namedActivity(this.env, url.origin, this.credential.accountId, logged),
+      );
+    }
     if (route === "POST trash") {
       const id = url.searchParams.get("id") ?? "";
       return answer(await vault.restoreTrashed(id, this.actor()), (restored) =>
@@ -348,14 +360,20 @@ class Api {
       case "DELETE files":
         if (ifMatch === null) return badRequest("A delete needs If-Match.");
         return answer(
-          await vault.deleteFile(path, ifMatch),
+          await vault.deleteFile(path, ifMatch, this.actor()),
           () => new Response(null, { status: 204 }),
         );
       case "PUT folders":
         if (!createOnly) return badRequest("A folder is created with If-None-Match: *.");
-        return answer(await vault.createFolder(path), () => new Response(null, { status: 201 }));
+        return answer(
+          await vault.createFolder(path, this.actor()),
+          () => new Response(null, { status: 201 }),
+        );
       case "DELETE folders":
-        return answer(await vault.deleteFolder(path), () => new Response(null, { status: 204 }));
+        return answer(
+          await vault.deleteFolder(path, this.actor()),
+          () => new Response(null, { status: 204 }),
+        );
       default:
         return reply(405, { error: "method_not_allowed" });
     }

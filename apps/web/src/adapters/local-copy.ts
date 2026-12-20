@@ -548,6 +548,7 @@ export const localCopyAdapter = (
       unsynced: () => unsynced,
       retryAt: () => retryAt,
       retryNow: () => void sync(),
+      activity: (query) => server.activity(query),
       offlineAccess: () => "folder",
       setOfflineAccess: (access) => {
         options.offlineAccess.write(access);

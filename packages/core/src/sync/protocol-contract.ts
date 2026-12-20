@@ -6,6 +6,7 @@ import {
   API_VERSION,
   type ChangeEvent,
   type Cursor,
+  type ActivityEntry,
   type ListEntry,
   type ServerVault,
   TooLarge,
@@ -40,6 +41,10 @@ export type ProtocolHooks = {
    * `unhashedUpload`.
    */
   readonly limits: SizeLimits;
+  /** The names the activity log gives the device `open` writes as, and `anotherDevice`. */
+  readonly deviceNames: { readonly opened: string; readonly another: string };
+  /** The same vault as `server`, written to through an integration key named `name`. */
+  readonly integrationKey: (server: ServerVault, name: string) => Promise<ServerVault>;
 };
 
 const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
@@ -1042,6 +1047,154 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       unwrap(await server.create(notePath("latin1.md"), latin1));
 
       expect(unwrap(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
+    });
+  });
+
+  describe("the activity log (活動紀錄)", () => {
+    const MINUTE = 60 * 1000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    /** Each entry as `<minutes after start> <who> <what>`, newest first. */
+    const described = (entries: readonly ActivityEntry[], start: number): string[] =>
+      entries.map(({ at, actor, event }) => {
+        const who = `${actor.kind === "device" ? "" : "key "}${actor.name ?? "?"}`;
+        const what =
+          event.type === "moveFile" || event.type === "moveFolder"
+            ? `${event.type} ${event.from} -> ${event.to}`
+            : event.type === "write"
+              ? `write ${event.path} ${event.reason}`
+              : `${event.type} ${event.kind} ${event.path}`;
+        return `${(at - start) / MINUTE} ${who}: ${what}`;
+      });
+
+    test("has nothing for what the vault held before", async () => {
+      const server = await open({ files: { "a.md": "一", "日記/b.md": "" }, folders: ["空的"] });
+      expect(unwrap(await server.activity())).toEqual({ entries: [] });
+    });
+
+    test("logs each change to a file or folder, newest first, with when and which device made it", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "舊.md": "", "想法.md": "" } });
+      const start = Date.now();
+      unwrap(await server.create(notePath("日記/a.md"), bytes("一")));
+      later(1 * MINUTE);
+      await server.write(notePath("日記/a.md"), bytes("二"), await versionAt(server, "日記/a.md"));
+      later(1 * MINUTE);
+      unwrap(await server.move(notePath("日記/a.md"), notePath("封存/a.md"), { links: "keep" }));
+      later(1 * MINUTE);
+      unwrap(await server.move(notePath("封存"), notePath("舊的"), { links: "keep" }));
+      later(1 * MINUTE);
+      unwrap(await server.deleteFile(notePath("舊.md"), await versionAt(server, "舊.md")));
+      later(1 * MINUTE);
+      unwrap(await server.createFolder(notePath("空的")));
+      later(1 * MINUTE);
+      unwrap(await server.deleteFolder(notePath("空的")));
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `6 ${opened}: delete folder 空的`,
+        `5 ${opened}: create folder 空的`,
+        `4 ${opened}: delete file 舊.md`,
+        `3 ${opened}: moveFolder 封存 -> 舊的`,
+        `2 ${opened}: moveFile 日記/a.md -> 封存/a.md`,
+        `2 ${opened}: create folder 封存`,
+        `1 ${opened}: write 日記/a.md edit`,
+        `0 ${opened}: create file 日記/a.md`,
+        `0 ${opened}: create folder 日記`,
+      ]);
+    });
+
+    test("logs every save as an entry of its own", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "" } });
+      const start = Date.now();
+      for (const text of ["一", "二", "三"]) {
+        await server.write(notePath("a.md"), bytes(text), await versionAt(server, "a.md"));
+      }
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${opened}: write a.md edit`,
+        `0 ${opened}: write a.md edit`,
+        `0 ${opened}: write a.md edit`,
+      ]);
+    });
+
+    test("logs the notes a rename rewrote the links of, and a file put back from the trash as created", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "想法.md": "", "a.md": "[[想法]]", "b.md": "" } });
+      const start = Date.now();
+      unwrap(await server.move(notePath("想法.md"), notePath("靈感.md"), { links: "rewrite" }));
+      unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+      const [trashed] = unwrap(await server.trash());
+      unwrap(await server.restoreTrashed(trashed?.id ?? panic("nothing in the trash")));
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${opened}: create file b.md`,
+        `0 ${opened}: delete file b.md`,
+        `0 ${opened}: write a.md renameLinks`,
+        `0 ${opened}: moveFile 想法.md -> 靈感.md`,
+      ]);
+    });
+
+    test("is the same for every device, each change named by the device that made it", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      later(1 * MINUTE);
+      unwrap(await other.deleteFile(notePath("a.md"), await versionAt(other, "a.md")));
+
+      const seen = unwrap(await other.activity());
+      expect(described(seen.entries, start)).toEqual([
+        `1 ${another}: delete file a.md`,
+        `0 ${opened}: create file a.md`,
+      ]);
+      expect(unwrap(await server.activity())).toEqual(seen);
+    });
+
+    test("names a change made through an integration key by the key's name", async () => {
+      const server = await open({ files: {} });
+      const key = await hooks.integrationKey(server, "早晨排程");
+      const start = Date.now();
+      unwrap(await key.create(notePath("a.md"), bytes("一")));
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        "0 key 早晨排程: create file a.md",
+      ]);
+    });
+
+    test("reads a page at a time, each page going on from where the one before it ended", async () => {
+      const server = await open({ files: {} });
+      for (const name of ["a", "b", "c", "d", "e"]) {
+        unwrap(await server.create(notePath(`${name}.md`), bytes(name)));
+      }
+      const paths = (entries: readonly ActivityEntry[]) =>
+        entries.map(({ event }) => (event.type === "create" ? event.path : event.type));
+
+      const first = unwrap(await server.activity({ limit: 2 }));
+      const second = unwrap(await server.activity({ limit: 2, before: first.next ?? "" }));
+      const last = unwrap(await server.activity({ limit: 2, before: second.next ?? "" }));
+
+      expect([paths(first.entries), paths(second.entries), paths(last.entries)]).toEqual([
+        ["e.md", "d.md"],
+        ["c.md", "b.md"],
+        ["a.md"],
+      ]);
+      expect(last.next).toBeUndefined();
+      expect(paths(unwrap(await server.activity()).entries)).toEqual([
+        "e.md",
+        "d.md",
+        "c.md",
+        "b.md",
+        "a.md",
+      ]);
     });
   });
 };
