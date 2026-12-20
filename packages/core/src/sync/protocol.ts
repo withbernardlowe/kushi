@@ -432,6 +432,9 @@ export type ActivityQuery = {
   readonly problems?: boolean;
 };
 
+/** Reads a page of a vault's activity log, as `ServerVault.activity` does. */
+export type ReadActivity = (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+
 /**
  * A page of the activity log, newest first; `next` reads the page after it,
  * absent on the last. `problems`: how many problems the whole log holds,
@@ -589,7 +592,7 @@ export interface ServerVault {
    * merged by time; the same for every device. With `problems`, only the
    * problems. What was logged before the server kept who and when is left out.
    */
-  readonly activity: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+  readonly activity: ReadActivity;
   /**
    * Logs `reports` (回報) in the activity log, by the device sending them:
    * at most `REPORTS_MAX`, more is a defect of the client. A report whose ID

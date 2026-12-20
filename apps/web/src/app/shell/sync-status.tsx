@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, type ToggleEvent, useEffect, useId, useRef, useState } from "react";
-import { type AsyncResult, unreachable } from "@kushi/core/lib/result/index.ts";
+import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
-import type { ActivityPage, ActivityQuery, RequestError } from "@kushi/core/sync/protocol.ts";
+import type { ReadActivity } from "@kushi/core/sync/protocol.ts";
 import { latestSummary } from "../activity/activity-view.ts";
 import { useImportProgress } from "../vault/import-progress.ts";
 import { OFFLINE_RENAME, type RemoteView } from "../vault/remote-status.ts";
@@ -107,7 +107,7 @@ export const SyncStatus = (props: {
 /** A vault's activity log (活動紀錄), as the details link to it. */
 export type ActivityOf = {
   /** Reads a page of the log from the server. */
-  readonly read: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+  readonly read: ReadActivity;
   /** The time now, which tells whether the latest entry was today. */
   readonly now: () => Date;
 };
