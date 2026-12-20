@@ -973,11 +973,11 @@ export class VaultObject extends DurableObject {
   ): { entries: LoggedActivity[]; more: boolean; problems: number } {
     this.forgetOldChanges();
     // The newest change outlives the 90 days (see `forgetOldChanges`), but not here.
-    const keptSince = changesKeptSince(Date.now());
+    const keptFrom = changesKeptSince(Date.now());
     const counted = this.sql
       .exec<{ count: number }>(
         `SELECT COUNT(*) AS count FROM changes WHERE ${LOGGED_ACTIVITY} AND at >= ? AND ${A_PROBLEM}`,
-        keptSince,
+        keptFrom,
       )
       .one().count;
     const below = before === undefined ? Number.MAX_SAFE_INTEGER : Number(before);
@@ -989,7 +989,7 @@ export class VaultObject extends DurableObject {
        WHERE seq < ? AND ${LOGGED_ACTIVITY} AND at >= ? ${problems ? `AND ${A_PROBLEM}` : ""}
        ORDER BY seq DESC`,
       below,
-      keptSince,
+      keptFrom,
     );
     const changes = function* (): Generator<LoggedChange<string>> {
       for (const row of rows) {
