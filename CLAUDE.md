@@ -14,7 +14,7 @@ Start with `docs/overview.md` (goal, principles, roadmap, M1 scope), then `GLOSS
 
 `pnpm check` is the one check command: type check, format check, lint, all tests (Node and browser). It must pass before you push or open a PR, and CI runs it too. Its error messages say how to fix each problem; follow them.
 
-`pnpm check:fast` is the same minus the browser tests, meant to stay within about five seconds. The Stop hook runs it at the end of each turn, but only when the working tree changed. It blocks you once when your change breaks it; if you are blocked once and still cannot make it pass, say plainly in your report what fails. If it already failed when the session started, the hook only reminds: mention it, and fix it only if asked.
+`pnpm check:fast` is the same minus the browser tests, meant to stay within about five seconds. Run it yourself when you finish a change, before you report it done or commit. Fix what your change broke; if you cannot make it pass, say plainly in your report which step fails and why. If a failure is not caused by your change, do not fix it; mention it in your report.
 
 First-time setup: `pnpm install`, then `pnpm exec playwright install chromium` for the browser tests (CI also runs them in Firefox; see `docs/agents/testing.md` to run that locally). If `pnpm` is not on PATH, run `corepack enable pnpm` (it installs the version `packageManager` pins); when Node's own folder is not on PATH (fnm on Windows), add `--install-directory` with a folder that is. On Windows on ARM the browser tests run in the installed Edge, because Playwright's Chromium for Windows is x64 only (see `vitest.config.ts`).
 

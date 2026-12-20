@@ -3,8 +3,8 @@
 // order and prints only what failed.
 // The timing gates are not part of it; `pnpm test:perf` runs them.
 // `pnpm check:fast` (`--fast`) skips the browser tests (the server's tests in
-// workerd add about a second); the Stop hook runs it and stays within a few
-// seconds. Run the full `pnpm check` before a PR.
+// workerd add about a second) and stays within a few seconds; agents run it
+// when they finish a change. Run the full `pnpm check` before a PR.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

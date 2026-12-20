@@ -1,10 +1,8 @@
 // Shared plumbing for the hook entry points: read the event, run a command, answer.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 import { binPath, spawnPlan } from "../command.ts";
-import { parseState, type CommandOutcome, type HookOutput, type StopState } from "./decisions.ts";
+import type { CommandOutcome, HookOutput } from "./decisions.ts";
 
 /** The hook event Claude Code sends on stdin. Unknown shapes read as an empty object. */
 export const readEvent = (): Readonly<Record<string, unknown>> => {
@@ -17,8 +15,8 @@ export const field = (value: unknown, key: string): unknown =>
     ? Object.entries(value).find(([k]) => k === key)?.[1]
     : undefined;
 
-const git = (cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): string | undefined => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+const git = (cwd: string, args: readonly string[]): string | undefined => {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
   return result.status === 0 ? result.stdout.trim() : undefined;
 };
 
@@ -80,53 +78,7 @@ export const runCommand = (
   return { passed: result.status === 0, output: output.trim() };
 };
 
-export const runFastCheck = (cwd: string): CommandOutcome =>
-  runCommand(cwd, process.execPath, ["scripts/check.ts", "--fast"]);
-
 export const bin = (dir: string, name: string): string => binPath(process.platform, dir, name);
-
-/**
- * A hash of every unignored file in the working tree, tracked or not: the
- * real index is copied, so it is left untouched and unchanged files hash fast.
- */
-export const treeHash = (dir: string): string | undefined => {
-  const index = git(dir, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-  if (index === undefined) return undefined;
-  const scratch = path.join(tmpdir(), `kushi-index-${process.pid}`);
-  try {
-    if (existsSync(index)) copyFileSync(index, scratch);
-    const env = { GIT_INDEX_FILE: scratch };
-    if (git(dir, ["add", "--all"], env) === undefined) return undefined;
-    return git(dir, ["write-tree"], env);
-  } finally {
-    rmSync(scratch, { force: true });
-  }
-};
-
-/** Where one session's hook state lives: inside this checkout's own git dir. */
-const statePath = (dir: string, sessionId: string): string | undefined => {
-  const hooks = git(dir, ["rev-parse", "--path-format=absolute", "--git-path", "kushi-hooks"]);
-  return hooks === undefined ? undefined : path.join(hooks, `${sessionId}.json`);
-};
-
-export const sessionId = (event: Readonly<Record<string, unknown>>): string => {
-  const id = event["session_id"];
-  return typeof id === "string" && /^[\w-]+$/.test(id) ? id : "unknown";
-};
-
-export const readState = (dir: string, session: string): StopState => {
-  const file = statePath(dir, session);
-  if (file === undefined || !existsSync(file)) return {};
-  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-  return parseState(parsed);
-};
-
-export const writeState = (dir: string, session: string, state: StopState): void => {
-  const file = statePath(dir, session);
-  if (file === undefined) return;
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(state)}\n`);
-};
 
 export const answer = (output: HookOutput | undefined): void => {
   if (output !== undefined) process.stdout.write(`${JSON.stringify(output)}\n`);
