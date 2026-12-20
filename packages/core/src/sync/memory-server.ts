@@ -41,7 +41,7 @@ import {
   VersionConflict,
 } from "./protocol.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
-import { changesKeptSince, keptSince, startsNewVersion } from "./history.ts";
+import { changesKeptSince, HISTORY_STEP_MS, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
 import {
@@ -542,10 +542,21 @@ export const createMemoryServerVault = (
         const reportsNewestFirst = reports
           .filter(kept)
           .toSorted((one, other) => (isOlder(placeOf(one), placeOf(other)) ? 1 : -1));
+        // What is logged at or after `before`, which may hold saves an entry read before has.
+        const newer =
+          before === undefined || query.problems === true
+            ? []
+            : changes
+                .filter(
+                  (entry) =>
+                    !isOlder(placeOf(entry), before) && entry.at < before.at + HISTORY_STEP_MS,
+                )
+                .toReversed();
         const page = mergedActivity(
           newestFirst(changes.filter(kept).toReversed(), reportsNewestFirst),
           activityLimit(query),
           sameActor,
+          newer,
         );
         const last = page.entries.at(-1);
         return ok(

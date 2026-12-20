@@ -128,7 +128,10 @@ export type MergedChange<Actor> = LoggedChange<Actor> & { readonly since?: numbe
 
 /** The changes one entry is being made of while the log is read, newest first. */
 type Group<Actor> =
-  /** Saves to one file: `newest` and `oldest` are the same when there is one. */
+  /**
+   * Saves to one file by one actor: `newest` and `oldest` are the same
+   * when there is one. Other entries may come between them.
+   */
   | {
       readonly kind: "saves";
       readonly newest: LoggedChange<Actor>;
@@ -160,6 +163,32 @@ const madeAt = (event: ActivityEvent): NotePath | undefined => {
   }
 };
 
+/**
+ * Whether `event` makes the file at `path` another file than before, so
+ * saves to it before and after are not one entry: it was created, deleted,
+ * moved, or copied as a conflict copy.
+ */
+const changesFile = (event: ActivityEvent, path: NotePath): boolean => {
+  switch (event.type) {
+    case "create":
+    case "delete":
+      return isWithin(path, event.path);
+    case "moveFile":
+      return event.from === path || event.to === path;
+    case "moveFolder":
+      return isWithin(path, event.from) || isWithin(path, event.to);
+    case "conflictCopy":
+      return event.from === path;
+    case "write":
+    case "unsynced":
+    case "resolved":
+    case "imported":
+      return false;
+    default:
+      return unreachable(event);
+  }
+};
+
 const isSave = (event: ActivityEvent): event is ActivityEvent & { type: "write" } =>
   event.type === "write" && event.reason === "edit";
 
@@ -172,23 +201,19 @@ const groupOf = <Actor>(change: LoggedChange<Actor>): Group<Actor> => {
   return { kind: "made", change, id: change.id };
 };
 
-/** `group` with the `older` change in it, or undefined when it starts an entry of its own. */
+/**
+ * `group`, the entry the change read just before was put in, with the
+ * `older` change in it, or undefined when that starts an entry of its own.
+ * Saves join theirs wherever they are (see `mergedActivity`), not here.
+ */
 const joined = <Actor>(
   group: Group<Actor>,
   older: LoggedChange<Actor>,
   same: (one: Actor, other: Actor) => boolean,
 ): Group<Actor> | undefined => {
   switch (group.kind) {
-    case "saves": {
-      const { oldest } = group;
-      return isSave(older.event) &&
-        oldest.event.type === "write" &&
-        older.event.path === oldest.event.path &&
-        same(older.actor, oldest.actor) &&
-        oldest.at - older.at < HISTORY_STEP_MS
-        ? { kind: "saves", newest: group.newest, oldest: older }
-        : undefined;
-    }
+    case "saves":
+      return undefined;
     case "rewrites": {
       const first = group.changes[0];
       if (first === undefined || !same(older.actor, first.actor)) return undefined;
@@ -218,13 +243,17 @@ const joined = <Actor>(
   }
 };
 
-/** The entries `group` makes, newest first. */
+/**
+ * The entries `group` makes, newest first. Each one's ID is where a page
+ * read `before` it goes on from: merged saves', their newest save's (the
+ * saves after it are known by the time they are); any other's, its oldest
+ * change's.
+ */
 const entriesOf = <Actor>(group: Group<Actor>): MergedChange<Actor>[] => {
   switch (group.kind) {
     case "saves": {
       const { newest, oldest } = group;
-      const entry = { ...newest, id: oldest.id };
-      return [newest === oldest ? entry : { ...entry, since: oldest.at }];
+      return [newest === oldest ? newest : { ...newest, since: oldest.at }];
     }
     case "rewrites":
       // Its rename is gone (cleaned away first, being older): each tells itself.
@@ -236,42 +265,109 @@ const entriesOf = <Actor>(group: Group<Actor>): MergedChange<Actor>[] => {
   }
 };
 
+/** An entry being made, whose changes may still come. */
+type Slot<Actor> = { group: Group<Actor> };
+
+/**
+ * A file a save was read to, by an actor, while saves to it may still join
+ * that one: `at`, the save's time; `slot`, the entry it is in, undefined
+ * for an entry a page before this one read.
+ */
+type OpenFile<Actor> = {
+  readonly path: NotePath;
+  readonly actor: Actor;
+  at: number;
+  readonly slot: Slot<Actor> | undefined;
+};
+
 /**
  * Up to `limit` entries of the activity log from `changes`, the logged
- * changes newest first, and whether more remain: it reads no further than
- * it needs. Saves to a file by one actor (`same`), each less than
- * `HISTORY_STEP_MS` after the last, are one entry, with `since` when the
- * first was; a rename is one entry with the notes it rewrote the links
- * of; the folders made for a file, a folder or a move go with it. Each
- * entry's ID is its oldest change's, so a page read `before` it goes on
- * with the change logged before that.
+ * changes (and reports) newest first, and whether more remain: it reads no
+ * further than it needs. Saves to a file by one actor (`same`), each less
+ * than `HISTORY_STEP_MS` before the next, are one entry at the newest's
+ * time, with `since` when the first was, whatever else is logged between
+ * them, unless something makes the file another (`changesFile`); a rename
+ * is one entry with the notes it rewrote the links of; the folders made
+ * for a file, a folder or a move go with it.
+ *
+ * A page read `before` an entry gives `newer`, what is logged at or after
+ * that entry and less than `HISTORY_STEP_MS` after it, newest first: the
+ * saves there tell which saves in `changes` an earlier page's entry holds,
+ * so none is read twice. Entries come in the order of their newest change,
+ * and a merged one only once every save in it is read, so no page splits it.
  */
 export const mergedActivity = <Actor>(
   changes: Iterable<LoggedChange<Actor>>,
   limit: number,
   same: (one: Actor, other: Actor) => boolean,
+  newer: Iterable<LoggedChange<Actor>> = [],
 ): { entries: MergedChange<Actor>[]; more: boolean } => {
   const entries: MergedChange<Actor>[] = [];
-  let group: Group<Actor> | undefined;
-  for (const change of changes) {
-    const merged = group === undefined ? undefined : joined(group, change, same);
-    if (merged !== undefined) {
-      group = merged;
-      continue;
+  /** The entries being made, in the order they are read in. */
+  const pending: Slot<Actor>[] = [];
+  /** The entry the change read last went to, which the next may join. */
+  let last: Slot<Actor> | undefined;
+  let open: OpenFile<Actor>[] = [];
+  const openAt = (path: NotePath, actor: Actor) =>
+    open.find((file) => file.path === path && same(file.actor, actor));
+  /** Closes the files `event` makes others, or else notes the save it is. */
+  const follow = (change: LoggedChange<Actor>, slot: Slot<Actor> | undefined) => {
+    const { event } = change;
+    if (!isSave(event)) {
+      open = open.filter((file) => !changesFile(event, file.path));
+      return;
     }
-    if (group !== undefined) {
-      for (const entry of entriesOf(group)) {
-        if (entries.length === limit) return { entries, more: true };
-        entries.push(entry);
+    const known = openAt(event.path, change.actor);
+    if (known === undefined)
+      open.push({ path: event.path, actor: change.actor, at: change.at, slot });
+    else known.at = change.at;
+  };
+  for (const change of newer) follow(change, undefined);
+
+  /** Whether the entry in `slot` is whole, once a change at `at` is read (undefined: none is left). */
+  const done = (slot: Slot<Actor>, at: number | undefined): boolean =>
+    at === undefined ||
+    (slot.group.kind === "saves" ? slot.group.oldest.at - at >= HISTORY_STEP_MS : slot !== last);
+
+  /** Moves the entries that are whole to `entries`; false once there is no room for one. */
+  const flush = (at: number | undefined): boolean => {
+    for (let first = pending[0]; first !== undefined && done(first, at); first = pending[0]) {
+      const made = entriesOf(first.group);
+      if (entries.length + made.length > limit) {
+        // The rest of it goes on the next page.
+        entries.push(...made.slice(0, limit - entries.length));
+        return false;
       }
-      if (entries.length === limit) return { entries, more: true };
+      entries.push(...made);
+      pending.shift();
+      if (first === last) last = undefined;
     }
-    group = groupOf(change);
+    return pending.length === 0 || entries.length < limit;
+  };
+
+  for (const change of changes) {
+    open = open.filter((file) => file.at - change.at < HISTORY_STEP_MS);
+    const { event } = change;
+    const known = isSave(event) ? openAt(event.path, change.actor) : undefined;
+    if (known !== undefined) {
+      // A save in an entry already being made, or read on a page before.
+      if (known.slot?.group.kind === "saves") {
+        known.slot.group = { ...known.slot.group, oldest: change };
+      }
+      known.at = change.at;
+    } else {
+      const merged = last === undefined ? undefined : joined(last.group, change, same);
+      if (last !== undefined && merged !== undefined) {
+        last.group = merged;
+      } else {
+        // A new entry: past `limit`, there is more.
+        if (entries.length === limit) return { entries, more: true };
+        last = { group: groupOf(change) };
+        pending.push(last);
+      }
+      follow(change, last);
+    }
+    if (!flush(change.at)) return { entries, more: true };
   }
-  const last = group === undefined ? [] : entriesOf(group);
-  for (const [index, entry] of last.entries()) {
-    if (entries.length === limit) return { entries, more: index < last.length };
-    entries.push(entry);
-  }
-  return { entries, more: false };
+  return { entries, more: !flush(undefined) };
 };

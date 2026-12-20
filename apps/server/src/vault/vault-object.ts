@@ -22,7 +22,12 @@ import {
   parseChangeEvent,
   parseReport,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { changesKeptSince, keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
+import {
+  changesKeptSince,
+  HISTORY_STEP_MS,
+  keptSince,
+  startsNewVersion,
+} from "@kushi/core/sync/history.ts";
 import {
   activityEventOf,
   activityId,
@@ -1040,8 +1045,23 @@ export class VaultObject extends DurableObject {
       // At the same time, a report reads before a change, and after a later report.
       place.log === "report" ? place.seq : 0,
     );
-    const changes = function* (): Generator<LoggedChange<string>> {
-      for (const row of changeRows) {
+    // What is logged at or after `before`, which may hold saves an entry read before has.
+    const newerRows =
+      before === undefined || problems
+        ? []
+        : this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+            `SELECT seq, event, actor, at FROM changes
+             WHERE ${place.log === "change" ? "seq >= ?" : "at > ?"} AND at < ?
+               AND ${LOGGED_ACTIVITY} AND at >= ?
+             ORDER BY seq DESC`,
+            place.log === "change" ? place.seq : place.at,
+            place.at + HISTORY_STEP_MS,
+            keptFrom,
+          );
+    const loggedChanges = function* (
+      rows: Iterable<{ seq: number; event: string; actor: string; at: number }>,
+    ): Generator<LoggedChange<string>> {
+      for (const row of rows) {
         const stored: unknown = JSON.parse(row.event);
         const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
         yield {
@@ -1063,7 +1083,12 @@ export class VaultObject extends DurableObject {
       }
     };
     return {
-      ...mergedActivity(newestFirst(changes(), reports()), limit, (one, other) => one === other),
+      ...mergedActivity(
+        newestFirst(loggedChanges(changeRows), reports()),
+        limit,
+        (one, other) => one === other,
+        loggedChanges(newerRows),
+      ),
       problems: counted,
     };
   }
