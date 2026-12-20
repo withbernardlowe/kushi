@@ -297,9 +297,11 @@ describe("over HTTP", () => {
     const read = must(await server.activity());
     const fromBefore = await server.changesSince("0");
 
-    expect(read.entries.map(({ event }) => ("path" in event ? event.path : event.from))).toEqual([
-      "新.md",
-    ]);
+    expect(
+      read.entries.map(({ event }) =>
+        "path" in event ? event.path : "from" in event ? event.from : event.type,
+      ),
+    ).toEqual(["新.md"]);
     expect(fromBefore._tag === "Err" ? fromBefore.error : undefined).toEqual(
       new CursorExpired("0"),
     );

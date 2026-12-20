@@ -360,3 +360,40 @@ describe("a conflict copy made on a Kushi server", () => {
     return undefined;
   });
 });
+
+describe("a report (回報) to the activity log of a vault on a Kushi server", () => {
+  test("made while the server cannot be reached is sent once it can, once", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "一" } });
+    let reachable = true;
+    const offline = async () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : offline()),
+      changesSince: async (cursor) => (reachable ? memory.changesSince(cursor) : offline()),
+      apiVersion: async () => (reachable ? memory.apiVersion() : offline()),
+      report: async (reports) => (reachable ? memory.report(reports) : offline()),
+    };
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("筆記", server, { events });
+    await vault.listTree();
+
+    reachable = false;
+    vault.remote.report?.({ type: "imported", imported: 3, notImported: 0, failed: [] });
+    await vault.listTree();
+    reachable = true;
+    events.dispatchEvent(new Event("online"));
+
+    await vi.waitFor(async () => {
+      const page = await memory.activity();
+      if (page._tag === "Err") return panic("the activity log reads", page.error);
+      expect(page.value.entries.map((entry) => entry.event)).toEqual([
+        { type: "imported", imported: 3, notImported: 0, failed: [] },
+      ]);
+      return undefined;
+    });
+    await vault.listTree();
+    const again = await memory.activity();
+    expect(again._tag === "Ok" ? again.value.entries.length : again).toBe(1);
+    return undefined;
+  });
+});

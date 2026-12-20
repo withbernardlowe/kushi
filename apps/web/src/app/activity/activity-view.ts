@@ -6,7 +6,12 @@ import { folderOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import { isProblem } from "@kushi/core/sync/activity.ts";
 import { tooLargeLabel } from "@kushi/core/sync/limits.ts";
-import type { ActivityActor, ActivityEntry, ReportEvent } from "@kushi/core/sync/protocol.ts";
+import type {
+  ActivityActor,
+  ActivityEntry,
+  ImportFailedReason,
+  ReportEvent,
+} from "@kushi/core/sync/protocol.ts";
 
 /** A piece of an entry's sentence: text, or a path that opens its file. */
 export type SentencePart =
@@ -21,8 +26,12 @@ export type EntryView = {
   readonly sentence: readonly SentencePart[];
   /** A line under the sentence, absent when there is nothing more to say. */
   readonly detail?: string;
-  /** Files listed under it, each opening its file: the notes a rename rewrote the links of. */
-  readonly list?: { readonly label: string; readonly paths: readonly NotePath[] };
+  /**
+   * What is listed under it, each item a sentence of its own: the notes a
+   * rename rewrote the links of (each opening its note), or the files an
+   * import left out, with why.
+   */
+  readonly list?: { readonly label: string; readonly items: readonly (readonly SentencePart[])[] };
   /** Who made it. */
   readonly actor: string;
   /** Whether it is a problem (問題), marked as one. */
@@ -82,12 +91,51 @@ const rewrote = (
     ? { end: [] }
     : {
         end: [text(`，並更新了 ${rewritten.length} 篇筆記裡的連結`)],
-        list: { label: "更新了連結的筆記", paths: rewritten },
+        list: { label: "更新了連結的筆記", items: rewritten.map((path) => [file(path)]) },
       };
 
+/** Why a file of an import did not come in, as the list under the import says. */
+const importFailedText = (reason: ImportFailedReason): string => {
+  switch (reason._tag) {
+    case "TooLarge":
+      return tooLargeLabel(reason.size, reason.limit);
+    case "Unreadable":
+      return "讀不到這個檔案";
+    case "Exists":
+      return "同一個位置已經有檔案";
+    case "WriteFailed":
+      return "沒辦法寫進筆記庫";
+    default:
+      return unreachable(reason);
+  }
+};
+
+/** What an import's report says: how many files came in, and the files left out under it. */
+const importedTold = (
+  event: ReportEvent & { type: "imported" },
+  vaultName: string,
+): { sentence: SentencePart[]; list?: EntryView["list"] } => {
+  const folder = event.folder ?? vaultName;
+  const left = event.notImported === 0 ? "" : `，${event.notImported} 個沒匯入`;
+  const sentence = [text(`匯入「${folder}」：${event.imported} 個檔案${left}`)];
+  if (event.notImported === 0) return { sentence };
+  const unlisted = event.notImported - event.failed.length;
+  // Not in the vault, so not links.
+  const items = [
+    ...event.failed.map(({ path, reason }) => [text(`${path}：${importFailedText(reason)}`)]),
+    ...(unlisted > 0 ? [[text(`還有 ${unlisted} 個`)]] : []),
+  ];
+  return { sentence, list: { label: "沒匯入的檔案", items } };
+};
+
 /** What a report (回報) of a file that did not sync says, and what more there is to say. */
-const reported = (event: ReportEvent): { sentence: SentencePart[]; detail?: string } => {
+const reported = (
+  event: ReportEvent,
+  vaultName: string,
+): { sentence: SentencePart[]; detail?: string; list?: EntryView["list"] } => {
   switch (event.type) {
+    case "imported":
+      return importedTold(event, vaultName);
     case "unsynced": {
       const { reason, keptIn } = event;
       if (reason._tag === "ServerFailed") {
@@ -126,6 +174,7 @@ const reported = (event: ReportEvent): { sentence: SentencePart[]; detail?: stri
 const told = (
   entry: ActivityEntry,
   now: Date,
+  vaultName: string,
 ): { sentence: SentencePart[]; detail?: string; list?: EntryView["list"] } => {
   const { event } = entry;
   switch (event.type) {
@@ -166,19 +215,27 @@ const told = (
       };
     case "unsynced":
     case "resolved":
-      return reported(event);
+    case "imported":
+      return reported(event, vaultName);
     default:
       return { sentence: [] };
   }
 };
 
-/** `entries`, newest first, grouped by the day they happened on, as seen `now`. */
-export const daysOf = (entries: readonly ActivityEntry[], now: Date): DayView[] => {
+/**
+ * `entries`, newest first, grouped by the day they happened on, as seen
+ * `now`, in the vault named `vaultName` (what names its root).
+ */
+export const daysOf = (
+  entries: readonly ActivityEntry[],
+  now: Date,
+  vaultName: string,
+): DayView[] => {
   const days: { label: string; entries: EntryView[] }[] = [];
   for (const entry of entries) {
     const date = new Date(entry.at);
     const label = dayLabel(date, now);
-    const { sentence, detail, list } = told(entry, now);
+    const { sentence, detail, list } = told(entry, now, vaultName);
     const view: EntryView = {
       id: entry.id,
       time: timeLabel(date),
@@ -221,6 +278,8 @@ const summed = (entry: ActivityEntry): string | undefined => {
       return `${counted("file", event.path)}${event.reason._tag === "TooLarge" ? "沒同步" : "同步失敗"}`;
     case "resolved":
       return `${counted("file", event.path)}${event.how === "synced" ? "已同步" : "不再同步"}`;
+    case "imported":
+      return `匯入 ${event.imported} 個檔案${event.notImported === 0 ? "" : `，${event.notImported} 個沒匯入`}`;
     default:
       return undefined;
   }

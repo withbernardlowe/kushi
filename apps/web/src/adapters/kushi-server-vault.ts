@@ -69,6 +69,7 @@ import {
   type PendingChange,
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
+import { reportQueue } from "./report-queue.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
@@ -328,6 +329,7 @@ export const kushiServerAdapter = (
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
   const retryEvery = options.retryEvery ?? 15_000;
   const limits = options.limits ?? SIZE_LIMITS;
+  const reports = reportQueue(server, now);
 
   /** The file list as the server last gave it. */
   let listed: CachedListing | undefined;
@@ -383,8 +385,10 @@ export const kushiServerAdapter = (
     result: Result<T, E>,
     scope: Scope = "vault",
   ): Result<T, E> => {
-    if (result._tag === "Ok") setOnline(true);
-    else if (unreachableServer(result.error, scope)) setOnline(false);
+    if (result._tag === "Ok") {
+      setOnline(true);
+      reports.send();
+    } else if (unreachableServer(result.error, scope)) setOnline(false);
     return result;
   };
 
@@ -1053,6 +1057,7 @@ export const kushiServerAdapter = (
       },
       ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
       activity: (query) => server.activity(query),
+      report: reports.report,
     },
   };
   /** Offline, a move by the server waits for the connection too. */

@@ -39,6 +39,9 @@ import {
   type ListEntry,
   type Listing,
   type HistoryVersion,
+  IMPORT_FAILED_LISTED,
+  type ImportFailedReason,
+  type ImportFailure,
   type ReadNote,
   type Report,
   type ReportEvent,
@@ -389,8 +392,63 @@ const KEPT_IN_MAX = 255;
  * What a client reported (回報), as JSON gives it; undefined when it is not
  * one, or of a kind this code does not know.
  */
+/** How many of something: a whole number, not negative. */
+const countAt = (record: Record<string, unknown>, key: string): number | undefined => {
+  const number = record[key];
+  return typeof number === "number" && Number.isSafeInteger(number) && number >= 0
+    ? number
+    : undefined;
+};
+
+const parseImportFailedReason = (value: unknown): ImportFailedReason | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["_tag"]) {
+    case "TooLarge": {
+      const size = countAt(value, "size");
+      const limit = countAt(value, "limit");
+      return size === undefined || limit === undefined
+        ? undefined
+        : { _tag: "TooLarge", size, limit };
+    }
+    case "Unreadable":
+    case "Exists":
+    case "WriteFailed":
+      return { _tag: value["_tag"] };
+    default:
+      return undefined;
+  }
+};
+
+const parseImportFailure = (value: unknown): ImportFailure | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const reason = parseImportFailedReason(value["reason"]);
+  return path === undefined || reason === undefined ? undefined : { path, reason };
+};
+
+/** An import's report as JSON gives it; undefined when it is not one. */
+const parseImported = (value: Record<string, unknown>): ReportEvent | undefined => {
+  const imported = countAt(value, "imported");
+  const notImported = countAt(value, "notImported");
+  const listed = value["failed"];
+  if (imported === undefined || notImported === undefined || !Array.isArray(listed)) {
+    return undefined;
+  }
+  if (listed.length > Math.min(notImported, IMPORT_FAILED_LISTED)) return undefined;
+  const failed = listed.flatMap((each: unknown) => {
+    const failure = parseImportFailure(each);
+    return failure === undefined ? [] : [failure];
+  });
+  if (failed.length !== listed.length) return undefined;
+  const event = { type: "imported", imported, notImported, failed } as const;
+  if (value["folder"] === undefined) return event;
+  const folder = pathAt(value, "folder");
+  return folder === undefined ? undefined : { ...event, folder };
+};
+
 const parseReportEvent = (value: unknown): ReportEvent | undefined => {
   if (!isRecord(value)) return undefined;
+  if (value["type"] === "imported") return parseImported(value);
   const path = pathAt(value, "path");
   if (path === undefined) return undefined;
   switch (value["type"]) {
@@ -434,6 +492,7 @@ const parseActivityEvent = (value: unknown): ActivityEvent | undefined => {
   switch (value["type"]) {
     case "unsynced":
     case "resolved":
+    case "imported":
       return parseReportEvent(value);
     case "create":
     case "delete": {

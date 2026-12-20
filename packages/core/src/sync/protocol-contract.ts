@@ -9,6 +9,7 @@ import {
   type Cursor,
   Forbidden,
   type Report,
+  type ReportEvent,
   type ActivityEntry,
   type ListEntry,
   type ServerVault,
@@ -1086,7 +1087,9 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
                   ? `unsynced ${event.path} ${event.reason._tag}`
                   : event.type === "resolved"
                     ? `resolved ${event.path} ${event.how}`
-                    : `${event.type} ${event.kind} ${event.path}`;
+                    : event.type === "imported"
+                      ? `imported ${event.imported}, ${event.notImported} not`
+                      : `${event.type} ${event.kind} ${event.path}`;
         const when = `${since === undefined ? "" : `${(since - start) / MINUTE}–`}${(at - start) / MINUTE}`;
         return `${when} ${who}: ${what}`;
       });
@@ -1431,7 +1434,9 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
               ? `resolved ${event.path} ${event.how}`
               : "path" in event
                 ? `${event.type} ${event.path}`
-                : `${event.type} ${event.to}`;
+                : "to" in event
+                  ? `${event.type} ${event.to}`
+                  : event.type;
         return `${(at - start) / MINUTE} ${actor.name ?? "?"}: ${what}`;
       });
 
@@ -1517,6 +1522,38 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       expect([first.problems, second.problems]).toEqual([2, 2]);
     });
 
+    test("logs an import's result with each file left out and why, a problem only when some were", async () => {
+      const server = await open({ files: {} });
+      const imported: ReportEvent = {
+        type: "imported",
+        folder: notePath("舊筆記"),
+        imported: 117,
+        notImported: 2,
+        failed: [
+          {
+            path: notePath("舊筆記/錄音/0412.m4a"),
+            reason: { _tag: "TooLarge", size: 140 * MB, limit: 100 * MB },
+          },
+          { path: notePath("舊筆記/掃描.pdf"), reason: { _tag: "Unreadable" } },
+        ],
+      };
+      const whole: ReportEvent = { type: "imported", imported: 3, notImported: 0, failed: [] };
+
+      unwrap(
+        await server.report([
+          { id: "r1", at: Date.now(), event: imported },
+          { id: "r2", at: Date.now(), event: whole },
+        ]),
+      );
+
+      const all = unwrap(await server.activity());
+      const problems = unwrap(await server.activity({ problems: true }));
+      // Reported at the same time, the one sent last reads first.
+      expect(all.entries.map(({ event }) => event)).toEqual([whole, imported]);
+      expect(problems.entries.map(({ event }) => event)).toEqual([imported]);
+      expect(problems.problems).toBe(1);
+    });
+
     test("reads reports and changes a page at a time alike", async () => {
       const { opened } = hooks.deviceNames;
       const server = await open({ files: {} });
@@ -1592,7 +1629,7 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
     /** The path of each entry of the activity log, newest first. */
     const activityPaths = async (server: ServerVault): Promise<string[]> =>
       unwrap(await server.activity()).entries.map(({ event }) =>
-        "path" in event ? event.path : event.from,
+        "path" in event ? event.path : "from" in event ? event.from : event.type,
       );
 
     test("forgets the changes made more than 90 days ago: a cursor from before them is CursorExpired", async () => {
@@ -1652,7 +1689,9 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       const problems = unwrap(await server.activity({ problems: true }));
 
       expect(
-        problems.entries.map(({ event }) => ("path" in event ? event.path : event.from)),
+        problems.entries.map(({ event }) =>
+          "path" in event ? event.path : "from" in event ? event.from : event.type,
+        ),
       ).toEqual(["b 衝突副本.md"]);
       expect(problems.problems).toBe(1);
     });

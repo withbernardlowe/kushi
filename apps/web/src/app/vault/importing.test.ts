@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { ImportPlan, PlannedFile } from "@kushi/core/core/import/index.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import type { Notice } from "../notice/notices.ts";
@@ -9,6 +9,7 @@ import {
   type MemoryServerVault,
   type SizeLimits,
 } from "@kushi/core/sync/index.ts";
+import type { DroppedEntry } from "../../adapters/dropped-entries.ts";
 import { droppedFile, droppedFolder } from "../drop-testing.ts";
 import { type ImportDone, importInto, importNotice, readDrop } from "./importing.ts";
 
@@ -202,6 +203,84 @@ describe("importing into a vault on a Kushi server", () => {
 
     expect(imported.tooLarge.map(({ file, limit }) => [file.to, limit])).toEqual([["小.png", 2]]);
     expect(vault.remote.online()).toBe(true);
+    return undefined;
+  });
+});
+
+/** A file dropped from the computer that cannot be read once the import comes to it. */
+const unreadableFile = (name: string): DroppedEntry => ({
+  isFile: true,
+  isDirectory: false,
+  name,
+  file: (success) =>
+    success(
+      new (class extends File {
+        override arrayBuffer = () => Promise.reject(new Error("gone"));
+      })(["x"], name),
+    ),
+});
+
+describe("the result of an import, in the activity log", () => {
+  test("is read from the server once the import is done: how many came in, and each file left out and why", async () => {
+    const server = createMemoryServerVault({ files: { "專案/a.md": "A" } }, { limits: LIMITS });
+    const vault = kushiServerVault("工作", server);
+    const pending = await readDrop(
+      vault,
+      [
+        droppedFolder("資料", [
+          droppedFile("短.md", "短"),
+          droppedFile("小.png", "PNG"),
+          droppedFile("大.pdf", "x".repeat(21)),
+          unreadableFile("壞.png"),
+        ]),
+      ],
+      notePath("專案"),
+    );
+    if (pending._tag === "Err") return panic("the drop reads", pending.error);
+
+    await importInto(vault, pending.value, notePath("專案"), new Date(), { limits: LIMITS });
+
+    // The report goes to the server after the import, not before it is done.
+    await vi.waitFor(async () => {
+      const page = await server.activity({ problems: true });
+      if (page._tag === "Err") return panic("the activity log reads", page.error);
+      expect(page.value.entries.map((entry) => entry.event)).toEqual([
+        {
+          type: "imported",
+          folder: "專案",
+          imported: 2,
+          notImported: 2,
+          failed: [
+            { path: "專案/資料/大.pdf", reason: { _tag: "TooLarge", size: 21, limit: 20 } },
+            { path: "專案/資料/壞.png", reason: { _tag: "Unreadable" } },
+          ],
+        },
+      ]);
+      return undefined;
+    });
+    return undefined;
+  });
+
+  test("an import where every file came in is logged, but not as a problem", async () => {
+    const server = createMemoryServerVault({ files: {} }, { limits: LIMITS });
+    const vault = kushiServerVault("工作", server);
+    const pending = await readDrop(vault, [droppedFile("短.md", "短")], undefined);
+    if (pending._tag === "Err") return panic("the drop reads", pending.error);
+
+    await importInto(vault, pending.value, undefined, new Date(), { limits: LIMITS });
+
+    await vi.waitFor(async () => {
+      const all = await server.activity();
+      if (all._tag === "Err") return panic("the activity log reads", all.error);
+      expect(all.value.entries.map((entry) => entry.event)).toContainEqual({
+        type: "imported",
+        imported: 1,
+        notImported: 0,
+        failed: [],
+      });
+      expect(all.value.problems).toBe(0);
+      return undefined;
+    });
     return undefined;
   });
 });

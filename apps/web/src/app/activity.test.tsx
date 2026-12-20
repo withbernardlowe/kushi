@@ -234,6 +234,64 @@ describe("the activity log", () => {
     await expect.element(page.getByRole("button", { name: "只看問題 · 1" })).toBeVisible();
   });
 
+  test("an import's result lists the files left out under it, with why, and is a problem only when some were", async () => {
+    const server = createMemoryServerVault({ files: {} }, { now: () => TODAY.getTime() });
+    const reported = await server.report([
+      {
+        id: "r1",
+        at: at(10, 8, 30),
+        event: {
+          type: "imported",
+          folder: notePath("舊筆記"),
+          imported: 117,
+          notImported: 2,
+          failed: [
+            {
+              path: notePath("舊筆記/錄音/0412.m4a"),
+              reason: { _tag: "TooLarge", size: 140_000_000, limit: 100_000_000 },
+            },
+            { path: notePath("舊筆記/掃描.pdf"), reason: { _tag: "Unreadable" } },
+          ],
+        },
+      },
+      {
+        id: "r2",
+        at: at(10, 9, 2),
+        event: { type: "imported", imported: 3, notImported: 0, failed: [] },
+      },
+    ]);
+    expect(reported._tag).toBe("Ok");
+    const vault = kushiServerVault("日記本", server);
+    await renderApp("/activity", fakeVaultSource({ start: { _tag: "Ready", vault } }), {
+      clock: createManualClock(TODAY),
+    });
+
+    const failed = page.getByRole("list", { name: "沒匯入的檔案" });
+    await expect.element(failed).toBeVisible();
+    expect(
+      failed
+        .getByRole("listitem")
+        .elements()
+        .map((each) => each.textContent),
+    ).toEqual([
+      "舊筆記/錄音/0412.m4a：140 MB，超過 100 MB 的上限",
+      "舊筆記/掃描.pdf：讀不到這個檔案",
+    ]);
+    expect(screenText()[0]?.entries.map((entry) => entry.slice(0, 2))).toEqual([
+      ["09:02", "匯入「日記本」：3 個檔案"],
+      ["08:30", "匯入「舊筆記」：117 個檔案，2 個沒匯入"],
+    ]);
+    const withFailures = page.getByRole("listitem").filter({ hasText: "2 個沒匯入" });
+    await expect.element(withFailures.getByRole("img", { name: "問題" })).toBeVisible();
+    expect(page.getByRole("img", { name: "問題" }).all()).toHaveLength(1);
+
+    await userEvent.click(page.getByRole("button", { name: "只看問題 · 1" }));
+
+    await expect
+      .poll(() => screenText().flatMap((day) => day.entries.map((entry) => entry[1])))
+      .toEqual(["匯入「舊筆記」：117 個檔案，2 個沒匯入"]);
+  });
+
   test("只看問題 shows how many problems there are, and only them; 全部 shows everything again", async () => {
     await openActivity();
     const all = page.getByRole("button", { name: "全部" });

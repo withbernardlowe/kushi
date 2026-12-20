@@ -74,6 +74,7 @@ export const ActivityLog = (props: {
       </div>
       <Entries
         key={`${filter} ${attempt}`}
+        vaultName={props.vaultName}
         read={readFiltered}
         now={props.now}
         empty={filter === "problems" ? "沒有問題。" : "還沒有任何紀錄。"}
@@ -86,6 +87,7 @@ export const ActivityLog = (props: {
 
 /** The log's entries, read when shown, and a page more each time asked. */
 const Entries = (props: {
+  readonly vaultName: string;
   readonly read: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
   readonly now: () => Date;
   /** What it says when there is nothing to show. */
@@ -146,7 +148,7 @@ const Entries = (props: {
         <p className="activity-note">{props.empty}</p>
       )}
       {loaded._tag === "Loaded" &&
-        daysOf(loaded.entries, props.now()).map((day) => (
+        daysOf(loaded.entries, props.now(), props.vaultName).map((day) => (
           <section key={day.label} className="activity-day" aria-label={day.label}>
             <h2>{day.label}</h2>
             <ol>
@@ -169,9 +171,11 @@ const Entries = (props: {
                     )}
                     {entry.list !== undefined && (
                       <ul className="activity-list" aria-label={entry.list.label}>
-                        {entry.list.paths.map((path) => (
-                          <li key={path}>
-                            <SentencePiece part={{ _tag: "File", path }} />
+                        {entry.list.items.map((item, index) => (
+                          <li key={index}>
+                            {item.map((part, at) => (
+                              <SentencePiece key={at} part={part} />
+                            ))}
                           </li>
                         ))}
                       </ul>
