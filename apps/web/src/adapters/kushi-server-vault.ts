@@ -6,7 +6,10 @@
 // attachment's bytes when they are used.
 // Offline, notes are still written, created and folders made or removed:
 // the changes wait in the pending list (待送清單) and go once the server can
-// be reached. Renaming and moving wait for the connection (ADR 0011).
+// be reached. Renaming and moving wait for the connection (ADR 0011). A
+// change the server will not take (too large) holds the list up: it is
+// reported (回報) to the activity log when it starts and once it goes, as
+// the sync engine reports a file it leaves unsynced.
 // Beyond the `Vault` minimum it has the `watch` capability: the server
 // pushes what other devices change (即時推送); and moving a folder in one
 // step and renaming with links, done by the server.
@@ -45,7 +48,12 @@ import {
   createRelinkLog,
   type Cursor,
   followChanges,
+  type MirrorReports,
   type MoveOptions,
+  NO_MIRROR_REPORTS,
+  reportOf,
+  sendReports,
+  type UnsyncedReason,
   writeRedoingRelinks,
   type Unsubscribe,
   type VaultAdapter,
@@ -333,6 +341,8 @@ export const kushiServerAdapter = (
   let listed: CachedListing | undefined;
   /** The changes not yet sent, oldest first. */
   let pending: PendingChange[] = [];
+  /** The changes waiting reported as not synced, and the reports not sent yet. */
+  let reports: MirrorReports = NO_MIRROR_REPORTS;
   /**
    * A version Kushi was given for a change made offline, and the server's
    * version it became once sent: the note Kushi holds is that version.
@@ -355,6 +365,7 @@ export const kushiServerAdapter = (
     loading ??= (async () => {
       listed = await cache.readListing();
       pending = [...(await cache.readPending())];
+      reports = await cache.readReports();
       notify();
     })();
     return loading;
@@ -397,6 +408,7 @@ export const kushiServerAdapter = (
     try {
       const refreshed = await refreshList();
       if (refreshed._tag === "Ok" && pending.length === 0) lastSynced = now();
+      if (refreshed._tag === "Ok") void sendUnsentReports();
       return refreshed;
     } finally {
       refreshing -= 1;
@@ -510,53 +522,54 @@ export const kushiServerAdapter = (
   const takenPaths = (): ReadonlySet<string> => new Set<string>(localEntries().keys());
 
   /**
+   * Sends one change. "sent" with the server's version of a note when it
+   * has one; "stop" when the server cannot be reached or refuses this
+   * device, so the change stays and the list waits: `tooLarge`, the
+   * server's limit, when the server will not take the note as it is.
+   */
+  type Sent =
+    | { readonly _tag: "sent"; readonly version?: ServerVersion }
+    | { readonly _tag: "stop"; readonly tooLarge?: number };
+  const sent = (version?: ServerVersion): Sent =>
+    version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
+  const stop: Sent = { _tag: "stop" };
+  // A file too large stays waiting too: the server cannot take it as it is.
+  const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
+    error._tag === "TooLarge"
+      ? { _tag: "stop", tooLarge: error.limit }
+      : unreachableServer(error) ||
+          error._tag === "Unauthenticated" ||
+          error._tag === "Forbidden" ||
+          error._tag === "IncompatibleApiVersion"
+        ? stop
+        : undefined;
+
+  /**
    * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
    * offline kept when the server's note changed meanwhile, logged as a copy
-   * of `of` (`path` itself unless told). False when the server cannot be
-   * reached, to try again later.
+   * of `of` (`path` itself unless told). "stop" when the server cannot be
+   * reached or will not take it, to try again later.
    */
   const sendConflictCopy = async (
     path: NotePath,
     text: string,
     of: NotePath = path,
-  ): Promise<boolean> => {
+  ): Promise<Sent> => {
     const copy = conflictCopyPath(path, now(), takenPaths());
     const created = reached(await ownCreate(copy, encodeUtf8(text), { conflictOf: of }));
     if (created._tag === "Ok") {
       listedNow({ kind: "file", path: copy, ...created.value });
-      return true;
+      return sent();
     }
     // A file stands where a folder above should be: the copy goes to the top.
     if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
       return sendConflictCopy(childPath(undefined, nameOf(path)), text, of);
     }
-    return !(
-      created.error._tag === "TooLarge" ||
-      unreachableServer(created.error) ||
-      created.error._tag === "Unauthenticated" ||
-      created.error._tag === "Forbidden"
-    );
+    const error = created.error;
+    return error._tag === "AlreadyExists" || error._tag === "FileNotFound"
+      ? sent()
+      : (stopOn(error) ?? sent());
   };
-
-  /**
-   * Sends one change. "sent" with the server's version of a note when it
-   * has one; "stop" when the server cannot be reached or refuses this
-   * device, so the change stays and the list waits.
-   */
-  type Sent =
-    | { readonly _tag: "sent"; readonly version?: ServerVersion }
-    | { readonly _tag: "stop" };
-  const sent = (version?: ServerVersion): Sent =>
-    version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
-  // A file too large stays waiting too: the server cannot take it as it is.
-  const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
-    error._tag === "TooLarge" ||
-    unreachableServer(error) ||
-    error._tag === "Unauthenticated" ||
-    error._tag === "Forbidden" ||
-    error._tag === "IncompatibleApiVersion"
-      ? { _tag: "stop" }
-      : undefined;
 
   const createSent = async (
     path: NotePath,
@@ -576,7 +589,7 @@ export const kushiServerAdapter = (
     }
     const error = created.error;
     if (error._tag === "AlreadyExists" || error._tag === "FileNotFound") {
-      return (await sendConflictCopy(path, text, conflictOf)) ? sent() : { _tag: "stop" };
+      return sendConflictCopy(path, text, conflictOf);
     }
     return stopOn(error) ?? sent();
   };
@@ -595,7 +608,7 @@ export const kushiServerAdapter = (
         }
         const error = written.error;
         if (error._tag === "VersionConflict") {
-          return (await sendConflictCopy(path, text)) ? sent() : { _tag: "stop" };
+          return sendConflictCopy(path, text);
         }
         // Deleted on the server meanwhile: the note comes back with what was written here.
         if (error._tag === "FileNotFound") return createSent(path, text, token);
@@ -651,6 +664,60 @@ export const kushiServerAdapter = (
           };
   };
 
+  // Reports (回報) of changes the server will not take ------------------------
+
+  const keepReports = async (next: MirrorReports) => {
+    reports = next;
+    await cache.writeReports(reports);
+  };
+
+  /**
+   * Reports the change waiting at `path` as not synced, for `reason`, when
+   * it starts to be: once, however often it is tried. Too large is the
+   * only reason a change waits for here (a server failing takes the vault
+   * offline), so a reported change never needs reporting anew.
+   */
+  const reportUnsynced = async (path: NotePath, reason: UnsyncedReason) => {
+    if (reports.reported.some((each) => each.path === path)) return;
+    const at = now().getTime();
+    await keepReports({
+      reported: [...reports.reported, { path, reason: reason._tag }],
+      unsent: [...reports.unsent, reportOf({ type: "unsynced", path, reason }, at)],
+    });
+    void sendUnsentReports();
+  };
+
+  /** Reports the change at `path`, reported as not synced, as gone to the server. */
+  const reportResolved = async (path: NotePath) => {
+    if (!reports.reported.some((each) => each.path === path)) return;
+    const at = now().getTime();
+    await keepReports({
+      reported: reports.reported.filter((each) => each.path !== path),
+      unsent: [...reports.unsent, reportOf({ type: "resolved", path, how: "synced" }, at)],
+    });
+    void sendUnsentReports();
+  };
+
+  /** Sends the reports not sent yet; those that do not get there wait for the next time. */
+  let reporting: Promise<void> | undefined;
+  const sendUnsentReports = (): Promise<void> => {
+    reporting ??= (async () => {
+      while (reports.unsent.length > 0) {
+        const sending = reports.unsent;
+        const left = new Set((await sendReports(server, sending)).map((report) => report.id));
+        const gone = new Set(sending.flatMap((report) => (left.has(report.id) ? [] : [report.id])));
+        await keepReports({
+          ...reports,
+          unsent: reports.unsent.filter((report) => !gone.has(report.id)),
+        });
+        if (left.size > 0) return;
+      }
+    })().finally(() => {
+      reporting = undefined;
+    });
+    return reporting;
+  };
+
   /** Sends the pending list in order, one change at a time; one run at once. */
   let sending: Promise<void> | undefined;
   const sendPending = (): Promise<void> => {
@@ -662,8 +729,15 @@ export const kushiServerAdapter = (
         const change = pending[0];
         if (change === undefined) break;
         const outcome = await sendOne(change);
-        if (outcome._tag === "stop") return;
+        if (outcome._tag === "stop") {
+          if (outcome.tooLarge !== undefined && "text" in change) {
+            const size = encodeUtf8(change.text).byteLength;
+            await reportUnsynced(change.path, { _tag: "TooLarge", size, limit: outcome.tooLarge });
+          }
+          return;
+        }
         settle(change, outcome.version);
+        if ("text" in change) await reportResolved(change.path);
         sentAny = true;
         await savePending();
       }

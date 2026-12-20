@@ -74,7 +74,8 @@ const parseSkipped = (value: unknown): SkippedPath[] =>
       })
     : [];
 
-const parseReports = (value: unknown): MirrorReports => {
+/** What a client reported (回報) and has yet to send, as JSON gives it; nothing when it is not that. */
+export const parseMirrorReports = (value: unknown): MirrorReports => {
   if (!isRecord(value)) return NO_MIRROR_REPORTS;
   const reported = Array.isArray(value["reported"])
     ? value["reported"].flatMap((entry: unknown): ReportedUnsynced[] => {
@@ -108,6 +109,6 @@ export const parseLocalSyncState = (value: unknown): LocalSyncState | undefined 
     cursor: typeof cursor === "string" ? cursor : undefined,
     base: { files, folders },
     skipped: parseSkipped(value["skipped"]),
-    reports: parseReports(value["reports"]),
+    reports: parseMirrorReports(value["reports"]),
   };
 };

@@ -5,11 +5,16 @@ import { page, userEvent } from "vitest/browser";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { createSampleVault } from "@kushi/core/core/vault/sample-vault.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { createMemoryServerVault, type MemoryServerVault } from "@kushi/core/sync/index.ts";
+import {
+  createMemoryServerVault,
+  type MemoryServerVault,
+  ServerUnreachable,
+  type ServerVault,
+} from "@kushi/core/sync/index.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
+import { kushiServerAdapter, kushiServerVault } from "../adapters/kushi-server-vault.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
@@ -232,6 +237,53 @@ describe("the activity log", () => {
     await expect.element(unsynced.getByRole("img", { name: "問題" })).toBeVisible();
     expect(page.getByRole("img", { name: "問題" }).all()).toHaveLength(1);
     await expect.element(page.getByRole("button", { name: "只看問題 · 1" })).toBeVisible();
+  });
+
+  test("a change this browser could not send, too large, is shown as a problem", async () => {
+    const memory = createMemoryServerVault(
+      { files: { "a.md": "一" } },
+      {
+        device: "Kushi · Linux 上的 Chrome",
+        now: () => TODAY.getTime(),
+        limits: { attachment: 1_000, note: 30, unhashedUpload: 1_000 },
+      },
+    );
+    let reachable = true;
+    const offline = async () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (reachable ? memory.list() : offline()),
+      write: async (...args) => (reachable ? memory.write(...args) : offline()),
+    };
+    const events = new EventTarget();
+    const { vault } = kushiServerAdapter("日記本", server, { events, now: () => TODAY });
+    await vault.listTree();
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    reachable = false;
+    await vault.writeNote(notePath("a.md"), "一".repeat(11), read.value.version);
+    reachable = true;
+    events.dispatchEvent(new Event("online"));
+    await expect
+      .poll(async () => {
+        const problems = await memory.activity({ problems: true });
+        return problems._tag === "Ok" ? problems.value.problems : problems;
+      })
+      .toBe(1);
+    await renderApp("/activity", fakeVaultSource({ start: { _tag: "Ready", vault } }), {
+      clock: createManualClock(TODAY),
+    });
+
+    await expect.poll(screenText).toEqual([
+      {
+        day: "今天 · 12 月 10 日",
+        entries: [
+          ["09:05", "a.md 沒同步", "33 B，超過 30 B 的上限。", "Kushi · Linux 上的 Chrome"],
+        ],
+      },
+    ]);
+    await expect.element(page.getByRole("button", { name: "只看問題 · 1" })).toBeVisible();
+    return undefined;
   });
 
   test("只看問題 shows how many problems there are, and only them; 全部 shows everything again", async () => {
