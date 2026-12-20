@@ -19,6 +19,7 @@ import {
   checkApiVersion,
   type Report,
   REPORTS_MAX,
+  reportedPaths,
 } from "@kushi/core/sync/protocol.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
@@ -262,7 +263,10 @@ class Api {
     }
     const reports = raw.flatMap((each: unknown): Report[] => {
       const report = parseReport(each);
-      return report !== undefined && this.reaches(vaultId, report.event.path) ? [report] : [];
+      return report !== undefined &&
+        reportedPaths(report.event).every((path) => this.reaches(vaultId, path))
+        ? [report]
+        : [];
     });
     if (reports.length > 0) await vault.report(reports, this.actor());
     return new Response(null, { status: 204 });

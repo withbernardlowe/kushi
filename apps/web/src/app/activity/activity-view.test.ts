@@ -31,6 +31,21 @@ describe("the latest entry, summed up for the sync status", () => {
     ).toBe("最近：09:12 另存 1 份衝突副本");
   });
 
+  test("counts what an import brought in, and what it left out", () => {
+    expect(summary({ type: "imported", imported: 3, notImported: 0, failed: [] })).toBe(
+      "最近：09:12 匯入 3 個檔案",
+    );
+    expect(
+      summary({
+        type: "imported",
+        folder: notePath("舊筆記"),
+        imported: 117,
+        notImported: 2,
+        failed: [],
+      }),
+    ).toBe("最近：09:12 匯入 117 個檔案，2 個沒匯入");
+  });
+
   test("names the day when it was not today", () => {
     const write: ActivityEvent = { type: "write", path: notePath("a.md"), reason: "edit" };
     expect(summary(write, new Date(2026, 11, 9, 23, 10))).toBe("最近：昨天 23:10 改了 1 篇筆記");
@@ -49,7 +64,7 @@ describe("a report (回報) of a file that did not sync", () => {
       actor: { kind: "device" as const, name: "Kushi CLI · macOS" },
       event,
     };
-    const view = daysOf([entry], NOW)[0]?.entries[0];
+    const view = daysOf([entry], NOW, "筆記")[0]?.entries[0];
     const sentence = (view?.sentence ?? [])
       .map((part: SentencePart) => (part._tag === "File" ? `〈${part.path}〉` : part.text))
       .join("");

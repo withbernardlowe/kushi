@@ -77,6 +77,7 @@ import {
   type PendingChange,
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
+import type { ReportEvent } from "@kushi/core/sync/protocol.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
@@ -698,6 +699,18 @@ export const kushiServerAdapter = (
     void sendUnsentReports();
   };
 
+  /** Reports `event`, such as an import's result, which happened now: kept until sent. */
+  const reportEvent = (event: ReportEvent) => {
+    void (async () => {
+      await loaded();
+      await keepReports({
+        ...reports,
+        unsent: [...reports.unsent, reportOf(event, now().getTime())],
+      });
+      await sendUnsentReports();
+    })();
+  };
+
   /** Sends the reports not sent yet; those that do not get there wait for the next time. */
   let reporting: Promise<void> | undefined;
   const sendUnsentReports = (): Promise<void> => {
@@ -1127,6 +1140,7 @@ export const kushiServerAdapter = (
       },
       ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
       activity: (query) => server.activity(query),
+      report: reportEvent,
     },
   };
   /** Offline, a move by the server waits for the connection too. */

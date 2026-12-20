@@ -56,6 +56,7 @@ import type { LocalSyncState } from "@kushi/core/sync/local-state.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
 import { fileSystemVault } from "./file-system-vault.ts";
 import { type DeviceSetting, treeOf } from "./kushi-server-vault.ts";
+import { reportQueue } from "./report-queue.ts";
 import { readSyncState, writeSyncState } from "./local-copy-folder.ts";
 import type { OfflineAccess, Progress, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
@@ -197,6 +198,7 @@ export const localCopyAdapter = (
   const { folder, server } = options;
   const files = fileSystemVault(folder);
   const now = options.now ?? (() => new Date());
+  const reportsToSend = reportQueue(server, now);
   const syncDelay = options.syncDelay ?? 500;
   const retryEvery = options.retryEvery ?? 15_000;
   const lookEvery = options.lookEvery ?? 10_000;
@@ -340,6 +342,7 @@ export const localCopyAdapter = (
           fromServer.clear();
           lastSynced = now();
           options.synced?.(lastSynced);
+          reportsToSend.send();
           const { report, sent } = synced.value;
           // A file the sync leaves out is changed in the folder all the
           // same, by another program: the first sync to leave it out says so.
@@ -552,6 +555,7 @@ export const localCopyAdapter = (
       retryAt: () => retryAt,
       retryNow: () => void sync(),
       activity: (query) => server.activity(query),
+      report: reportsToSend.report,
       offlineAccess: () => "folder",
       setOfflineAccess: (access) => {
         options.offlineAccess.write(access);

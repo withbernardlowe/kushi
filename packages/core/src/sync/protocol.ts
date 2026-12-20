@@ -3,7 +3,7 @@
 // reports. The in-memory server and the real Worker both implement
 // `ServerVault`; `describeProtocolContract` holds them to the same rules.
 import type { AsyncResult, Result } from "../lib/result/index.ts";
-import { err, ok } from "../lib/result/index.ts";
+import { err, ok, unreachable } from "../lib/result/index.ts";
 import type { AlreadyExists, FileNotFound, FolderNotEmpty, NotePath } from "../core/vault/index.ts";
 import type { Unsubscribe } from "./capabilities.ts";
 import type { SearchHit } from "./search.ts";
@@ -307,7 +307,53 @@ export type ReportEvent =
       readonly type: "resolved";
       readonly path: NotePath;
       readonly how: "synced" | "excluded" | "deleted";
+    }
+  /**
+   * An import (匯入) into `folder` (absent: the vault's root) is done:
+   * `imported` files came in and `notImported` did not, the first
+   * `IMPORT_FAILED_LISTED` of them in `failed`, each with why. A problem
+   * when any did not come in.
+   */
+  | {
+      readonly type: "imported";
+      readonly folder?: NotePath;
+      readonly imported: number;
+      readonly notImported: number;
+      readonly failed: readonly ImportFailure[];
     };
+
+/**
+ * Why a file of an import did not come in: larger than the server takes
+ * (`size` bytes, over `limit`); the dropped file could not be read; a file
+ * was already at its path; or the vault would not take it.
+ */
+export type ImportFailedReason =
+  | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
+  | { readonly _tag: "Unreadable" }
+  | { readonly _tag: "Exists" }
+  | { readonly _tag: "WriteFailed" };
+
+/** A file of an import that did not come in: where it would have been, and why. */
+export type ImportFailure = { readonly path: NotePath; readonly reason: ImportFailedReason };
+
+/** The most files an import's report names among those that did not come in; the rest are counted. */
+export const IMPORT_FAILED_LISTED = 100;
+
+/** The paths a report is about, which a credential must reach to send it. */
+export const reportedPaths = (event: ReportEvent): readonly NotePath[] => {
+  switch (event.type) {
+    case "unsynced":
+    case "resolved":
+      return [event.path];
+    case "imported":
+      return [
+        ...(event.folder === undefined ? [] : [event.folder]),
+        ...event.failed.map((each) => each.path),
+      ];
+    default:
+      return unreachable(event);
+  }
+};
 
 /**
  * A report as a client sends it: `id`, which the client makes, unique, so

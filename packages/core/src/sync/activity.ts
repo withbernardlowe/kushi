@@ -43,6 +43,8 @@ export const isProblem = (event: ActivityEvent): boolean => {
     case "conflictCopy":
     case "unsynced":
       return true;
+    case "imported":
+      return event.notImported > 0;
     case "create":
     case "write":
     case "delete":
@@ -151,6 +153,7 @@ const madeAt = (event: ActivityEvent): NotePath | undefined => {
     case "conflictCopy":
     case "unsynced":
     case "resolved":
+    case "imported":
       return undefined;
     default:
       return unreachable(event);
