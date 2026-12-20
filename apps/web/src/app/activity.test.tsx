@@ -148,6 +148,22 @@ describe("the activity log", () => {
     );
   });
 
+  test("with nothing to show, says so, without the note on what is older", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "" } });
+    await renderApp(
+      "/activity",
+      fakeVaultSource({ start: { _tag: "Ready", vault: kushiServerVault("日記本", server) } }),
+    );
+
+    await expect.element(page.getByText("還沒有任何紀錄。")).toBeVisible();
+    expect(page.getByText("更早的紀錄超過 90 天，已經清掉。").query()).toBeNull();
+
+    await userEvent.click(page.getByRole("button", { name: /只看問題/ }));
+
+    await expect.element(page.getByText("沒有問題。")).toBeVisible();
+    expect(page.getByText("更早的紀錄超過 90 天，已經清掉。").query()).toBeNull();
+  });
+
   test("lists the notes a rename rewrote the links of under it, each opening its note", async () => {
     const { router } = await openActivity();
     const rename = page.getByRole("listitem").filter({ hasText: "改名成 草稿/靈感.md" });

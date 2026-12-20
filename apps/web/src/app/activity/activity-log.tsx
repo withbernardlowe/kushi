@@ -202,7 +202,7 @@ const Entries = (props: {
           </button>
         </div>
       )}
-      {loaded._tag === "Loaded" && loaded.next === undefined && (
+      {loaded._tag === "Loaded" && loaded.next === undefined && loaded.entries.length > 0 && (
         <p className="activity-note">更早的紀錄超過 90 天，已經清掉。</p>
       )}
     </>
