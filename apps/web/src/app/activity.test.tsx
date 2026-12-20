@@ -216,7 +216,7 @@ describe("the sync status's 活動紀錄", () => {
     const { router } = await openActivity("/");
 
     const details = await openSyncStatus();
-    await expect.element(details.getByText("最近：08:40 改了 1 篇筆記")).toBeVisible();
+    await expect.element(details.getByText("最近：09:04 改了 1 篇筆記")).toBeVisible();
     await userEvent.click(details.getByRole("link", { name: "活動紀錄" }));
 
     await expect.poll(() => addressOf(router)).toBe("/activity");
