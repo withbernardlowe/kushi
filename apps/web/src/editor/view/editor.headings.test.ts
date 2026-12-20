@@ -73,15 +73,15 @@ const showsSource = (view: EditorView, line: number) => {
 };
 
 describe("headings", () => {
-  test("H1 is 1.5 times the body size, H2 1.2 times, and every level is weight 600", () => {
+  test("H1 is 1.5 times the body size, H2 1.2 times, and every level is weight 700", () => {
     const view = mount("# 一\n## 二\n### 三\n###### 六\n正文");
     const style = (line: number) => getComputedStyle(lineAt(view, line));
     expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "heading", level: 1 });
     expect(style(0).fontSize).toBe("25.5px");
     expect(style(1).fontSize).toBe("20.4px");
     expect(style(2).fontSize).toBe("17px");
-    for (const line of [0, 1, 2, 3]) expect(style(line).fontWeight).toBe("600");
-    expect(style(4).fontWeight).not.toBe("600");
+    for (const line of [0, 1, 2, 3]) expect(style(line).fontWeight).toBe("700");
+    expect(style(4).fontWeight).not.toBe("700");
   });
 
   test("heading text lines up with body text; the # hangs left of the margin as a level marker", async () => {

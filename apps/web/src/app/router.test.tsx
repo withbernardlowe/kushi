@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import {
   createSampleVault,
   SAMPLE_NOTE,
   SAMPLE_NOTE_PATH,
 } from "@kushi/core/core/vault/sample-vault.ts";
-import { fontFamilies, inChromium } from "../editor/view/testing.ts";
+import { drawnFonts, fontFamilies, inChromium } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { renderApp } from "./testing.tsx";
 
@@ -47,7 +48,14 @@ describe("a note page", () => {
     const style = getComputedStyle(editor);
     expect(style.fontSize).toBe("17px");
     expect(style.lineHeight).toBe(`${17 * 1.8}px`);
-    expect(fontFamilies(style).slice(0, 2)).toEqual(["IBM Plex Sans", "Noto Sans TC"]);
+    expect(fontFamilies(style).slice(0, 4)).toEqual([
+      "Inter Variable",
+      "Noto Sans TC Variable",
+      "Noto Sans SC Variable",
+      "Noto Sans JP Variable",
+    ]);
+    // At every pixel ratio, the 1x the tests run at included.
+    expect(style.fontWeight).toBe("350");
     expect(style.getPropertyValue("text-autospace")).toBe("normal");
     // Firefox has no text-spacing-trim yet, so there it reads as unset.
     const trimSupported = inChromium || CSS.supports("text-spacing-trim: normal");
@@ -65,6 +73,36 @@ describe("a note page", () => {
     expect(getComputedStyle(editor).color).toBe(ink);
     expect(getComputedStyle(document.body).backgroundColor).toBe(paper);
   });
+
+  test.runIf(inChromium)(
+    "draws traditional Chinese, simplified Chinese and Japanese with the bundled fonts, none with a system font",
+    async () => {
+      // Noto Sans TC has no 简这们 or 気続; the faces after it in font-sans
+      // must fill them in.
+      const paragraphs = [
+        "繁體中文：寫字的時候要清楚，說話也是。",
+        "简体中文：这是我们说的汤，没写对时为什么。",
+        "日本語：気持ちを続けて書いています。",
+      ];
+      const vault = createMemoryVault({
+        name: "混排",
+        files: { "混排.md": paragraphs.join("\n\n") },
+      });
+      await editorIn(
+        (await renderApp("/n/混排.md", fakeVaultSource({ start: { _tag: "Ready", vault } })))
+          .container,
+      );
+      await document.fonts.ready;
+      const drawnWith = new Set<string>();
+      for (const paragraph of paragraphs) {
+        for (const name of await drawnFonts(paragraph)) drawnWith.add(name);
+      }
+      // CDP names faces, not CSS families: compare prefixes.
+      const bundled = /^(Inter|Noto Sans (TC|SC|JP))\b/;
+      expect([...drawnWith].filter((name) => !bundled.test(name))).toEqual([]);
+      expect([...drawnWith].some((name) => name.startsWith("Noto Sans SC"))).toBe(true);
+    },
+  );
 
   test("shows the short commit hash it was built from, as the button to the version panel", async () => {
     await renderAt("/");

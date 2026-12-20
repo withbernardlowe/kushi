@@ -57,7 +57,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 ### 只能在 Chromium 跑的測試
 
-透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`）。`editor.perf.test.ts` 的時間關卡也只在 Chromium 跑（見下面的「編輯器的效能關卡」）。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
+透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`，用 `testing.ts` 的 `drawnFonts`）。`editor.perf.test.ts` 的時間關卡也只在 Chromium 跑（見下面的「編輯器的效能關卡」）。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
 
 用到路由的畫面，測試時用 `apps/web/src/app/testing.tsx` 的 `renderApp(路徑, 筆記庫來源)` render 整個 app：它用 `createMemoryHistory` 建一個新的 router，不碰真的 `window.location`，每個測試也不共用同一個 router。筆記庫來源用 `apps/web/src/adapters/fake-vault-source.ts` 的 `fakeVaultSource`：給 `start` 就直接打開那個筆記庫（上次開的、權限還在），不給就從筆記庫清單開始，清單上有哪些電腦上的目錄（`folders`）、瀏覽器能不能開本機目錄（`canOpenFolders`）都由測試決定。「開啟電腦上的目錄」打開的是記憶體筆記庫（`packages/core/src/core/vault/` 的 `createMemoryVault`，或內含範例筆記的 `createSampleVault`），不碰真的目錄選擇器，打開之後它也會出現在清單上；在清單上點一個目錄得到什麼（許可、拒絕、目錄已經不在）也由測試決定。要用真的本機模式（`localVaultSource`），目錄用 OPFS 的 handle，目錄選擇器傳入假的函式，記憶用 `inMemoryHandleMemory()`，寫法見 `apps/web/src/app/vault-list.test.tsx`。要模擬在 Kushi 外面（Obsidian、git）新增、修改或刪除檔案，用記憶體筆記庫的 `writeOutside(路徑, 內容)`、`deleteOutside(路徑)`；要讓 app 重讀目錄樹和打開的筆記（回到 Kushi），再發一個視窗的 `focus` 事件。寫法見 `apps/web/src/app/vault.test.tsx`、`apps/web/src/app/coming-back.test.tsx`。
 

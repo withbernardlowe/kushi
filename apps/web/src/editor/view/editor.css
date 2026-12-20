@@ -11,13 +11,6 @@
   text-spacing-trim: normal;
 }
 
-/* Thin strokes blur on screens below 1.5 dppx (1x, 1.25x); use the regular weight there. */
-@media (resolution < 1.5dppx) {
-  .kushi-editor {
-    font-weight: 400;
-  }
-}
-
 .kushi-editor-text {
   outline: none;
   /* The caret is drawn by .kushi-caret; the native one stays for the IME. */
@@ -42,7 +35,7 @@
 }
 
 /*
- * Headings: H1 1.5x, H2 1.2x, the rest body size; all weight 600. The raw
+ * Headings: H1 1.5x, H2 1.2x, the rest body size; all weight 700. The raw
  * #s hang left of the margin so heading text lines up with body text. They
  * stay in the DOM (they are raw text, and the caret can sit in them) but are
  * hidden behind the level marker, which ::before draws, until the caret is at
@@ -54,7 +47,7 @@
 }
 
 .kushi-line[data-kind="heading"] {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .kushi-line[data-kind="heading"][data-level="1"] {
@@ -256,21 +249,21 @@
 }
 
 .kushi-strong {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /*
  * Chinese has no italic, and slanting it distorts the strokes. Inside *em*,
  * Chinese takes the kai face (font-kai) and the rest the font's true italic.
- * IBM Plex Sans, the Latin half of font-sans, has no CJK glyphs, so listing it
- * first keeps English in its italic while Chinese falls through to kai.
- * editor.ts loads kai in each weight the editor uses: light like the body text
- * (300), regular where the body is (400, low-resolution screens), and bold in
- * bold text and headings (600 picks the nearest heavier face, 700).
+ * Inter, the Latin half of font-sans, has no CJK glyphs, so listing it first
+ * keeps English in its italic while Chinese falls through to kai. editor.ts
+ * loads kai in each weight the editor uses: light for the body text (350
+ * picks the nearest lighter face, 300) and bold in bold text and headings
+ * (700).
  * Synthesis is off so a missing face never slants Chinese.
  */
 .kushi-em {
-  font-family: "IBM Plex Sans", "LXGW WenKai TC", var(--font-sans);
+  font-family: "Inter Variable", "LXGW WenKai TC", var(--font-sans);
   font-style: italic;
   font-synthesis-style: none;
 }

@@ -2,7 +2,6 @@
 // Bundled so it works where LXGW WenKai TC is not installed, such as phones;
 // split by unicode-range, so only the slices a note uses are downloaded.
 import "@fontsource/lxgw-wenkai-tc/300.css";
-import "@fontsource/lxgw-wenkai-tc/400.css";
 import "@fontsource/lxgw-wenkai-tc/700.css";
 import "./editor.css";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";

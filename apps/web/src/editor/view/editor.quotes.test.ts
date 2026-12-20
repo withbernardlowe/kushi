@@ -106,7 +106,7 @@ describe("quotes", () => {
 
   test("bold and links in a quote show as anywhere else", () => {
     const view = mount("> 有**粗體**和[連結](https://example.com)");
-    expect(styleAt(view, 0, 5).fontWeight).toBe("600");
+    expect(styleAt(view, 0, 5).fontWeight).toBe("700");
     const line = snapshotOf(view).lines[0];
     expect(line?.links.map(({ from, to }) => line.text.slice(from, to))).toEqual([
       "[連結](https://example.com)",

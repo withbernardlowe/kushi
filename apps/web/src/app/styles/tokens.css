@@ -138,18 +138,24 @@
   --duration-bar-out: 300ms;
   --duration-hover-delay: 500ms;
   --duration-blink: 1100ms;
-  --font-sans: "IBM Plex Sans", "Noto Sans TC", sans-serif;
-  --font-serif: "Source Serif 4", "Noto Serif TC", serif;
-  --font-mono: "IBM Plex Mono", "Noto Sans TC", monospace;
-  --font-kai: "LXGW WenKai TC", "IBM Plex Sans", "Noto Sans TC", sans-serif;
+  --font-sans:
+    "Inter Variable", "Noto Sans TC Variable", "Noto Sans SC Variable", "Noto Sans JP Variable",
+    sans-serif;
+  --font-serif:
+    "Source Serif 4 Variable", "Noto Serif TC Variable", "Noto Serif SC Variable",
+    "Noto Serif JP Variable", serif;
+  --font-mono:
+    "JetBrains Mono Variable", "Noto Sans TC Variable", "Noto Sans SC Variable",
+    "Noto Sans JP Variable", monospace;
+  --font-kai: "LXGW WenKai TC", "Inter Variable", "Noto Sans TC Variable", sans-serif;
 }
 
 /* Type styles */
 :root {
-  --note-h1: 600 25.5px/1.4 var(--font-sans);
-  --note-h2: 600 20.4px/1.4 var(--font-sans);
-  --note-body: 300 17px/1.8 var(--font-sans);
-  --note-table: 300 15px/1.6 var(--font-sans);
+  --note-h1: 700 25.5px/1.4 var(--font-sans);
+  --note-h2: 700 20.4px/1.4 var(--font-sans);
+  --note-body: 350 17px/1.8 var(--font-sans);
+  --note-table: 350 15px/1.6 var(--font-sans);
   --note-code: 400 14px/1.7 var(--font-mono);
   --note-caption: 400 13px/1.5 var(--font-sans);
   --note-level: 400 11px/15px var(--font-sans);
