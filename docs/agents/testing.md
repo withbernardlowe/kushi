@@ -170,10 +170,34 @@ wait
 
 機器能確認的，自己先確認、先修好，再交給人。
 
-- **外觀**：改了 UI 或樣式，就用 `pnpm dev` 跑起來（網址加上 `?fake-vault=empty`、`ready`、`needs-permission` 或 `unsupported`，就用記憶體裡的範例筆記庫打開 app，不用點真的目錄選擇器；只在 `pnpm dev` 有效；`ready` 時這個記憶體筆記庫也是 `globalThis.kushiDevVault`，可以在 Playwright 的 `page.evaluate` 裡用 `writeOutside`、`failWrites` 做出衝突和存檔失敗），用 Playwright 截圖，自己打開截圖看，對照 `docs/design-system.md`，有不對的先修，修完再截一次。淺色和深色都截（Playwright 的 `colorScheme`），也截出相關的狀態，例如游標停在某處、選取範圍、hover。要確認某個樣式有沒有生效，就截開和關兩個版本，再用 `getBoundingClientRect` 量出差距。最後把截圖交給人看（傳給使用者，或附在 PR 裡），附上你看過、修過什麼。
+- **外觀**：改了 UI 或樣式，就用 `pnpm dev` 跑起來（網址加上 `?fake-vault=empty`、`ready`、`needs-permission` 或 `unsupported`，就用記憶體裡的範例筆記庫打開 app，不用點真的目錄選擇器；只在 `pnpm dev` 有效；`ready` 時這個記憶體筆記庫也是 `globalThis.kushiDevVault`，可以在 Playwright 的 `page.evaluate` 裡用 `writeOutside`、`failWrites` 做出衝突和存檔失敗），用 Playwright 截圖，自己打開截圖看，對照 `docs/design-system.md`，有不對的先修，修完再截一次。淺色和深色都截（Playwright 的 `colorScheme`），也截出相關的狀態，例如游標停在某處、選取範圍、hover。要確認某個樣式有沒有生效，就截開和關兩個版本，再用 `getBoundingClientRect` 量出差距。最後把截圖附在 PR 裡（見下面的「PR 附截圖」），附上你看過、修過什麼。
 - **操作**：點擊、按鍵、選取、剪貼簿、組字這類行為，用 Playwright 在真的頁面上操作一次，檢查結果。會重複用到的確認寫成瀏覽器測試；一次性的確認，script 放在 repo 外的暫存目錄。編輯器的行為用下面的 `kushiDevEditor` 讀結果，截圖只留給外觀。
 - **手感**才需要人親自試：打字的節奏和延遲感、真實輸入法的表現（候選視窗的位置與閃動、各平台的事件順序）、讀起來舒不舒服。報告或 PR 裡「需要人親自試」的項目只列這些。
 - repo 外的 script 解析不到 `playwright` 這個套件名稱，要用絕對路徑載入 repo 裡的：`import { chromium } from "<repo>/node_modules/playwright/index.mjs"`。
+
+### PR 附截圖
+
+改了 UI 或樣式、畫面看起來會不一樣的 PR，一定要附截圖（screenshot）。只改行為、外觀沒變的，用測試結果當證據，不附截圖。
+
+- **附哪些**：改完後的淺色與深色各一張，加上相關的狀態（hover、選取範圍等）。修改既有外觀時，再附改之前的截圖對照；新功能不用。
+- **只用範例筆記庫**：repo 是公開的，上傳的截圖誰都看得到。只用 `?fake-vault=…` 的記憶體筆記庫截圖，畫面裡不能出現本機真的筆記。
+- **檔案放 repo 外**：截圖存在 repo 外的暫存目錄，不 commit。
+- **怎麼附**：用 gh 的 `--attach`（需要支援它的 gh，2.108.0 可以）。PR 內文寫在檔案裡，在 Evidence 段用相對於內文檔案的路徑引用截圖，gh 上傳後會把路徑換成上傳後的網址：
+
+  ```markdown
+  ## Evidence
+
+  ![淺色：側欄展開](./light.png)
+  ![深色：側欄展開](./dark.png)
+  ```
+
+  ```bash
+  gh pr create --title "…" --body-file "$tmp/body.md" --attach "$tmp/light.png" --attach "$tmp/dark.png"
+  ```
+
+  內文沒有引用的附件會接在內文最後，所以每張都在 Evidence 段裡引用。
+
+- **上傳失敗或之後補**：部分附件上傳失敗時，PR 仍會建立、指令以非 0 結束。用 `gh pr edit <PR> --attach …` 補上；PR 開了之後才截的圖也這樣補。
 
 ### 用 `kushiDevEditor` 驗證編輯器
 
