@@ -100,7 +100,10 @@ export type MemoryServerOptions = {
    * `asDevice`, as the activity log shows it; "memory" by default.
    */
   readonly device?: string;
-  /** The time now, in milliseconds since the epoch, which the activity log records; `Date.now` by default. */
+  /**
+   * The time now, in milliseconds since the epoch, which the activity log,
+   * the trash and the history record; `Date.now` by default.
+   */
   readonly now?: () => number;
 };
 
@@ -124,14 +127,15 @@ export type MemoryServerVault = ServerVault & {
   readonly forgetCursors: () => void;
 };
 
+/** Whether two changes were made by the same device or key, as the activity log merges them. */
+const sameActor = (one: ActivityActor, other: ActivityActor): boolean =>
+  one.kind === other.kind && one.name === other.name;
+
 /**
  * A vault on a Kushi server, kept in memory: the sync protocol without a
  * network, for the tests of the app, the CLI and the sync core.
  * Behaves like the real server (see `describeProtocolContract`).
  */
-/** Whether two changes were made by the same device or key, as the activity log merges them. */
-const sameActor = (one: ActivityActor, other: ActivityActor): boolean =>
-  one.kind === other.kind && one.name === other.name;
 
 export const createMemoryServerVault = (
   seed: MemoryServerSeed,
@@ -174,10 +178,11 @@ export const createMemoryServerVault = (
   let lastReport = 0;
   /** How many of the oldest changes, in `log` and `activity`, are forgotten: see `CHANGES_KEPT_MS`. */
   let forgotten = 0;
-  /** Forgets the changes made before what the change log keeps. */
+  /** Forgets the changes and reports made before what the change log keeps. */
   const forgetOldChanges = () => {
     const since = changesKeptSince(clock());
     while ((activity[forgotten]?.at ?? since) < since) forgotten += 1;
+    reports = reports.filter((entry) => entry.at >= since);
   };
   /** Each subscription, and how many events of the log it has been given. */
   const subscribers = new Map<ChangeListener, { seen: number }>();
@@ -222,7 +227,7 @@ export const createMemoryServerVault = (
 
   /** Keeps `file`, just written at `path` by `device`, in the history: see `startsNewVersion`. */
   const remember = (path: NotePath, file: StoredFile, device: string, fresh: boolean) => {
-    const now = Date.now();
+    const now = clock();
     const versions = history.get(path) ?? [];
     const newest = versions.at(-1);
     const saved = { savedAt: now, content: file.content, hash: file.hash };
@@ -238,9 +243,13 @@ export const createMemoryServerVault = (
   const isText = (path: NotePath, content: Uint8Array<ArrayBuffer>) =>
     isNote(path) && decodeUtf8(content)._tag === "Ok";
 
-  /** Forgets what is kept no longer: the trash and attachments' old versions past 30 days. */
+  /**
+   * Forgets what is kept no longer: the trash and attachments' old versions
+   * past 30 days, and the changes and reports past 90.
+   */
   const purge = () => {
-    const since = keptSince(Date.now());
+    forgetOldChanges();
+    const since = keptSince(clock());
     trash = trash.filter((entry) => entry.deletedAt >= since);
     for (const [path, versions] of history) {
       if (versions.length === 0 || isText(path, versions.at(-1)?.content ?? new Uint8Array())) {
@@ -426,7 +435,7 @@ export const createMemoryServerVault = (
         trash.push({
           id: newId(),
           path,
-          deletedAt: Date.now(),
+          deletedAt: clock(),
           content: file.content,
           hash: file.hash,
         });
@@ -527,8 +536,6 @@ export const createMemoryServerVault = (
       },
       activity: async (query = {}) => {
         forgetOldChanges();
-        const since = changesKeptSince(clock());
-        reports = reports.filter((entry) => entry.at >= since);
         const changes = activity.slice(forgotten);
         const problems = [...changes, ...reports].filter((entry) => isProblem(entry.event)).length;
         const before = query.before === undefined ? undefined : activityPlace(query.before);

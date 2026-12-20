@@ -473,12 +473,13 @@ export class VaultObject extends DurableObject {
   }
 
   /**
-   * Forgets what is kept no longer: files in the trash for 30 days, and an
-   * attachment's versions saved 30 days ago, except its newest. A note's
-   * versions stay for good. Attachments themselves stay in R2, which every
-   * vault shares by content.
+   * Forgets what is kept no longer: files in the trash for 30 days, an
+   * attachment's versions saved 30 days ago, except its newest, and the
+   * changes and reports logged 90 days ago. A note's versions stay for good.
+   * Attachments themselves stay in R2, which every vault shares by content.
    */
   private purge(): void {
+    this.forgetOldChanges();
     const since = keptSince(Date.now());
     this.sql.exec("DELETE FROM trash WHERE deleted_at < ?", since);
     this.sql.exec(
@@ -571,14 +572,18 @@ export class VaultObject extends DurableObject {
    * logged before changes had a time. The newest change stays whatever its
    * age: the cursor counts to it, and a client that saw it still follows on.
    * Changes are logged in time order, so the ones forgotten are the oldest.
+   * The reports made 90 days ago go too. `purge` runs it, and so does each
+   * read of the logs, which a vault no one writes to would not purge.
    */
   private forgetOldChanges(): void {
+    const keptFrom = changesKeptSince(Date.now());
     this.sql.exec(
       `DELETE FROM changes WHERE seq < COALESCE(
          (SELECT MIN(seq) FROM changes WHERE at >= ?),
          (SELECT MAX(seq) FROM changes))`,
-      changesKeptSince(Date.now()),
+      keptFrom,
     );
+    this.sql.exec("DELETE FROM reports WHERE at < ?", keptFrom);
   }
 
   /**
@@ -1007,7 +1012,6 @@ export class VaultObject extends DurableObject {
     this.forgetOldChanges();
     // The newest change outlives the 90 days (see `forgetOldChanges`), but not here.
     const keptFrom = changesKeptSince(Date.now());
-    this.sql.exec("DELETE FROM reports WHERE at < ?", keptFrom);
     const counted =
       this.sql
         .exec<{ count: number }>(

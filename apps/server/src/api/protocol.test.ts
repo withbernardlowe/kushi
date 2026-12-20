@@ -307,6 +307,39 @@ describe("over HTTP", () => {
     );
   });
 
+  test("the cleanup that empties the trash forgets the changes and reports older than 90 days too", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const server = client(vault);
+    const stub = env.VAULT.get(env.VAULT.idFromName(vault));
+    // A change from before changes had a time, and a report from 91 days ago.
+    await runInDurableObject(stub, (_object, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO changes (event) VALUES (?)",
+        JSON.stringify({ type: "create", entry: { kind: "folder", path: "舊" } }),
+      );
+      state.storage.sql.exec(
+        "INSERT INTO reports (id, actor, at, event, problem) VALUES (?, ?, ?, ?, 0)",
+        "r-old",
+        "",
+        Date.now() - 91 * 24 * 60 * 60 * 1000,
+        JSON.stringify({ type: "resolved", path: "a.md", how: "synced" }),
+      );
+    });
+    must(await server.create(notePath("新.md"), encodeUtf8("一")));
+
+    must(await server.trash());
+
+    const left = await runInDurableObject(stub, (_object, state) => ({
+      untimed: state.storage.sql
+        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM changes WHERE at IS NULL")
+        .one().count,
+      reports: state.storage.sql
+        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM reports")
+        .one().count,
+    }));
+    expect(left).toEqual({ untimed: 0, reports: 0 });
+  });
+
   test("a conflict copy's create keeps the shape a client from before conflict copies reads, the new field beside it", async () => {
     const server = await open({ files: { "a.md": "一" } });
     const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
