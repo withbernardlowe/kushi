@@ -3,7 +3,7 @@
 // reports. The in-memory server and the real Worker both implement
 // `ServerVault`; `describeProtocolContract` holds them to the same rules.
 import type { AsyncResult, Result } from "../lib/result/index.ts";
-import { err, ok } from "../lib/result/index.ts";
+import { err, ok, unreachable } from "../lib/result/index.ts";
 import type { AlreadyExists, FileNotFound, FolderNotEmpty, NotePath } from "../core/vault/index.ts";
 import type { Unsubscribe } from "./capabilities.ts";
 import type { SearchHit } from "./search.ts";
@@ -56,8 +56,13 @@ export type ChangeEvent =
       readonly hash: ContentHash;
       readonly reason: ChangeReason;
     }
-  /** A file or folder appeared. A file's missing folders come first, each an event of its own. */
-  | { readonly type: "create"; readonly entry: ListEntry }
+  /**
+   * A file or folder appeared. A file's missing folders come first, each an
+   * event of its own. `conflictOf`: the file is a conflict copy (衝突副本)
+   * of the file there, made by the client that created it. A client that
+   * does not know the field ignores it.
+   */
+  | { readonly type: "create"; readonly entry: ListEntry; readonly conflictOf?: NotePath }
   /** A file or an empty folder went away. */
   | { readonly type: "delete"; readonly path: NotePath }
   /** A file moved, its content and version unchanged. */
@@ -194,6 +199,12 @@ export type RequestError =
   | ServerUnreachable
   | ServerFailed;
 
+/** How a file is created. */
+export type CreateOptions = {
+  /** The file is a conflict copy (衝突副本) of the file at this path. */
+  readonly conflictOf?: NotePath;
+};
+
 /** How a move treats the links to what it moves. */
 export type MoveOptions = {
   /**
@@ -250,6 +261,200 @@ export type TrashedFile = {
 /** What putting a file back from the trash gives: where it is, its new version and hash. */
 export type Untrashed = Written & { readonly path: NotePath };
 
+/**
+ * Who made a change in the activity log (活動紀錄): a device (裝置, one
+ * sign-in) or an integration key (整合金鑰), by the name the server shows
+ * for it now. `name` is absent when the grant or key is gone.
+ */
+export type ActivityActor = {
+  readonly kind: "device" | "integrationKey";
+  readonly name?: string;
+};
+
+/**
+ * Why a file did not sync (沒同步的檔案). It stays as it is on both sides,
+ * and the next sync tries it again.
+ */
+export type UnsyncedReason =
+  /**
+   * Larger than the server takes: `size` bytes, over `limit` (see
+   * `SIZE_LIMITS`). It is not sent until it shrinks, goes, or is excluded.
+   */
+  | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
+  /** The server failed on this file (a 5xx answer, `status`); tried again later. */
+  | { readonly _tag: "ServerFailed"; readonly status: number };
+
+/**
+ * How a file reported as not synced stopped being so: it synced, the rules
+ * exclude it now, it was deleted, or it is still not synced but for another
+ * reason, which a report of its own tells.
+ */
+export type ResolvedHow = "synced" | "excluded" | "deleted" | "reasonChanged";
+
+/**
+ * What a client reports (回報) to the activity log: what only it knows,
+ * which no change on the server tells.
+ */
+export type ReportEvent =
+  /**
+   * The file at `path` did not sync, for `reason`: a problem. `keptIn`: the
+   * name of the folder it stays in, on the device that reported it.
+   */
+  | {
+      readonly type: "unsynced";
+      readonly path: NotePath;
+      readonly reason: UnsyncedReason;
+      readonly keptIn?: string;
+    }
+  /**
+   * The file at `path`, reported as not synced, no longer is for the
+   * reason reported: see `ResolvedHow`.
+   */
+  | {
+      readonly type: "resolved";
+      readonly path: NotePath;
+      readonly how: ResolvedHow;
+    }
+  /**
+   * An import (匯入) into `folder` (absent: the vault's root) is done:
+   * `imported` files came in and `notImported` did not, the first
+   * `IMPORT_FAILED_LISTED` of them in `failed`, each with why. A problem
+   * when any did not come in.
+   */
+  | {
+      readonly type: "imported";
+      readonly folder?: NotePath;
+      readonly imported: number;
+      readonly notImported: number;
+      readonly failed: readonly ImportFailure[];
+    };
+
+/**
+ * Why a file of an import did not come in: larger than the server takes
+ * (`size` bytes, over `limit`); the dropped file could not be read; a file
+ * was already at its path; or the vault would not take it.
+ */
+export type ImportFailedReason =
+  | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
+  | { readonly _tag: "Unreadable" }
+  | { readonly _tag: "Exists" }
+  | { readonly _tag: "WriteFailed" };
+
+/** A file of an import that did not come in: where it would have been, and why. */
+export type ImportFailure = { readonly path: NotePath; readonly reason: ImportFailedReason };
+
+/** The most files an import's report names among those that did not come in; the rest are counted. */
+export const IMPORT_FAILED_LISTED = 100;
+
+/** The paths a report is about, which a credential must reach to send it. */
+export const reportedPaths = (event: ReportEvent): readonly NotePath[] => {
+  switch (event.type) {
+    case "unsynced":
+    case "resolved":
+      return [event.path];
+    case "imported":
+      return [
+        ...(event.folder === undefined ? [] : [event.folder]),
+        ...event.failed.map((each) => each.path),
+      ];
+    default:
+      return unreachable(event);
+  }
+};
+
+/**
+ * A report as a client sends it: `id`, which the client makes, unique, so
+ * sending it again logs it once; `at`, when it happened, in milliseconds
+ * since the epoch.
+ */
+export type Report = {
+  readonly id: string;
+  readonly at: number;
+  readonly event: ReportEvent;
+};
+
+/** The most reports one `report` call sends. */
+export const REPORTS_MAX = 100;
+
+/** What happened to the vault's files, in one entry of the activity log. */
+export type ActivityEvent =
+  /** What a client reported (`ServerVault.report`). */
+  | ReportEvent
+  /** A file or folder appeared: created, or put back from the trash. */
+  | { readonly type: "create"; readonly kind: "file" | "folder"; readonly path: NotePath }
+  /**
+   * A client kept its version of the file at `from`, which both sides had
+   * changed, in a new file at `path`: a conflict copy (衝突副本). A problem.
+   */
+  | { readonly type: "conflictCopy"; readonly path: NotePath; readonly from: NotePath }
+  /** A file got new content, written by a client or rewritten for a rename (`reason`). */
+  | { readonly type: "write"; readonly path: NotePath; readonly reason: ChangeReason }
+  /** A file went to the trash, or an empty folder went away. */
+  | { readonly type: "delete"; readonly kind: "file" | "folder"; readonly path: NotePath }
+  /** A file moved; `rewritten`, when the move changed links, the notes whose links it rewrote. */
+  | {
+      readonly type: "moveFile";
+      readonly from: NotePath;
+      readonly to: NotePath;
+      readonly rewritten?: readonly NotePath[];
+    }
+  /** A folder moved with everything in it; `rewritten` as for a file. */
+  | {
+      readonly type: "moveFolder";
+      readonly from: NotePath;
+      readonly to: NotePath;
+      readonly rewritten?: readonly NotePath[];
+    };
+
+/**
+ * One entry of the activity log: what happened, when, and who did it. A
+ * run of saves to a file is one entry (see `mergedActivity`), and so is a
+ * rename with the links it rewrote and the folders it made.
+ */
+export type ActivityEntry = {
+  /** Opaque: the server makes it, and a client only sends it back (`ActivityQuery.before`). */
+  readonly id: string;
+  /** When it happened, in milliseconds since the epoch: the last of the saves it merges. */
+  readonly at: number;
+  /** When the first of the saves it merges happened; absent when it is one change. */
+  readonly since?: number;
+  readonly actor: ActivityActor;
+  readonly event: ActivityEvent;
+};
+
+/** Which page of the activity log to read. */
+export type ActivityQuery = {
+  /** Only entries older than the entry with this ID: a page's `next`. From the newest when absent. */
+  readonly before?: string;
+  /** At most this many entries (`ACTIVITY_PAGE` when absent, never more than `ACTIVITY_PAGE_MAX`). */
+  readonly limit?: number;
+  /** Only the problems (問題, see `isProblem`). */
+  readonly problems?: boolean;
+};
+
+/** Reads a page of a vault's activity log, as `ServerVault.activity` does. */
+export type ReadActivity = (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+
+/**
+ * A page of the activity log, newest first; `next` reads the page after it,
+ * absent on the last. `problems`: how many problems the whole log holds,
+ * whichever page this is.
+ */
+export type ActivityPage = {
+  readonly entries: readonly ActivityEntry[];
+  readonly next?: string;
+  readonly problems: number;
+};
+
+/** How many entries a page of the activity log holds when the query does not say. */
+export const ACTIVITY_PAGE = 50;
+/** The most entries a page of the activity log holds. */
+export const ACTIVITY_PAGE_MAX = 200;
+
+/** The page size a query asks for, within 1 and `ACTIVITY_PAGE_MAX`. */
+export const activityLimit = (query: ActivityQuery): number =>
+  Math.min(Math.max(Math.floor(query.limit ?? ACTIVITY_PAGE), 1), ACTIVITY_PAGE_MAX);
+
 /** The error codes as they travel over the wire. */
 export type ErrorCode =
   | "version_conflict"
@@ -305,11 +510,13 @@ export interface ServerVault {
   /**
    * Creates a file at `path`, with the folders above it that are missing,
    * only if nothing is there yet. FileNotFound: a file stands where one of
-   * the folders above should be; TooLarge: as `write`.
+   * the folders above should be; TooLarge: as `write`. With `conflictOf`,
+   * the change log and the activity log tell it is a conflict copy of that file.
    */
   readonly create: (
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
+    options?: CreateOptions,
   ) => AsyncResult<Written, AlreadyExists | FileNotFound | TooLarge | RequestError>;
   /** Creates an empty folder at `path`, with the folders above it, as `create` does a file. */
   readonly createFolder: (
@@ -379,6 +586,23 @@ export interface ServerVault {
   readonly restoreTrashed: (
     id: string,
   ) => AsyncResult<Untrashed, NotInTrash | AlreadyExists | FileNotFound | RequestError>;
+  /**
+   * The activity log (活動紀錄), newest first, a page at a time: each change
+   * to a file or folder, when and by whom, and the reports clients sent,
+   * merged by time; the same for every device. With `problems`, only the
+   * problems. What was logged before the server kept who and when is left out.
+   */
+  readonly activity: ReadActivity;
+  /**
+   * Logs `reports` (回報) in the activity log, by the device sending them:
+   * at most `REPORTS_MAX`, more is a defect of the client. A report whose ID
+   * was logged before is not logged again, so a client sends again what it
+   * is not sure got there. A report is logged at its `at`, or now when that
+   * is later; one older than the activity log keeps is not logged. Only a
+   * device reports: an integration key is Forbidden. A report of a kind the
+   * server does not know is left out.
+   */
+  readonly report: (reports: readonly Report[]) => AsyncResult<void, RequestError>;
 }
 
 /** The oldest server version this client still speaks: the one before the current. */

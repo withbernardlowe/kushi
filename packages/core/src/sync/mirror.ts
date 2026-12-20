@@ -29,12 +29,23 @@ import {
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import {
+  NO_REPORT_STATE,
+  type ReportedUnsynced,
+  reportOf,
+  type ReportState,
+  sendReports,
+} from "./reports.ts";
+import {
   type ContentHash,
   type ListedFile,
+  type Report,
+  type ReportEvent,
   type RequestError,
+  type ResolvedHow,
   type ServerVault,
   type ServerVersion,
   type TooLarge,
+  type UnsyncedReason,
   type VersionConflict,
   type Written,
 } from "./protocol.ts";
@@ -65,21 +76,18 @@ export type SkippedPath = {
   readonly detail?: string;
 };
 
-/**
- * Why a file did not sync this time. It stays as it is on both sides, and
- * the next sync tries it again.
- */
-export type UnsyncedReason =
-  /**
-   * Larger than the server takes: `size` bytes, over `limit` (see
-   * `SIZE_LIMITS`). It is not sent until it shrinks, goes, or is excluded.
-   */
-  | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
-  /** The server failed on this file (a 5xx answer, `status`); tried again later. */
-  | { readonly _tag: "ServerFailed"; readonly status: number };
+/** Why a file did not sync this time: see `UnsyncedReason` in the protocol. */
+export type { UnsyncedReason };
 
 /** A file that did not sync (沒同步的檔案), and why. */
 export type UnsyncedFile = { readonly path: string; readonly reason: UnsyncedReason };
+
+/**
+ * Conflict copies (衝突副本) not on the server yet, each copy's path with the
+ * path of the file it copies: kept with the folder's sync state, so the
+ * sync that sends one, however much later, marks it as one.
+ */
+export type UnsentConflictCopies = Readonly<Record<string, string>>;
 
 /** A file or folder that moved from one path to another. */
 export type MovedPath = { readonly from: string; readonly to: string };
@@ -106,6 +114,10 @@ export type MirrorReport = {
    * server, or the server failed on them. The rest synced all the same.
    */
   readonly unsynced: readonly UnsyncedFile[];
+  /** What is reported now, to give the next sync. */
+  readonly reports: ReportState;
+  /** The conflict copies still to send marked as such, to give the next sync. */
+  readonly unsentConflictCopies: UnsentConflictCopies;
 };
 
 export type MirrorOptions = {
@@ -121,6 +133,20 @@ export type MirrorOptions = {
   readonly onProgress?: (done: number, total: number) => void;
   /** The size limits a file is held to before it is sent; every deployment's by default. */
   readonly limits?: SizeLimits;
+  /**
+   * What the last sync reported (回報), `NO_REPORT_STATE` by default. A
+   * file left unsynced is reported when it starts to be, and again when it
+   * no longer is, never in between.
+   */
+  readonly reports?: ReportState;
+  /** The local folder's name, which a report of a file left in it tells. */
+  readonly folderName?: string;
+  /**
+   * Local files to send as conflict copies when they first go to the
+   * server, as the last sync left them, or a conflict copy made in the
+   * folder since (none by default).
+   */
+  readonly unsentConflictCopies?: UnsentConflictCopies;
 };
 
 /** What stops a sync: the server or the local folder cannot be used at all. */
@@ -279,6 +305,10 @@ export const syncMirror = async (
   const movedLocally: MovedPath[] = [];
   const skipped: SkippedPath[] = [];
   const unsynced: UnsyncedFile[] = [];
+  /** The conflict copies to mark as such when they go to the server; those made by this sync too. */
+  const unsentCopies = new Map(Object.entries(options.unsentConflictCopies ?? {}));
+  /** The conflict copies this sync made locally. */
+  const madeCopies = new Set<string>();
   const excludedOnServer = [...remoteFiles.keys()]
     .filter((path) => excluded(path, "file"))
     .toSorted(byPath);
@@ -321,12 +351,14 @@ export const syncMirror = async (
         leaveUnsynced(path, { _tag: "TooLarge", size, limit });
         return false;
       }
+      const copyOf = unsentCopies.get(path);
+      const conflictOf = copyOf === undefined ? undefined : toPath(copyOf);
       const response: Result<
         Written,
         AlreadyExists | VersionConflict | FileNotFound | TooLarge | RequestError
       > =
         remoteFile === undefined
-          ? await remote.create(path, content)
+          ? await remote.create(path, content, conflictOf === undefined ? {} : { conflictOf })
           : await remote.write(remoteFile.path, content, remoteFile.version);
       const sent = yield* soft(response);
       if (sent._tag === "Err") {
@@ -400,8 +432,11 @@ export const syncMirror = async (
         skip(path, "changedDuringSync");
         return;
       }
-      const keptRemotely = yield* soft(await remote.create(copy, content));
-      // Ok or not, the copy is local; the next sync sends it if it did not get there.
+      // Kept to mark until it is on the server: this sync may fail to send it.
+      madeCopies.add(copy);
+      unsentCopies.set(copy, path);
+      const keptRemotely = yield* soft(await remote.create(copy, content, { conflictOf: path }));
+      // Ok or not, the copy is local; the next sync sends it, marked, if it did not get there.
       if (keptRemotely._tag === "Ok") nextFiles.set(copy, keptRemotely.value.hash);
       conflictCopies.push(copy);
       const fetched = yield* await download(path, remoteFile, hash);
@@ -647,6 +682,24 @@ export const syncMirror = async (
   const folders = await syncFolders(options, excluded, skipped);
   if (folders._tag === "Err") return folders;
 
+  /** How a file reported as not synced, no longer left so, was resolved; undefined while it is not. */
+  const resolvedHow = (raw: string): ResolvedHow | undefined =>
+    excluded(raw, "file")
+      ? "excluded"
+      : nextFiles.has(raw)
+        ? "synced"
+        : localFiles.has(raw)
+          ? undefined
+          : "deleted";
+  const reports = reportsAfter(
+    options.reports ?? NO_REPORT_STATE,
+    unsynced,
+    resolvedHow,
+    now().getTime(),
+    options.folderName,
+  );
+  const unsent = await sendReports(remote, reports.unsent);
+
   return ok({
     base: {
       files: Object.fromEntries([...nextFiles].toSorted(([a], [b]) => byPath(a, b))),
@@ -663,7 +716,55 @@ export const syncMirror = async (
     skipped,
     excludedOnServer,
     unsynced: unsynced.toSorted((a, b) => byPath(a.path, b.path)),
+    reports: { reported: reports.reported, unsent },
+    // A copy on the server now, or gone from the folder, needs no mark.
+    unsentConflictCopies: Object.fromEntries(
+      [...unsentCopies].filter(
+        ([copy]) => !nextFiles.has(copy) && (localFiles.has(copy) || madeCopies.has(copy)),
+      ),
+    ),
   });
+};
+
+/**
+ * What to report after a sync that left `unsynced` unsynced, when
+ * `previous` was reported before: each file reported before that is not
+ * now unsynced for the same reason, resolved as `resolvedHow` tells (still
+ * reported while it is undefined), or "reasonChanged" when it is unsynced
+ * for another; then each file newly unsynced for a reason.
+ */
+const reportsAfter = (
+  previous: ReportState,
+  unsynced: readonly UnsyncedFile[],
+  resolvedHow: (raw: string) => ResolvedHow | undefined,
+  at: number,
+  keptIn: string | undefined,
+): ReportState => {
+  const made: Report[] = [];
+  const reported: ReportedUnsynced[] = [];
+  const now = new Map(unsynced.map((file) => [file.path, file.reason._tag]));
+  for (const each of previous.reported) {
+    const reason = now.get(each.path);
+    if (reason === each.reason) continue;
+    const how = reason === undefined ? resolvedHow(each.path) : "reasonChanged";
+    const path = toPath(each.path);
+    if (how === undefined || path === undefined) reported.push(each);
+    else made.push(reportOf({ type: "resolved", path, how }, at));
+  }
+  for (const { path: raw, reason } of unsynced.toSorted((a, b) => byPath(a.path, b.path))) {
+    reported.push({ path: raw, reason: reason._tag });
+    const path = toPath(raw);
+    const known = previous.reported.some(
+      (each) => each.path === raw && each.reason === reason._tag,
+    );
+    if (known || path === undefined) continue;
+    const event: ReportEvent =
+      keptIn === undefined
+        ? { type: "unsynced", path, reason }
+        : { type: "unsynced", path, reason, keptIn };
+    made.push(reportOf(event, at));
+  }
+  return { reported, unsent: [...previous.unsent, ...made] };
 };
 
 /**

@@ -19,5 +19,8 @@ describeProtocolContract(
     anotherDevice: async (server) =>
       (opened.get(server) ?? panic("Not a vault this test opened")).asDevice("another device"),
     limits,
+    deviceNames: { opened: "memory", another: "another device" },
+    integrationKey: async (server, name) =>
+      (opened.get(server) ?? panic("Not a vault this test opened")).asIntegrationKey(name),
   },
 );

@@ -108,6 +108,12 @@ export type ReadBytesError = FileNotFound | VaultAccessFailed;
 export type WriteNoteError = ChangedOutside | FileNotFound | NoteTooLarge | VaultAccessFailed;
 /** FileNotFound: a file stands where one of the folders above the note should be. */
 export type CreateNoteError = AlreadyExists | FileNotFound | VaultAccessFailed;
+
+/** How a note is created. */
+export type CreateNoteOptions = {
+  /** The note is a conflict copy (衝突副本) of the note at this path. */
+  readonly conflictOf?: NotePath;
+};
 /** FileTooLarge: the vault does not take a file that large. */
 export type CreateFileError = CreateNoteError | FileTooLarge;
 export type ReadVersionError = FileNotFound | VaultAccessFailed;
@@ -157,9 +163,15 @@ export interface Vault {
   /**
    * Creates a file at `path` holding `text`, stored like `writeNote` does,
    * along with the folders above it that are missing. Never writes over
-   * anything already there. Gives the new file's version.
+   * anything already there. Gives the new file's version. With
+   * `conflictOf`, the note is a conflict copy (衝突副本) of the note there:
+   * a vault that keeps an activity log says so; others need not.
    */
-  readonly createNote: (path: NotePath, text: string) => AsyncResult<FileVersion, CreateNoteError>;
+  readonly createNote: (
+    path: NotePath,
+    text: string,
+    options?: CreateNoteOptions,
+  ) => AsyncResult<FileVersion, CreateNoteError>;
   /**
    * Creates a file at `path` holding `bytes` as they are, any kind of file
    * (an image, a note imported), along with the folders above it that are

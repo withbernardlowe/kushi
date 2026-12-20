@@ -5,7 +5,13 @@ import { notePath } from "../core/vault/vault-contract.ts";
 import {
   API_VERSION,
   type ChangeEvent,
+  CursorExpired,
   type Cursor,
+  Forbidden,
+  type Report,
+  type ReportEvent,
+  type ResolvedHow,
+  type ActivityEntry,
   type ListEntry,
   type ServerVault,
   TooLarge,
@@ -40,6 +46,10 @@ export type ProtocolHooks = {
    * `unhashedUpload`.
    */
   readonly limits: SizeLimits;
+  /** The names the activity log gives the device `open` writes as, and `anotherDevice`. */
+  readonly deviceNames: { readonly opened: string; readonly another: string };
+  /** The same vault as `server`, written to through an integration key named `name`. */
+  readonly integrationKey: (server: ServerVault, name: string) => Promise<ServerVault>;
 };
 
 const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
@@ -1042,6 +1052,730 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       unwrap(await server.create(notePath("latin1.md"), latin1));
 
       expect(unwrap(await server.read(notePath("latin1.md"))).content).toEqual(latin1);
+    });
+  });
+
+  describe("the activity log (活動紀錄)", () => {
+    const MINUTE = 60 * 1000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    /**
+     * Each entry as `<minutes after start> <who>: <what>`, newest first; a
+     * merged entry's time as `<first>–<last>`, and the notes a rename
+     * rewrote after it.
+     */
+    const described = (entries: readonly ActivityEntry[], start: number): string[] =>
+      entries.map(({ at, since, actor, event }) => {
+        const who = `${actor.kind === "device" ? "" : "key "}${actor.name ?? "?"}`;
+        const what =
+          event.type === "moveFile" || event.type === "moveFolder"
+            ? `${event.type} ${event.from} -> ${event.to}${event.rewritten === undefined ? "" : ` rewrote ${event.rewritten.join(", ")}`}`
+            : event.type === "write"
+              ? `write ${event.path} ${event.reason}`
+              : event.type === "conflictCopy"
+                ? `conflictCopy ${event.path} of ${event.from}`
+                : event.type === "unsynced"
+                  ? `unsynced ${event.path} ${event.reason._tag}`
+                  : event.type === "resolved"
+                    ? `resolved ${event.path} ${event.how}`
+                    : event.type === "imported"
+                      ? `imported ${event.imported}, ${event.notImported} not`
+                      : `${event.type} ${event.kind} ${event.path}`;
+        const when = `${since === undefined ? "" : `${(since - start) / MINUTE}–`}${(at - start) / MINUTE}`;
+        return `${when} ${who}: ${what}`;
+      });
+
+    /** Saves `text` to `path` on `server` over what is there. */
+    const save = async (server: ServerVault, path: string, text: string) => {
+      unwrap(await server.write(notePath(path), bytes(text), await versionAt(server, path)));
+    };
+
+    test("has nothing for what the vault held before", async () => {
+      const server = await open({ files: { "a.md": "一", "日記/b.md": "" }, folders: ["空的"] });
+      expect(unwrap(await server.activity())).toEqual({ entries: [], problems: 0 });
+    });
+
+    test("logs each change to a file or folder, newest first, with when and which device made it", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "舊.md": "", "想法.md": "" } });
+      const start = Date.now();
+      unwrap(await server.create(notePath("日記/a.md"), bytes("一")));
+      later(1 * MINUTE);
+      await server.write(notePath("日記/a.md"), bytes("二"), await versionAt(server, "日記/a.md"));
+      later(1 * MINUTE);
+      unwrap(await server.move(notePath("日記/a.md"), notePath("封存/a.md"), { links: "keep" }));
+      later(1 * MINUTE);
+      unwrap(await server.move(notePath("封存"), notePath("舊的"), { links: "keep" }));
+      later(1 * MINUTE);
+      unwrap(await server.deleteFile(notePath("舊.md"), await versionAt(server, "舊.md")));
+      later(1 * MINUTE);
+      unwrap(await server.createFolder(notePath("空的")));
+      later(1 * MINUTE);
+      unwrap(await server.deleteFolder(notePath("空的")));
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `6 ${opened}: delete folder 空的`,
+        `5 ${opened}: create folder 空的`,
+        `4 ${opened}: delete file 舊.md`,
+        `3 ${opened}: moveFolder 封存 -> 舊的`,
+        `2 ${opened}: moveFile 日記/a.md -> 封存/a.md`,
+        `1 ${opened}: write 日記/a.md edit`,
+        `0 ${opened}: create file 日記/a.md`,
+      ]);
+    });
+
+    test("merges saves to a file by one device, each less than ten minutes after the last, into one entry", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "" } });
+      const start = Date.now();
+      for (const text of ["一", "二", "三", "四"]) {
+        await save(server, "a.md", text);
+        later(9 * MINUTE);
+      }
+      later(1 * MINUTE);
+      await save(server, "a.md", "五");
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `37 ${opened}: write a.md edit`,
+        `0–27 ${opened}: write a.md edit`,
+      ]);
+    });
+
+    test("merges saves by one device across what other devices, other files and reports log between them", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "", "b.md": "" } });
+      const other = await hooks.anotherDevice(server);
+      const start = Date.now();
+      await save(server, "a.md", "一");
+      later(1 * MINUTE);
+      await save(other, "a.md", "二");
+      later(1 * MINUTE);
+      await save(server, "a.md", "三");
+      later(1 * MINUTE);
+      await save(server, "b.md", "四");
+      later(1 * MINUTE);
+      unwrap(
+        await server.report([
+          {
+            id: "r1",
+            at: Date.now(),
+            event: { type: "resolved", path: notePath("錄影.mp4"), how: "synced" },
+          },
+        ]),
+      );
+      later(1 * MINUTE);
+      await save(server, "a.md", "五");
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0–5 ${opened}: write a.md edit`,
+        `4 ${opened}: resolved 錄影.mp4 synced`,
+        `3 ${opened}: write b.md edit`,
+        `1 ${another}: write a.md edit`,
+      ]);
+    });
+
+    test("pages over saves merged across other entries: each entry once, a merged one never split", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "", "b.md": "" } });
+      const other = await hooks.anotherDevice(server);
+      const start = Date.now();
+      // a.md saved every 4 minutes for half an hour, b.md by both devices in between.
+      for (let minute = 0; minute <= 32; minute += 4) {
+        await save(server, "a.md", `a${minute}`);
+        later(1 * MINUTE);
+        await save(minute % 16 === 0 ? server : other, "b.md", `b${minute}`);
+        later(3 * MINUTE);
+      }
+      const all = described(unwrap(await server.activity()).entries, start);
+
+      for (const limit of [1, 2, 3]) {
+        const read: string[] = [];
+        let before: string | undefined;
+        do {
+          const page = unwrap(
+            await server.activity(before === undefined ? { limit } : { limit, before }),
+          );
+          expect(page.entries.length).toBeLessThanOrEqual(limit);
+          read.push(...described(page.entries, start));
+          before = page.next;
+        } while (before !== undefined);
+        expect(read).toEqual(all);
+      }
+      expect(all).toEqual([
+        `33 ${opened}: write b.md edit`,
+        `0–32 ${opened}: write a.md edit`,
+        `5–29 ${another}: write b.md edit`,
+        `17 ${opened}: write b.md edit`,
+        `1 ${opened}: write b.md edit`,
+      ]);
+    });
+
+    test("logs a rename with the notes it rewrote the links of, and a file put back from the trash as created", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({
+        files: { "想法.md": "", "b.md": "[[想法]]", "a.md": "[[想法]]", "c.md": "" },
+      });
+      const start = Date.now();
+      unwrap(
+        await server.move(notePath("想法.md"), notePath("靈感/點子.md"), { links: "rewrite" }),
+      );
+      unwrap(await server.deleteFile(notePath("c.md"), await versionAt(server, "c.md")));
+      const [trashed] = unwrap(await server.trash());
+      unwrap(await server.restoreTrashed(trashed?.id ?? panic("nothing in the trash")));
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${opened}: create file c.md`,
+        `0 ${opened}: delete file c.md`,
+        `0 ${opened}: moveFile 想法.md -> 靈感/點子.md rewrote a.md, b.md`,
+      ]);
+    });
+
+    test("leaves the merging to what it reads: the change log keeps every save", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      const { cursor } = unwrap(await server.list());
+      for (const text of ["一", "二", "三"]) await save(server, "a.md", text);
+
+      const changes = unwrap(await server.changesSince(cursor));
+      expect(changes.changes.map((event) => event.type)).toEqual(["write", "write", "write"]);
+      expect(unwrap(await server.activity()).entries).toHaveLength(1);
+    });
+
+    test("is the same for every device, each change named by the device that made it", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      later(1 * MINUTE);
+      unwrap(await other.deleteFile(notePath("a.md"), await versionAt(other, "a.md")));
+
+      const seen = unwrap(await other.activity());
+      expect(described(seen.entries, start)).toEqual([
+        `1 ${another}: delete file a.md`,
+        `0 ${opened}: create file a.md`,
+      ]);
+      expect(unwrap(await server.activity())).toEqual(seen);
+    });
+
+    test("names a change made through an integration key by the key's name", async () => {
+      const server = await open({ files: {} });
+      const key = await hooks.integrationKey(server, "早晨排程");
+      const start = Date.now();
+      unwrap(await key.create(notePath("a.md"), bytes("一")));
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        "0 key 早晨排程: create file a.md",
+      ]);
+    });
+
+    test("logs a file created as a conflict copy as one, with the file it was copied from", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "日記/a.md": "一", "附件/b.png": bytes("一") } });
+      const start = Date.now();
+      unwrap(
+        await server.create(notePath("日記/a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("日記/a.md"),
+        }),
+      );
+      unwrap(
+        await server.create(notePath("附件/b 衝突副本.png"), bytes("二"), {
+          conflictOf: notePath("附件/b.png"),
+        }),
+      );
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${opened}: conflictCopy 附件/b 衝突副本.png of 附件/b.png`,
+        `0 ${opened}: conflictCopy 日記/a 衝突副本.md of 日記/a.md`,
+      ]);
+    });
+
+    test("tells a client following the change log that a create is a conflict copy, and of which file", async () => {
+      const server = await open({ files: { "a.md": "一" } });
+      const { cursor } = unwrap(await server.list());
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      const [created] = unwrap(await server.changesSince(cursor)).changes;
+      expect(created).toMatchObject({
+        type: "create",
+        entry: { kind: "file", path: "a 衝突副本.md" },
+        conflictOf: "a.md",
+      });
+    });
+
+    test("reads only the problems when asked, and counts them on every page", async () => {
+      const server = await open({ files: { "a.md": "一", "b.md": "一" } });
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      unwrap(await server.create(notePath("c.md"), bytes("三")));
+      unwrap(
+        await server.create(notePath("b 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("b.md"),
+        }),
+      );
+      unwrap(await server.create(notePath("d.md"), bytes("四")));
+      const paths = (entries: readonly ActivityEntry[]) =>
+        entries.map(({ event }) => ("path" in event ? event.path : event.type));
+
+      const all = unwrap(await server.activity());
+      const first = unwrap(await server.activity({ problems: true, limit: 1 }));
+      const second = unwrap(
+        await server.activity({ problems: true, limit: 1, before: first.next ?? "" }),
+      );
+
+      expect(paths(all.entries)).toEqual(["d.md", "b 衝突副本.md", "c.md", "a 衝突副本.md"]);
+      expect([paths(first.entries), paths(second.entries)]).toEqual([
+        ["b 衝突副本.md"],
+        ["a 衝突副本.md"],
+      ]);
+      expect(second.next).toBeUndefined();
+      expect([all.problems, first.problems, second.problems]).toEqual([2, 2, 2]);
+    });
+
+    test("reads a page at a time, each page going on from where the one before it ended", async () => {
+      const server = await open({ files: {} });
+      for (const name of ["a", "b", "c", "d", "e"]) {
+        unwrap(await server.create(notePath(`${name}.md`), bytes(name)));
+      }
+      const paths = (entries: readonly ActivityEntry[]) =>
+        entries.map(({ event }) => (event.type === "create" ? event.path : event.type));
+
+      const first = unwrap(await server.activity({ limit: 2 }));
+      const second = unwrap(await server.activity({ limit: 2, before: first.next ?? "" }));
+      const last = unwrap(await server.activity({ limit: 2, before: second.next ?? "" }));
+
+      expect([paths(first.entries), paths(second.entries), paths(last.entries)]).toEqual([
+        ["e.md", "d.md"],
+        ["c.md", "b.md"],
+        ["a.md"],
+      ]);
+      expect(last.next).toBeUndefined();
+      expect(paths(unwrap(await server.activity()).entries)).toEqual([
+        "e.md",
+        "d.md",
+        "c.md",
+        "b.md",
+        "a.md",
+      ]);
+    });
+
+    test("pages over merged entries, so saves that span a page stay one entry", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("")));
+      later(1 * MINUTE);
+      for (const text of ["一", "二", "三", "四"]) {
+        later(1 * MINUTE);
+        await save(server, "a.md", text);
+      }
+      later(1 * MINUTE);
+      unwrap(await server.create(notePath("b.md"), bytes("")));
+
+      const pages: string[][] = [];
+      let before: string | undefined;
+      do {
+        const page = unwrap(
+          await server.activity(before === undefined ? { limit: 1 } : { limit: 1, before }),
+        );
+        pages.push(described(page.entries, start));
+        before = page.next;
+      } while (before !== undefined);
+
+      expect(pages).toEqual([
+        [`6 ${opened}: create file b.md`],
+        [`2–5 ${opened}: write a.md edit`],
+        [`0 ${opened}: create file a.md`],
+      ]);
+    });
+
+    test("never merges a conflict copy, nor saves across one, and reads it alone with the problems", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "" } });
+      const start = Date.now();
+      for (const text of ["一", "二"]) {
+        later(1 * MINUTE);
+        await save(server, "a.md", text);
+      }
+      later(1 * MINUTE);
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("乙"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      for (const text of ["三", "四"]) {
+        later(1 * MINUTE);
+        await save(server, "a.md", text);
+      }
+
+      const all = unwrap(await server.activity());
+      const problems = unwrap(await server.activity({ problems: true, limit: 1 }));
+
+      expect(described(all.entries, start)).toEqual([
+        `4–5 ${opened}: write a.md edit`,
+        `3 ${opened}: conflictCopy a 衝突副本.md of a.md`,
+        `1–2 ${opened}: write a.md edit`,
+      ]);
+      expect(described(problems.entries, start)).toEqual([
+        `3 ${opened}: conflictCopy a 衝突副本.md of a.md`,
+      ]);
+      expect([all.problems, problems.problems, problems.next]).toEqual([1, 1, undefined]);
+      // A page at a time, the saves on either side of it stay apart too.
+      const paged: string[] = [];
+      let before: string | undefined;
+      do {
+        const page = unwrap(
+          await server.activity(before === undefined ? { limit: 1 } : { limit: 1, before }),
+        );
+        paged.push(...described(page.entries, start));
+        before = page.next;
+      } while (before !== undefined);
+      expect(paged).toEqual(described(all.entries, start));
+    });
+  });
+
+  describe("reports (回報) in the activity log", () => {
+    const MINUTE = 60 * 1000;
+    const DAY = 24 * 60 * MINUTE;
+    const MB = 1024 * 1024;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    /** A report that `raw` did not sync, being too large, at `at`. */
+    const tooLarge = (id: string, at: number, raw: string): Report => ({
+      id,
+      at,
+      event: {
+        type: "unsynced",
+        path: notePath(raw),
+        reason: { _tag: "TooLarge", size: 300 * MB, limit: 100 * MB },
+        keptIn: "筆記",
+      },
+    });
+
+    /** A report that `raw` synced after all, at `at`. */
+    const synced = (id: string, at: number, raw: string): Report => ({
+      id,
+      at,
+      event: { type: "resolved", path: notePath(raw), how: "synced" },
+    });
+
+    /** Each entry as `<minutes after start> <who>: <what>`, newest first. */
+    const described = (entries: readonly ActivityEntry[], start: number): string[] =>
+      entries.map(({ at, actor, event }) => {
+        const what =
+          event.type === "unsynced"
+            ? `unsynced ${event.path} ${event.reason._tag}`
+            : event.type === "resolved"
+              ? `resolved ${event.path} ${event.how}`
+              : "path" in event
+                ? `${event.type} ${event.path}`
+                : "to" in event
+                  ? `${event.type} ${event.to}`
+                  : event.type;
+        return `${(at - start) / MINUTE} ${actor.name ?? "?"}: ${what}`;
+      });
+
+    test("logs what a device reports, by that device, merged with the changes by when it happened", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      later(2 * MINUTE);
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      later(1 * MINUTE);
+      const device = await hooks.anotherDevice(server);
+
+      unwrap(
+        await device.report([
+          tooLarge("r1", start + 1 * MINUTE, "錄影.mp4"),
+          synced("r2", Date.now(), "錄影.mp4"),
+        ]),
+      );
+      const read = unwrap(await server.activity());
+
+      expect(described(read.entries, start)).toEqual([
+        `3 ${another}: resolved 錄影.mp4 synced`,
+        `2 ${opened}: create b.md`,
+        `1 ${another}: unsynced 錄影.mp4 TooLarge`,
+        `0 ${opened}: create a.md`,
+      ]);
+      expect(read.entries[2]?.event).toEqual(tooLarge("r1", 0, "錄影.mp4").event);
+    });
+
+    test("logs a report sent again once", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      const sent = [tooLarge("r1", start, "錄影.mp4")];
+
+      unwrap(await server.report(sent));
+      unwrap(await server.report([...sent, synced("r2", start, "錄影.mp4")]));
+      unwrap(await server.report(sent));
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 synced`,
+        `0 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`,
+      ]);
+    });
+
+    test("logs each way a file can stop being not synced", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      const resolved = (id: string, how: ResolvedHow): Report => ({
+        id,
+        at: start,
+        event: { type: "resolved", path: notePath("錄影.mp4"), how },
+      });
+
+      unwrap(
+        await server.report([
+          resolved("r1", "synced"),
+          resolved("r2", "excluded"),
+          resolved("r3", "deleted"),
+          resolved("r4", "reasonChanged"),
+        ]),
+      );
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual(
+        ["reasonChanged", "deleted", "excluded", "synced"].map(
+          (how) => `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 ${how}`,
+        ),
+      );
+    });
+
+    test("logs a report from later than now as made now", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+
+      unwrap(await server.report([tooLarge("r1", start + 1 * DAY, "錄影.mp4")]));
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `0 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`,
+      ]);
+    });
+
+    test("counts a file not synced as a problem, and reads it with the problems, but not its resolution", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      const start = Date.now();
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("乙"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      later(1 * MINUTE);
+      unwrap(
+        await server.report([
+          tooLarge("r1", Date.now(), "錄影.mp4"),
+          synced("r2", Date.now(), "錄影.mp4"),
+        ]),
+      );
+
+      const first = unwrap(await server.activity({ problems: true, limit: 1 }));
+      const second = unwrap(
+        await server.activity({ problems: true, limit: 1, before: first.next ?? "" }),
+      );
+
+      expect([described(first.entries, start), described(second.entries, start)]).toEqual([
+        [`1 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`],
+        [`0 ${hooks.deviceNames.opened}: conflictCopy a 衝突副本.md`],
+      ]);
+      expect(second.next).toBeUndefined();
+      expect([first.problems, second.problems]).toEqual([2, 2]);
+    });
+
+    test("logs an import's result with each file left out and why, a problem only when some were", async () => {
+      const server = await open({ files: {} });
+      const imported: ReportEvent = {
+        type: "imported",
+        folder: notePath("舊筆記"),
+        imported: 117,
+        notImported: 2,
+        failed: [
+          {
+            path: notePath("舊筆記/錄音/0412.m4a"),
+            reason: { _tag: "TooLarge", size: 140 * MB, limit: 100 * MB },
+          },
+          { path: notePath("舊筆記/掃描.pdf"), reason: { _tag: "Unreadable" } },
+        ],
+      };
+      const whole: ReportEvent = { type: "imported", imported: 3, notImported: 0, failed: [] };
+
+      unwrap(
+        await server.report([
+          { id: "r1", at: Date.now(), event: imported },
+          { id: "r2", at: Date.now(), event: whole },
+        ]),
+      );
+
+      const all = unwrap(await server.activity());
+      const problems = unwrap(await server.activity({ problems: true }));
+      // Reported at the same time, the one sent last reads first.
+      expect(all.entries.map(({ event }) => event)).toEqual([whole, imported]);
+      expect(problems.entries.map(({ event }) => event)).toEqual([imported]);
+      expect(problems.problems).toBe(1);
+    });
+
+    test("reads reports and changes a page at a time alike", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      later(2 * MINUTE);
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      unwrap(
+        await server.report([
+          tooLarge("r1", start + 1 * MINUTE, "錄影.mp4"),
+          tooLarge("r2", Date.now(), "長.md"),
+        ]),
+      );
+
+      const pages: string[][] = [];
+      let before: string | undefined;
+      do {
+        const page = unwrap(
+          await server.activity(before === undefined ? { limit: 1 } : { limit: 1, before }),
+        );
+        pages.push(described(page.entries, start));
+        before = page.next;
+      } while (before !== undefined);
+
+      expect(pages).toEqual([
+        [`2 ${opened}: unsynced 長.md TooLarge`],
+        [`2 ${opened}: create b.md`],
+        [`1 ${opened}: unsynced 錄影.mp4 TooLarge`],
+        [`0 ${opened}: create a.md`],
+      ]);
+    });
+
+    test("forgets a report made more than 90 days ago, and does not log one sent that late", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.report([tooLarge("r1", start, "錄影.mp4")]));
+      later(91 * DAY);
+
+      unwrap(await server.report([tooLarge("r2", start, "長.md")]));
+      const read = unwrap(await server.activity());
+
+      expect(read).toEqual({ entries: [], problems: 0 });
+    });
+
+    test("an integration key cannot report", async () => {
+      const server = await open({ files: {} });
+      const key = await hooks.integrationKey(server, "早晨排程");
+
+      const reported = await key.report([tooLarge("r1", Date.now(), "錄影.mp4")]);
+
+      expect(failure(reported)).toEqual(new Forbidden());
+      expect(unwrap(await server.activity()).entries).toEqual([]);
+    });
+  });
+
+  describe("keeping the change log (變更紀錄) 90 days", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    const cursorNow = async (server: ServerVault): Promise<Cursor> =>
+      unwrap(await server.list()).cursor;
+
+    /** The path of each entry of the activity log, newest first. */
+    const activityPaths = async (server: ServerVault): Promise<string[]> =>
+      unwrap(await server.activity()).entries.map(({ event }) =>
+        "path" in event ? event.path : "from" in event ? event.from : event.type,
+      );
+
+    test("forgets the changes made more than 90 days ago: a cursor from before them is CursorExpired", async () => {
+      const server = await open({ files: {} });
+      const beforeA = await cursorNow(server);
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      const afterA = await cursorNow(server);
+      later(60 * DAY);
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      later(31 * DAY);
+
+      const fromBefore = await server.changesSince(beforeA);
+      const pushingFromBefore = await server.subscribe(beforeA, {
+        changes: () => undefined,
+        lost: () => undefined,
+      });
+      const fromAfter = unwrap(await server.changesSince(afterA));
+
+      expect(failure(fromBefore)).toEqual(new CursorExpired(beforeA));
+      expect(pushingFromBefore._tag === "Err" ? pushingFromBefore.error._tag : "Ok").toBe(
+        "CursorExpired",
+      );
+      expect(fromAfter.changes.map((event) => event.type)).toEqual(["create"]);
+      expect(await activityPaths(server)).toEqual(["b.md"]);
+    });
+
+    test("a cursor that missed nothing still follows on once every change it saw is forgotten", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      const cursor = await cursorNow(server);
+      later(91 * DAY);
+
+      const nothingNew = unwrap(await server.changesSince(cursor));
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      const followed = unwrap(await server.changesSince(nothingNew.cursor));
+
+      expect(nothingNew.changes).toEqual([]);
+      expect(followed.changes.map((event) => event.type)).toEqual(["create"]);
+      expect(await activityPaths(server)).toEqual(["b.md"]);
+    });
+
+    test("a problem made more than 90 days ago is neither counted nor read with the problems", async () => {
+      const server = await open({ files: { "a.md": "一", "b.md": "一" } });
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      later(60 * DAY);
+      unwrap(
+        await server.create(notePath("b 衝突副本.md"), bytes("二"), {
+          conflictOf: notePath("b.md"),
+        }),
+      );
+      later(31 * DAY);
+
+      const problems = unwrap(await server.activity({ problems: true }));
+
+      expect(
+        problems.entries.map(({ event }) =>
+          "path" in event ? event.path : "from" in event ? event.from : event.type,
+        ),
+      ).toEqual(["b 衝突副本.md"]);
+      expect(problems.problems).toBe(1);
     });
   });
 };

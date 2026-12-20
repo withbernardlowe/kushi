@@ -1,13 +1,14 @@
-import { Outlet, useNavigate } from "@tanstack/react-router";
+import { Outlet, useNavigate, useRouteContext } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
-import type {
-  BrowserOfflineAccess,
-  OfflineAccess,
-  SyncedAdapter,
-  SyncToFolderFailed,
+import {
+  type BrowserOfflineAccess,
+  type OfflineAccess,
+  remoteOf,
+  type SyncedAdapter,
+  type SyncToFolderFailed,
 } from "../../adapters/remote-vault.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
@@ -57,6 +58,8 @@ export const VaultShell = (props: {
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   const navigate = useNavigate();
+  const { clock } = useRouteContext({ from: "__root__" });
+  const readActivity = remoteOf(props.vault)?.activity;
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
   /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
@@ -157,6 +160,9 @@ export const VaultShell = (props: {
               remote={remote}
               onAllowFolder={allowFolder}
               onOpenFile={(path) => void navigate({ to: "/n/$", params: { _splat: path } })}
+              {...(readActivity === undefined
+                ? {}
+                : { activity: { read: readActivity, now: clock.now } })}
             />
             <MoreMenu
               onQuickSwitcher={openSwitcher}
@@ -164,6 +170,9 @@ export const VaultShell = (props: {
               {...(remote === undefined
                 ? {}
                 : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+              {...(readActivity === undefined
+                ? {}
+                : { onActivity: () => void navigate({ to: "/activity" }) })}
             />
           </header>
           <aside className="sidebar" hidden={!sidebarOpen}>

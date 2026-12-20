@@ -22,6 +22,11 @@ import {
   parseNotePath,
 } from "../core/vault/index.ts";
 import {
+  type ActivityActor,
+  type ActivityEntry,
+  type ActivityEvent,
+  type ActivityPage,
+  type ActivityQuery,
   API_VERSION,
   type ChangeEvent,
   type Changes,
@@ -34,7 +39,13 @@ import {
   type ListEntry,
   type Listing,
   type HistoryVersion,
+  IMPORT_FAILED_LISTED,
+  type ImportFailedReason,
+  type ImportFailure,
   type ReadNote,
+  type Report,
+  type ReportEvent,
+  type ResolvedHow,
   type Moved,
   NotInTrash,
   type RequestError,
@@ -43,6 +54,7 @@ import {
   type ServerVault,
   TooLarge,
   type TrashedFile,
+  type UnsyncedReason,
   type Untrashed,
   VersionConflict,
   type Written,
@@ -126,8 +138,13 @@ export const apiPaths = {
   list: (vault: string) => `${vaultPath(vault)}/list`,
   changes: (vault: string, cursor: string) =>
     `${vaultPath(vault)}/changes?cursor=${encodeURIComponent(cursor)}`,
-  file: (vault: string, path: string) =>
-    `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}`,
+  /**
+   * GET, PUT, DELETE: the file at `path`. A PUT that creates a conflict copy
+   * (衝突副本) says of which file with `conflictOf`; a server that does not
+   * know it ignores it.
+   */
+  file: (vault: string, path: string, conflictOf?: string) =>
+    `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}${conflictOf === undefined ? "" : `&conflictOf=${encodeURIComponent(conflictOf)}`}`,
   folder: (vault: string, path: string) =>
     `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
   /**
@@ -154,6 +171,17 @@ export const apiPaths = {
   trash: (vault: string) => `${vaultPath(vault)}/trash`,
   /** POST: puts a file back from the trash, answering an `Untrashed`. */
   untrash: (vault: string, id: string) => `${vaultPath(vault)}/trash?id=${encodeURIComponent(id)}`,
+  /** POST: logs reports (回報), the body `{ "reports": [...] }`, answering 204. */
+  reports: (vault: string) => `${vaultPath(vault)}/reports`,
+  /** GET: a page of the activity log (活動紀錄), as an `ActivityPage`. */
+  activity: (vault: string, query: ActivityQuery = {}) => {
+    const search = [
+      ...(query.before === undefined ? [] : [`before=${encodeURIComponent(query.before)}`]),
+      ...(query.limit === undefined ? [] : [`limit=${query.limit}`]),
+      ...(query.problems === true ? ["problems=1"] : []),
+    ].join("&");
+    return `${vaultPath(vault)}/activity${search === "" ? "" : `?${search}`}`;
+  },
 } as const;
 
 /** The body of a ticket for a live connection. */
@@ -322,6 +350,223 @@ const parseUntrashed = (value: unknown): Untrashed | undefined => {
   return written === undefined || path === undefined ? undefined : { path, ...written };
 };
 
+const parseActivityActor = (value: unknown): ActivityActor | undefined => {
+  if (!isRecord(value)) return undefined;
+  const kind = value["kind"];
+  if (kind !== "device" && kind !== "integrationKey") return undefined;
+  const name = stringAt(value, "name");
+  return name === undefined ? { kind } : { kind, name };
+};
+
+const parseFileOrFolder = (value: unknown): "file" | "folder" | undefined =>
+  value === "file" || value === "folder" ? value : undefined;
+
+/** How many of something: a whole number, not negative. */
+const countAt = (record: Record<string, unknown>, key: string): number | undefined => {
+  const number = record[key];
+  return typeof number === "number" && Number.isSafeInteger(number) && number >= 0
+    ? number
+    : undefined;
+};
+
+/** A file too large for the server, `size` bytes over `limit`, as JSON gives it. */
+const parseTooLarge = (
+  value: Record<string, unknown>,
+): Extract<UnsyncedReason, { _tag: "TooLarge" }> | undefined => {
+  const size = countAt(value, "size");
+  const limit = countAt(value, "limit");
+  return size === undefined || limit === undefined ? undefined : { _tag: "TooLarge", size, limit };
+};
+
+const parseUnsyncedReason = (value: unknown): UnsyncedReason | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["_tag"]) {
+    case "TooLarge":
+      return parseTooLarge(value);
+    case "ServerFailed": {
+      const status = countAt(value, "status");
+      return status === undefined ? undefined : { _tag: "ServerFailed", status };
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** The longest folder name a report of a file not synced tells. */
+const KEPT_IN_MAX = 255;
+
+const parseImportFailedReason = (value: unknown): ImportFailedReason | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["_tag"]) {
+    case "TooLarge":
+      return parseTooLarge(value);
+    case "Unreadable":
+    case "Exists":
+    case "WriteFailed":
+      return { _tag: value["_tag"] };
+    default:
+      return undefined;
+  }
+};
+
+const parseImportFailure = (value: unknown): ImportFailure | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = pathAt(value, "path");
+  const reason = parseImportFailedReason(value["reason"]);
+  return path === undefined || reason === undefined ? undefined : { path, reason };
+};
+
+/** An import's report as JSON gives it; undefined when it is not one. */
+const parseImported = (value: Record<string, unknown>): ReportEvent | undefined => {
+  const imported = countAt(value, "imported");
+  const notImported = countAt(value, "notImported");
+  const listed = value["failed"];
+  if (imported === undefined || notImported === undefined || !Array.isArray(listed)) {
+    return undefined;
+  }
+  if (listed.length > Math.min(notImported, IMPORT_FAILED_LISTED)) return undefined;
+  const failed = listed.flatMap((each: unknown) => {
+    const failure = parseImportFailure(each);
+    return failure === undefined ? [] : [failure];
+  });
+  if (failed.length !== listed.length) return undefined;
+  const event = { type: "imported", imported, notImported, failed } as const;
+  if (value["folder"] === undefined) return event;
+  const folder = pathAt(value, "folder");
+  return folder === undefined ? undefined : { ...event, folder };
+};
+
+const RESOLVED_HOWS: readonly unknown[] = [
+  "synced",
+  "excluded",
+  "deleted",
+  "reasonChanged",
+] satisfies readonly ResolvedHow[];
+
+const isResolvedHow = (value: unknown): value is ResolvedHow => RESOLVED_HOWS.includes(value);
+
+/**
+ * What a client reported (回報), as JSON gives it; undefined when it is not
+ * one, or of a kind this code does not know.
+ */
+const parseReportEvent = (value: unknown): ReportEvent | undefined => {
+  if (!isRecord(value)) return undefined;
+  if (value["type"] === "imported") return parseImported(value);
+  const path = pathAt(value, "path");
+  if (path === undefined) return undefined;
+  switch (value["type"]) {
+    case "unsynced": {
+      const reason = parseUnsyncedReason(value["reason"]);
+      const keptIn = value["keptIn"];
+      if (reason === undefined) return undefined;
+      if (keptIn === undefined) return { type: "unsynced", path, reason };
+      if (typeof keptIn !== "string" || keptIn.length > KEPT_IN_MAX) return undefined;
+      return { type: "unsynced", path, reason, keptIn };
+    }
+    case "resolved": {
+      const how = value["how"];
+      if (!isResolvedHow(how)) return undefined;
+      return { type: "resolved", path, how };
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** The longest report ID a server takes. */
+const REPORT_ID_MAX = 100;
+
+/**
+ * A report as a client sends it in JSON; undefined when it is not one, or
+ * of a kind this code does not know, which a server leaves out.
+ */
+export const parseReport = (value: unknown): Report | undefined => {
+  if (!isRecord(value)) return undefined;
+  const id = stringAt(value, "id");
+  const at = value["at"];
+  const event = parseReportEvent(value["event"]);
+  if (id === undefined || id === "" || id.length > REPORT_ID_MAX) return undefined;
+  if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) return undefined;
+  return event === undefined ? undefined : { id, at, event };
+};
+
+const parseActivityEvent = (value: unknown): ActivityEvent | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value["type"]) {
+    case "unsynced":
+    case "resolved":
+    case "imported":
+      return parseReportEvent(value);
+    case "create":
+    case "delete": {
+      const path = pathAt(value, "path");
+      const kind = parseFileOrFolder(value["kind"]);
+      if (path === undefined || kind === undefined) return undefined;
+      return { type: value["type"], kind, path };
+    }
+    case "write": {
+      const path = pathAt(value, "path");
+      const reason = value["reason"];
+      if (path === undefined || (reason !== "edit" && reason !== "renameLinks")) return undefined;
+      return { type: "write", path, reason };
+    }
+    case "moveFile":
+    case "moveFolder": {
+      const from = pathAt(value, "from");
+      const to = pathAt(value, "to");
+      if (from === undefined || to === undefined) return undefined;
+      const listed = value["rewritten"];
+      if (listed === undefined) return { type: value["type"], from, to };
+      if (!Array.isArray(listed)) return undefined;
+      const rewritten = listed.flatMap((each: unknown) => {
+        const parsed = typeof each === "string" ? parseNotePath(each) : undefined;
+        return parsed?._tag === "Ok" ? [parsed.value] : [];
+      });
+      if (rewritten.length !== listed.length) return undefined;
+      return { type: value["type"], from, to, rewritten };
+    }
+    case "conflictCopy": {
+      const path = pathAt(value, "path");
+      const from = pathAt(value, "from");
+      if (path === undefined || from === undefined) return undefined;
+      return { type: "conflictCopy", path, from };
+    }
+    default:
+      return undefined;
+  }
+};
+
+const parseActivityEntry = (value: unknown): ActivityEntry | undefined => {
+  if (!isRecord(value)) return undefined;
+  const id = stringAt(value, "id");
+  const at = value["at"];
+  const actor = parseActivityActor(value["actor"]);
+  const event = parseActivityEvent(value["event"]);
+  const since = value["since"];
+  if (id === undefined || typeof at !== "number") return undefined;
+  if (since !== undefined && typeof since !== "number") return undefined;
+  if (actor === undefined || event === undefined) return undefined;
+  return since === undefined ? { id, at, actor, event } : { id, at, since, actor, event };
+};
+
+/**
+ * A page of the activity log as JSON gives it back; undefined when it is
+ * not one. An entry of a kind this client does not know yet is left out,
+ * so a newer server can log more kinds.
+ */
+const parseActivityPage = (value: unknown): ActivityPage | undefined => {
+  if (!isRecord(value) || !Array.isArray(value["entries"])) return undefined;
+  const entries = value["entries"].flatMap((each: unknown) => {
+    const entry = parseActivityEntry(each);
+    return entry === undefined ? [] : [entry];
+  });
+  const next = stringAt(value, "next");
+  // A server from before problems were counted has none to count.
+  const counted = value["problems"];
+  const problems = typeof counted === "number" && Number.isSafeInteger(counted) ? counted : 0;
+  return next === undefined ? { entries, problems } : { entries, next, problems };
+};
+
 /** A change event as JSON gives it back; undefined when it is not one. */
 export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
   if (!isRecord(value)) return undefined;
@@ -336,7 +581,11 @@ export const parseChangeEvent = (value: unknown): ChangeEvent | undefined => {
     }
     case "create": {
       const entry = parseEntry(value["entry"]);
-      return entry === undefined ? undefined : { type: "create", entry };
+      if (entry === undefined) return undefined;
+      const conflictOf = pathAt(value, "conflictOf");
+      return conflictOf === undefined
+        ? { type: "create", entry }
+        : { type: "create", entry, conflictOf };
     }
     case "delete": {
       const path = pathAt(value, "path");
@@ -749,9 +998,9 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
         }),
         parseWritten,
       ),
-    create: async (path, content) =>
+    create: async (path, content, { conflictOf } = {}) =>
       parsed(
-        await send("PUT", apiPaths.file(vault, path), path, uploadError(createError), {
+        await send("PUT", apiPaths.file(vault, path, conflictOf), path, uploadError(createError), {
           headers: { "If-None-Match": "*", [HASH_HEADER]: await hashOf(content) },
           body: content,
         }),
@@ -813,6 +1062,17 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
         return err(error._tag === "Refusal" ? untrashError(id, error.body) : error);
       }
       return bodyOf(response.value, parseUntrashed);
+    },
+    activity: async (query) =>
+      parsed(plain(await request("GET", apiPaths.activity(vault, query))), parseActivityPage),
+    report: async (reports) => {
+      const response = plain(
+        await request("POST", apiPaths.reports(vault), {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reports }),
+        }),
+      );
+      return response._tag === "Err" ? response : ok(undefined);
     },
   };
 };

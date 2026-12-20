@@ -6,7 +6,10 @@
 // attachment's bytes when they are used.
 // Offline, notes are still written, created and folders made or removed:
 // the changes wait in the pending list (待送清單) and go once the server can
-// be reached. Renaming and moving wait for the connection (ADR 0011).
+// be reached. Renaming and moving wait for the connection (ADR 0011). A
+// change the server will not take (too large) holds the list up: it is
+// reported (回報) to the activity log when it starts and once it goes, as
+// the sync engine reports a file it leaves unsynced.
 // Beyond the `Vault` minimum it has the `watch` capability: the server
 // pushes what other devices change (即時推送); and moving a folder in one
 // step and renaming with links, done by the server.
@@ -45,7 +48,10 @@ import {
   createRelinkLog,
   type Cursor,
   followChanges,
+  type ReportState,
   type MoveOptions,
+  NO_REPORT_STATE,
+  type UnsyncedReason,
   writeRedoingRelinks,
   type Unsubscribe,
   type VaultAdapter,
@@ -69,6 +75,7 @@ import {
   type PendingChange,
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
+import { reportQueue } from "./report-queue.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
@@ -333,6 +340,8 @@ export const kushiServerAdapter = (
   let listed: CachedListing | undefined;
   /** The changes not yet sent, oldest first. */
   let pending: PendingChange[] = [];
+  /** The changes waiting reported as not synced, and the reports not sent yet. */
+  let reports: ReportState = NO_REPORT_STATE;
   /**
    * A version Kushi was given for a change made offline, and the server's
    * version it became once sent: the note Kushi holds is that version.
@@ -355,6 +364,7 @@ export const kushiServerAdapter = (
     loading ??= (async () => {
       listed = await cache.readListing();
       pending = [...(await cache.readPending())];
+      reports = await cache.readReports();
       notify();
     })();
     return loading;
@@ -397,6 +407,7 @@ export const kushiServerAdapter = (
     try {
       const refreshed = await refreshList();
       if (refreshed._tag === "Ok" && pending.length === 0) lastSynced = now();
+      if (refreshed._tag === "Ok") void reportsKept.send();
       return refreshed;
     } finally {
       refreshing -= 1;
@@ -510,51 +521,64 @@ export const kushiServerAdapter = (
   const takenPaths = (): ReadonlySet<string> => new Set<string>(localEntries().keys());
 
   /**
-   * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
-   * offline kept when the server's note changed meanwhile. False when the
-   * server cannot be reached, to try again later.
-   */
-  const sendConflictCopy = async (path: NotePath, text: string): Promise<boolean> => {
-    const copy = conflictCopyPath(path, now(), takenPaths());
-    const created = reached(await ownCreate(copy, encodeUtf8(text)));
-    if (created._tag === "Ok") {
-      listedNow({ kind: "file", path: copy, ...created.value });
-      return true;
-    }
-    // A file stands where a folder above should be: the copy goes to the top.
-    if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
-      return sendConflictCopy(childPath(undefined, nameOf(path)), text);
-    }
-    return !(
-      created.error._tag === "TooLarge" ||
-      unreachableServer(created.error) ||
-      created.error._tag === "Unauthenticated" ||
-      created.error._tag === "Forbidden"
-    );
-  };
-
-  /**
    * Sends one change. "sent" with the server's version of a note when it
    * has one; "stop" when the server cannot be reached or refuses this
-   * device, so the change stays and the list waits.
+   * device, so the change stays and the list waits: `tooLarge`, the
+   * server's limit, when the server will not take the note as it is.
    */
   type Sent =
     | { readonly _tag: "sent"; readonly version?: ServerVersion }
-    | { readonly _tag: "stop" };
+    | { readonly _tag: "stop"; readonly tooLarge?: number };
   const sent = (version?: ServerVersion): Sent =>
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
+  const stop: Sent = { _tag: "stop" };
   // A file too large stays waiting too: the server cannot take it as it is.
   const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
-    error._tag === "TooLarge" ||
-    unreachableServer(error) ||
-    error._tag === "Unauthenticated" ||
-    error._tag === "Forbidden" ||
-    error._tag === "IncompatibleApiVersion"
-      ? { _tag: "stop" }
-      : undefined;
+    error._tag === "TooLarge"
+      ? { _tag: "stop", tooLarge: error.limit }
+      : unreachableServer(error) ||
+          error._tag === "Unauthenticated" ||
+          error._tag === "Forbidden" ||
+          error._tag === "IncompatibleApiVersion"
+        ? stop
+        : undefined;
 
-  const createSent = async (path: NotePath, text: string, token: string): Promise<Sent> => {
-    const created = reached(await ownCreate(path, encodeUtf8(text)));
+  /**
+   * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
+   * offline kept when the server's note changed meanwhile, logged as a copy
+   * of `of` (`path` itself unless told). "stop" when the server cannot be
+   * reached or will not take it, to try again later.
+   */
+  const sendConflictCopy = async (
+    path: NotePath,
+    text: string,
+    of: NotePath = path,
+  ): Promise<Sent> => {
+    const copy = conflictCopyPath(path, now(), takenPaths());
+    const created = reached(await ownCreate(copy, encodeUtf8(text), { conflictOf: of }));
+    if (created._tag === "Ok") {
+      listedNow({ kind: "file", path: copy, ...created.value });
+      return sent();
+    }
+    // A file stands where a folder above should be: the copy goes to the top.
+    if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
+      return sendConflictCopy(childPath(undefined, nameOf(path)), text, of);
+    }
+    const error = created.error;
+    return error._tag === "AlreadyExists" || error._tag === "FileNotFound"
+      ? sent()
+      : (stopOn(error) ?? sent());
+  };
+
+  const createSent = async (
+    path: NotePath,
+    text: string,
+    token: string,
+    conflictOf?: NotePath,
+  ): Promise<Sent> => {
+    const created = reached(
+      await ownCreate(path, encodeUtf8(text), conflictOf === undefined ? {} : { conflictOf }),
+    );
     if (created._tag === "Ok") {
       const { version, hash } = created.value;
       listedNow({ kind: "file", path, version, hash });
@@ -564,7 +588,7 @@ export const kushiServerAdapter = (
     }
     const error = created.error;
     if (error._tag === "AlreadyExists" || error._tag === "FileNotFound") {
-      return (await sendConflictCopy(path, text)) ? sent() : { _tag: "stop" };
+      return sendConflictCopy(path, text, conflictOf);
     }
     return stopOn(error) ?? sent();
   };
@@ -583,14 +607,14 @@ export const kushiServerAdapter = (
         }
         const error = written.error;
         if (error._tag === "VersionConflict") {
-          return (await sendConflictCopy(path, text)) ? sent() : { _tag: "stop" };
+          return sendConflictCopy(path, text);
         }
         // Deleted on the server meanwhile: the note comes back with what was written here.
         if (error._tag === "FileNotFound") return createSent(path, text, token);
         return stopOn(error) ?? sent();
       }
       case "create":
-        return createSent(change.path, change.text, change.token);
+        return createSent(change.path, change.text, change.token, change.conflictOf);
       case "createFolder": {
         const created = reached(await server.createFolder(change.path));
         if (created._tag === "Ok" || !isRequestError(created.error)) return sent();
@@ -621,7 +645,15 @@ export const kushiServerAdapter = (
     if (replaced === undefined || !("text" in replaced)) return;
     pending[later] =
       version === undefined
-        ? { type: "create", path: replaced.path, text: replaced.text, token: replaced.token }
+        ? {
+            type: "create",
+            path: replaced.path,
+            text: replaced.text,
+            token: replaced.token,
+            ...(replaced.type === "create" && replaced.conflictOf !== undefined
+              ? { conflictOf: replaced.conflictOf }
+              : {}),
+          }
         : {
             type: "write",
             path: replaced.path,
@@ -630,6 +662,44 @@ export const kushiServerAdapter = (
             token: replaced.token,
           };
   };
+
+  // Reports (回報) of changes the server will not take ------------------------
+
+  const reportsKept = reportQueue(server, now, {
+    update: async (change) => {
+      await loaded();
+      reports = change(reports);
+      await cache.writeReports(reports);
+      return reports;
+    },
+  });
+
+  /**
+   * Reports the change waiting at `path` as not synced, for `reason`, when
+   * it starts to be: once, however often it is tried. Too large is the
+   * only reason a change waits for here (a server failing takes the vault
+   * offline), so a reported change never needs reporting anew.
+   */
+  const reportUnsynced = (path: NotePath, reason: UnsyncedReason) =>
+    void reportsKept.update((reported) =>
+      reported.some((each) => each.path === path)
+        ? { reported, events: [] }
+        : {
+            reported: [...reported, { path, reason: reason._tag }],
+            events: [{ type: "unsynced", path, reason }],
+          },
+    );
+
+  /** Reports the change at `path`, reported as not synced, as gone to the server. */
+  const reportResolved = (path: NotePath) =>
+    void reportsKept.update((reported) =>
+      reported.some((each) => each.path === path)
+        ? {
+            reported: reported.filter((each) => each.path !== path),
+            events: [{ type: "resolved", path, how: "synced" }],
+          }
+        : { reported, events: [] },
+    );
 
   /** Sends the pending list in order, one change at a time; one run at once. */
   let sending: Promise<void> | undefined;
@@ -642,8 +712,15 @@ export const kushiServerAdapter = (
         const change = pending[0];
         if (change === undefined) break;
         const outcome = await sendOne(change);
-        if (outcome._tag === "stop") return;
+        if (outcome._tag === "stop") {
+          if (outcome.tooLarge !== undefined && "text" in change) {
+            const size = encodeUtf8(change.text).byteLength;
+            reportUnsynced(change.path, { _tag: "TooLarge", size, limit: outcome.tooLarge });
+          }
+          return;
+        }
         settle(change, outcome.version);
+        if ("text" in change) reportResolved(change.path);
         sentAny = true;
         await savePending();
       }
@@ -892,10 +969,12 @@ export const kushiServerAdapter = (
       }
       return ok(versionOf(token));
     },
-    createNote: async (path, text) => {
+    createNote: async (path, text, { conflictOf } = {}) => {
       await loaded();
       if (direct()) {
-        const created = reached(await ownCreate(path, encodeUtf8(text)));
+        const created = reached(
+          await ownCreate(path, encodeUtf8(text), conflictOf === undefined ? {} : { conflictOf }),
+        );
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
           listedNow({ kind: "file", path, version, hash });
@@ -910,7 +989,11 @@ export const kushiServerAdapter = (
         return err(new FileNotFound(path));
       }
       const token = `offline-${crypto.randomUUID()}`;
-      await enqueue({ type: "create", path, text, token });
+      await enqueue(
+        conflictOf === undefined
+          ? { type: "create", path, text, token }
+          : { type: "create", path, text, token, conflictOf },
+      );
       return ok(versionOf(token));
     },
     createFile: async (path, bytes) => {
@@ -1026,6 +1109,8 @@ export const kushiServerAdapter = (
         return () => listeners.delete(listener);
       },
       ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
+      activity: (query) => server.activity(query),
+      report: (event) => void reportsKept.report(event),
     },
   };
   /** Offline, a move by the server waits for the connection too. */

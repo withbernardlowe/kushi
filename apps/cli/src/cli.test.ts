@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { err, match, ok, panic, unreachable } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
@@ -390,6 +390,34 @@ describe("files that do not sync", () => {
     expect(await serverTree(h.vault)).toEqual({ "a.md": "a" });
     expect(synced.err).toContain("1 個檔案沒同步");
     expect(synced.err).toMatch(/附件\/講座錄影\.mp4 +1\.2 MB，超過 1 MB 的上限/);
+  });
+
+  test("a file too large is reported once to the activity log, where another device reads it", async () => {
+    // The activity log keeps 90 days, counted from the clock the CLI names conflict copies by.
+    vi.useFakeTimers({ toFake: ["Date"], now: AT });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const h = await boundVault();
+    await writeTree(h.dir, { "附件/講座錄影.mp4": big });
+
+    const first = await h.kushi(h.dir, ["sync"], { limits });
+    const second = await h.kushi(h.dir, ["sync"], { limits });
+    const read = await h.vault.asDevice("手機").activity();
+
+    expect([first.err, second.err]).toEqual([
+      expect.stringContaining("1 個檔案沒同步"),
+      expect.stringContaining("1 個檔案沒同步"),
+    ]);
+    const reported = read._tag === "Ok" ? read.value.entries.map(({ event }) => event) : [];
+    expect(reported.filter((event) => event.type === "unsynced")).toEqual([
+      {
+        type: "unsynced",
+        path: "附件/講座錄影.mp4",
+        reason: { _tag: "TooLarge", size: 1_200_000, limit: 1_000_000 },
+        keptIn: "vault",
+      },
+    ]);
   });
 
   test("with nothing sent but a file left out, stdout does not say all is synced", async () => {

@@ -10,9 +10,17 @@ import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/i
 import {
   API_VERSION_HEADER,
   HASH_HEADER,
+  parseReport,
   VERSION_HEADER,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { API_VERSION, checkApiVersion } from "@kushi/core/sync/protocol.ts";
+import {
+  activityLimit,
+  API_VERSION,
+  checkApiVersion,
+  type Report,
+  REPORTS_MAX,
+  reportedPaths,
+} from "@kushi/core/sync/protocol.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
 import { grantCredential, scopesFor } from "../oauth/grant.ts";
@@ -32,6 +40,7 @@ import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { NO_STORE, reply } from "../reply.ts";
 import { answer, badRequest, refuse, refusal } from "./answers.ts";
+import { namedActivity } from "./activity.ts";
 import { appendToNote } from "./append.ts";
 import { contentResponse, storeUpload } from "./files.ts";
 
@@ -42,15 +51,20 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append|activity|reports)$/;
 
 /**
  * What a request needs: reading, appending, or changing something. A ticket
  * for a live connection only lets the client follow the changes, and a batch
- * read is POSTed but only reads: both are reading.
+ * read is POSTed but only reads: both are reading. Reports (回報) tell what
+ * happened on a device that syncs, which a device that only reads does too.
  */
 const abilityFor = (method: string, resource: string): Ability =>
-  method === "GET" || method === "HEAD" || resource === "live" || resource === "notes"
+  method === "GET" ||
+  method === "HEAD" ||
+  resource === "live" ||
+  resource === "notes" ||
+  resource === "reports"
     ? "read"
     : resource === "append"
       ? "append"
@@ -229,6 +243,35 @@ class Api {
     });
   }
 
+  /**
+   * Logs the reports (回報) in the body, `{ "reports": [...] }`: at most
+   * `REPORTS_MAX`. One of a kind this server does not know, or about a path
+   * out of the credential's reach, is left out.
+   */
+  private async report(
+    request: Request,
+    vaultId: string,
+    vault: DurableObjectStub<VaultObject>,
+  ): Promise<Response> {
+    const body = await fromPromise(
+      () => request.json<unknown>(),
+      () => undefined,
+    );
+    const raw = body._tag === "Ok" && isRecord(body.value) ? body.value["reports"] : undefined;
+    if (!Array.isArray(raw) || raw.length > REPORTS_MAX) {
+      return badRequest(`Reports come as \`reports\`, an array of at most ${REPORTS_MAX}.`);
+    }
+    const reports = raw.flatMap((each: unknown): Report[] => {
+      const report = parseReport(each);
+      return report !== undefined &&
+        reportedPaths(report.event).every((path) => this.reaches(vaultId, path))
+        ? [report]
+        : [];
+    });
+    if (reports.length > 0) await vault.report(reports, this.actor());
+    return new Response(null, { status: 204 });
+  }
+
   /** Moves a file or folder: the body is a `MoveBody`. */
   private async move(request: Request, vault: DurableObjectStub<VaultObject>): Promise<Response> {
     const body = await fromPromise(
@@ -288,7 +331,20 @@ class Api {
 
     if (route === "POST notes") return this.readNotes(request, vault);
     if (route === "POST move") return this.move(request, vault);
+    if (route === "POST reports") return this.report(request, vaultId, vault);
     if (route === "GET trash") return reply(200, { files: await vault.trash() });
+    if (route === "GET activity") {
+      const limit = Number(url.searchParams.get("limit") ?? undefined);
+      const logged = await vault.activity(
+        url.searchParams.get("before") ?? undefined,
+        activityLimit(Number.isFinite(limit) ? { limit } : {}),
+        url.searchParams.get("problems") === "1",
+      );
+      return reply(
+        200,
+        await namedActivity(this.env, url.origin, this.credential.accountId, logged),
+      );
+    }
     if (route === "POST trash") {
       const id = url.searchParams.get("id") ?? "";
       return answer(await vault.restoreTrashed(id, this.actor()), (restored) =>
@@ -319,7 +375,12 @@ class Api {
         if (!createOnly && ifMatch === null) {
           return badRequest("A write needs If-Match or If-None-Match: *.");
         }
-        const landing = createOnly ? { create: true as const } : { expected: ifMatch ?? "" };
+        const conflictOf = parseNotePath(url.searchParams.get("conflictOf") ?? "");
+        const landing = !createOnly
+          ? { expected: ifMatch ?? "" }
+          : conflictOf._tag === "Ok"
+            ? { create: true as const, conflictOf: conflictOf.value }
+            : { create: true as const };
         const stored = await storeUpload(request, this.env, vault, path, landing, this.actor());
         if (stored instanceof Response) return stored;
         return answer(stored, (written) => reply(createOnly ? 201 : 200, written));
@@ -348,14 +409,20 @@ class Api {
       case "DELETE files":
         if (ifMatch === null) return badRequest("A delete needs If-Match.");
         return answer(
-          await vault.deleteFile(path, ifMatch),
+          await vault.deleteFile(path, ifMatch, this.actor()),
           () => new Response(null, { status: 204 }),
         );
       case "PUT folders":
         if (!createOnly) return badRequest("A folder is created with If-None-Match: *.");
-        return answer(await vault.createFolder(path), () => new Response(null, { status: 201 }));
+        return answer(
+          await vault.createFolder(path, this.actor()),
+          () => new Response(null, { status: 201 }),
+        );
       case "DELETE folders":
-        return answer(await vault.deleteFolder(path), () => new Response(null, { status: 204 }));
+        return answer(
+          await vault.deleteFolder(path, this.actor()),
+          () => new Response(null, { status: 204 }),
+        );
       default:
         return reply(405, { error: "method_not_allowed" });
     }

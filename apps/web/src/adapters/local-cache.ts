@@ -2,11 +2,21 @@
 // notes downloaded so far, and the changes not yet sent (待送清單), kept in
 // the browser so the vault opens and can be written offline. It is never
 // the only copy: the server holds everything but the changes waiting, and
-// a cache the browser cleared is built again from the server.
+// a cache the browser cleared is built again from the server. Beside them,
+// what the pending list reported (回報) to the activity log, and the
+// reports not sent yet.
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { parseListEntry } from "@kushi/core/sync/http-server-vault.ts";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
-import type { ContentHash, Cursor, ListEntry, ServerVersion } from "@kushi/core/sync/index.ts";
+import {
+  type ContentHash,
+  type Cursor,
+  type ListEntry,
+  type ReportState,
+  NO_REPORT_STATE,
+  type ServerVersion,
+} from "@kushi/core/sync/index.ts";
+import { parseReportState } from "@kushi/core/sync/reports.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** A note as last downloaded or sent: its text, and the server's version of it. */
@@ -41,6 +51,8 @@ export type PendingChange =
       readonly path: NotePath;
       readonly text: string;
       readonly token: string;
+      /** The note is a conflict copy (衝突副本) of the note at this path. */
+      readonly conflictOf?: NotePath;
     }
   | { readonly type: "createFolder"; readonly path: NotePath }
   | { readonly type: "removeFolder"; readonly path: NotePath };
@@ -59,6 +71,12 @@ export interface LocalCache {
   readonly writeNotes: (notes: readonly CachedNote[]) => Promise<void>;
   readonly readPending: () => Promise<readonly PendingChange[]>;
   readonly writePending: (pending: readonly PendingChange[]) => Promise<void>;
+  /**
+   * The changes waiting that were reported (回報) as not synced, and the
+   * reports not sent yet: kept so that a page loaded again reports nothing twice.
+   */
+  readonly readReports: () => Promise<ReportState>;
+  readonly writeReports: (reports: ReportState) => Promise<void>;
 }
 
 /** A cache kept in memory only: for tests, and where nothing is to outlive the page. */
@@ -66,6 +84,7 @@ export const memoryCache = (): LocalCache => {
   let listing: CachedListing | undefined;
   const notes = new Map<NotePath, CachedNote>();
   let pending: readonly PendingChange[] = [];
+  let reports = NO_REPORT_STATE;
   return {
     readListing: async () => listing,
     writeListing: async (value) => {
@@ -80,12 +99,17 @@ export const memoryCache = (): LocalCache => {
     writePending: async (value) => {
       pending = value;
     },
+    readReports: async () => reports,
+    writeReports: async (value) => {
+      reports = value;
+    },
   };
 };
 
 const LISTINGS = "listings";
 const NOTES = "notes";
 const PENDING = "pending";
+const REPORTS = "reports";
 /** The note store's index of its vault, to list one vault's notes. */
 const BY_VAULT = "byVault";
 
@@ -109,12 +133,15 @@ class CacheUnavailable {
 }
 
 const openDatabase = (name: string): Promise<IDBDatabase> => {
-  const request = indexedDB.open(name, 1);
-  request.addEventListener("upgradeneeded", () => {
+  const request = indexedDB.open(name, 2);
+  request.addEventListener("upgradeneeded", (event) => {
     const db = request.result;
-    db.createObjectStore(LISTINGS);
-    db.createObjectStore(PENDING);
-    db.createObjectStore(NOTES, { keyPath: ["vault", "path"] }).createIndex(BY_VAULT, "vault");
+    if (event.oldVersion < 1) {
+      db.createObjectStore(LISTINGS);
+      db.createObjectStore(PENDING);
+      db.createObjectStore(NOTES, { keyPath: ["vault", "path"] }).createIndex(BY_VAULT, "vault");
+    }
+    if (event.oldVersion < 2) db.createObjectStore(REPORTS);
   });
   return settled(request);
 };
@@ -153,10 +180,13 @@ const parsePendingChange = (value: unknown): PendingChange | undefined => {
         ? undefined
         : { type: "write", path, text, base, token };
     }
-    case "create":
-      return text === undefined || token === undefined
-        ? undefined
-        : { type: "create", path, text, token };
+    case "create": {
+      if (text === undefined || token === undefined) return undefined;
+      const conflictOf = pathOf(value["conflictOf"]);
+      return conflictOf === undefined
+        ? { type: "create", path, text, token }
+        : { type: "create", path, text, token, conflictOf };
+    }
     case "createFolder":
     case "removeFolder":
       return { type: value["type"], path };
@@ -290,6 +320,23 @@ export const indexedDbCache = (database: string, vault: string): LocalCache => {
         "readwrite",
         async (transaction) => {
           transaction.objectStore(PENDING).put(pending, vault);
+        },
+        undefined,
+      ),
+    readReports: () =>
+      run(
+        [REPORTS],
+        "readonly",
+        async (transaction) =>
+          parseReportState(await settled(transaction.objectStore(REPORTS).get(vault))),
+        NO_REPORT_STATE,
+      ),
+    writeReports: (reports) =>
+      run(
+        [REPORTS],
+        "readwrite",
+        async (transaction) => {
+          transaction.objectStore(REPORTS).put(reports, vault);
         },
         undefined,
       ),

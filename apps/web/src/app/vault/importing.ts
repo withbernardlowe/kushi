@@ -38,6 +38,11 @@ import {
 } from "@kushi/core/sync/excluded-paths.ts";
 import { exceededLimit, type SizeLimits, sizeLabel } from "@kushi/core/sync/index.ts";
 import {
+  IMPORT_FAILED_LISTED,
+  type ImportFailedReason,
+  type ImportFailure,
+} from "@kushi/core/sync/protocol.ts";
+import {
   type Dropped,
   type DroppedEntry,
   type DropReadFailed,
@@ -234,6 +239,8 @@ export const importInto = async (
   const destinations = new Map(plan.files.map((file) => [file.from, file.to]));
   /** The limit each file too large is over, by its path in the vault. */
   const overLimit = new Map<string, number>();
+  /** Why each file that did not come in did not, by its path in the vault; too large aside. */
+  const whyFailed = new Map<string, Exclude<ImportFailedReason["_tag"], "TooLarge">>();
   const refuse = (to: NotePath, limit: number) => {
     overLimit.set(to, limit);
     return err(new OverLimit(limit));
@@ -252,8 +259,11 @@ export const importInto = async (
             overLimit.set(path, created.error.limit);
             return created;
           case "AlreadyExists":
+            whyFailed.set(path, "Exists");
+            return created;
           case "FileNotFound":
           case "VaultAccessFailed":
+            whyFailed.set(path, "WriteFailed");
             return created;
           default:
             return unreachable(created.error);
@@ -263,7 +273,8 @@ export const importInto = async (
     read: async (from): AsyncResult<Uint8Array<ArrayBuffer>, DroppedFileUnreadable | OverLimit> => {
       const file = pending.dropped.files.get(from);
       const to = destinations.get(from);
-      if (file === undefined || to === undefined) return err(new DroppedFileUnreadable(from));
+      // The plan is made of the dropped files, each with where it goes.
+      if (file === undefined || to === undefined) return panic(`${from} is not in the plan`);
       // Over the attachment's limit, it is too large whatever it holds: not read at all.
       if (limits !== undefined && file.size > limits.attachment) {
         return refuse(to, limits.attachment);
@@ -272,6 +283,7 @@ export const importInto = async (
         async () => new Uint8Array(await file.arrayBuffer()),
         (cause) => new DroppedFileUnreadable(cause),
       );
+      if (bytes._tag === "Err") whyFailed.set(to, "Unreadable");
       const limit =
         limits === undefined || bytes._tag === "Err"
           ? undefined
@@ -282,6 +294,23 @@ export const importInto = async (
   const tooLarge = outcome.failed.flatMap((file) => {
     const limit = overLimit.get(file.to);
     return limit === undefined ? [] : [{ file, limit }];
+  });
+  const failures = outcome.failed.map((file): ImportFailure => {
+    const limit = overLimit.get(file.to);
+    return {
+      path: file.to,
+      reason:
+        limit === undefined
+          ? { _tag: whyFailed.get(file.to) ?? panic(`Why ${file.to} failed is not known`) }
+          : { _tag: "TooLarge", size: file.size, limit },
+    };
+  });
+  remoteOf(vault)?.report?.({
+    type: "imported",
+    ...(target === undefined ? {} : { folder: target }),
+    imported: outcome.written.length,
+    notImported: failures.length,
+    failed: failures.slice(0, IMPORT_FAILED_LISTED),
   });
   return { plan, outcome, tooLarge };
 };

@@ -1,6 +1,9 @@
-import { type ReactNode, type ToggleEvent, useId, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, type ToggleEvent, useEffect, useId, useRef, useState } from "react";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
+import type { ReadActivity } from "@kushi/core/sync/protocol.ts";
+import { latestSummary } from "../activity/activity-view.ts";
 import { useImportProgress } from "../vault/import-progress.ts";
 import { OFFLINE_RENAME, type RemoteView } from "../vault/remote-status.ts";
 import {
@@ -27,6 +30,8 @@ export const SyncStatus = (props: {
   readonly onAllowFolder?: () => void;
   /** Opens the file at `path`, a file that did not sync. */
   readonly onOpenFile?: (path: string) => void;
+  /** The vault's activity log, which the details link to; absent where there is none. */
+  readonly activity?: ActivityOf;
 }) => {
   const importing = useImportProgress();
   const detailsId = useId();
@@ -86,6 +91,8 @@ export const SyncStatus = (props: {
             remote={props.remote}
             now={openedAt}
             {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
+            {...(props.activity === undefined ? {} : { activity: props.activity })}
+            onClose={() => details.current?.hidePopover()}
             onOpenFile={(path) => {
               details.current?.hidePopover();
               props.onOpenFile?.(path);
@@ -97,14 +104,25 @@ export const SyncStatus = (props: {
   );
 };
 
+/** A vault's activity log (活動紀錄), as the details link to it. */
+export type ActivityOf = {
+  /** Reads a page of the log from the server. */
+  readonly read: ReadActivity;
+  /** The time now, which tells whether the latest entry was today. */
+  readonly now: () => Date;
+};
+
 /** What the details say in `state`: a heading, the facts, and a note on what it means. */
 const SyncDetails = (props: {
   readonly state: SyncState;
   readonly vaultName: string;
   readonly remote: RemoteView;
   readonly now: Date;
+  readonly activity?: ActivityOf;
   readonly onAllowFolder?: () => void;
   readonly onOpenFile: (path: string) => void;
+  /** Closes the details. */
+  readonly onClose: () => void;
 }) => {
   const { state, remote } = props;
   const facts: (readonly [string, string])[] = [];
@@ -161,7 +179,38 @@ const SyncDetails = (props: {
             Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
           </p>
         )}
+      {props.activity !== undefined && (
+        <ActivityLink activity={props.activity} onOpen={props.onClose} />
+      )}
     </>
+  );
+};
+
+/**
+ * 活動紀錄, a link to the activity log, and after it the latest entry
+ * summed up, read when the details open; nothing after it while it is
+ * read, when the log is empty, or when it cannot be read.
+ */
+const ActivityLink = (props: { readonly activity: ActivityOf; readonly onOpen: () => void }) => {
+  const { read, now } = props.activity;
+  const [summary, setSummary] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    void read({ limit: 1 }).then((page) => {
+      const latest = page._tag === "Ok" ? page.value.entries[0] : undefined;
+      if (current && latest !== undefined) setSummary(latestSummary(latest, now()));
+    });
+    return () => {
+      current = false;
+    };
+  }, [read, now]);
+  return (
+    <p className="sync-details-activity">
+      <Link to="/activity" className="sync-details-link" onClick={props.onOpen}>
+        活動紀錄
+      </Link>
+      {summary !== undefined && <span className="sync-details-summary">{summary}</span>}
+    </p>
   );
 };
 

@@ -1,8 +1,8 @@
 import * as fc from "fast-check";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { err, match, panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
-import { isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
+import { AlreadyExists, isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault } from "./memory-server.ts";
 import {
@@ -13,6 +13,7 @@ import {
   syncMirror,
 } from "./mirror.ts";
 import { ServerFailed, type ServerVault, ServerUnreachable, Unauthenticated } from "./protocol.ts";
+import { localStateText, parseLocalSyncState } from "./local-state.ts";
 
 const path = (raw: string): NotePath =>
   match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
@@ -77,6 +78,77 @@ describe("a full mirror between a local folder and a vault on a server", () => {
     expect(local.files()).toEqual(expected);
     expect(await serverFiles(remote)).toEqual(expected);
     expect(report.conflictCopies).toEqual(["散步（Kushi 衝突 12-10 09.05）.md"]);
+  });
+
+  test("the conflict copy is logged on the server as one, of the file both sides changed", async () => {
+    const remote = createMemoryServerVault({ files: { "散步.md": "v0" } });
+    const local = createMemoryLocalFolder({});
+    const { base } = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await local.write(path("散步.md"), encodeUtf8("mine"), base.files["散步.md"]);
+    await writeOnServer(remote, "散步.md", "theirs");
+
+    await sync(local, remote, base);
+
+    const problems = await remote.activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([
+      { type: "conflictCopy", path: "散步（Kushi 衝突 12-10 09.05）.md", from: "散步.md" },
+    ]);
+  });
+
+  test("a conflict copy the server did not take at first is still logged as one when it goes later", async () => {
+    const memory = createMemoryServerVault({ files: { "散步.md": "v0" } });
+    const local = createMemoryLocalFolder({});
+    const { base } = await sync(local, memory, EMPTY_MIRROR_BASE);
+    await local.write(path("散步.md"), encodeUtf8("mine"), base.files["散步.md"]);
+    await writeOnServer(memory, "散步.md", "theirs");
+    const failing: ServerVault = {
+      ...memory,
+      create: async (at, content, options) =>
+        // A refusal that skips only the copy, which stays in the folder.
+        at.includes("衝突") ? err(new AlreadyExists(at)) : memory.create(at, content, options),
+    };
+    const first = await sync(local, failing, base);
+    // Saved and loaded again, as between two runs of the CLI.
+    const saved = parseLocalSyncState(
+      JSON.parse(
+        localStateText({
+          cursor: first.cursor,
+          base: first.base,
+          skipped: first.skipped,
+          reports: first.reports,
+          unsentConflictCopies: first.unsentConflictCopies,
+        }),
+      ),
+    );
+    const loaded = saved ?? panic("not a sync state");
+
+    await sync(local, memory, loaded.base, {
+      unsentConflictCopies: loaded.unsentConflictCopies,
+    });
+
+    const problems = await memory.activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([
+      { type: "conflictCopy", path: "散步（Kushi 衝突 12-10 09.05）.md", from: "散步.md" },
+    ]);
+  });
+
+  test("a file to mark as a conflict copy goes to the server marked so, once", async () => {
+    const memory = createMemoryServerVault({ files: { "散步.md": "v0" } });
+    const local = createMemoryLocalFolder({ "散步.md": "v0", "散步 copy.md": "mine" });
+
+    const first = await sync(local, memory, EMPTY_MIRROR_BASE, {
+      unsentConflictCopies: { "散步 copy.md": "散步.md" },
+    });
+
+    const problems = await memory.activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([{ type: "conflictCopy", path: "散步 copy.md", from: "散步.md" }]);
+    expect(first.unsentConflictCopies).toEqual({});
   });
 
   test("an attachment's conflict copy keeps its extension", async () => {
@@ -165,6 +237,32 @@ const apply = async (op: Op, local: MemoryLocalFolder, remote: ServerVault) => {
   }
   return undefined;
 };
+
+describe("a mirror whose cursor the server no longer keeps", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("lists both sides again: what changed here is sent, and nothing is taken as deleted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const remote = createMemoryServerVault({ files: { "a.md": "v0", "b.md": "v0" } });
+    const local = createMemoryLocalFolder({});
+    const first = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await writeOnServer(remote, "b.md", "theirs");
+    await local.write(path("a.md"), encodeUtf8("mine"), first.base.files["a.md"]);
+    await local.write(path("新.md"), encodeUtf8("new here"), undefined);
+    vi.setSystemTime(Date.now() + 91 * 24 * 60 * 60 * 1000);
+    const expired = await remote.changesSince(first.cursor);
+
+    const report = await sync(local, remote, first.base);
+
+    const expected = { "a.md": "mine", "b.md": "theirs", "新.md": "new here" };
+    expect(expired._tag === "Err" ? expired.error._tag : "Ok").toBe("CursorExpired");
+    expect(await serverFiles(remote)).toEqual(expected);
+    expect(local.files()).toEqual(expected);
+    expect([report.deletedOnServer, report.deletedLocally]).toEqual([[], []]);
+  });
+});
 
 describe("a mirror the server stops accepting the sign-in of", () => {
   test("stops the sync with Unauthenticated, rather than skipping the file", async () => {
@@ -283,6 +381,165 @@ describe("a file the server fails on", () => {
     const synced = await syncMirror({ local, remote, base: EMPTY_MIRROR_BASE, now: () => AT });
 
     expect(synced).toEqual(err(unreachable));
+  });
+});
+
+describe("reporting (回報) the files that did not sync", () => {
+  // Small limits, so the test need not hold 100 MB.
+  const limits = { attachment: 10, note: 8, unhashedUpload: 10 };
+
+  /** A memory server whose activity log is at `AT`, as the sync's clock. */
+  const serverAt = (seed: Record<string, string> = {}) =>
+    createMemoryServerVault({ files: seed }, { limits, now: () => AT.getTime() });
+
+  /** The reports in the activity log of `server`, newest first. */
+  const reports = async (server: ServerVault): Promise<string[]> => {
+    const read = await server.activity();
+    if (read._tag === "Err") return panic("activity failed", read.error);
+    return read.value.entries.flatMap(({ event }) =>
+      event.type === "unsynced"
+        ? [
+            `unsynced ${event.path} ${event.reason._tag}${event.keptIn === undefined ? "" : ` in ${event.keptIn}`}`,
+          ]
+        : event.type === "resolved"
+          ? [`resolved ${event.path} ${event.how}`]
+          : [],
+    );
+  };
+
+  /** Syncs again and again, each sync going on from where the last left off. */
+  const syncing = (local: MemoryLocalFolder, remote: ServerVault) => {
+    let last: MirrorReport | undefined;
+    return async (options: Partial<MirrorOptions> = {}): Promise<MirrorReport> => {
+      last = await sync(local, remote, last?.base ?? EMPTY_MIRROR_BASE, {
+        limits,
+        ...(last === undefined ? {} : { reports: last.reports }),
+        ...options,
+      });
+      return last;
+    };
+  };
+
+  test("a file too large is reported once, however many syncs leave it, and once more when it shrinks", async () => {
+    const remote = serverAt();
+    const local = createMemoryLocalFolder({ "錄影.mp4": "x".repeat(12) });
+    const next = syncing(local, remote);
+
+    await next({ folderName: "筆記" });
+    await next({ folderName: "筆記" });
+    await next({ folderName: "筆記" });
+    const once = await reports(remote);
+    await local.write(path("錄影.mp4"), encodeUtf8("small"), local.hashOf(path("錄影.mp4")));
+    await next({ folderName: "筆記" });
+    await next({ folderName: "筆記" });
+
+    expect(once).toEqual(["unsynced 錄影.mp4 TooLarge in 筆記"]);
+    expect(await reports(remote)).toEqual([
+      "resolved 錄影.mp4 synced",
+      "unsynced 錄影.mp4 TooLarge in 筆記",
+    ]);
+  });
+
+  test("a file the server fails on is reported once while it is tried again, and once more when it syncs", async () => {
+    const memory = serverAt();
+    const broken = {
+      ...memory,
+      create: async () => err(new ServerFailed(503)),
+    } satisfies ServerVault;
+    const local = createMemoryLocalFolder({ "a.md": "a" });
+    let base = EMPTY_MIRROR_BASE;
+    let reported: MirrorReport["reports"] | undefined;
+    const next = async (remote: ServerVault) => {
+      const done = await sync(
+        local,
+        remote,
+        base,
+        reported === undefined ? {} : { reports: reported },
+      );
+      ({ base } = done);
+      reported = done.reports;
+    };
+
+    await next(broken);
+    await next(broken);
+    await next(broken);
+    const whileFailing = await reports(memory);
+    await next(memory);
+
+    expect(whileFailing).toEqual(["unsynced a.md ServerFailed"]);
+    expect(await reports(memory)).toEqual(["resolved a.md synced", "unsynced a.md ServerFailed"]);
+  });
+
+  test("a file whose reason changes has the old reason resolved before the new one is reported", async () => {
+    const memory = serverAt();
+    const broken = {
+      ...memory,
+      create: async () => err(new ServerFailed(503)),
+    } satisfies ServerVault;
+    const local = createMemoryLocalFolder({ "a.md": "a" });
+    const first = await sync(local, broken, EMPTY_MIRROR_BASE, { limits });
+    await local.write(path("a.md"), encodeUtf8("x".repeat(12)), local.hashOf(path("a.md")));
+
+    await sync(local, memory, first.base, { limits, reports: first.reports });
+
+    expect(await reports(memory)).toEqual([
+      "unsynced a.md TooLarge",
+      "resolved a.md reasonChanged",
+      "unsynced a.md ServerFailed",
+    ]);
+  });
+
+  test("a file no longer synced, excluded or deleted, is reported resolved so", async () => {
+    const remote = serverAt();
+    const local = createMemoryLocalFolder({ "a.mp4": "x".repeat(12), "b.mp4": "y".repeat(12) });
+    const next = syncing(local, remote);
+    await next();
+
+    await local.write(path(".kushi/ignore"), encodeUtf8("a.mp4\n"), undefined);
+    await local.deleteFile(path("b.mp4"), local.hashOf(path("b.mp4")) ?? panic("no b.mp4"));
+    await next();
+
+    expect(await reports(remote)).toEqual([
+      "resolved b.mp4 deleted",
+      "resolved a.mp4 excluded",
+      "unsynced b.mp4 TooLarge",
+      "unsynced a.mp4 TooLarge",
+    ]);
+  });
+
+  test("reports made while the server cannot take them wait, and go with the next sync", async () => {
+    const remote = serverAt();
+    const offline = {
+      ...remote,
+      report: async () => err(new ServerUnreachable("connection refused")),
+    } satisfies ServerVault;
+    const local = createMemoryLocalFolder({ "錄影.mp4": "x".repeat(12) });
+    const first = await sync(local, offline, EMPTY_MIRROR_BASE, { limits });
+    const unsentAfterFirst = first.reports.unsent.length;
+
+    const second = await sync(local, remote, first.base, { limits, reports: first.reports });
+
+    expect(unsentAfterFirst).toBe(1);
+    expect(second.reports.unsent).toEqual([]);
+    expect(await reports(remote)).toEqual(["unsynced 錄影.mp4 TooLarge"]);
+  });
+
+  test("what was reported is kept with the folder's sync state, so starting again reports nothing twice", async () => {
+    const remote = serverAt();
+    const local = createMemoryLocalFolder({ "錄影.mp4": "x".repeat(12) });
+    const first = await sync(local, remote, EMPTY_MIRROR_BASE, { limits });
+    const saved = localStateText({
+      cursor: first.cursor,
+      base: first.base,
+      skipped: first.skipped,
+      reports: first.reports,
+      unsentConflictCopies: first.unsentConflictCopies,
+    });
+
+    const loaded = parseLocalSyncState(JSON.parse(saved)) ?? panic("not a sync state");
+    await sync(local, remote, loaded.base, { limits, reports: loaded.reports });
+
+    expect(await reports(remote)).toEqual(["unsynced 錄影.mp4 TooLarge"]);
   });
 });
 

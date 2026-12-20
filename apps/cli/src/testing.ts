@@ -98,7 +98,8 @@ export const createMemoryServers = (): MemoryServers => {
       readMany: async (paths) => ((await allowed()) ? vault.readMany(paths) : refused),
       write: async (path, content, expected) =>
         (await allowed()) ? vault.write(path, content, expected) : refused,
-      create: async (path, content) => ((await allowed()) ? vault.create(path, content) : refused),
+      create: async (path, content, options) =>
+        (await allowed()) ? vault.create(path, content, options) : refused,
       createFolder: async (path) => ((await allowed()) ? vault.createFolder(path) : refused),
       deleteFile: async (path, expected) =>
         (await allowed()) ? vault.deleteFile(path, expected) : refused,
@@ -112,6 +113,8 @@ export const createMemoryServers = (): MemoryServers => {
         (await allowed()) ? vault.restoreVersion(path, id, expected) : refused,
       trash: async () => ((await allowed()) ? vault.trash() : refused),
       restoreTrashed: async (id) => ((await allowed()) ? vault.restoreTrashed(id) : refused),
+      activity: async (query) => ((await allowed()) ? vault.activity(query) : refused),
+      report: async (reports) => ((await allowed()) ? vault.report(reports) : refused),
     };
     return checked;
   };

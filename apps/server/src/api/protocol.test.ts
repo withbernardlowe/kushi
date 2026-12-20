@@ -20,13 +20,18 @@ import { SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
 import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
 import {
   API_VERSION,
+  CursorExpired,
   Forbidden,
   IncompatibleApiVersion,
   ServerFailed,
+  type Report,
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
+import { createIntegrationKey } from "../access/testing.ts";
+import type { GrantMetadata } from "../oauth/grants.ts";
 import {
+  APP,
   authorize,
   type Browser,
   CLI,
@@ -45,11 +50,17 @@ let owner: Browser;
 let token = "";
 let accountId = "";
 
+/** How the activity log names the devices the contract writes as. */
+const THIS_DEVICE = { clientName: "Kushi", device: "macOS 上的 Chrome" };
+const ANOTHER_DEVICE = { clientName: "Kushi CLI", device: "macOS" };
+
 beforeAll(async () => {
   routeFetchToWorker();
   owner = await signedInOwner();
-  token = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
-  accountId = token.split(":")[0] ?? panic("Not a token of the provider");
+  const signedIn = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
+  accountId = signedIn.split(":")[0] ?? panic("Not a token of the provider");
+  token = (await grantDirectly(accountId, { access: "write", vaults: "all" }, APP, THIS_DEVICE))
+    .access_token;
 });
 
 beforeEach(() => {
@@ -65,12 +76,13 @@ const TOKEN_REFRESHED_AFTER_MS = 50 * 60 * 1000;
  * (the history tests fake it a month ahead), it signs in again: as a new
  * grant, as the old one has expired too.
  */
-const device = (first: string) => {
+const device = (first: string, metadata: GrantMetadata = THIS_DEVICE) => {
   let current = first;
   let issuedAt = Date.now();
   return async (): Promise<string> => {
     if (Math.abs(Date.now() - issuedAt) > TOKEN_REFRESHED_AFTER_MS) {
-      current = (await grantDirectly(accountId, { access: "write", vaults: "all" })).access_token;
+      const consent = { access: "write", vaults: "all" } as const;
+      current = (await grantDirectly(accountId, consent, APP, metadata)).access_token;
       issuedAt = Date.now();
     }
     return current;
@@ -120,11 +132,22 @@ const open = async (seed: ProtocolSeed): Promise<ServerVault> => {
 
 describeProtocolContract(open, {
   anotherDevice: async (server) => {
-    const tokens = await grantDirectly(accountId, { access: "write", vaults: "all" });
+    const consent = { access: "write", vaults: "all" } as const;
+    const tokens = await grantDirectly(accountId, consent, APP, ANOTHER_DEVICE);
     const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
-    return client(vault, undefined, device(tokens.access_token));
+    return client(vault, undefined, device(tokens.access_token, ANOTHER_DEVICE));
   },
   limits: env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS"),
+  deviceNames: { opened: "Kushi · macOS 上的 Chrome", another: "Kushi CLI · macOS" },
+  integrationKey: async (server, name) => {
+    const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
+    const { key } = await createIntegrationKey(owner, {
+      name,
+      vaults: [vault],
+      abilities: ["read", "write"],
+    });
+    return client(vault, undefined, async () => key);
+  },
 });
 
 describe("over HTTP", () => {
@@ -183,6 +206,163 @@ describe("over HTTP", () => {
     expect(listed._tag === "Err" ? listed.error : undefined).toEqual(new Forbidden());
   });
 
+  test("the activity log of a vault the token was not given is forbidden (403)", async () => {
+    const given = await createVault(token, crypto.randomUUID());
+    const other = await createVault(token, crypto.randomUUID());
+    const { access_token: one } = await authorize(owner, { access: "write", vaults: [given] });
+
+    const read = await client(other, undefined, async () => one).activity();
+
+    expect(read._tag === "Err" ? read.error : undefined).toEqual(new Forbidden());
+  });
+
+  test("an integration key cannot read the activity log (403)", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const { key } = await createIntegrationKey(owner, {
+      name: "排程",
+      vaults: [vault],
+      abilities: ["read", "write"],
+    });
+
+    const read = await client(vault, undefined, async () => key).activity();
+
+    expect(read._tag === "Err" ? read.error : undefined).toEqual(new Forbidden());
+  });
+
+  /** A report that `raw` did not sync, too large, now. */
+  const tooLarge = (id: string, raw: string): Report => ({
+    id,
+    at: Date.now(),
+    event: {
+      type: "unsynced",
+      path: notePath(raw),
+      reason: { _tag: "TooLarge", size: 9, limit: 8 },
+    },
+  });
+
+  test("reports to a vault the token was not given are forbidden (403)", async () => {
+    const given = await createVault(token, crypto.randomUUID());
+    const other = await createVault(token, crypto.randomUUID());
+    const { access_token: one } = await authorize(owner, { access: "write", vaults: [given] });
+
+    const sent = await client(other, undefined, async () => one).report([tooLarge("r1", "a.md")]);
+
+    expect(sent._tag === "Err" ? sent.error : undefined).toEqual(new Forbidden());
+    expect(must(await client(other).activity()).entries).toEqual([]);
+  });
+
+  test("a device that only reads reports all the same", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const { access_token: reader } = await authorize(owner, { access: "read", vaults: [vault] });
+
+    must(await client(vault, undefined, async () => reader).report([tooLarge("r1", "a.md")]));
+
+    const read = must(await client(vault).activity());
+    expect(read.entries.map(({ event }) => event.type)).toEqual(["unsynced"]);
+  });
+
+  test("a report of a kind the server does not know is left out, and the others logged", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const unknown = { id: "r0", at: Date.now(), event: { type: "importFinished", path: "a" } };
+
+    const response = await worker.default.fetch(`${ORIGIN}${apiPaths.reports(vault)}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(API_VERSION),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ reports: [unknown, tooLarge("r1", "a.md")] }),
+    });
+
+    expect(response.status).toBe(204);
+    const read = must(await client(vault).activity());
+    expect(read.entries.map(({ event }) => event.type)).toEqual(["unsynced"]);
+  });
+
+  test("changes logged before changes had a device and a time are not in the activity log, and are forgotten", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    // As the change log held them before the migration that added `actor` and `at`.
+    await runInDurableObject(env.VAULT.get(env.VAULT.idFromName(vault)), (_object, state) => {
+      for (const path of ["舊.md", "更舊.md"]) {
+        state.storage.sql.exec(
+          "INSERT INTO changes (event) VALUES (?)",
+          JSON.stringify({ type: "create", entry: { kind: "folder", path } }),
+        );
+      }
+    });
+    const server = client(vault);
+    must(await server.create(notePath("新.md"), encodeUtf8("一")));
+
+    const read = must(await server.activity());
+    const fromBefore = await server.changesSince("0");
+
+    expect(
+      read.entries.map(({ event }) =>
+        "path" in event ? event.path : "from" in event ? event.from : event.type,
+      ),
+    ).toEqual(["新.md"]);
+    expect(fromBefore._tag === "Err" ? fromBefore.error : undefined).toEqual(
+      new CursorExpired("0"),
+    );
+  });
+
+  test("the cleanup that empties the trash forgets the changes and reports older than 90 days too", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const server = client(vault);
+    const stub = env.VAULT.get(env.VAULT.idFromName(vault));
+    // A change from before changes had a time, and a report from 91 days ago.
+    await runInDurableObject(stub, (_object, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO changes (event) VALUES (?)",
+        JSON.stringify({ type: "create", entry: { kind: "folder", path: "舊" } }),
+      );
+      state.storage.sql.exec(
+        "INSERT INTO reports (id, actor, at, event, problem) VALUES (?, ?, ?, ?, 0)",
+        "r-old",
+        "",
+        Date.now() - 91 * 24 * 60 * 60 * 1000,
+        JSON.stringify({ type: "resolved", path: "a.md", how: "synced" }),
+      );
+    });
+    must(await server.create(notePath("新.md"), encodeUtf8("一")));
+
+    must(await server.trash());
+
+    const left = await runInDurableObject(stub, (_object, state) => ({
+      untimed: state.storage.sql
+        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM changes WHERE at IS NULL")
+        .one().count,
+      reports: state.storage.sql
+        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM reports")
+        .one().count,
+    }));
+    expect(left).toEqual({ untimed: 0, reports: 0 });
+  });
+
+  test("a conflict copy's create keeps the shape a client from before conflict copies reads, the new field beside it", async () => {
+    const server = await open({ files: { "a.md": "一" } });
+    const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
+    const { cursor } = must(await server.list());
+    must(
+      await server.create(notePath("a 衝突副本.md"), bytes("二"), { conflictOf: notePath("a.md") }),
+    );
+
+    const response = await worker.default.fetch(`${ORIGIN}${apiPaths.changes(vault, cursor)}`, {
+      headers: { Authorization: `Bearer ${token}`, [API_VERSION_HEADER]: String(API_VERSION) },
+    });
+
+    const { changes } = await response.json<{ changes: Record<string, unknown>[] }>();
+    // What a client from before reads of a create: its type and its entry, nothing else.
+    const { conflictOf, ...known } = changes[0] ?? {};
+    const version = (await listedVersion(server, "a 衝突副本.md")) ?? panic("no conflict copy");
+    expect(known).toEqual({
+      type: "create",
+      entry: { kind: "file", path: "a 衝突副本.md", version, hash: sha256Hex(bytes("二")) },
+    });
+    expect(conflictOf).toBe("a.md");
+  });
+
   test("a cursor this vault never gave is gone (410, cursor_expired)", async () => {
     const vault = await createVault(token, crypto.randomUUID());
 
@@ -194,6 +374,12 @@ describe("over HTTP", () => {
     expect(await response.json()).toEqual({ error: "cursor_expired" });
   });
 });
+
+/** The version the file list gives the file at `path`. */
+const listedVersion = async (server: ServerVault, path: string) => {
+  const entry = must(await server.list()).entries.find((each) => each.path === path);
+  return entry?.kind === "file" ? entry.version : undefined;
+};
 
 describe("attachments", () => {
   test("go to R2 once per content, however many files hold it, and read back the same", async () => {

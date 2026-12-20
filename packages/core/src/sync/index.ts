@@ -63,6 +63,15 @@ export {
 } from "./mirror.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
 export {
+  NO_REPORT_STATE,
+  parseReportState,
+  type ReportedUnsynced,
+  reportOf,
+  type ReportState,
+  sendReports,
+  UNSENT_REPORTS_MAX,
+} from "./reports.ts";
+export {
   API_VERSION,
   type ChangeEvent,
   type ChangeListener,

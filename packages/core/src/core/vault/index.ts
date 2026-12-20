@@ -32,6 +32,7 @@ export {
   type CreateFolderError,
   type CreateFileError,
   type CreateNoteError,
+  type CreateNoteOptions,
   type FileVersion,
   FileNotFound,
   FolderNotEmpty,

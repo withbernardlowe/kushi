@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { localStateText, parseLocalSyncState } from "@kushi/core/sync/local-state.ts";
+import { NO_REPORT_STATE } from "@kushi/core/sync/reports.ts";
 import { nodeStore } from "./store.ts";
 
 const roots: string[] = [];
@@ -65,6 +66,8 @@ test("a folder's binding and state are in the Local Copy's format, which the app
     cursor: "c-42",
     base: { files: { "a.md": "aaa" }, folders: [] },
     skipped: [],
+    reports: NO_REPORT_STATE,
+    unsentConflictCopies: {},
   });
 
   const local = join(folder, ".kushi", "local");
@@ -73,5 +76,11 @@ test("a folder's binding and state are in the Local Copy's format, which the app
   );
   expect(
     parseLocalSyncState(JSON.parse(await readFile(join(local, "state.json"), "utf8"))),
-  ).toEqual({ cursor: "c-42", base: { files: { "a.md": "aaa" }, folders: [] }, skipped: [] });
+  ).toEqual({
+    cursor: "c-42",
+    base: { files: { "a.md": "aaa" }, folders: [] },
+    skipped: [],
+    reports: NO_REPORT_STATE,
+    unsentConflictCopies: {},
+  });
 });

@@ -214,6 +214,8 @@ export const fakeKushiServer = (options: {
       restoreVersion: guarded(inner.restoreVersion),
       trash: guarded(inner.trash),
       restoreTrashed: guarded(inner.restoreTrashed),
+      activity: guarded(inner.activity),
+      report: guarded(inner.report),
     };
   };
 

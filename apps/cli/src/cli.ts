@@ -2,7 +2,7 @@
 // into a local folder that Obsidian and git can open. Everything it touches
 // outside (the servers, the clock, the terminal) comes in through `CliDeps`,
 // so the tests run it from its commands against servers in memory.
-import { isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type AsyncResult,
@@ -393,11 +393,20 @@ const syncFolder = (
             remote: vault,
             base: state.base,
             now: deps.now,
+            reports: state.reports,
+            unsentConflictCopies: state.unsentConflictCopies,
+            folderName: basename(resolve(folder)),
             ...(deps.limits === undefined ? {} : { limits: deps.limits }),
           }),
           (error) => fromMirrorError(binding.server, error, binding.vault),
         );
-        state = { cursor: done.cursor, base: done.base, skipped: done.skipped };
+        state = {
+          cursor: done.cursor,
+          base: done.base,
+          skipped: done.skipped,
+          reports: done.reports,
+          unsentConflictCopies: done.unsentConflictCopies,
+        };
         yield* await deps.store.saveState(folder, state);
         report(deps, done);
         return done;

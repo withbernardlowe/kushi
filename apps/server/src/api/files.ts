@@ -15,8 +15,13 @@ import { sha256Hex } from "../sha256.ts";
 import type { Outcome, StoredContent, VaultObject } from "../vault/vault-object.ts";
 import { badRequest } from "./answers.ts";
 
-/** How an upload lands in the vault once its content is stored: create, or write over `expected`. */
-export type Landing = { readonly create: true } | { readonly expected: string };
+/**
+ * How an upload lands in the vault once its content is stored: create (a
+ * conflict copy of `conflictOf`, when given), or write over `expected`.
+ */
+export type Landing =
+  | { readonly create: true; readonly conflictOf?: NotePath }
+  | { readonly expected: string };
 
 const refused = (error: ErrorBody): Outcome<never> => ({ _tag: "Err", error });
 
@@ -108,7 +113,7 @@ export const storeUpload = async (
   if (claimed !== null && claimed !== hash) return refused({ error: "hash_mismatch" });
   if (isNote(path) && decodeUtf8(content)._tag === "Ok") {
     return "create" in landing
-      ? vault.create(path, content, actor)
+      ? vault.create(path, content, actor, landing.conflictOf)
       : vault.write(path, content, landing.expected, actor);
   }
   const bucket = env.ATTACHMENTS;
@@ -130,7 +135,7 @@ const landAttachment = async (
   actor: string,
 ): Promise<Outcome<Written>> =>
   "create" in landing
-    ? vault.createAttachment(path, hash, actor)
+    ? vault.createAttachment(path, hash, actor, landing.conflictOf)
     : vault.writeAttachment(path, hash, landing.expected, actor);
 
 /**

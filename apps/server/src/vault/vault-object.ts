@@ -20,8 +20,24 @@ import {
   type AppendResult,
   type ErrorBody,
   parseChangeEvent,
+  parseReport,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
+import {
+  changesKeptSince,
+  HISTORY_STEP_MS,
+  keptSince,
+  startsNewVersion,
+} from "@kushi/core/sync/history.ts";
+import {
+  activityEventOf,
+  activityId,
+  activityPlace,
+  isProblem,
+  mergedActivity,
+  newestFirst,
+  type LoggedChange,
+  type MergedChange,
+} from "@kushi/core/sync/activity.ts";
 import type {
   ChangeEvent,
   Changes,
@@ -30,6 +46,7 @@ import type {
   ListEntry,
   Listing,
   ReadNote,
+  Report,
   Moved,
   MoveOptions,
   RewrittenNote,
@@ -99,6 +116,26 @@ type TrashRow = {
   hash: string;
   text: string | null;
 };
+
+/**
+ * An entry of the activity log as the vault keeps it: who made the change
+ * is the actor `actorOf` gave, which the API names (`namedActivity`).
+ */
+export type LoggedActivity = MergedChange<string>;
+
+/** The SQL condition on `changes` for a change the activity log shows: one with who and when. */
+const LOGGED_ACTIVITY = "actor IS NOT NULL AND at IS NOT NULL";
+/**
+ * The SQL condition on `changes` for a problem, as `isProblem` tells it of
+ * the event the change becomes: a conflict copy.
+ */
+const A_PROBLEM = "json_extract(event, '$.conflictOf') IS NOT NULL";
+
+/** What a `delete` in the change log took away, as it is kept beside the event. */
+const deletedKindOf = (stored: unknown): "file" | "folder" =>
+  typeof stored === "object" && stored !== null && "kind" in stored && stored.kind === "folder"
+    ? "folder"
+    : "file";
 
 /** A path as the database holds it: only ever one a request brought in, parsed. */
 const storedPath = (raw: string): NotePath => {
@@ -212,8 +249,20 @@ export class VaultObject extends DurableObject {
     return String(row.seq ?? 0);
   }
 
-  private log(event: ChangeEvent): void {
-    this.sql.exec("INSERT INTO changes (event) VALUES (?)", JSON.stringify(event));
+  /**
+   * Logs `event`, made by `actor` (`actorOf`; "" when nobody said, and the
+   * activity log leaves it out), now. `deleted` says what a `delete` took
+   * away; it is kept in the event's JSON, where a client reading the change
+   * log does not see it.
+   */
+  private log(event: ChangeEvent, actor: string, deleted?: "file" | "folder"): void {
+    const stored = deleted === undefined ? event : { ...event, kind: deleted };
+    this.sql.exec(
+      "INSERT INTO changes (event, actor, at) VALUES (?, ?, ?)",
+      JSON.stringify(stored),
+      actor === "" ? null : actor,
+      Date.now(),
+    );
     this.pushSoon();
   }
 
@@ -352,13 +401,13 @@ export class VaultObject extends DurableObject {
     return done(above.filter((_, index) => rows[index] === undefined));
   }
 
-  private addFolders(missing: readonly NotePath[]): void {
+  private addFolders(missing: readonly NotePath[], actor: string): void {
     for (const path of missing) {
       this.sql.exec(
         "INSERT INTO files (path, kind, version, hash, text) VALUES (?, 'directory', '', NULL, NULL)",
         path,
       );
-      this.log({ type: "create", entry: { kind: "folder", path } });
+      this.log({ type: "create", entry: { kind: "folder", path } }, actor);
     }
   }
 
@@ -424,12 +473,13 @@ export class VaultObject extends DurableObject {
   }
 
   /**
-   * Forgets what is kept no longer: files in the trash for 30 days, and an
-   * attachment's versions saved 30 days ago, except its newest. A note's
-   * versions stay for good. Attachments themselves stay in R2, which every
-   * vault shares by content.
+   * Forgets what is kept no longer: files in the trash for 30 days, an
+   * attachment's versions saved 30 days ago, except its newest, and the
+   * changes and reports logged 90 days ago. A note's versions stay for good.
+   * Attachments themselves stay in R2, which every vault shares by content.
    */
   private purge(): void {
+    this.forgetOldChanges();
     const since = keptSince(Date.now());
     this.sql.exec("DELETE FROM trash WHERE deleted_at < ?", since);
     this.sql.exec(
@@ -517,11 +567,37 @@ export class VaultObject extends DurableObject {
     return { entries, cursor: this.cursor() };
   }
 
-  /** The changes after `cursor`; undefined when this vault never gave that cursor. */
+  /**
+   * Forgets the changes made 90 days ago (`CHANGES_KEPT_MS`), and those
+   * logged before changes had a time. The newest change stays whatever its
+   * age: the cursor counts to it, and a client that saw it still follows on.
+   * Changes are logged in time order, so the ones forgotten are the oldest.
+   * The reports made 90 days ago go too. `purge` runs it, and so does each
+   * read of the logs, which a vault no one writes to would not purge.
+   */
+  private forgetOldChanges(): void {
+    const keptFrom = changesKeptSince(Date.now());
+    this.sql.exec(
+      `DELETE FROM changes WHERE seq < COALESCE(
+         (SELECT MIN(seq) FROM changes WHERE at >= ?),
+         (SELECT MAX(seq) FROM changes))`,
+      keptFrom,
+    );
+    this.sql.exec("DELETE FROM reports WHERE at < ?", keptFrom);
+  }
+
+  /**
+   * The changes after `cursor`; undefined when this vault never gave that
+   * cursor, or the changes after it are forgotten.
+   */
   changesSince(cursor: string): Changes | undefined {
+    this.forgetOldChanges();
     const seen = Number(cursor);
     const last = Number(this.cursor());
-    if (!/^\d+$/.test(cursor) || seen > last) return undefined;
+    const oldest = this.sql
+      .exec<{ seq: number | null }>("SELECT MIN(seq) AS seq FROM changes")
+      .one().seq;
+    if (!/^\d+$/.test(cursor) || seen > last || seen < (oldest ?? 1) - 1) return undefined;
     const changes = this.sql
       .exec<{ event: string }>("SELECT event FROM changes WHERE seq > ? ORDER BY seq", seen)
       .toArray()
@@ -611,7 +687,7 @@ export class VaultObject extends DurableObject {
       if (restored === undefined || row === undefined) return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
       const version = this.storeFile(path, restored.hash, restored.text, device, true);
-      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" });
+      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" }, device);
       return done({ version, hash: restored.hash });
     });
   }
@@ -641,10 +717,13 @@ export class VaultObject extends DurableObject {
       const path = storedPath(trashed.path);
       const place = this.placeFor(path);
       if (place._tag === "Err") return refused(place.error.error, { path });
-      this.addFolders(place.value);
+      this.addFolders(place.value, device);
       this.sql.exec("DELETE FROM trash WHERE seq = ?", trashed.seq);
       const version = this.storeFile(path, trashed.hash, trashed.text, device, true);
-      this.log({ type: "create", entry: { kind: "file", path, version, hash: trashed.hash } });
+      this.log(
+        { type: "create", entry: { kind: "file", path, version, hash: trashed.hash } },
+        device,
+      );
       return done({ path, version, hash: trashed.hash });
     });
   }
@@ -705,31 +784,49 @@ export class VaultObject extends DurableObject {
       if (row?.kind !== "file") return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
       const version = this.storeFile(path, hash, text, device);
-      this.log({ type: "write", path, version, hash, reason: "edit" });
+      this.log({ type: "write", path, version, hash, reason: "edit" }, device);
       return done({ version, hash });
     });
   }
 
+  /** Creates a file at `path`; with `conflictOf`, a conflict copy (衝突副本) of that file. */
   async create(
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
     device = "",
+    conflictOf?: NotePath,
   ): Promise<Outcome<Written>> {
-    return this.createStored(path, await this.prepare(path, content), device);
+    return this.createStored(path, await this.prepare(path, content), device, conflictOf);
   }
 
-  /** Creates a file at `path` holding the attachment already in R2 under `hash`. */
-  createAttachment(path: NotePath, hash: ContentHash, device = ""): Outcome<Written> {
-    return this.createStored(path, { hash, text: null }, device);
+  /** Creates a file at `path` holding the attachment already in R2 under `hash`, as `create`. */
+  createAttachment(
+    path: NotePath,
+    hash: ContentHash,
+    device = "",
+    conflictOf?: NotePath,
+  ): Outcome<Written> {
+    return this.createStored(path, { hash, text: null }, device, conflictOf);
   }
 
-  private createStored(path: NotePath, { hash, text }: StoredContent, device: string) {
+  private createStored(
+    path: NotePath,
+    { hash, text }: StoredContent,
+    device: string,
+    conflictOf: NotePath | undefined,
+  ) {
     return this.ctx.storage.transactionSync((): Outcome<Written> => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
-      this.addFolders(place.value);
+      this.addFolders(place.value, device);
       const version = this.storeFile(path, hash, text, device, true);
-      this.log({ type: "create", entry: { kind: "file", path, version, hash } });
+      const entry = { kind: "file" as const, path, version, hash };
+      this.log(
+        conflictOf === undefined
+          ? { type: "create", entry }
+          : { type: "create", entry, conflictOf },
+        device,
+      );
       return done({ version, hash });
     });
   }
@@ -772,12 +869,13 @@ export class VaultObject extends DurableObject {
       if (place._tag === "Err") return place;
       const appended = appendToSection(row?.text ?? undefined, heading, text);
       const hash = sha256HexNow(encodeUtf8(appended.text));
-      this.addFolders(place.value);
+      this.addFolders(place.value, actor);
       const version = this.storeFile(path, hash, appended.text, actor, appended.created);
       this.log(
         appended.created
           ? { type: "create", entry: { kind: "file", path, version, hash } }
           : { type: "write", path, version, hash, reason: "edit" },
+        actor,
       );
       const result: AppendResult = {
         version,
@@ -798,17 +896,17 @@ export class VaultObject extends DurableObject {
     });
   }
 
-  createFolder(path: NotePath): Outcome<null> {
+  createFolder(path: NotePath, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
-      this.addFolders([...place.value, path]);
+      this.addFolders([...place.value, path], actor);
       return done(null);
     });
   }
 
   /** Deletes the file at `path`, if it is still at `expected`, into the trash. */
-  deleteFile(path: NotePath, expected: ServerVersion): Outcome<null> {
+  deleteFile(path: NotePath, expected: ServerVersion, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "file" || row.hash === null) return refused("not_found");
@@ -823,7 +921,7 @@ export class VaultObject extends DurableObject {
       );
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
       this.sql.exec("DELETE FROM links WHERE source = ?", path);
-      this.log({ type: "delete", path });
+      this.log({ type: "delete", path }, actor, "file");
       return done(null);
     });
   }
@@ -847,21 +945,21 @@ export class VaultObject extends DurableObject {
       const plan = planServerMove(this.filePaths(), from, to);
       const rewrites =
         options.links === "rewrite" ? rewriteLinks(plan, this.notesToCheck(plan)) : [];
-      this.addFolders(place.value);
+      this.addFolders(place.value, device);
       this.moveRows(from, to);
-      this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to });
+      this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to }, device);
       const rewritten = rewrites.map((rewrite): RewrittenNote => {
         const path = plan.moves.get(rewrite.path) ?? rewrite.path;
         const hash = sha256HexNow(encodeUtf8(rewrite.text));
         const version = this.storeFile(path, hash, rewrite.text, device);
-        this.log({ type: "write", path, version, hash, reason: "renameLinks" });
+        this.log({ type: "write", path, version, hash, reason: "renameLinks" }, device);
         return { path, version, hash };
       });
       return done({ rewritten });
     });
   }
 
-  deleteFolder(path: NotePath): Outcome<null> {
+  deleteFolder(path: NotePath, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "directory") return refused("not_found");
@@ -871,8 +969,131 @@ export class VaultObject extends DurableObject {
         .toArray();
       if (inside.length > 0) return refused("folder_not_empty");
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
-      this.log({ type: "delete", path });
+      this.log({ type: "delete", path }, actor, "folder");
       return done(null);
     });
+  }
+
+  /**
+   * Logs `reports` (回報) sent by `actor`, as `ServerVault.report` tells:
+   * once each by ID, at their time or now when that is later, none older
+   * than the activity log keeps.
+   */
+  report(reports: readonly Report[], actor: string): void {
+    const now = Date.now();
+    const since = changesKeptSince(now);
+    for (const { id, at, event } of reports) {
+      if (at < since) continue;
+      this.sql.exec(
+        `INSERT INTO reports (id, actor, at, event, problem) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        id,
+        actor,
+        Math.min(at, now),
+        JSON.stringify(event),
+        isProblem(event) ? 1 : 0,
+      );
+    }
+  }
+
+  /**
+   * A page of the activity log (活動紀錄), newest first: up to `limit` of
+   * the changes logged, with who made them and when, and the reports sent,
+   * before the entry `before` (from the newest when undefined), and whether
+   * older ones remain. Changes logged before the vault kept who and when are
+   * left out. With `problems`, only the problems (`isProblem`); either way,
+   * how many problems the whole log holds.
+   */
+  activity(
+    before: string | undefined,
+    limit: number,
+    problems = false,
+  ): { entries: LoggedActivity[]; more: boolean; problems: number } {
+    this.forgetOldChanges();
+    // The newest change outlives the 90 days (see `forgetOldChanges`), but not here.
+    const keptFrom = changesKeptSince(Date.now());
+    const counted =
+      this.sql
+        .exec<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM changes WHERE ${LOGGED_ACTIVITY} AND at >= ? AND ${A_PROBLEM}`,
+          keptFrom,
+        )
+        .one().count +
+      this.sql
+        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM reports WHERE problem = 1")
+        .one().count;
+    const place =
+      before === undefined
+        ? { at: Number.MAX_SAFE_INTEGER, log: "report" as const, seq: Number.MAX_SAFE_INTEGER }
+        : activityPlace(before);
+    if (place === undefined) return { entries: [], more: false, problems: counted };
+    // Changes are logged in time order, so before a change is before its
+    // place in the log; before a report, at or before its time.
+    const [changesBefore, changeBound] =
+      place.log === "change" ? ["seq < ?", place.seq] : ["at <= ?", place.at];
+    // The cursors read rows as they are asked for, so merging stops reading
+    // once it has the page.
+    const changeRows = this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+      `SELECT seq, event, actor, at FROM changes
+       WHERE ${changesBefore} AND ${LOGGED_ACTIVITY} AND at >= ? ${problems ? `AND ${A_PROBLEM}` : ""}
+       ORDER BY seq DESC`,
+      changeBound,
+      keptFrom,
+    );
+    const reportRows = this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+      `SELECT seq, event, actor, at FROM reports
+       WHERE (at < ? OR (at = ? AND seq < ?)) ${problems ? "AND problem = 1" : ""}
+       ORDER BY at DESC, seq DESC`,
+      place.at,
+      place.at,
+      // At the same time, a report reads before a change, and after a later report.
+      place.log === "report" ? place.seq : 0,
+    );
+    // What is logged at or after `before`, which may hold saves an entry read before has.
+    const newerRows =
+      before === undefined || problems
+        ? []
+        : this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+            `SELECT seq, event, actor, at FROM changes
+             WHERE ${place.log === "change" ? "seq >= ?" : "at > ?"} AND at < ?
+               AND ${LOGGED_ACTIVITY} AND at >= ?
+             ORDER BY seq DESC`,
+            place.log === "change" ? place.seq : place.at,
+            place.at + HISTORY_STEP_MS,
+            keptFrom,
+          );
+    const loggedChanges = function* (
+      rows: Iterable<{ seq: number; event: string; actor: string; at: number }>,
+    ): Generator<LoggedChange<string>> {
+      for (const row of rows) {
+        const stored: unknown = JSON.parse(row.event);
+        const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
+        yield {
+          id: activityId({ at: row.at, log: "change", seq: row.seq }),
+          at: row.at,
+          actor: row.actor,
+          event: activityEventOf(event, deletedKindOf(stored)),
+        };
+      }
+    };
+    const reports = function* (): Generator<LoggedChange<string>> {
+      for (const row of reportRows) {
+        const id = activityId({ at: row.at, log: "report", seq: row.seq });
+        const event: unknown = JSON.parse(row.event);
+        const report =
+          parseReport({ id, at: row.at, event }) ??
+          panic(`A logged report is broken: ${row.event}`);
+        yield { id, at: row.at, actor: row.actor, event: report.event };
+      }
+    };
+    return {
+      ...mergedActivity(
+        newestFirst(loggedChanges(changeRows), reports()),
+        limit,
+        (one, other) => one === other,
+        loggedChanges(newerRows),
+      ),
+      problems: counted,
+    };
   }
 }
