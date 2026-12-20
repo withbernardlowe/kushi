@@ -7,7 +7,9 @@ const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), ste
 describe("pnpm check report", () => {
   test("is a single line when every step passes", () => {
     const results = STEPS.map((step) => ({ step, ok: true, output: "lots of noise" }));
-    expect(report(results)).toBe("pnpm check passed (routes, typecheck, format, lint, test)");
+    expect(report(results)).toBe(
+      "pnpm check passed (routes, typecheck, format, lint, switch-defaults, test)",
+    );
   });
 
   test("shows only the failing steps' output and names them last", () => {
@@ -49,6 +51,15 @@ describe("pnpm check", () => {
     }
   });
 
+  test("checks that an exhaustive switch's default is unreachable(...), which lint alone cannot", () => {
+    for (const steps of [STEPS, FAST_STEPS]) {
+      expect(steps.find((step) => step.name === "switch-defaults")?.command).toEqual([
+        "node",
+        "scripts/switch-defaults.ts",
+      ]);
+    }
+  });
+
   test("runs the Node, server, and browser tests, leaving the timing gates to pnpm test:perf", () => {
     expect(tests?.command).toEqual([
       "vitest",
@@ -83,6 +94,7 @@ describe("pnpm check:fast", () => {
       "typecheck",
       "format",
       "lint",
+      "switch-defaults",
       "test",
     ]);
   });
@@ -90,7 +102,7 @@ describe("pnpm check:fast", () => {
   test("names itself in the report", () => {
     const results = FAST_STEPS.map((step) => ({ step, ok: true, output: "" }));
     expect(report(results, "pnpm check:fast")).toBe(
-      "pnpm check:fast passed (routes, typecheck, format, lint, test)",
+      "pnpm check:fast passed (routes, typecheck, format, lint, switch-defaults, test)",
     );
   });
 });

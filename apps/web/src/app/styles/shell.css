@@ -440,12 +440,14 @@
 .quick-switcher-create {
   &:not(:first-child) {
     position: relative;
+    /* allow-px: space-1 on each side of the 1px line above it. */
     margin-block-start: calc(2 * var(--space-1) + 1px);
 
     &::before {
       content: "";
       position: absolute;
       inset-inline: 0;
+      /* allow-px: puts the 1px line in the middle of that gap. */
       inset-block-start: calc(-1 * var(--space-1) - 1px);
       border-block-start: 1px solid var(--line);
     }
@@ -494,7 +496,7 @@
 
   & input {
     flex: none;
-    /* Centred on the first 20px line of ui-body: alignment, not spacing. */
+    /* allow-px: centred on the first 20px line of ui-body: alignment, not spacing. */
     margin: 3px 0 0;
     accent-color: var(--ink);
   }

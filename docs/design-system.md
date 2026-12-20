@@ -54,7 +54,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
 - 段落之間空 `paragraph-gap`（半行），不用首行縮排。清單、勾選框、引用每層縮排 `indent`（1.5 字），第一層也是。
 - 側欄寬 `sidebar-width`，是固定的一欄，不是浮動層。打開時文字欄在剩下的空間置中，開關側欄時文字欄會移動一次。頂列高 `topbar-height`。
 - 圖片無法顯示時換上的框高 `figure-failed-height`（3em，以框裡 `ui-body` 的字級計）。
-- 介面的間距用 `space-1`（4px）到 `space-5`（24px）。
+- 介面的間距用 `space-1`（4px）到 `space-5`（24px）。`apps/web/src/app/styles/` 裡的 `gap`、`margin*`、`padding*`、`inset*` 寫了 `px`，`scripts/css-spacing.test.ts` 會失敗；對齊用的微調、補 1px 邊框這類刻意寫死的值，在那一行或上一行加註解 `/* allow-px: 〈原因〉 */` 放行。
 
 ## 圓角、邊線、陰影
 
