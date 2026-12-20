@@ -367,7 +367,15 @@ const parseActivityEvent = (value: unknown): ActivityEvent | undefined => {
       const from = pathAt(value, "from");
       const to = pathAt(value, "to");
       if (from === undefined || to === undefined) return undefined;
-      return { type: value["type"], from, to };
+      const listed = value["rewritten"];
+      if (listed === undefined) return { type: value["type"], from, to };
+      if (!Array.isArray(listed)) return undefined;
+      const rewritten = listed.flatMap((each: unknown) => {
+        const parsed = typeof each === "string" ? parseNotePath(each) : undefined;
+        return parsed?._tag === "Ok" ? [parsed.value] : [];
+      });
+      if (rewritten.length !== listed.length) return undefined;
+      return { type: value["type"], from, to, rewritten };
     }
     default:
       return undefined;
@@ -380,8 +388,11 @@ const parseActivityEntry = (value: unknown): ActivityEntry | undefined => {
   const at = value["at"];
   const actor = parseActivityActor(value["actor"]);
   const event = parseActivityEvent(value["event"]);
+  const since = value["since"];
   if (id === undefined || typeof at !== "number") return undefined;
-  return actor === undefined || event === undefined ? undefined : { id, at, actor, event };
+  if (since !== undefined && typeof since !== "number") return undefined;
+  if (actor === undefined || event === undefined) return undefined;
+  return since === undefined ? { id, at, actor, event } : { id, at, since, actor, event };
 };
 
 /**

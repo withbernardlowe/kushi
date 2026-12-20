@@ -130,6 +130,15 @@ const Entries = (props: {
                     {entry.detail !== undefined && (
                       <p className="activity-detail">{entry.detail}</p>
                     )}
+                    {entry.list !== undefined && (
+                      <ul className="activity-list" aria-label={entry.list.label}>
+                        {entry.list.paths.map((path) => (
+                          <li key={path}>
+                            <SentencePiece part={{ _tag: "File", path }} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <p className="activity-actor">{entry.actor}</p>
                   </div>
                 </li>

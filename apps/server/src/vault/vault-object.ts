@@ -22,9 +22,13 @@ import {
   parseChangeEvent,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
-import { activityEventOf } from "@kushi/core/sync/activity.ts";
+import {
+  activityEventOf,
+  mergedActivity,
+  type LoggedChange,
+  type MergedChange,
+} from "@kushi/core/sync/activity.ts";
 import type {
-  ActivityEvent,
   ChangeEvent,
   Changes,
   ContentHash,
@@ -106,12 +110,7 @@ type TrashRow = {
  * An entry of the activity log as the vault keeps it: who made the change
  * is the actor `actorOf` gave, which the API names (`namedActivity`).
  */
-export type LoggedActivity = {
-  readonly id: string;
-  readonly at: number;
-  readonly actor: string;
-  readonly event: ActivityEvent;
-};
+export type LoggedActivity = MergedChange<string>;
 
 /** What a `delete` in the change log took away, as it is kept beside the event. */
 const deletedKindOf = (stored: unknown): "file" | "folder" =>
@@ -923,25 +922,26 @@ export class VaultObject extends DurableObject {
   ): { entries: LoggedActivity[]; more: boolean } {
     const below = before === undefined ? Number.MAX_SAFE_INTEGER : Number(before);
     if (!Number.isSafeInteger(below)) return { entries: [], more: false };
-    const rows = this.sql
-      .exec<{ seq: number; event: string; actor: string; at: number }>(
-        `SELECT seq, event, actor, at FROM changes
-         WHERE seq < ? AND actor IS NOT NULL AND at IS NOT NULL
-         ORDER BY seq DESC LIMIT ?`,
-        below,
-        limit + 1,
-      )
-      .toArray();
-    const entries = rows.slice(0, limit).map((row): LoggedActivity => {
-      const stored: unknown = JSON.parse(row.event);
-      const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
-      return {
-        id: String(row.seq),
-        at: row.at,
-        actor: row.actor,
-        event: activityEventOf(event, deletedKindOf(stored)),
-      };
-    });
-    return { entries, more: rows.length > limit };
+    // The cursor reads rows as they are asked for, so merging stops reading
+    // once it has the page.
+    const rows = this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+      `SELECT seq, event, actor, at FROM changes
+       WHERE seq < ? AND actor IS NOT NULL AND at IS NOT NULL
+       ORDER BY seq DESC`,
+      below,
+    );
+    const changes = function* (): Generator<LoggedChange<string>> {
+      for (const row of rows) {
+        const stored: unknown = JSON.parse(row.event);
+        const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
+        yield {
+          id: String(row.seq),
+          at: row.at,
+          actor: row.actor,
+          event: activityEventOf(event, deletedKindOf(stored)),
+        };
+      }
+    };
+    return mergedActivity(changes(), limit, (one, other) => one === other);
   }
 }

@@ -111,6 +111,20 @@
   color: var(--ink-quote);
 }
 
+/* What an entry lists under it (the notes a rename rewrote), open on the page. */
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  list-style: none;
+  background: var(--paper-sunk);
+  border-radius: var(--radius-md);
+  color: var(--ink-quote);
+  overflow-wrap: anywhere;
+}
+
 .activity-actor {
   font: var(--ui-section);
   line-height: 1.5;

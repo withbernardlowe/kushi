@@ -3,6 +3,8 @@
 // Both the memory server and the Worker turn a logged change into an
 // entry here, so the two read alike.
 import { unreachable } from "../lib/result/index.ts";
+import { isWithin, type NotePath } from "../core/vault/note-path.ts";
+import { HISTORY_STEP_MS } from "./history.ts";
 import type { ActivityEvent, ChangeEvent } from "./protocol.ts";
 
 /**
@@ -27,4 +29,160 @@ export const activityEventOf = (
     default:
       return unreachable(event);
   }
+};
+
+/** A change as a server logged it, by `actor` as the server keeps who made it. */
+export type LoggedChange<Actor> = {
+  readonly id: string;
+  readonly at: number;
+  readonly actor: Actor;
+  readonly event: ActivityEvent;
+};
+
+/** An entry of the activity log before its actor is named: see `ActivityEntry`. */
+export type MergedChange<Actor> = LoggedChange<Actor> & { readonly since?: number };
+
+/** The changes one entry is being made of while the log is read, newest first. */
+type Group<Actor> =
+  /** Saves to one file: `newest` and `oldest` are the same when there is one. */
+  | {
+      readonly kind: "saves";
+      readonly newest: LoggedChange<Actor>;
+      readonly oldest: LoggedChange<Actor>;
+    }
+  /** Notes a rename rewrote the links of, waiting for the rename logged before them. */
+  | { readonly kind: "rewrites"; readonly changes: readonly LoggedChange<Actor>[] }
+  /** Any other change, with the folders made for it, logged before it; `id` is the oldest one's. */
+  | { readonly kind: "made"; readonly change: LoggedChange<Actor>; readonly id: string };
+
+/** Where a change puts what it makes, so the folders made for it go with it. */
+const madeAt = (event: ActivityEvent): NotePath | undefined => {
+  switch (event.type) {
+    case "create":
+      return event.path;
+    case "moveFile":
+    case "moveFolder":
+      return event.to;
+    case "write":
+    case "delete":
+      return undefined;
+    default:
+      return unreachable(event);
+  }
+};
+
+const isSave = (event: ActivityEvent): event is ActivityEvent & { type: "write" } =>
+  event.type === "write" && event.reason === "edit";
+
+const isRewrite = (event: ActivityEvent): event is ActivityEvent & { type: "write" } =>
+  event.type === "write" && event.reason === "renameLinks";
+
+const groupOf = <Actor>(change: LoggedChange<Actor>): Group<Actor> => {
+  if (isSave(change.event)) return { kind: "saves", newest: change, oldest: change };
+  if (isRewrite(change.event)) return { kind: "rewrites", changes: [change] };
+  return { kind: "made", change, id: change.id };
+};
+
+/** `group` with the `older` change in it, or undefined when it starts an entry of its own. */
+const joined = <Actor>(
+  group: Group<Actor>,
+  older: LoggedChange<Actor>,
+  same: (one: Actor, other: Actor) => boolean,
+): Group<Actor> | undefined => {
+  switch (group.kind) {
+    case "saves": {
+      const { oldest } = group;
+      return isSave(older.event) &&
+        oldest.event.type === "write" &&
+        older.event.path === oldest.event.path &&
+        same(older.actor, oldest.actor) &&
+        oldest.at - older.at < HISTORY_STEP_MS
+        ? { kind: "saves", newest: group.newest, oldest: older }
+        : undefined;
+    }
+    case "rewrites": {
+      const first = group.changes[0];
+      if (first === undefined || !same(older.actor, first.actor)) return undefined;
+      if (isRewrite(older.event)) return { kind: "rewrites", changes: [...group.changes, older] };
+      if (older.event.type !== "moveFile" && older.event.type !== "moveFolder") return undefined;
+      const rewritten = group.changes
+        .flatMap(({ event }) => (event.type === "write" ? [event.path] : []))
+        .toSorted();
+      const event = { ...older.event, rewritten };
+      return { kind: "made", change: { ...older, event }, id: older.id };
+    }
+    case "made": {
+      const { change } = group;
+      const at = madeAt(change.event);
+      return older.event.type === "create" &&
+        older.event.kind === "folder" &&
+        at !== undefined &&
+        at !== older.event.path &&
+        isWithin(at, older.event.path) &&
+        older.at === change.at &&
+        same(older.actor, change.actor)
+        ? { ...group, id: older.id }
+        : undefined;
+    }
+    default:
+      return unreachable(group);
+  }
+};
+
+/** The entries `group` makes, newest first. */
+const entriesOf = <Actor>(group: Group<Actor>): MergedChange<Actor>[] => {
+  switch (group.kind) {
+    case "saves": {
+      const { newest, oldest } = group;
+      const entry = { ...newest, id: oldest.id };
+      return [newest === oldest ? entry : { ...entry, since: oldest.at }];
+    }
+    case "rewrites":
+      // Its rename is gone (cleaned away first, being older): each tells itself.
+      return [...group.changes];
+    case "made":
+      return [{ ...group.change, id: group.id }];
+    default:
+      return unreachable(group);
+  }
+};
+
+/**
+ * Up to `limit` entries of the activity log from `changes`, the logged
+ * changes newest first, and whether more remain: it reads no further than
+ * it needs. Saves to a file by one actor (`same`), each less than
+ * `HISTORY_STEP_MS` after the last, are one entry, with `since` when the
+ * first was; a rename is one entry with the notes it rewrote the links
+ * of; the folders made for a file, a folder or a move go with it. Each
+ * entry's ID is its oldest change's, so a page read `before` it goes on
+ * with the change logged before that.
+ */
+export const mergedActivity = <Actor>(
+  changes: Iterable<LoggedChange<Actor>>,
+  limit: number,
+  same: (one: Actor, other: Actor) => boolean,
+): { entries: MergedChange<Actor>[]; more: boolean } => {
+  const entries: MergedChange<Actor>[] = [];
+  let group: Group<Actor> | undefined;
+  for (const change of changes) {
+    const merged = group === undefined ? undefined : joined(group, change, same);
+    if (merged !== undefined) {
+      group = merged;
+      continue;
+    }
+    if (group !== undefined) {
+      for (const entry of entriesOf(group)) {
+        if (entries.length === limit) return { entries, more: true };
+        entries.push(entry);
+      }
+      if (entries.length === limit) return { entries, more: true };
+    }
+    group = groupOf(change);
+  }
+  const last = group === undefined ? [] : entriesOf(group);
+  for (const [index, entry] of last.entries()) {
+    if (entries.length === limit) return { entries, more: index < last.length };
+    entries.push(entry);
+  }
+  return { entries, more: false };
 };
