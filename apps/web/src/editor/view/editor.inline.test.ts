@@ -5,6 +5,7 @@ import { caret } from "@kushi/core/editor/core/index.ts";
 import type { EditorView } from "./index.ts";
 import { snapshotOf } from "./snapshot.ts";
 import {
+  drawnFonts,
   lineAt,
   fontFamilies,
   measureLayout,
@@ -80,30 +81,12 @@ describe("inline styles", () => {
     async () => {
       mount("正文*斜體*");
       await document.fonts.ready;
-      const session = cdp();
-      await session.send("DOM.enable");
-      await session.send("CSS.enable");
-      // Tests run in an iframe; search pierces into it, a querySelector on the
-      // top document would not.
-      await session.send("DOM.getDocument", { depth: -1, pierce: true });
       // The * marks are .kushi-em too, and may be drawn in another face; only
-      // the span holding 斜體 says which face draws the Chinese.
-      const { searchId } = await session.send("DOM.performSearch", {
-        query: ".kushi-em:not(.kushi-mark)",
-      });
-      const { nodeIds } = await session.send("DOM.getSearchResults", {
-        searchId,
-        fromIndex: 0,
-        toIndex: 1,
-      });
-      const nodeId = nodeIds[0] ?? panic("no .kushi-em text node");
-      const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
-      // isCustomFont: the bundled web font, not a copy installed on this
-      // machine. CDP names the face, "LXGW WenKai TC Light" in the 350 body.
-      const bundledKai = fonts
-        .filter(({ isCustomFont }) => isCustomFont)
-        .map(({ familyName }) => familyName)
-        .filter((name) => /^LXGW WenKai TC\b/.test(name));
+      // the span holding 斜體 says which face draws the Chinese. "(system)"
+      // would mean a copy installed on this machine, not the bundled one.
+      const bundledKai = (await drawnFonts(".kushi-em:not(.kushi-mark)")).filter((name) =>
+        /^LXGW WenKai TC\b(?!.*\(system\)$)/.test(name),
+      );
       expect(bundledKai).not.toEqual([]);
     },
   );

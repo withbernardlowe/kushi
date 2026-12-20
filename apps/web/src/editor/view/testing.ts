@@ -3,7 +3,7 @@
  * imports this module.
  */
 import { expect, onTestFinished } from "vitest";
-import { commands, server } from "vitest/browser";
+import { cdp, commands, server } from "vitest/browser";
 import { vaultFilesOf } from "@kushi/core/core/links/index.ts";
 import { treeOf } from "@kushi/core/core/links/testing.ts";
 import {
@@ -259,6 +259,39 @@ export const fontFamilies = (style: CSSStyleDeclaration): string[] =>
  * browsers they are reported as skipped.
  */
 export const inChromium = server.browser === "chromium";
+
+/**
+ * The fonts that actually draw the nodes `query` finds (a selector or text,
+ * as DevTools' search takes it), over CDP, so Chromium only (`inChromium`).
+ * Ask this rather than unicode-range or document.fonts.check(): a face can
+ * claim code points it has no glyph for. CDP names the face, such as
+ * "Noto Sans TC Thin" for a variable font's default instance, not the CSS
+ * family, so compare prefixes. A font from this machine rather than the
+ * bundled web fonts is marked " (system)". Await document.fonts.ready first.
+ */
+export const drawnFonts = async (query: string): Promise<string[]> => {
+  const session = cdp();
+  await session.send("DOM.enable");
+  await session.send("CSS.enable");
+  // Tests run in an iframe; search pierces into it, a querySelector on the
+  // top document would not.
+  await session.send("DOM.getDocument", { depth: -1, pierce: true });
+  const { searchId, resultCount } = await session.send("DOM.performSearch", { query });
+  if (resultCount === 0) panic(`nothing on the page matches ${query}`);
+  const { nodeIds } = await session.send("DOM.getSearchResults", {
+    searchId,
+    fromIndex: 0,
+    toIndex: resultCount,
+  });
+  const names = new Set<string>();
+  for (const nodeId of nodeIds) {
+    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
+    for (const { familyName, isCustomFont } of fonts) {
+      names.add(isCustomFont ? familyName : `${familyName} (system)`);
+    }
+  }
+  return [...names];
+};
 
 /** A modifier key held while a mouse button changes, as Playwright names it. */
 export type MouseModifier = "Alt" | "Control" | "Meta" | "Shift";

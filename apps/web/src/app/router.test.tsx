@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cdp, page, userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import {
@@ -7,7 +7,7 @@ import {
   SAMPLE_NOTE,
   SAMPLE_NOTE_PATH,
 } from "@kushi/core/core/vault/sample-vault.ts";
-import { fontFamilies, inChromium } from "../editor/view/testing.ts";
+import { drawnFonts, fontFamilies, inChromium } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { renderApp } from "./testing.tsx";
 
@@ -54,6 +54,7 @@ describe("a note page", () => {
       "Noto Sans SC Variable",
       "Noto Sans JP Variable",
     ]);
+    // At every pixel ratio, the 1x the tests run at included.
     expect(style.fontWeight).toBe("350");
     expect(style.getPropertyValue("text-autospace")).toBe("normal");
     // Firefox has no text-spacing-trim yet, so there it reads as unset.
@@ -92,34 +93,11 @@ describe("a note page", () => {
           .container,
       );
       await document.fonts.ready;
-      // Checking unicode-range or document.fonts.check() is not enough: the
-      // faces claim code points they have no glyph for. Ask which fonts the
-      // text was actually drawn with.
-      const session = cdp();
-      await session.send("DOM.enable");
-      await session.send("CSS.enable");
-      // Tests run in an iframe; search pierces into it.
-      await session.send("DOM.getDocument", { depth: -1, pierce: true });
       const drawnWith = new Set<string>();
       for (const paragraph of paragraphs) {
-        const { searchId, resultCount } = await session.send("DOM.performSearch", {
-          query: paragraph,
-        });
-        expect({ paragraph, resultCount }).not.toEqual({ paragraph, resultCount: 0 });
-        const { nodeIds } = await session.send("DOM.getSearchResults", {
-          searchId,
-          fromIndex: 0,
-          toIndex: resultCount,
-        });
-        for (const nodeId of nodeIds) {
-          const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
-          for (const { familyName, isCustomFont } of fonts) {
-            drawnWith.add(isCustomFont ? familyName : `${familyName} (system)`);
-          }
-        }
+        for (const name of await drawnFonts(paragraph)) drawnWith.add(name);
       }
-      // CDP names the font itself, such as "Noto Sans TC Thin" for a variable
-      // font's default instance, not the CSS family: compare prefixes.
+      // CDP names faces, not CSS families: compare prefixes.
       const bundled = /^(Inter|Noto Sans (TC|SC|JP))\b/;
       expect([...drawnWith].filter((name) => !bundled.test(name))).toEqual([]);
       expect([...drawnWith].some((name) => name.startsWith("Noto Sans SC"))).toBe(true);

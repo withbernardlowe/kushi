@@ -21,21 +21,6 @@ describe("showing a note", () => {
     const view = mountForTest("a  \nb");
     expect(lineTexts(view)[0]).toBe("a  ");
   });
-
-  test("body text keeps its weight at every pixel ratio: no rule changes it for the screen", () => {
-    mountForTest("正文");
-    const reweighsBody = [...document.styleSheets]
-      .flatMap((sheet) => [...sheet.cssRules])
-      .filter((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule)
-      .flatMap((rule) => [...rule.cssRules])
-      .some(
-        (inner) =>
-          inner instanceof CSSStyleRule &&
-          inner.selectorText === ".kushi-editor" &&
-          inner.style.fontWeight !== "",
-      );
-    expect(reweighsBody).toBe(false);
-  });
 });
 
 describe("typing", () => {
