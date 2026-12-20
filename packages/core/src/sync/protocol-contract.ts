@@ -10,6 +10,7 @@ import {
   Forbidden,
   type Report,
   type ReportEvent,
+  type ResolvedHow,
   type ActivityEntry,
   type ListEntry,
   type ServerVault,
@@ -1480,6 +1481,31 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 synced`,
         `0 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`,
       ]);
+    });
+
+    test("logs each way a file can stop being not synced", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      const resolved = (id: string, how: ResolvedHow): Report => ({
+        id,
+        at: start,
+        event: { type: "resolved", path: notePath("錄影.mp4"), how },
+      });
+
+      unwrap(
+        await server.report([
+          resolved("r1", "synced"),
+          resolved("r2", "excluded"),
+          resolved("r3", "deleted"),
+          resolved("r4", "reasonChanged"),
+        ]),
+      );
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual(
+        ["reasonChanged", "deleted", "excluded", "synced"].map(
+          (how) => `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 ${how}`,
+        ),
+      );
     });
 
     test("logs a report from later than now as made now", async () => {

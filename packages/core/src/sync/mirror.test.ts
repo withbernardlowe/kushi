@@ -416,6 +416,25 @@ describe("reporting (回報) the files that did not sync", () => {
     expect(await reports(memory)).toEqual(["resolved a.md synced", "unsynced a.md ServerFailed"]);
   });
 
+  test("a file whose reason changes has the old reason resolved before the new one is reported", async () => {
+    const memory = serverAt();
+    const broken = {
+      ...memory,
+      create: async () => err(new ServerFailed(503)),
+    } satisfies ServerVault;
+    const local = createMemoryLocalFolder({ "a.md": "a" });
+    const first = await sync(local, broken, EMPTY_MIRROR_BASE, { limits });
+    await local.write(path("a.md"), encodeUtf8("x".repeat(12)), local.hashOf(path("a.md")));
+
+    await sync(local, memory, first.base, { limits, reports: first.reports });
+
+    expect(await reports(memory)).toEqual([
+      "unsynced a.md TooLarge",
+      "resolved a.md reasonChanged",
+      "unsynced a.md ServerFailed",
+    ]);
+  });
+
   test("a file no longer synced, excluded or deleted, is reported resolved so", async () => {
     const remote = serverAt();
     const local = createMemoryLocalFolder({ "a.mp4": "x".repeat(12), "b.mp4": "y".repeat(12) });

@@ -35,6 +35,7 @@ import {
   type Report,
   type ReportEvent,
   type RequestError,
+  type ResolvedHow,
   type ServerVault,
   type ServerVersion,
   type TooLarge,
@@ -671,7 +672,7 @@ export const syncMirror = async (
   if (folders._tag === "Err") return folders;
 
   /** How a file reported as not synced, no longer left so, was resolved; undefined while it is not. */
-  const resolvedHow = (raw: string): (ReportEvent & { type: "resolved" })["how"] | undefined =>
+  const resolvedHow = (raw: string): ResolvedHow | undefined =>
     excluded(raw, "file")
       ? "excluded"
       : nextFiles.has(raw)
@@ -710,21 +711,29 @@ export const syncMirror = async (
 
 /**
  * What to report after a sync that left `unsynced` unsynced, when
- * `previous` was reported before: each file newly unsynced for a reason,
- * and each reported before that is not now, as `resolvedHow` tells (still
- * reported while it is undefined). A file unsynced now for another reason
- * than before is reported anew, the old reason dropped.
+ * `previous` was reported before: each file reported before that is not
+ * now unsynced for the same reason, resolved as `resolvedHow` tells (still
+ * reported while it is undefined), or "reasonChanged" when it is unsynced
+ * for another; then each file newly unsynced for a reason.
  */
 const reportsAfter = (
   previous: MirrorReports,
   unsynced: readonly UnsyncedFile[],
-  resolvedHow: (raw: string) => (ReportEvent & { type: "resolved" })["how"] | undefined,
+  resolvedHow: (raw: string) => ResolvedHow | undefined,
   at: number,
   keptIn: string | undefined,
 ): MirrorReports => {
   const made: Report[] = [];
   const reported: ReportedUnsynced[] = [];
   const now = new Map(unsynced.map((file) => [file.path, file.reason._tag]));
+  for (const each of previous.reported) {
+    const reason = now.get(each.path);
+    if (reason === each.reason) continue;
+    const how = reason === undefined ? resolvedHow(each.path) : "reasonChanged";
+    const path = toPath(each.path);
+    if (how === undefined || path === undefined) reported.push(each);
+    else made.push(reportOf({ type: "resolved", path, how }, at));
+  }
   for (const { path: raw, reason } of unsynced.toSorted((a, b) => byPath(a.path, b.path))) {
     reported.push({ path: raw, reason: reason._tag });
     const path = toPath(raw);
@@ -737,13 +746,6 @@ const reportsAfter = (
         ? { type: "unsynced", path, reason }
         : { type: "unsynced", path, reason, keptIn };
     made.push(reportOf(event, at));
-  }
-  for (const each of previous.reported) {
-    if (now.has(each.path)) continue;
-    const how = resolvedHow(each.path);
-    const path = toPath(each.path);
-    if (how === undefined || path === undefined) reported.push(each);
-    else made.push(reportOf({ type: "resolved", path, how }, at));
   }
   return { reported, unsent: [...previous.unsent, ...made] };
 };

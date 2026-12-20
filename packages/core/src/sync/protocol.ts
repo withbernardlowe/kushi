@@ -285,6 +285,13 @@ export type UnsyncedReason =
   | { readonly _tag: "ServerFailed"; readonly status: number };
 
 /**
+ * How a file reported as not synced stopped being so: it synced, the rules
+ * exclude it now, it was deleted, or it is still not synced but for another
+ * reason, which a report of its own tells.
+ */
+export type ResolvedHow = "synced" | "excluded" | "deleted" | "reasonChanged";
+
+/**
  * What a client reports (回報) to the activity log: what only it knows,
  * which no change on the server tells.
  */
@@ -300,13 +307,13 @@ export type ReportEvent =
       readonly keptIn?: string;
     }
   /**
-   * The file at `path`, reported as not synced, no longer is: it synced,
-   * the rules exclude it now, or it was deleted.
+   * The file at `path`, reported as not synced, no longer is for the
+   * reason reported: see `ResolvedHow`.
    */
   | {
       readonly type: "resolved";
       readonly path: NotePath;
-      readonly how: "synced" | "excluded" | "deleted";
+      readonly how: ResolvedHow;
     }
   /**
    * An import (匯入) into `folder` (absent: the vault's root) is done:

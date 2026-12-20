@@ -45,6 +45,7 @@ import {
   type ReadNote,
   type Report,
   type ReportEvent,
+  type ResolvedHow,
   type Moved,
   NotInTrash,
   type RequestError,
@@ -446,6 +447,15 @@ const parseImported = (value: Record<string, unknown>): ReportEvent | undefined 
   return folder === undefined ? undefined : { ...event, folder };
 };
 
+const RESOLVED_HOWS: readonly unknown[] = [
+  "synced",
+  "excluded",
+  "deleted",
+  "reasonChanged",
+] satisfies readonly ResolvedHow[];
+
+const isResolvedHow = (value: unknown): value is ResolvedHow => RESOLVED_HOWS.includes(value);
+
 const parseReportEvent = (value: unknown): ReportEvent | undefined => {
   if (!isRecord(value)) return undefined;
   if (value["type"] === "imported") return parseImported(value);
@@ -462,7 +472,7 @@ const parseReportEvent = (value: unknown): ReportEvent | undefined => {
     }
     case "resolved": {
       const how = value["how"];
-      if (how !== "synced" && how !== "excluded" && how !== "deleted") return undefined;
+      if (!isResolvedHow(how)) return undefined;
       return { type: "resolved", path, how };
     }
     default:
