@@ -469,4 +469,18 @@ describe("the sync status's 活動紀錄", () => {
     await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
     expect(page.getByRole("dialog", { name: "同步狀態" }).query()).toBeNull();
   });
+
+  test("is the last thing in the details, after the note on the folder on this computer too", async () => {
+    const vault = await vaultWithActivity();
+    // As a vault synced to a folder on this computer shows its sync status.
+    const synced = { ...vault, remote: { ...vault.remote, localFolder: "日記本" } };
+    await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault: synced } }), {
+      clock: createManualClock(TODAY),
+    });
+
+    const details = await openSyncStatus();
+    await expect.element(details.getByText(/kushi sync --watch/)).toBeVisible();
+
+    expect(details.element().lastElementChild?.querySelector("a")?.textContent).toBe("活動紀錄");
+  });
 });

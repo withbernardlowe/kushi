@@ -172,9 +172,6 @@ const SyncDetails = (props: {
           ))}
         </dl>
       )}
-      {props.activity !== undefined && (
-        <ActivityLink activity={props.activity} onOpen={props.onClose} />
-      )}
       {remote.localFolder !== undefined &&
         state._tag !== "Downloading" &&
         state._tag !== "NeedsPermission" && (
@@ -182,6 +179,9 @@ const SyncDetails = (props: {
             Kushi 關著時不同步，要一直同步，用 kushi sync --watch。
           </p>
         )}
+      {props.activity !== undefined && (
+        <ActivityLink activity={props.activity} onOpen={props.onClose} />
+      )}
     </>
   );
 };
