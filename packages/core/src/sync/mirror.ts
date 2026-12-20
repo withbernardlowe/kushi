@@ -28,7 +28,13 @@ import {
 } from "./excluded-paths.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
-import { reportOf, sendReports } from "./reports.ts";
+import {
+  NO_REPORT_STATE,
+  type ReportedUnsynced,
+  reportOf,
+  type ReportState,
+  sendReports,
+} from "./reports.ts";
 import {
   type ContentHash,
   type ListedFile,
@@ -76,25 +82,6 @@ export type { UnsyncedReason };
 /** A file that did not sync (沒同步的檔案), and why. */
 export type UnsyncedFile = { readonly path: string; readonly reason: UnsyncedReason };
 
-/** A file this folder reported (回報) as not synced, and why, not yet reported resolved. */
-export type ReportedUnsynced = {
-  readonly path: string;
-  readonly reason: UnsyncedReason["_tag"];
-};
-
-/**
- * What a mirror has reported to the activity log and not yet resolved, and
- * the reports it could not send yet: kept with the folder's sync state, so
- * that the next sync, after a restart too, reports nothing twice.
- */
-export type MirrorReports = {
-  readonly reported: readonly ReportedUnsynced[];
-  readonly unsent: readonly Report[];
-};
-
-/** A mirror that has reported nothing yet. */
-export const NO_MIRROR_REPORTS: MirrorReports = { reported: [], unsent: [] };
-
 /** A file or folder that moved from one path to another. */
 export type MovedPath = { readonly from: string; readonly to: string };
 
@@ -121,7 +108,7 @@ export type MirrorReport = {
    */
   readonly unsynced: readonly UnsyncedFile[];
   /** What is reported now, to give the next sync. */
-  readonly reports: MirrorReports;
+  readonly reports: ReportState;
 };
 
 export type MirrorOptions = {
@@ -138,11 +125,11 @@ export type MirrorOptions = {
   /** The size limits a file is held to before it is sent; every deployment's by default. */
   readonly limits?: SizeLimits;
   /**
-   * What the last sync reported (回報), `NO_MIRROR_REPORTS` by default. A
+   * What the last sync reported (回報), `NO_REPORT_STATE` by default. A
    * file left unsynced is reported when it starts to be, and again when it
    * no longer is, never in between.
    */
-  readonly reports?: MirrorReports;
+  readonly reports?: ReportState;
   /** The local folder's name, which a report of a file left in it tells. */
   readonly folderName?: string;
 };
@@ -681,7 +668,7 @@ export const syncMirror = async (
           ? undefined
           : "deleted";
   const reports = reportsAfter(
-    options.reports ?? NO_MIRROR_REPORTS,
+    options.reports ?? NO_REPORT_STATE,
     unsynced,
     resolvedHow,
     now().getTime(),
@@ -717,12 +704,12 @@ export const syncMirror = async (
  * for another; then each file newly unsynced for a reason.
  */
 const reportsAfter = (
-  previous: MirrorReports,
+  previous: ReportState,
   unsynced: readonly UnsyncedFile[],
   resolvedHow: (raw: string) => ResolvedHow | undefined,
   at: number,
   keptIn: string | undefined,
-): MirrorReports => {
+): ReportState => {
   const made: Report[] = [];
   const reported: ReportedUnsynced[] = [];
   const now = new Map(unsynced.map((file) => [file.path, file.reason._tag]));

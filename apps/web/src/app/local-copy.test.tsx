@@ -27,7 +27,7 @@ import {
 import {
   DEFAULT_IGNORE_TEXT,
   type MemoryServerSeed,
-  NO_MIRROR_REPORTS,
+  NO_REPORT_STATE,
   ServerFailed,
   ServerUnreachable,
   type SizeLimits,
@@ -604,7 +604,7 @@ describe("同步到電腦上的目錄", () => {
           folders: ["日記"],
         },
         skipped: [],
-        reports: NO_MIRROR_REPORTS,
+        reports: NO_REPORT_STATE,
       }),
     );
     await signIn(server, device);

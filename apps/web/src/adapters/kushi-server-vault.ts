@@ -48,9 +48,9 @@ import {
   createRelinkLog,
   type Cursor,
   followChanges,
-  type MirrorReports,
+  type ReportState,
   type MoveOptions,
-  NO_MIRROR_REPORTS,
+  NO_REPORT_STATE,
   reportOf,
   sendReports,
   type UnsyncedReason,
@@ -343,7 +343,7 @@ export const kushiServerAdapter = (
   /** The changes not yet sent, oldest first. */
   let pending: PendingChange[] = [];
   /** The changes waiting reported as not synced, and the reports not sent yet. */
-  let reports: MirrorReports = NO_MIRROR_REPORTS;
+  let reports: ReportState = NO_REPORT_STATE;
   /**
    * A version Kushi was given for a change made offline, and the server's
    * version it became once sent: the note Kushi holds is that version.
@@ -667,7 +667,7 @@ export const kushiServerAdapter = (
 
   // Reports (回報) of changes the server will not take ------------------------
 
-  const keepReports = async (next: MirrorReports) => {
+  const keepReports = async (next: ReportState) => {
     reports = next;
     await cache.writeReports(reports);
   };

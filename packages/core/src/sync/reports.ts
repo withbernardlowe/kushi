@@ -3,7 +3,15 @@
 // them again later; the server logs each ID once, so sending one twice is
 // safe. The sync engine reports the files it leaves unsynced; the web
 // app's offline queue and imports report through the same function.
-import { type Report, REPORTS_MAX, type ReportEvent, type ServerVault } from "./protocol.ts";
+import { isRecord } from "../lib/record/index.ts";
+import { parseReport } from "./http-server-vault.ts";
+import {
+  type Report,
+  REPORTS_MAX,
+  type ReportEvent,
+  type ServerVault,
+  type UnsyncedReason,
+} from "./protocol.ts";
 
 /** The most reports a client keeps waiting; past it, the oldest go. */
 export const UNSENT_REPORTS_MAX = 1000;
@@ -34,4 +42,42 @@ export const sendReports = async (
     if (sent._tag === "Err") return waiting.slice(start);
   }
   return [];
+};
+
+/** A file a client reported (回報) as not synced, and why, not yet reported resolved. */
+export type ReportedUnsynced = {
+  readonly path: string;
+  readonly reason: UnsyncedReason["_tag"];
+};
+
+/**
+ * What a client has reported to the activity log and not yet resolved, and
+ * the reports it could not send yet: kept (with a folder's sync state, or
+ * in the browser) so that, after a restart too, nothing is reported twice
+ * and nothing made offline is lost.
+ */
+export type ReportState = {
+  readonly reported: readonly ReportedUnsynced[];
+  readonly unsent: readonly Report[];
+};
+
+/** A client that has reported nothing yet. */
+export const NO_REPORT_STATE: ReportState = { reported: [], unsent: [] };
+
+/** The report state in `value`, parsed JSON; nothing reported when it is not one. */
+export const parseReportState = (value: unknown): ReportState => {
+  if (!isRecord(value)) return NO_REPORT_STATE;
+  const reported = Array.isArray(value["reported"])
+    ? value["reported"].flatMap((entry: unknown): ReportedUnsynced[] => {
+        if (!isRecord(entry) || typeof entry["path"] !== "string") return [];
+        const reason = entry["reason"];
+        return reason === "TooLarge" || reason === "ServerFailed"
+          ? [{ path: entry["path"], reason }]
+          : [];
+      })
+    : [];
+  const unsent = Array.isArray(value["unsent"])
+    ? value["unsent"].flatMap((entry: unknown) => parseReport(entry) ?? [])
+    : [];
+  return { reported, unsent };
 };

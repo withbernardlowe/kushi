@@ -12,11 +12,11 @@ import {
   type ContentHash,
   type Cursor,
   type ListEntry,
-  type MirrorReports,
-  NO_MIRROR_REPORTS,
+  type ReportState,
+  NO_REPORT_STATE,
   type ServerVersion,
 } from "@kushi/core/sync/index.ts";
-import { parseMirrorReports } from "@kushi/core/sync/local-state.ts";
+import { parseReportState } from "@kushi/core/sync/reports.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 
 /** A note as last downloaded or sent: its text, and the server's version of it. */
@@ -75,8 +75,8 @@ export interface LocalCache {
    * The changes waiting that were reported (回報) as not synced, and the
    * reports not sent yet: kept so that a page loaded again reports nothing twice.
    */
-  readonly readReports: () => Promise<MirrorReports>;
-  readonly writeReports: (reports: MirrorReports) => Promise<void>;
+  readonly readReports: () => Promise<ReportState>;
+  readonly writeReports: (reports: ReportState) => Promise<void>;
 }
 
 /** A cache kept in memory only: for tests, and where nothing is to outlive the page. */
@@ -84,7 +84,7 @@ export const memoryCache = (): LocalCache => {
   let listing: CachedListing | undefined;
   const notes = new Map<NotePath, CachedNote>();
   let pending: readonly PendingChange[] = [];
-  let reports = NO_MIRROR_REPORTS;
+  let reports = NO_REPORT_STATE;
   return {
     readListing: async () => listing,
     writeListing: async (value) => {
@@ -328,8 +328,8 @@ export const indexedDbCache = (database: string, vault: string): LocalCache => {
         [REPORTS],
         "readonly",
         async (transaction) =>
-          parseMirrorReports(await settled(transaction.objectStore(REPORTS).get(vault))),
-        NO_MIRROR_REPORTS,
+          parseReportState(await settled(transaction.objectStore(REPORTS).get(vault))),
+        NO_REPORT_STATE,
       ),
     writeReports: (reports) =>
       run(

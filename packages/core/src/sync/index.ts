@@ -54,10 +54,7 @@ export {
   type MirrorError,
   type MirrorOptions,
   type MirrorReport,
-  type MirrorReports,
-  NO_MIRROR_REPORTS,
   pruneExcludedOnServer,
-  type ReportedUnsynced,
   type SkippedPath,
   type SkipReason,
   syncMirror,
@@ -65,7 +62,15 @@ export {
   type UnsyncedReason,
 } from "./mirror.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
-export { reportOf, sendReports, UNSENT_REPORTS_MAX } from "./reports.ts";
+export {
+  NO_REPORT_STATE,
+  parseReportState,
+  type ReportedUnsynced,
+  reportOf,
+  type ReportState,
+  sendReports,
+  UNSENT_REPORTS_MAX,
+} from "./reports.ts";
 export {
   API_VERSION,
   type ChangeEvent,

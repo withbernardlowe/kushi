@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { localStateText, parseLocalSyncState } from "@kushi/core/sync/local-state.ts";
-import { NO_MIRROR_REPORTS } from "@kushi/core/sync/mirror.ts";
+import { NO_REPORT_STATE } from "@kushi/core/sync/reports.ts";
 import { nodeStore } from "./store.ts";
 
 const roots: string[] = [];
@@ -66,7 +66,7 @@ test("a folder's binding and state are in the Local Copy's format, which the app
     cursor: "c-42",
     base: { files: { "a.md": "aaa" }, folders: [] },
     skipped: [],
-    reports: NO_MIRROR_REPORTS,
+    reports: NO_REPORT_STATE,
   });
 
   const local = join(folder, ".kushi", "local");
@@ -79,6 +79,6 @@ test("a folder's binding and state are in the Local Copy's format, which the app
     cursor: "c-42",
     base: { files: { "a.md": "aaa" }, folders: [] },
     skipped: [],
-    reports: NO_MIRROR_REPORTS,
+    reports: NO_REPORT_STATE,
   });
 });
