@@ -46,11 +46,9 @@ export const namedActivity = async (
     const kind = key === undefined ? "device" : "integrationKey";
     return name === undefined ? { kind } : { kind, name };
   };
-  const entries = logged.entries.map(({ id, at, actor, event }): ActivityEntry => ({
-    id,
-    at,
+  const entries = logged.entries.map(({ actor, ...entry }): ActivityEntry => ({
+    ...entry,
     actor: named(actor),
-    event,
   }));
   const last = entries.at(-1);
   const { problems } = logged;

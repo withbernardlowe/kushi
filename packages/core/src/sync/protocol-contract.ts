@@ -1065,20 +1065,30 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       vi.setSystemTime(Date.now() + ms);
     };
 
-    /** Each entry as `<minutes after start> <who> <what>`, newest first. */
+    /**
+     * Each entry as `<minutes after start> <who>: <what>`, newest first; a
+     * merged entry's time as `<first>–<last>`, and the notes a rename
+     * rewrote after it.
+     */
     const described = (entries: readonly ActivityEntry[], start: number): string[] =>
-      entries.map(({ at, actor, event }) => {
+      entries.map(({ at, since, actor, event }) => {
         const who = `${actor.kind === "device" ? "" : "key "}${actor.name ?? "?"}`;
         const what =
           event.type === "moveFile" || event.type === "moveFolder"
-            ? `${event.type} ${event.from} -> ${event.to}`
+            ? `${event.type} ${event.from} -> ${event.to}${event.rewritten === undefined ? "" : ` rewrote ${event.rewritten.join(", ")}`}`
             : event.type === "write"
               ? `write ${event.path} ${event.reason}`
               : event.type === "conflictCopy"
                 ? `conflictCopy ${event.path} of ${event.from}`
                 : `${event.type} ${event.kind} ${event.path}`;
-        return `${(at - start) / MINUTE} ${who}: ${what}`;
+        const when = `${since === undefined ? "" : `${(since - start) / MINUTE}–`}${(at - start) / MINUTE}`;
+        return `${when} ${who}: ${what}`;
       });
+
+    /** Saves `text` to `path` on `server` over what is there. */
+    const save = async (server: ServerVault, path: string, text: string) => {
+      unwrap(await server.write(notePath(path), bytes(text), await versionAt(server, path)));
+    };
 
     test("has nothing for what the vault held before", async () => {
       const server = await open({ files: { "a.md": "一", "日記/b.md": "" }, folders: ["空的"] });
@@ -1109,41 +1119,79 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         `4 ${opened}: delete file 舊.md`,
         `3 ${opened}: moveFolder 封存 -> 舊的`,
         `2 ${opened}: moveFile 日記/a.md -> 封存/a.md`,
-        `2 ${opened}: create folder 封存`,
         `1 ${opened}: write 日記/a.md edit`,
         `0 ${opened}: create file 日記/a.md`,
-        `0 ${opened}: create folder 日記`,
       ]);
     });
 
-    test("logs every save as an entry of its own", async () => {
+    test("merges saves to a file by one device, each less than ten minutes after the last, into one entry", async () => {
       const { opened } = hooks.deviceNames;
       const server = await open({ files: { "a.md": "" } });
       const start = Date.now();
-      for (const text of ["一", "二", "三"]) {
-        await server.write(notePath("a.md"), bytes(text), await versionAt(server, "a.md"));
+      for (const text of ["一", "二", "三", "四"]) {
+        await save(server, "a.md", text);
+        later(9 * MINUTE);
       }
+      later(1 * MINUTE);
+      await save(server, "a.md", "五");
+
       expect(described(unwrap(await server.activity()).entries, start)).toEqual([
-        `0 ${opened}: write a.md edit`,
-        `0 ${opened}: write a.md edit`,
+        `37 ${opened}: write a.md edit`,
+        `0–27 ${opened}: write a.md edit`,
+      ]);
+    });
+
+    test("starts a new entry for a save by another device, or between saves to another file", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "", "b.md": "" } });
+      const other = await hooks.anotherDevice(server);
+      const start = Date.now();
+      await save(server, "a.md", "一");
+      later(1 * MINUTE);
+      await save(other, "a.md", "二");
+      later(1 * MINUTE);
+      await save(server, "a.md", "三");
+      later(1 * MINUTE);
+      await save(server, "b.md", "四");
+      later(1 * MINUTE);
+      await save(server, "a.md", "五");
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual([
+        `4 ${opened}: write a.md edit`,
+        `3 ${opened}: write b.md edit`,
+        `2 ${opened}: write a.md edit`,
+        `1 ${another}: write a.md edit`,
         `0 ${opened}: write a.md edit`,
       ]);
     });
 
-    test("logs the notes a rename rewrote the links of, and a file put back from the trash as created", async () => {
+    test("logs a rename with the notes it rewrote the links of, and a file put back from the trash as created", async () => {
       const { opened } = hooks.deviceNames;
-      const server = await open({ files: { "想法.md": "", "a.md": "[[想法]]", "b.md": "" } });
+      const server = await open({
+        files: { "想法.md": "", "b.md": "[[想法]]", "a.md": "[[想法]]", "c.md": "" },
+      });
       const start = Date.now();
-      unwrap(await server.move(notePath("想法.md"), notePath("靈感.md"), { links: "rewrite" }));
-      unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+      unwrap(
+        await server.move(notePath("想法.md"), notePath("靈感/點子.md"), { links: "rewrite" }),
+      );
+      unwrap(await server.deleteFile(notePath("c.md"), await versionAt(server, "c.md")));
       const [trashed] = unwrap(await server.trash());
       unwrap(await server.restoreTrashed(trashed?.id ?? panic("nothing in the trash")));
       expect(described(unwrap(await server.activity()).entries, start)).toEqual([
-        `0 ${opened}: create file b.md`,
-        `0 ${opened}: delete file b.md`,
-        `0 ${opened}: write a.md renameLinks`,
-        `0 ${opened}: moveFile 想法.md -> 靈感.md`,
+        `0 ${opened}: create file c.md`,
+        `0 ${opened}: delete file c.md`,
+        `0 ${opened}: moveFile 想法.md -> 靈感/點子.md rewrote a.md, b.md`,
       ]);
+    });
+
+    test("leaves the merging to what it reads: the change log keeps every save", async () => {
+      const server = await open({ files: { "a.md": "" } });
+      const { cursor } = unwrap(await server.list());
+      for (const text of ["一", "二", "三"]) await save(server, "a.md", text);
+
+      const changes = unwrap(await server.changesSince(cursor));
+      expect(changes.changes.map((event) => event.type)).toEqual(["write", "write", "write"]);
+      expect(unwrap(await server.activity()).entries).toHaveLength(1);
     });
 
     test("is the same for every device, each change named by the device that made it", async () => {
@@ -1266,6 +1314,69 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         "b.md",
         "a.md",
       ]);
+    });
+
+    test("pages over merged entries, so saves that span a page stay one entry", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: {} });
+      const start = Date.now();
+      unwrap(await server.create(notePath("a.md"), bytes("")));
+      later(1 * MINUTE);
+      for (const text of ["一", "二", "三", "四"]) {
+        later(1 * MINUTE);
+        await save(server, "a.md", text);
+      }
+      later(1 * MINUTE);
+      unwrap(await server.create(notePath("b.md"), bytes("")));
+
+      const pages: string[][] = [];
+      let before: string | undefined;
+      do {
+        const page = unwrap(
+          await server.activity(before === undefined ? { limit: 1 } : { limit: 1, before }),
+        );
+        pages.push(described(page.entries, start));
+        before = page.next;
+      } while (before !== undefined);
+
+      expect(pages).toEqual([
+        [`6 ${opened}: create file b.md`],
+        [`2–5 ${opened}: write a.md edit`],
+        [`0 ${opened}: create file a.md`],
+      ]);
+    });
+
+    test("never merges a conflict copy, nor saves across one, and reads it alone with the problems", async () => {
+      const { opened } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "" } });
+      const start = Date.now();
+      for (const text of ["一", "二"]) {
+        later(1 * MINUTE);
+        await save(server, "a.md", text);
+      }
+      later(1 * MINUTE);
+      unwrap(
+        await server.create(notePath("a 衝突副本.md"), bytes("乙"), {
+          conflictOf: notePath("a.md"),
+        }),
+      );
+      for (const text of ["三", "四"]) {
+        later(1 * MINUTE);
+        await save(server, "a.md", text);
+      }
+
+      const all = unwrap(await server.activity());
+      const problems = unwrap(await server.activity({ problems: true, limit: 1 }));
+
+      expect(described(all.entries, start)).toEqual([
+        `4–5 ${opened}: write a.md edit`,
+        `3 ${opened}: conflictCopy a 衝突副本.md of a.md`,
+        `1–2 ${opened}: write a.md edit`,
+      ]);
+      expect(described(problems.entries, start)).toEqual([
+        `3 ${opened}: conflictCopy a 衝突副本.md of a.md`,
+      ]);
+      expect([all.problems, problems.problems, problems.next]).toEqual([1, 1, undefined]);
     });
   });
 

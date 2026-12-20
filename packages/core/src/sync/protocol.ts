@@ -284,17 +284,33 @@ export type ActivityEvent =
   | { readonly type: "write"; readonly path: NotePath; readonly reason: ChangeReason }
   /** A file went to the trash, or an empty folder went away. */
   | { readonly type: "delete"; readonly kind: "file" | "folder"; readonly path: NotePath }
-  /** A file moved. */
-  | { readonly type: "moveFile"; readonly from: NotePath; readonly to: NotePath }
-  /** A folder moved with everything in it. */
-  | { readonly type: "moveFolder"; readonly from: NotePath; readonly to: NotePath };
+  /** A file moved; `rewritten`, when the move changed links, the notes whose links it rewrote. */
+  | {
+      readonly type: "moveFile";
+      readonly from: NotePath;
+      readonly to: NotePath;
+      readonly rewritten?: readonly NotePath[];
+    }
+  /** A folder moved with everything in it; `rewritten` as for a file. */
+  | {
+      readonly type: "moveFolder";
+      readonly from: NotePath;
+      readonly to: NotePath;
+      readonly rewritten?: readonly NotePath[];
+    };
 
-/** One entry of the activity log: what happened, when, and who did it. */
+/**
+ * One entry of the activity log: what happened, when, and who did it. A
+ * run of saves to a file is one entry (see `mergedActivity`), and so is a
+ * rename with the links it rewrote and the folders it made.
+ */
 export type ActivityEntry = {
   /** Opaque: the server makes it, and a client only sends it back (`ActivityQuery.before`). */
   readonly id: string;
-  /** When it happened, in milliseconds since the epoch. */
+  /** When it happened, in milliseconds since the epoch: the last of the saves it merges. */
   readonly at: number;
+  /** When the first of the saves it merges happened; absent when it is one change. */
+  readonly since?: number;
   readonly actor: ActivityActor;
   readonly event: ActivityEvent;
 };

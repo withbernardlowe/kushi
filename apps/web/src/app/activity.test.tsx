@@ -22,7 +22,7 @@ const at = (day: number, hours: number, minutes: number) =>
   new Date(2026, 11, day, hours, minutes).getTime();
 
 /** The conflict copy the CLI made of today's diary. */
-const COPY = "日記/2026-12-10（Kushi 衝突 12-10 08.52）.md";
+const COPY = "日記/2026-12-10（Kushi 衝突 12-10 09.05）.md";
 
 /**
  * A vault on a memory server whose clock `setNow` sets, with a few
@@ -31,7 +31,15 @@ const COPY = "日記/2026-12-10（Kushi 衝突 12-10 08.52）.md";
 const vaultWithActivity = async () => {
   let now = TODAY.getTime();
   const server: MemoryServerVault = createMemoryServerVault(
-    { files: { "草稿/想法.md": "想法", "日記/2026-12-10.md": "" } },
+    {
+      files: {
+        "草稿/想法.md": "想法",
+        "草稿/點子.md": "",
+        "讀書會.md": "[[點子]]",
+        "日記/2026-12-09.md": "[[點子]]",
+        "日記/2026-12-10.md": "",
+      },
+    },
     { device: "Kushi · macOS 上的 Chrome", now: () => now },
   );
   const must = <T,>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
@@ -45,15 +53,24 @@ const vaultWithActivity = async () => {
   now = at(9, 10, 48);
   const cli = server.asDevice("Kushi CLI · macOS");
   must(await cli.deleteFile(notePath("草稿/想法.md"), await versionOf("草稿/想法.md")));
-  now = at(10, 8, 40);
-  must(
-    await server.write(
-      notePath("日記/2026-12-10.md"),
-      encodeUtf8("今天"),
-      await versionOf("日記/2026-12-10.md"),
-    ),
-  );
-  now = at(10, 8, 52);
+  now = at(9, 16, 20);
+  must(await cli.move(notePath("草稿/點子.md"), notePath("草稿/靈感.md"), { links: "rewrite" }));
+  for (const [minutes, text] of [
+    [40, "今天"],
+    [48, "今天下雨"],
+    [57, "今天下雨，"],
+    [64, "今天下雨，在家"],
+  ] as const) {
+    now = at(10, 8, minutes);
+    must(
+      await server.write(
+        notePath("日記/2026-12-10.md"),
+        encodeUtf8(text),
+        await versionOf("日記/2026-12-10.md"),
+      ),
+    );
+  }
+  now = at(10, 9, 5);
   must(
     await cli.create(notePath(COPY), encodeUtf8("在 CLI 寫的"), {
       conflictOf: notePath("日記/2026-12-10.md"),
@@ -91,25 +108,28 @@ describe("the activity log", () => {
         day: "今天 · 12 月 10 日",
         entries: [
           [
-            "08:52",
+            "09:05",
             `日記/2026-12-10.md 兩邊都改過，這台裝置的版本另存成 ${COPY}`,
             "Kushi CLI · macOS",
           ],
-          ["08:40", "改了 日記/2026-12-10.md", "Kushi · macOS 上的 Chrome"],
+          ["09:04", "改了 日記/2026-12-10.md", "08:40–09:04", "Kushi · macOS 上的 Chrome"],
         ],
       },
       {
         day: "昨天 · 12 月 9 日",
         entries: [
+          [
+            "16:20",
+            "把 草稿/點子.md 改名成 草稿/靈感.md，並更新了 2 篇筆記裡的連結",
+            "日記/2026-12-09.md讀書會.md",
+            "Kushi CLI · macOS",
+          ],
           ["10:48", "刪除 草稿/想法.md", "在垃圾桶裡，30 天內可以還原。", "Kushi CLI · macOS"],
         ],
       },
       {
         day: "12 月 8 日",
-        entries: [
-          ["21:03", "建立 專案/活動紀錄.md", "整合金鑰「早晨排程」"],
-          ["21:03", "建立目錄 專案", "整合金鑰「早晨排程」"],
-        ],
+        entries: [["21:03", "建立 專案/活動紀錄.md", "整合金鑰「早晨排程」"]],
       },
     ]);
   });
@@ -121,6 +141,23 @@ describe("the activity log", () => {
     expect(document.querySelector(".activity-log")?.lastElementChild?.textContent).toBe(
       "更早的紀錄超過 90 天，已經清掉。",
     );
+  });
+
+  test("lists the notes a rename rewrote the links of under it, each opening its note", async () => {
+    const { router } = await openActivity();
+    const rename = page.getByRole("listitem").filter({ hasText: "改名成 草稿/靈感.md" });
+    const rewritten = rename.getByRole("list", { name: "更新了連結的筆記" });
+
+    await expect.element(rewritten).toBeVisible();
+    expect(
+      rewritten
+        .getByRole("listitem")
+        .elements()
+        .map((each) => each.textContent),
+    ).toEqual(["日記/2026-12-09.md", "讀書會.md"]);
+    await userEvent.click(rewritten.getByRole("link", { name: "讀書會.md" }));
+
+    await expect.poll(() => addressOf(router)).toBe("/n/讀書會.md");
   });
 
   test("a path opens its file", async () => {
@@ -170,7 +207,7 @@ describe("the activity log", () => {
         day: "今天 · 12 月 10 日",
         entries: [
           [
-            "08:52",
+            "09:05",
             `日記/2026-12-10.md 兩邊都改過，這台裝置的版本另存成 ${COPY}`,
             "Kushi CLI · macOS",
           ],
@@ -257,7 +294,7 @@ describe("the sync status's 活動紀錄", () => {
     const { router } = await openActivity("/");
 
     const details = await openSyncStatus();
-    await expect.element(details.getByText("最近：08:52 另存 1 份衝突副本")).toBeVisible();
+    await expect.element(details.getByText("最近：09:05 另存 1 份衝突副本")).toBeVisible();
     await userEvent.click(details.getByRole("link", { name: "活動紀錄" }));
 
     await expect.poll(() => addressOf(router)).toBe("/activity");

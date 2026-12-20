@@ -42,7 +42,7 @@ import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { changesKeptSince, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
-import { activityEventOf, isProblem } from "./activity.ts";
+import { activityEventOf, isProblem, mergedActivity } from "./activity.ts";
 
 /** What a vault on the memory server starts with: files (content by path) and empty folders. */
 export type MemoryServerSeed = {
@@ -119,6 +119,10 @@ export type MemoryServerVault = ServerVault & {
  * network, for the tests of the app, the CLI and the sync core.
  * Behaves like the real server (see `describeProtocolContract`).
  */
+/** Whether two changes were made by the same device or key, as the activity log merges them. */
+const sameActor = (one: ActivityActor, other: ActivityActor): boolean =>
+  one.kind === other.kind && one.name === other.name;
+
 export const createMemoryServerVault = (
   seed: MemoryServerSeed,
   {
@@ -511,14 +515,13 @@ export const createMemoryServerVault = (
           .slice(forgotten, Math.max(before, forgotten))
           .filter((entry) => query.problems !== true || isProblem(entry.event))
           .toReversed();
-        const limit = activityLimit(query);
-        const page = older.slice(0, limit);
-        const last = page.at(-1);
+        const page = mergedActivity(older, activityLimit(query), sameActor);
+        const last = page.entries.at(-1);
         const problems = activity.slice(forgotten).filter((entry) => isProblem(entry.event)).length;
         return ok(
-          older.length > limit && last !== undefined
-            ? { entries: page, next: last.id, problems }
-            : { entries: page, problems },
+          page.more && last !== undefined
+            ? { entries: page.entries, next: last.id, problems }
+            : { entries: page.entries, problems },
         );
       },
     };

@@ -2,7 +2,7 @@
 // each a time, a sentence whose paths are links, details, and who made it.
 // No React here, so the wording stays in one place as more kinds of entry
 // come (merged edits, conflict copies, reports).
-import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { folderOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { isProblem } from "@kushi/core/sync/activity.ts";
 import type { ActivityActor, ActivityEntry } from "@kushi/core/sync/protocol.ts";
 
@@ -19,6 +19,8 @@ export type EntryView = {
   readonly sentence: readonly SentencePart[];
   /** A line under the sentence, absent when there is nothing more to say. */
   readonly detail?: string;
+  /** Files listed under it, each opening its file: the notes a rename rewrote the links of. */
+  readonly list?: { readonly label: string; readonly paths: readonly NotePath[] };
   /** Who made it. */
   readonly actor: string;
   /** Whether it is a problem (問題), marked as one. */
@@ -66,27 +68,59 @@ export const actorLabel = (actor: ActivityActor): string => {
   return actor.name ?? "已撤銷授權的裝置";
 };
 
+/** How a move reads: 改名成 when it stays in its folder, 搬到 when it leaves it. */
+const movedTo = (from: NotePath, to: NotePath): string =>
+  folderOf(from) === folderOf(to) ? "改名成" : "搬到";
+
+/** What a move adds when it rewrote links: the sentence's end, and the list under it. */
+const rewrote = (
+  rewritten: readonly NotePath[] | undefined,
+): { end: SentencePart[]; list?: EntryView["list"] } =>
+  rewritten === undefined || rewritten.length === 0
+    ? { end: [] }
+    : {
+        end: [text(`，並更新了 ${rewritten.length} 篇筆記裡的連結`)],
+        list: { label: "更新了連結的筆記", paths: rewritten },
+      };
+
 /** What happened, in a sentence, and what more there is to say. */
-const told = (entry: ActivityEntry, now: Date): { sentence: SentencePart[]; detail?: string } => {
+const told = (
+  entry: ActivityEntry,
+  now: Date,
+): { sentence: SentencePart[]; detail?: string; list?: EntryView["list"] } => {
   const { event } = entry;
   switch (event.type) {
     case "create":
       return event.kind === "file"
         ? { sentence: [text("建立 "), file(event.path)] }
         : { sentence: [text(`建立目錄 ${event.path}`)] };
-    case "write":
-      return event.reason === "renameLinks"
-        ? { sentence: [text("改了 "), file(event.path)], detail: "改名時更新了裡面的連結" }
-        : { sentence: [text("改了 "), file(event.path)] };
+    case "write": {
+      if (event.reason === "renameLinks") {
+        return { sentence: [text("改了 "), file(event.path)], detail: "改名時更新了裡面的連結" };
+      }
+      // Saves merged into one entry tell the time they span.
+      const since = entry.since === undefined ? undefined : timeLabel(new Date(entry.since));
+      const until = timeLabel(new Date(entry.at));
+      const sentence = [text("改了 "), file(event.path)];
+      return since === undefined || since === until
+        ? { sentence }
+        : { sentence, detail: `${since}–${until}` };
+    }
     case "delete":
       if (event.kind === "folder") return { sentence: [text(`刪除目錄 ${event.path}`)] };
       return now.getTime() - entry.at < TRASH_KEPT_MS
         ? { sentence: [text(`刪除 ${event.path}`)], detail: "在垃圾桶裡，30 天內可以還原。" }
         : { sentence: [text(`刪除 ${event.path}`)] };
-    case "moveFile":
-      return { sentence: [text(`把 ${event.from} 搬到 `), file(event.to)] };
-    case "moveFolder":
-      return { sentence: [text(`把目錄 ${event.from} 搬到 ${event.to}`)] };
+    case "moveFile": {
+      const { end, list } = rewrote(event.rewritten);
+      const sentence = [text(`把 ${event.from} ${movedTo(event.from, event.to)} `), file(event.to)];
+      return { sentence: [...sentence, ...end], ...(list === undefined ? {} : { list }) };
+    }
+    case "moveFolder": {
+      const { end, list } = rewrote(event.rewritten);
+      const sentence = [text(`把目錄 ${event.from} ${movedTo(event.from, event.to)} ${event.to}`)];
+      return { sentence: [...sentence, ...end], ...(list === undefined ? {} : { list }) };
+    }
     case "conflictCopy":
       return {
         sentence: [file(event.from), text(" 兩邊都改過，這台裝置的版本另存成 "), file(event.path)],
@@ -102,12 +136,13 @@ export const daysOf = (entries: readonly ActivityEntry[], now: Date): DayView[] 
   for (const entry of entries) {
     const date = new Date(entry.at);
     const label = dayLabel(date, now);
-    const { sentence, detail } = told(entry, now);
+    const { sentence, detail, list } = told(entry, now);
     const view: EntryView = {
       id: entry.id,
       time: timeLabel(date),
       sentence,
       ...(detail === undefined ? {} : { detail }),
+      ...(list === undefined ? {} : { list }),
       actor: actorLabel(entry.actor),
       problem: isProblem(entry.event),
     };
