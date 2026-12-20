@@ -514,3 +514,36 @@
   font: var(--ui-section);
   color: var(--ink-meta);
 }
+
+/* 活動紀錄 at the foot of the details: the link, the latest entry summed up after it. */
+.sync-details-activity {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+
+/* A link, as a file's name in the details reads. */
+.sync-details-link {
+  color: var(--ink);
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+
+  &:hover {
+    text-decoration-color: currentcolor;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-item);
+  }
+}
+
+.sync-details-summary {
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}

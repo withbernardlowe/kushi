@@ -203,6 +203,8 @@ describe("importing by dropping files on the file tree", () => {
     await userEvent.click(page.getByRole("button", { name: /^匯入中/ }));
     await expect.poll(detailsText).toContain("正在匯入「a.md」等 2 項");
     await expect.poll(detailsText).toMatch(/1 \/ 2 個檔案/);
+    // A vault on this computer has no activity log to link to.
+    expect(page.getByRole("link", { name: "活動紀錄" }).query()).toBeNull();
 
     release();
     await expect.poll(noticeText).toBe("已把 2 篇筆記匯入「工作」。");
