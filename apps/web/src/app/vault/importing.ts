@@ -273,7 +273,8 @@ export const importInto = async (
     read: async (from): AsyncResult<Uint8Array<ArrayBuffer>, DroppedFileUnreadable | OverLimit> => {
       const file = pending.dropped.files.get(from);
       const to = destinations.get(from);
-      if (file === undefined || to === undefined) return err(new DroppedFileUnreadable(from));
+      // The plan is made of the dropped files, each with where it goes.
+      if (file === undefined || to === undefined) return panic(`${from} is not in the plan`);
       // Over the attachment's limit, it is too large whatever it holds: not read at all.
       if (limits !== undefined && file.size > limits.attachment) {
         return refuse(to, limits.attachment);
@@ -300,7 +301,7 @@ export const importInto = async (
       path: file.to,
       reason:
         limit === undefined
-          ? { _tag: whyFailed.get(file.to) ?? "Unreadable" }
+          ? { _tag: whyFailed.get(file.to) ?? panic(`Why ${file.to} failed is not known`) }
           : { _tag: "TooLarge", size: file.size, limit },
     };
   });
