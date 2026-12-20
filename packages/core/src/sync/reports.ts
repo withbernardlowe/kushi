@@ -1,0 +1,37 @@
+// Sending reports (回報) to the activity log: what only a client knows. A
+// client keeps the reports it could not send yet (離線時先排隊) and sends
+// them again later; the server logs each ID once, so sending one twice is
+// safe. The sync engine reports the files it leaves unsynced; the web
+// app's offline queue and imports report through the same function.
+import { type Report, REPORTS_MAX, type ReportEvent, type ServerVault } from "./protocol.ts";
+
+/** The most reports a client keeps waiting; past it, the oldest go. */
+export const UNSENT_REPORTS_MAX = 1000;
+
+/**
+ * A report of `event`, which happened at `at` (milliseconds since the
+ * epoch), with an ID of its own: unique enough that no two reports to a
+ * vault share one.
+ */
+export const reportOf = (event: ReportEvent, at: number): Report => ({
+  id: `${at.toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
+  at,
+  event,
+});
+
+/**
+ * Sends `unsent` to `remote`, the oldest first, `REPORTS_MAX` at a time,
+ * and gives back those it could not send, to send later: none when all
+ * got there. What is waiting is at most `UNSENT_REPORTS_MAX`.
+ */
+export const sendReports = async (
+  remote: ServerVault,
+  unsent: readonly Report[],
+): Promise<readonly Report[]> => {
+  const waiting = unsent.slice(-UNSENT_REPORTS_MAX);
+  for (let start = 0; start < waiting.length; start += REPORTS_MAX) {
+    const sent = await remote.report(waiting.slice(start, start + REPORTS_MAX));
+    if (sent._tag === "Err") return waiting.slice(start);
+  }
+  return [];
+};

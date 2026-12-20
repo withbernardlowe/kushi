@@ -265,7 +265,7 @@ export const localCopyAdapter = (
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
       state = readSyncState(folder);
       const opened = yield* await local;
-      const { base } = yield* await state;
+      const { base, reports } = yield* await state;
       const first = Object.keys(base.files).length === 0 && base.folders.length === 0;
       if (!first && downloading) {
         downloading = false;
@@ -278,6 +278,8 @@ export const localCopyAdapter = (
         remote: server,
         base,
         now,
+        reports,
+        folderName: folder.name,
         onProgress: (done: number, total: number) => {
           if (first) {
             progress = options.uploading === true ? { done, total, up: true } : { done, total };
@@ -291,6 +293,7 @@ export const localCopyAdapter = (
         cursor: report.cursor,
         base: report.base,
         skipped: report.skipped,
+        reports: report.reports,
       };
       state = Promise.resolve(ok(next));
       yield* await writeSyncState(folder, next);

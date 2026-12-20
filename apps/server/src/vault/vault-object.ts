@@ -20,11 +20,16 @@ import {
   type AppendResult,
   type ErrorBody,
   parseChangeEvent,
+  parseReport,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { changesKeptSince, keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
 import {
   activityEventOf,
+  activityId,
+  activityPlace,
+  isProblem,
   mergedActivity,
+  newestFirst,
   type LoggedChange,
   type MergedChange,
 } from "@kushi/core/sync/activity.ts";
@@ -36,6 +41,7 @@ import type {
   ListEntry,
   Listing,
   ReadNote,
+  Report,
   Moved,
   MoveOptions,
   RewrittenNote,
@@ -959,12 +965,34 @@ export class VaultObject extends DurableObject {
   }
 
   /**
+   * Logs `reports` (回報) sent by `actor`, as `ServerVault.report` tells:
+   * once each by ID, at their time or now when that is later, none older
+   * than the activity log keeps.
+   */
+  report(reports: readonly Report[], actor: string): void {
+    const now = Date.now();
+    const since = changesKeptSince(now);
+    for (const { id, at, event } of reports) {
+      if (at < since) continue;
+      this.sql.exec(
+        `INSERT INTO reports (id, actor, at, event, problem) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        id,
+        actor,
+        Math.min(at, now),
+        JSON.stringify(event),
+        isProblem(event) ? 1 : 0,
+      );
+    }
+  }
+
+  /**
    * A page of the activity log (活動紀錄), newest first: up to `limit` of
-   * the changes logged before the entry `before` (from the newest when
-   * undefined) with who made them and when, and whether older ones remain.
-   * Changes logged before the vault kept who and when are left out. With
-   * `problems`, only the problems (`isProblem`); either way, how many
-   * problems the whole log holds.
+   * the changes logged, with who made them and when, and the reports sent,
+   * before the entry `before` (from the newest when undefined), and whether
+   * older ones remain. Changes logged before the vault kept who and when are
+   * left out. With `problems`, only the problems (`isProblem`); either way,
+   * how many problems the whole log holds.
    */
   activity(
     before: string | undefined,
@@ -974,37 +1002,68 @@ export class VaultObject extends DurableObject {
     this.forgetOldChanges();
     // The newest change outlives the 90 days (see `forgetOldChanges`), but not here.
     const keptFrom = changesKeptSince(Date.now());
-    const counted = this.sql
-      .exec<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM changes WHERE ${LOGGED_ACTIVITY} AND at >= ? AND ${A_PROBLEM}`,
-        keptFrom,
-      )
-      .one().count;
-    const below = before === undefined ? Number.MAX_SAFE_INTEGER : Number(before);
-    if (!Number.isSafeInteger(below)) return { entries: [], more: false, problems: counted };
-    // The cursor reads rows as they are asked for, so merging stops reading
+    this.sql.exec("DELETE FROM reports WHERE at < ?", keptFrom);
+    const counted =
+      this.sql
+        .exec<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM changes WHERE ${LOGGED_ACTIVITY} AND at >= ? AND ${A_PROBLEM}`,
+          keptFrom,
+        )
+        .one().count +
+      this.sql
+        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM reports WHERE problem = 1")
+        .one().count;
+    const place =
+      before === undefined
+        ? { at: Number.MAX_SAFE_INTEGER, log: "report" as const, seq: Number.MAX_SAFE_INTEGER }
+        : activityPlace(before);
+    if (place === undefined) return { entries: [], more: false, problems: counted };
+    // Changes are logged in time order, so before a change is before its
+    // place in the log; before a report, at or before its time.
+    const [changesBefore, changeBound] =
+      place.log === "change" ? ["seq < ?", place.seq] : ["at <= ?", place.at];
+    // The cursors read rows as they are asked for, so merging stops reading
     // once it has the page.
-    const rows = this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+    const changeRows = this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
       `SELECT seq, event, actor, at FROM changes
-       WHERE seq < ? AND ${LOGGED_ACTIVITY} AND at >= ? ${problems ? `AND ${A_PROBLEM}` : ""}
+       WHERE ${changesBefore} AND ${LOGGED_ACTIVITY} AND at >= ? ${problems ? `AND ${A_PROBLEM}` : ""}
        ORDER BY seq DESC`,
-      below,
+      changeBound,
       keptFrom,
     );
+    const reportRows = this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+      `SELECT seq, event, actor, at FROM reports
+       WHERE (at < ? OR (at = ? AND seq < ?)) ${problems ? "AND problem = 1" : ""}
+       ORDER BY at DESC, seq DESC`,
+      place.at,
+      place.at,
+      // At the same time, a report reads before a change, and after a later report.
+      place.log === "report" ? place.seq : 0,
+    );
     const changes = function* (): Generator<LoggedChange<string>> {
-      for (const row of rows) {
+      for (const row of changeRows) {
         const stored: unknown = JSON.parse(row.event);
         const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
         yield {
-          id: String(row.seq),
+          id: activityId({ at: row.at, log: "change", seq: row.seq }),
           at: row.at,
           actor: row.actor,
           event: activityEventOf(event, deletedKindOf(stored)),
         };
       }
     };
+    const reports = function* (): Generator<LoggedChange<string>> {
+      for (const row of reportRows) {
+        const id = activityId({ at: row.at, log: "report", seq: row.seq });
+        const event: unknown = JSON.parse(row.event);
+        const report =
+          parseReport({ id, at: row.at, event }) ??
+          panic(`A logged report is broken: ${row.event}`);
+        yield { id, at: row.at, actor: row.actor, event: report.event };
+      }
+    };
     return {
-      ...mergedActivity(changes(), limit, (one, other) => one === other),
+      ...mergedActivity(newestFirst(changes(), reports()), limit, (one, other) => one === other),
       problems: counted,
     };
   }

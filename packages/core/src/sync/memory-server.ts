@@ -28,6 +28,7 @@ import {
   type ChangeListener,
   type ContentHash,
   CursorExpired,
+  Forbidden,
   type HistoryVersion,
   type ListEntry,
   type ReadNote,
@@ -35,6 +36,7 @@ import {
   type ServerVault,
   type ServerVersion,
   NotInTrash,
+  REPORTS_MAX,
   TooLarge,
   VersionConflict,
 } from "./protocol.ts";
@@ -42,7 +44,15 @@ import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { changesKeptSince, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
-import { activityEventOf, isProblem, mergedActivity } from "./activity.ts";
+import {
+  activityEventOf,
+  activityId,
+  activityPlace,
+  isOlder,
+  isProblem,
+  mergedActivity,
+  newestFirst,
+} from "./activity.ts";
 
 /** What a vault on the memory server starts with: files (content by path) and empty folders. */
 export type MemoryServerSeed = {
@@ -157,6 +167,11 @@ export const createMemoryServerVault = (
   const cursorAt = (seen: number): string => (era === 0 ? String(seen) : `${era}.${seen}`);
   /** The activity log: each change of `log` with who made it and when, oldest first. */
   const activity: ActivityEntry[] = [];
+  /** The reports devices sent (回報), in the order they came, each as an entry of the activity log. */
+  let reports: ActivityEntry[] = [];
+  /** The IDs of the reports logged, so one sent again is logged once. */
+  const reported = new Set<string>();
+  let lastReport = 0;
   /** How many of the oldest changes, in `log` and `activity`, are forgotten: see `CHANGES_KEPT_MS`. */
   let forgotten = 0;
   /** Forgets the changes made before what the change log keeps. */
@@ -185,7 +200,9 @@ export const createMemoryServerVault = (
   const logged = (event: ChangeEvent, actor: ActivityActor, deleted?: "file" | "folder") => {
     log.push(event);
     const told: ActivityEvent = activityEventOf(event, deleted);
-    activity.push({ id: String(activity.length + 1), at: clock(), actor, event: told });
+    const at = clock();
+    const id = activityId({ at, log: "change", seq: activity.length + 1 });
+    activity.push({ id, at, actor, event: told });
     push();
   };
 
@@ -510,19 +527,47 @@ export const createMemoryServerVault = (
       },
       activity: async (query = {}) => {
         forgetOldChanges();
-        const before = query.before === undefined ? activity.length : Number(query.before) - 1;
-        const older = activity
-          .slice(forgotten, Math.max(before, forgotten))
-          .filter((entry) => query.problems !== true || isProblem(entry.event))
-          .toReversed();
-        const page = mergedActivity(older, activityLimit(query), sameActor);
+        const since = changesKeptSince(clock());
+        reports = reports.filter((entry) => entry.at >= since);
+        const changes = activity.slice(forgotten);
+        const problems = [...changes, ...reports].filter((entry) => isProblem(entry.event)).length;
+        const before = query.before === undefined ? undefined : activityPlace(query.before);
+        if (query.before !== undefined && before === undefined)
+          return ok({ entries: [], problems });
+        const placeOf = (entry: ActivityEntry) =>
+          activityPlace(entry.id) ?? panic(`An activity ID is broken: ${entry.id}`);
+        const kept = (entry: ActivityEntry) =>
+          (before === undefined || isOlder(placeOf(entry), before)) &&
+          (query.problems !== true || isProblem(entry.event));
+        const reportsNewestFirst = reports
+          .filter(kept)
+          .toSorted((one, other) => (isOlder(placeOf(one), placeOf(other)) ? 1 : -1));
+        const page = mergedActivity(
+          newestFirst(changes.filter(kept).toReversed(), reportsNewestFirst),
+          activityLimit(query),
+          sameActor,
+        );
         const last = page.entries.at(-1);
-        const problems = activity.slice(forgotten).filter((entry) => isProblem(entry.event)).length;
         return ok(
           page.more && last !== undefined
             ? { entries: page.entries, next: last.id, problems }
             : { entries: page.entries, problems },
         );
+      },
+      report: async (sent) => {
+        if (actor.kind === "integrationKey") return err(new Forbidden());
+        if (sent.length > REPORTS_MAX) return panic(`${sent.length} reports sent at once`);
+        const now = clock();
+        const since = changesKeptSince(now);
+        for (const { id, at, event } of sent) {
+          if (reported.has(id) || at < since) continue;
+          reported.add(id);
+          lastReport += 1;
+          const loggedAt = Math.min(at, now);
+          const entryId = activityId({ at: loggedAt, log: "report", seq: lastReport });
+          reports.push({ id: entryId, at: loggedAt, actor, event });
+        }
+        return ok(undefined);
       },
     };
   };
