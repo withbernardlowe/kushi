@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
-import type { ActivityEvent } from "@kushi/core/sync/protocol.ts";
+import type { ActivityEvent, ResolvedHow } from "@kushi/core/sync/protocol.ts";
 import { daysOf, latestSummary, type SentencePart } from "./activity-view.ts";
 
 const NOW = new Date(2026, 11, 10, 9, 30);
@@ -101,10 +101,15 @@ describe("a report (回報) of a file that did not sync", () => {
   });
 
   test("resolved: says how, and is no problem", () => {
-    const resolved = (how: "synced" | "excluded" | "deleted") =>
+    const resolved = (how: ResolvedHow) =>
       shown({ type: "resolved", path: notePath("附件/講座錄影.mp4"), how });
 
-    expect([resolved("synced"), resolved("excluded"), resolved("deleted")]).toEqual([
+    expect([
+      resolved("synced"),
+      resolved("excluded"),
+      resolved("deleted"),
+      resolved("reasonChanged"),
+    ]).toEqual([
       { sentence: "〈附件/講座錄影.mp4〉 已同步", detail: undefined, problem: false },
       {
         sentence: "〈附件/講座錄影.mp4〉 不再同步",
@@ -112,6 +117,11 @@ describe("a report (回報) of a file that did not sync", () => {
         problem: false,
       },
       { sentence: "附件/講座錄影.mp4 刪掉了，不必再同步", detail: undefined, problem: false },
+      {
+        sentence: "〈附件/講座錄影.mp4〉 沒同步的原因變了",
+        detail: "新的原因在較新的那一筆。",
+        problem: false,
+      },
     ]);
   });
 
@@ -125,6 +135,9 @@ describe("a report (回報) of a file that did not sync", () => {
     ).toBe("最近：09:12 1 個檔案沒同步");
     expect(summary({ type: "resolved", path: notePath("a.mp4"), how: "synced" })).toBe(
       "最近：09:12 1 個檔案已同步",
+    );
+    expect(summary({ type: "resolved", path: notePath("a.mp4"), how: "reasonChanged" })).toBe(
+      "最近：09:12 1 個檔案沒同步的原因變了",
     );
   });
 });

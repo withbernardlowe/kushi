@@ -11,6 +11,7 @@ import type {
   ActivityEntry,
   ImportFailedReason,
   ReportEvent,
+  ResolvedHow,
 } from "@kushi/core/sync/protocol.ts";
 
 /** A piece of an entry's sentence: text, or a path that opens its file. */
@@ -128,7 +129,10 @@ const importedTold = (
   return { sentence, list: { label: "沒匯入的檔案", items } };
 };
 
-/** What a report (回報) of a file that did not sync says, and what more there is to say. */
+/**
+ * What a report (回報) says, a file that did not sync, one no longer so, or
+ * an import done, and what more there is to say.
+ */
 const reported = (
   event: ReportEvent,
   vaultName: string,
@@ -162,6 +166,11 @@ const reported = (
         case "deleted":
           // Gone, so not a link.
           return { sentence: [text(`${event.path} 刪掉了，不必再同步`)] };
+        case "reasonChanged":
+          return {
+            sentence: [file(event.path), text(" 沒同步的原因變了")],
+            detail: "新的原因在較新的那一筆。",
+          };
         default:
           return unreachable(event.how);
       }
@@ -218,7 +227,7 @@ const told = (
     case "imported":
       return reported(event, vaultName);
     default:
-      return { sentence: [] };
+      return unreachable(event);
   }
 };
 
@@ -258,8 +267,23 @@ const counted = (kind: "file" | "folder", path: NotePath): string => {
   return path.endsWith(".md") ? "1 篇筆記" : "1 個檔案";
 };
 
+/** How a resolved report is summed up after what it was about. */
+const resolvedSummed = (how: ResolvedHow): string => {
+  switch (how) {
+    case "synced":
+      return "已同步";
+    case "excluded":
+    case "deleted":
+      return "不再同步";
+    case "reasonChanged":
+      return "沒同步的原因變了";
+    default:
+      return unreachable(how);
+  }
+};
+
 /** What happened, said short enough for the sync status: no paths, only how many. */
-const summed = (entry: ActivityEntry): string | undefined => {
+const summed = (entry: ActivityEntry): string => {
   const { event } = entry;
   switch (event.type) {
     case "create":
@@ -277,22 +301,21 @@ const summed = (entry: ActivityEntry): string | undefined => {
     case "unsynced":
       return `${counted("file", event.path)}${event.reason._tag === "TooLarge" ? "沒同步" : "同步失敗"}`;
     case "resolved":
-      return `${counted("file", event.path)}${event.how === "synced" ? "已同步" : "不再同步"}`;
+      return `${counted("file", event.path)}${resolvedSummed(event.how)}`;
     case "imported":
       return `匯入 ${event.imported} 個檔案${event.notImported === 0 ? "" : `，${event.notImported} 個沒匯入`}`;
     default:
-      return undefined;
+      return unreachable(event);
   }
 };
 
 /**
  * The latest entry of the log, summed up after the sync status's link to
  * it, as seen `now`: 「最近：09:12 改了 1 篇筆記」, the day before the time
- * when it was not today. Undefined for a kind of entry this app does not know.
+ * when it was not today.
  */
-export const latestSummary = (entry: ActivityEntry, now: Date): string | undefined => {
+export const latestSummary = (entry: ActivityEntry, now: Date): string => {
   const what = summed(entry);
-  if (what === undefined) return undefined;
   const date = new Date(entry.at);
   const daysAgo = Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
   const day = daysAgo === 0 ? "" : daysAgo === 1 ? "昨天 " : `${dateLabel(date, now)} `;

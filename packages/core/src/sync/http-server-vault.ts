@@ -45,6 +45,7 @@ import {
   type ReadNote,
   type Report,
   type ReportEvent,
+  type ResolvedHow,
   type Moved,
   NotInTrash,
   type RequestError,
@@ -360,24 +361,30 @@ const parseActivityActor = (value: unknown): ActivityActor | undefined => {
 const parseFileOrFolder = (value: unknown): "file" | "folder" | undefined =>
   value === "file" || value === "folder" ? value : undefined;
 
+/** How many of something: a whole number, not negative. */
+const countAt = (record: Record<string, unknown>, key: string): number | undefined => {
+  const number = record[key];
+  return typeof number === "number" && Number.isSafeInteger(number) && number >= 0
+    ? number
+    : undefined;
+};
+
+/** A file too large for the server, `size` bytes over `limit`, as JSON gives it. */
+const parseTooLarge = (
+  value: Record<string, unknown>,
+): Extract<UnsyncedReason, { _tag: "TooLarge" }> | undefined => {
+  const size = countAt(value, "size");
+  const limit = countAt(value, "limit");
+  return size === undefined || limit === undefined ? undefined : { _tag: "TooLarge", size, limit };
+};
+
 const parseUnsyncedReason = (value: unknown): UnsyncedReason | undefined => {
   if (!isRecord(value)) return undefined;
-  const count = (key: string) => {
-    const number = value[key];
-    return typeof number === "number" && Number.isSafeInteger(number) && number >= 0
-      ? number
-      : undefined;
-  };
   switch (value["_tag"]) {
-    case "TooLarge": {
-      const size = count("size");
-      const limit = count("limit");
-      return size === undefined || limit === undefined
-        ? undefined
-        : { _tag: "TooLarge", size, limit };
-    }
+    case "TooLarge":
+      return parseTooLarge(value);
     case "ServerFailed": {
-      const status = count("status");
+      const status = countAt(value, "status");
       return status === undefined ? undefined : { _tag: "ServerFailed", status };
     }
     default:
@@ -388,28 +395,11 @@ const parseUnsyncedReason = (value: unknown): UnsyncedReason | undefined => {
 /** The longest folder name a report of a file not synced tells. */
 const KEPT_IN_MAX = 255;
 
-/**
- * What a client reported (回報), as JSON gives it; undefined when it is not
- * one, or of a kind this code does not know.
- */
-/** How many of something: a whole number, not negative. */
-const countAt = (record: Record<string, unknown>, key: string): number | undefined => {
-  const number = record[key];
-  return typeof number === "number" && Number.isSafeInteger(number) && number >= 0
-    ? number
-    : undefined;
-};
-
 const parseImportFailedReason = (value: unknown): ImportFailedReason | undefined => {
   if (!isRecord(value)) return undefined;
   switch (value["_tag"]) {
-    case "TooLarge": {
-      const size = countAt(value, "size");
-      const limit = countAt(value, "limit");
-      return size === undefined || limit === undefined
-        ? undefined
-        : { _tag: "TooLarge", size, limit };
-    }
+    case "TooLarge":
+      return parseTooLarge(value);
     case "Unreadable":
     case "Exists":
     case "WriteFailed":
@@ -446,6 +436,19 @@ const parseImported = (value: Record<string, unknown>): ReportEvent | undefined 
   return folder === undefined ? undefined : { ...event, folder };
 };
 
+const RESOLVED_HOWS: readonly unknown[] = [
+  "synced",
+  "excluded",
+  "deleted",
+  "reasonChanged",
+] satisfies readonly ResolvedHow[];
+
+const isResolvedHow = (value: unknown): value is ResolvedHow => RESOLVED_HOWS.includes(value);
+
+/**
+ * What a client reported (回報), as JSON gives it; undefined when it is not
+ * one, or of a kind this code does not know.
+ */
 const parseReportEvent = (value: unknown): ReportEvent | undefined => {
   if (!isRecord(value)) return undefined;
   if (value["type"] === "imported") return parseImported(value);
@@ -462,7 +465,7 @@ const parseReportEvent = (value: unknown): ReportEvent | undefined => {
     }
     case "resolved": {
       const how = value["how"];
-      if (how !== "synced" && how !== "excluded" && how !== "deleted") return undefined;
+      if (!isResolvedHow(how)) return undefined;
       return { type: "resolved", path, how };
     }
     default:

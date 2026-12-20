@@ -1,10 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type {
   ActivityEntry,
-  ActivityPage,
   ActivityQuery,
+  ReadActivity,
   RequestError,
 } from "@kushi/core/sync/protocol.ts";
 import { daysOf, type SentencePart } from "./activity-view.ts";
@@ -39,7 +38,7 @@ type Filter = "all" | "problems";
 export const ActivityLog = (props: {
   readonly vaultName: string;
   /** Reads a page of the log from the server. */
-  readonly read: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+  readonly read: ReadActivity;
   /** The time now, which tells 今天 and 昨天 and whether a deleted file is still in the trash. */
   readonly now: () => Date;
 }) => {
@@ -88,7 +87,7 @@ export const ActivityLog = (props: {
 /** The log's entries, read when shown, and a page more each time asked. */
 const Entries = (props: {
   readonly vaultName: string;
-  readonly read: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+  readonly read: ReadActivity;
   readonly now: () => Date;
   /** What it says when there is nothing to show. */
   readonly empty: string;
@@ -202,7 +201,7 @@ const Entries = (props: {
           </button>
         </div>
       )}
-      {loaded._tag === "Loaded" && loaded.next === undefined && (
+      {loaded._tag === "Loaded" && loaded.next === undefined && loaded.entries.length > 0 && (
         <p className="activity-note">更早的紀錄超過 90 天，已經清掉。</p>
       )}
     </>

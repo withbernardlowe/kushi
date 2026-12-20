@@ -10,6 +10,7 @@ import {
   Forbidden,
   type Report,
   type ReportEvent,
+  type ResolvedHow,
   type ActivityEntry,
   type ListEntry,
   type ServerVault,
@@ -1150,7 +1151,7 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       ]);
     });
 
-    test("starts a new entry for a save by another device, or between saves to another file", async () => {
+    test("merges saves by one device across what other devices, other files and reports log between them", async () => {
       const { opened, another } = hooks.deviceNames;
       const server = await open({ files: { "a.md": "", "b.md": "" } });
       const other = await hooks.anotherDevice(server);
@@ -1163,14 +1164,59 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       later(1 * MINUTE);
       await save(server, "b.md", "四");
       later(1 * MINUTE);
+      unwrap(
+        await server.report([
+          {
+            id: "r1",
+            at: Date.now(),
+            event: { type: "resolved", path: notePath("錄影.mp4"), how: "synced" },
+          },
+        ]),
+      );
+      later(1 * MINUTE);
       await save(server, "a.md", "五");
 
       expect(described(unwrap(await server.activity()).entries, start)).toEqual([
-        `4 ${opened}: write a.md edit`,
+        `0–5 ${opened}: write a.md edit`,
+        `4 ${opened}: resolved 錄影.mp4 synced`,
         `3 ${opened}: write b.md edit`,
-        `2 ${opened}: write a.md edit`,
         `1 ${another}: write a.md edit`,
-        `0 ${opened}: write a.md edit`,
+      ]);
+    });
+
+    test("pages over saves merged across other entries: each entry once, a merged one never split", async () => {
+      const { opened, another } = hooks.deviceNames;
+      const server = await open({ files: { "a.md": "", "b.md": "" } });
+      const other = await hooks.anotherDevice(server);
+      const start = Date.now();
+      // a.md saved every 4 minutes for half an hour, b.md by both devices in between.
+      for (let minute = 0; minute <= 32; minute += 4) {
+        await save(server, "a.md", `a${minute}`);
+        later(1 * MINUTE);
+        await save(minute % 16 === 0 ? server : other, "b.md", `b${minute}`);
+        later(3 * MINUTE);
+      }
+      const all = described(unwrap(await server.activity()).entries, start);
+
+      for (const limit of [1, 2, 3]) {
+        const read: string[] = [];
+        let before: string | undefined;
+        do {
+          const page = unwrap(
+            await server.activity(before === undefined ? { limit } : { limit, before }),
+          );
+          expect(page.entries.length).toBeLessThanOrEqual(limit);
+          read.push(...described(page.entries, start));
+          before = page.next;
+        } while (before !== undefined);
+        expect(read).toEqual(all);
+      }
+      expect(all).toEqual([
+        `33 ${opened}: write b.md edit`,
+        `0–32 ${opened}: write a.md edit`,
+        `5–29 ${another}: write b.md edit`,
+        `17 ${opened}: write b.md edit`,
+        `1 ${opened}: write b.md edit`,
       ]);
     });
 
@@ -1386,6 +1432,17 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         `3 ${opened}: conflictCopy a 衝突副本.md of a.md`,
       ]);
       expect([all.problems, problems.problems, problems.next]).toEqual([1, 1, undefined]);
+      // A page at a time, the saves on either side of it stay apart too.
+      const paged: string[] = [];
+      let before: string | undefined;
+      do {
+        const page = unwrap(
+          await server.activity(before === undefined ? { limit: 1 } : { limit: 1, before }),
+        );
+        paged.push(...described(page.entries, start));
+        before = page.next;
+      } while (before !== undefined);
+      expect(paged).toEqual(described(all.entries, start));
     });
   });
 
@@ -1480,6 +1537,31 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 synced`,
         `0 ${hooks.deviceNames.opened}: unsynced 錄影.mp4 TooLarge`,
       ]);
+    });
+
+    test("logs each way a file can stop being not synced", async () => {
+      const server = await open({ files: {} });
+      const start = Date.now();
+      const resolved = (id: string, how: ResolvedHow): Report => ({
+        id,
+        at: start,
+        event: { type: "resolved", path: notePath("錄影.mp4"), how },
+      });
+
+      unwrap(
+        await server.report([
+          resolved("r1", "synced"),
+          resolved("r2", "excluded"),
+          resolved("r3", "deleted"),
+          resolved("r4", "reasonChanged"),
+        ]),
+      );
+
+      expect(described(unwrap(await server.activity()).entries, start)).toEqual(
+        ["reasonChanged", "deleted", "excluded", "synced"].map(
+          (how) => `0 ${hooks.deviceNames.opened}: resolved 錄影.mp4 ${how}`,
+        ),
+      );
     });
 
     test("logs a report from later than now as made now", async () => {

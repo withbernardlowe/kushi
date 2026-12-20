@@ -22,7 +22,12 @@ import {
   parseChangeEvent,
   parseReport,
 } from "@kushi/core/sync/http-server-vault.ts";
-import { changesKeptSince, keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
+import {
+  changesKeptSince,
+  HISTORY_STEP_MS,
+  keptSince,
+  startsNewVersion,
+} from "@kushi/core/sync/history.ts";
 import {
   activityEventOf,
   activityId,
@@ -468,12 +473,13 @@ export class VaultObject extends DurableObject {
   }
 
   /**
-   * Forgets what is kept no longer: files in the trash for 30 days, and an
-   * attachment's versions saved 30 days ago, except its newest. A note's
-   * versions stay for good. Attachments themselves stay in R2, which every
-   * vault shares by content.
+   * Forgets what is kept no longer: files in the trash for 30 days, an
+   * attachment's versions saved 30 days ago, except its newest, and the
+   * changes and reports logged 90 days ago. A note's versions stay for good.
+   * Attachments themselves stay in R2, which every vault shares by content.
    */
   private purge(): void {
+    this.forgetOldChanges();
     const since = keptSince(Date.now());
     this.sql.exec("DELETE FROM trash WHERE deleted_at < ?", since);
     this.sql.exec(
@@ -566,14 +572,18 @@ export class VaultObject extends DurableObject {
    * logged before changes had a time. The newest change stays whatever its
    * age: the cursor counts to it, and a client that saw it still follows on.
    * Changes are logged in time order, so the ones forgotten are the oldest.
+   * The reports made 90 days ago go too. `purge` runs it, and so does each
+   * read of the logs, which a vault no one writes to would not purge.
    */
   private forgetOldChanges(): void {
+    const keptFrom = changesKeptSince(Date.now());
     this.sql.exec(
       `DELETE FROM changes WHERE seq < COALESCE(
          (SELECT MIN(seq) FROM changes WHERE at >= ?),
          (SELECT MAX(seq) FROM changes))`,
-      changesKeptSince(Date.now()),
+      keptFrom,
     );
+    this.sql.exec("DELETE FROM reports WHERE at < ?", keptFrom);
   }
 
   /**
@@ -886,17 +896,17 @@ export class VaultObject extends DurableObject {
     });
   }
 
-  createFolder(path: NotePath, device = ""): Outcome<null> {
+  createFolder(path: NotePath, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
-      this.addFolders([...place.value, path], device);
+      this.addFolders([...place.value, path], actor);
       return done(null);
     });
   }
 
   /** Deletes the file at `path`, if it is still at `expected`, into the trash. */
-  deleteFile(path: NotePath, expected: ServerVersion, device = ""): Outcome<null> {
+  deleteFile(path: NotePath, expected: ServerVersion, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "file" || row.hash === null) return refused("not_found");
@@ -911,7 +921,7 @@ export class VaultObject extends DurableObject {
       );
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
       this.sql.exec("DELETE FROM links WHERE source = ?", path);
-      this.log({ type: "delete", path }, device, "file");
+      this.log({ type: "delete", path }, actor, "file");
       return done(null);
     });
   }
@@ -949,7 +959,7 @@ export class VaultObject extends DurableObject {
     });
   }
 
-  deleteFolder(path: NotePath, device = ""): Outcome<null> {
+  deleteFolder(path: NotePath, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "directory") return refused("not_found");
@@ -959,7 +969,7 @@ export class VaultObject extends DurableObject {
         .toArray();
       if (inside.length > 0) return refused("folder_not_empty");
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
-      this.log({ type: "delete", path }, device, "folder");
+      this.log({ type: "delete", path }, actor, "folder");
       return done(null);
     });
   }
@@ -1002,7 +1012,6 @@ export class VaultObject extends DurableObject {
     this.forgetOldChanges();
     // The newest change outlives the 90 days (see `forgetOldChanges`), but not here.
     const keptFrom = changesKeptSince(Date.now());
-    this.sql.exec("DELETE FROM reports WHERE at < ?", keptFrom);
     const counted =
       this.sql
         .exec<{ count: number }>(
@@ -1040,8 +1049,23 @@ export class VaultObject extends DurableObject {
       // At the same time, a report reads before a change, and after a later report.
       place.log === "report" ? place.seq : 0,
     );
-    const changes = function* (): Generator<LoggedChange<string>> {
-      for (const row of changeRows) {
+    // What is logged at or after `before`, which may hold saves an entry read before has.
+    const newerRows =
+      before === undefined || problems
+        ? []
+        : this.sql.exec<{ seq: number; event: string; actor: string; at: number }>(
+            `SELECT seq, event, actor, at FROM changes
+             WHERE ${place.log === "change" ? "seq >= ?" : "at > ?"} AND at < ?
+               AND ${LOGGED_ACTIVITY} AND at >= ?
+             ORDER BY seq DESC`,
+            place.log === "change" ? place.seq : place.at,
+            place.at + HISTORY_STEP_MS,
+            keptFrom,
+          );
+    const loggedChanges = function* (
+      rows: Iterable<{ seq: number; event: string; actor: string; at: number }>,
+    ): Generator<LoggedChange<string>> {
+      for (const row of rows) {
         const stored: unknown = JSON.parse(row.event);
         const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
         yield {
@@ -1063,7 +1087,12 @@ export class VaultObject extends DurableObject {
       }
     };
     return {
-      ...mergedActivity(newestFirst(changes(), reports()), limit, (one, other) => one === other),
+      ...mergedActivity(
+        newestFirst(loggedChanges(changeRows), reports()),
+        limit,
+        (one, other) => one === other,
+        loggedChanges(newerRows),
+      ),
       problems: counted,
     };
   }

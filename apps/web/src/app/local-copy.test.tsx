@@ -27,7 +27,7 @@ import {
 import {
   DEFAULT_IGNORE_TEXT,
   type MemoryServerSeed,
-  NO_MIRROR_REPORTS,
+  NO_REPORT_STATE,
   ServerFailed,
   ServerUnreachable,
   type SizeLimits,
@@ -604,7 +604,8 @@ describe("同步到電腦上的目錄", () => {
           folders: ["日記"],
         },
         skipped: [],
-        reports: NO_MIRROR_REPORTS,
+        reports: NO_REPORT_STATE,
+        unsentConflictCopies: {},
       }),
     );
     await signIn(server, device);
@@ -698,7 +699,7 @@ describe("同步到電腦上的目錄", () => {
     expect(await changesOn(server, before)).toEqual(["moveFile a.md→甲.md"]);
   });
 
-  test("a note changed in the folder while Kushi has changes not saved yet keeps both, the copy on the server too", async () => {
+  test("a note changed in the folder while Kushi has changes not saved yet keeps both, the copy on the server too, logged as one", async () => {
     const server = newServer();
     const device = await newDevice();
     const { clock } = await signIn(server, device);
@@ -715,6 +716,10 @@ describe("同步到電腦上的目錄", () => {
       .toHaveLength(1);
     const copy = (await pathsOn(server)).find((path) => path.includes("衝突")) ?? "";
     expect(await textOn(server, copy)).toBe("# 新甲\n");
+    const problems = await server.vault("日記本").activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([{ type: "conflictCopy", path: copy, from: "a.md" }]);
   });
 
   test("a browser without a directory picker does not offer it", async () => {

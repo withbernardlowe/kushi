@@ -8,12 +8,10 @@ import { LOCAL_STATE_FOLDER } from "./excluded-paths.ts";
 import {
   EMPTY_MIRROR_BASE,
   type MirrorBase,
-  type MirrorReports,
-  NO_MIRROR_REPORTS,
-  type ReportedUnsynced,
   type SkippedPath,
+  type UnsentConflictCopies,
 } from "./mirror.ts";
-import { parseReport } from "./http-server-vault.ts";
+import { NO_REPORT_STATE, parseReportState, type ReportState } from "./reports.ts";
 
 /** The binding's file, from the folder's root. */
 export const LOCAL_BINDING_PATH = `${LOCAL_STATE_FOLDER}/binding.json`;
@@ -30,14 +28,17 @@ export type LocalSyncState = {
   /** What the last sync left as it was. */
   readonly skipped: readonly SkippedPath[];
   /** What the syncs reported (回報) and not yet resolved, and the reports not sent yet. */
-  readonly reports: MirrorReports;
+  readonly reports: ReportState;
+  /** The conflict copies to mark as such when they go to the server. */
+  readonly unsentConflictCopies: UnsentConflictCopies;
 };
 
 export const EMPTY_LOCAL_SYNC_STATE: LocalSyncState = {
   cursor: undefined,
   base: EMPTY_MIRROR_BASE,
   skipped: [],
-  reports: NO_MIRROR_REPORTS,
+  reports: NO_REPORT_STATE,
+  unsentConflictCopies: {},
 };
 
 /** A binding or a sync state as the file holds it: indented JSON ending in a newline. */
@@ -74,23 +75,14 @@ const parseSkipped = (value: unknown): SkippedPath[] =>
       })
     : [];
 
-/** What a client reported (回報) and has yet to send, as JSON gives it; nothing when it is not that. */
-export const parseMirrorReports = (value: unknown): MirrorReports => {
-  if (!isRecord(value)) return NO_MIRROR_REPORTS;
-  const reported = Array.isArray(value["reported"])
-    ? value["reported"].flatMap((entry: unknown): ReportedUnsynced[] => {
-        if (!isRecord(entry) || typeof entry["path"] !== "string") return [];
-        const reason = entry["reason"];
-        return reason === "TooLarge" || reason === "ServerFailed"
-          ? [{ path: entry["path"], reason }]
-          : [];
-      })
-    : [];
-  const unsent = Array.isArray(value["unsent"])
-    ? value["unsent"].flatMap((entry: unknown) => parseReport(entry) ?? [])
-    : [];
-  return { reported, unsent };
-};
+const parseUnsentConflictCopies = (value: unknown): UnsentConflictCopies =>
+  isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      )
+    : {};
 
 /** The sync state in `value`, parsed JSON; undefined when it is not one. */
 export const parseLocalSyncState = (value: unknown): LocalSyncState | undefined => {
@@ -109,6 +101,7 @@ export const parseLocalSyncState = (value: unknown): LocalSyncState | undefined 
     cursor: typeof cursor === "string" ? cursor : undefined,
     base: { files, folders },
     skipped: parseSkipped(value["skipped"]),
-    reports: parseMirrorReports(value["reports"]),
+    reports: parseReportState(value["reports"]),
+    unsentConflictCopies: parseUnsentConflictCopies(value["unsentConflictCopies"]),
   };
 };

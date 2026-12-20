@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
-import { type MirrorReports, NO_MIRROR_REPORTS } from "@kushi/core/sync/index.ts";
+import { type ReportState, NO_REPORT_STATE } from "@kushi/core/sync/index.ts";
 import { indexedDbCache } from "./local-cache.ts";
 
 const databases: string[] = [];
@@ -21,7 +21,7 @@ afterEach(async () => {
   );
 });
 
-const REPORTS: MirrorReports = {
+const REPORTS: ReportState = {
   reported: [{ path: "a.md", reason: "TooLarge" }],
   unsent: [
     {
@@ -42,7 +42,7 @@ describe("the reports a local cache keeps", () => {
     await indexedDbCache(name, "vault").writeReports(REPORTS);
 
     expect(await indexedDbCache(name, "vault").readReports()).toEqual(REPORTS);
-    expect(await indexedDbCache(name, "another").readReports()).toEqual(NO_MIRROR_REPORTS);
+    expect(await indexedDbCache(name, "another").readReports()).toEqual(NO_REPORT_STATE);
   });
 
   test("are kept in a cache made before there were any, its changes waiting kept too", async () => {

@@ -5,12 +5,7 @@
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
-import type {
-  ActivityPage,
-  ActivityQuery,
-  ReportEvent,
-  RequestError,
-} from "@kushi/core/sync/protocol.ts";
+import type { ReadActivity, ReportEvent } from "@kushi/core/sync/protocol.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/mirror.ts";
 
 /** Stops what a subscription started. */
@@ -151,7 +146,7 @@ export interface RemoteStatus {
    * A page of the vault's activity log (活動紀錄) on the server, newest
    * first (see `ServerVault.activity`). Absent where there is none.
    */
-  readonly activity?: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
+  readonly activity?: ReadActivity;
   /**
    * Reports (回報) to the vault's activity log what only this device knows,
    * as an import's result; kept while the server cannot be reached, and

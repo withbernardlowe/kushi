@@ -148,6 +148,22 @@ describe("the activity log", () => {
     );
   });
 
+  test("with nothing to show, says so, without the note on what is older", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "" } });
+    await renderApp(
+      "/activity",
+      fakeVaultSource({ start: { _tag: "Ready", vault: kushiServerVault("日記本", server) } }),
+    );
+
+    await expect.element(page.getByText("還沒有任何紀錄。")).toBeVisible();
+    expect(page.getByText("更早的紀錄超過 90 天，已經清掉。").query()).toBeNull();
+
+    await userEvent.click(page.getByRole("button", { name: /只看問題/ }));
+
+    await expect.element(page.getByText("沒有問題。")).toBeVisible();
+    expect(page.getByText("更早的紀錄超過 90 天，已經清掉。").query()).toBeNull();
+  });
+
   test("lists the notes a rename rewrote the links of under it, each opening its note", async () => {
     const { router } = await openActivity();
     const rename = page.getByRole("listitem").filter({ hasText: "改名成 草稿/靈感.md" });
@@ -452,5 +468,19 @@ describe("the sync status's 活動紀錄", () => {
     await expect.poll(() => addressOf(router)).toBe("/activity");
     await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
     expect(page.getByRole("dialog", { name: "同步狀態" }).query()).toBeNull();
+  });
+
+  test("is the last thing in the details, after the note on the folder on this computer too", async () => {
+    const vault = await vaultWithActivity();
+    // As a vault synced to a folder on this computer shows its sync status.
+    const synced = { ...vault, remote: { ...vault.remote, localFolder: "日記本" } };
+    await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault: synced } }), {
+      clock: createManualClock(TODAY),
+    });
+
+    const details = await openSyncStatus();
+    await expect.element(details.getByText(/kushi sync --watch/)).toBeVisible();
+
+    expect(details.element().lastElementChild?.querySelector("a")?.textContent).toBe("活動紀錄");
   });
 });
