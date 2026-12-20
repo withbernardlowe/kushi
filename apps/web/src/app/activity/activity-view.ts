@@ -138,6 +138,8 @@ const summed = (entry: ActivityEntry): string | undefined => {
       return `搬了 ${counted("file", event.to)}`;
     case "moveFolder":
       return `搬了 ${counted("folder", event.to)}`;
+    case "conflictCopy":
+      return "另存 1 份衝突副本";
     default:
       return undefined;
   }
