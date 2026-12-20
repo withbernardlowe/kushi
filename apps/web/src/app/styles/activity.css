@@ -1,0 +1,131 @@
+/* ActivityLog (docs/design-system.md): the activity log in the main area. A
+   column like the note's, a heading, then the entries day by day: each a
+   time, a faint dot, and its lines. Values come from tokens.css. */
+.activity-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-inline-size: 40rem;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-6) var(--space-7);
+  font: var(--ui-body);
+  color: var(--ink);
+
+  & p {
+    margin: 0;
+  }
+}
+
+.activity-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+
+  & h1 {
+    margin: 0;
+    font: var(--ui-body);
+    font-size: 1.5em;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  & p {
+    color: var(--ink-quote);
+  }
+}
+
+.activity-note {
+  color: var(--ink-meta);
+}
+
+.activity-failed,
+.activity-more {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.activity-day {
+  display: flex;
+  flex-direction: column;
+
+  & h2 {
+    margin: 0;
+    padding-block-end: var(--space-2);
+    border-block-end: 1px solid var(--line);
+    font: var(--ui-section);
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+
+  & ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.activity-entry {
+  display: grid;
+  grid-template-columns: 3em 1em minmax(0, 1fr);
+  column-gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  line-height: 1.5;
+}
+
+.activity-time {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A plain entry's mark; a problem's (later) is a warn triangle in its place. */
+.activity-dot {
+  justify-self: center;
+  align-self: start;
+  inline-size: 5px;
+  block-size: 5px;
+  margin-block-start: calc(0.75em - 2.5px);
+  border-radius: var(--radius-full);
+  background: var(--ink-faint);
+}
+
+.activity-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.activity-what {
+  overflow-wrap: anywhere;
+}
+
+.activity-detail {
+  color: var(--ink-quote);
+}
+
+.activity-actor {
+  font: var(--ui-section);
+  line-height: 1.5;
+  color: var(--ink-meta);
+}
+
+/* A path in a sentence: a link, ink text over a faint underline. */
+.activity-path {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+
+  &:hover {
+    text-decoration-color: currentcolor;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-item);
+  }
+}

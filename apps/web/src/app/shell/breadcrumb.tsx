@@ -1,4 +1,4 @@
-import { useParams } from "@tanstack/react-router";
+import { useMatch, useParams } from "@tanstack/react-router";
 import { Fragment } from "react";
 import { parseNotePath, splitExtension } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
@@ -7,11 +7,13 @@ import { useVault } from "../vault/vault-context.ts";
 /**
  * Where the open note is: its folders, then its name, none of them links
  * (AppShell in docs/design-system.md). Before a note is picked, the vault's
- * name.
+ * name; on the activity log, 活動紀錄.
  */
 export const Breadcrumb = () => {
   const vault = useVault();
   const { _splat: raw } = useParams({ strict: false });
+  const onActivity = useMatch({ from: "/activity", shouldThrow: false }) !== undefined;
+  if (onActivity) return <p className="breadcrumb">活動紀錄</p>;
   const segments = match(parseNotePath(raw ?? ""), {
     Ok: ({ value }): readonly string[] | undefined => value.split("/"),
     Err: () => undefined,

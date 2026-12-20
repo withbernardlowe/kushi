@@ -90,6 +90,8 @@ export type MemoryServerOptions = {
    * `asDevice`, as the activity log shows it; "memory" by default.
    */
   readonly device?: string;
+  /** The time now, in milliseconds since the epoch, which the activity log records; `Date.now` by default. */
+  readonly now?: () => number;
 };
 
 /** A vault on the memory server: the sync protocol, and what tests do to the server itself. */
@@ -119,7 +121,11 @@ export type MemoryServerVault = ServerVault & {
  */
 export const createMemoryServerVault = (
   seed: MemoryServerSeed,
-  { limits = SIZE_LIMITS, device: thisDevice = "memory" }: MemoryServerOptions = {},
+  {
+    limits = SIZE_LIMITS,
+    device: thisDevice = "memory",
+    now: clock = Date.now,
+  }: MemoryServerOptions = {},
 ): MemoryServerVault => {
   /** TooLarge when `content` is over its limit at `path`. */
   const withinLimit = (path: NotePath, content: Uint8Array): Result<void, TooLarge> => {
@@ -168,7 +174,7 @@ export const createMemoryServerVault = (
   const logged = (event: ChangeEvent, actor: ActivityActor, deleted?: "file" | "folder") => {
     log.push(event);
     const told: ActivityEvent = activityEventOf(event, deleted);
-    activity.push({ id: String(activity.length + 1), at: Date.now(), actor, event: told });
+    activity.push({ id: String(activity.length + 1), at: clock(), actor, event: told });
     push();
   };
 

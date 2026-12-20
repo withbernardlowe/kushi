@@ -3,11 +3,12 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
-import type {
-  BrowserOfflineAccess,
-  OfflineAccess,
-  SyncedAdapter,
-  SyncToFolderFailed,
+import {
+  type BrowserOfflineAccess,
+  type OfflineAccess,
+  remoteOf,
+  type SyncedAdapter,
+  type SyncToFolderFailed,
 } from "../../adapters/remote-vault.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
@@ -164,6 +165,9 @@ export const VaultShell = (props: {
               {...(remote === undefined
                 ? {}
                 : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
+              {...(remoteOf(props.vault)?.activity === undefined
+                ? {}
+                : { onActivity: () => void navigate({ to: "/activity" }) })}
             />
           </header>
           <aside className="sidebar" hidden={!sidebarOpen}>
