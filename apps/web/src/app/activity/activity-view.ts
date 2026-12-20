@@ -117,3 +117,42 @@ export const daysOf = (entries: readonly ActivityEntry[], now: Date): DayView[] 
   }
   return days;
 };
+
+/** What a change was done to, counted: 1 篇筆記, 1 個檔案, or 1 個目錄. */
+const counted = (kind: "file" | "folder", path: NotePath): string => {
+  if (kind === "folder") return "1 個目錄";
+  return path.endsWith(".md") ? "1 篇筆記" : "1 個檔案";
+};
+
+/** What happened, said short enough for the sync status: no paths, only how many. */
+const summed = (entry: ActivityEntry): string | undefined => {
+  const { event } = entry;
+  switch (event.type) {
+    case "create":
+      return `建立 ${counted(event.kind, event.path)}`;
+    case "write":
+      return `改了 ${counted("file", event.path)}`;
+    case "delete":
+      return `刪除 ${counted(event.kind, event.path)}`;
+    case "moveFile":
+      return `搬了 ${counted("file", event.to)}`;
+    case "moveFolder":
+      return `搬了 ${counted("folder", event.to)}`;
+    default:
+      return undefined;
+  }
+};
+
+/**
+ * The latest entry of the log, summed up after the sync status's link to
+ * it, as seen `now`: 「最近：09:12 改了 1 篇筆記」, the day before the time
+ * when it was not today. Undefined for a kind of entry this app does not know.
+ */
+export const latestSummary = (entry: ActivityEntry, now: Date): string | undefined => {
+  const what = summed(entry);
+  if (what === undefined) return undefined;
+  const date = new Date(entry.at);
+  const daysAgo = Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
+  const day = daysAgo === 0 ? "" : daysAgo === 1 ? "昨天 " : `${dateLabel(date, now)} `;
+  return `最近：${day}${timeLabel(date)} ${what}`;
+};

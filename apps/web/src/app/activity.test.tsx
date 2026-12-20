@@ -237,3 +237,22 @@ describe("the ⋯ menu's 活動紀錄", () => {
     expect(page.getByRole("menuitem", { name: "活動紀錄" }).query()).toBeNull();
   });
 });
+
+describe("the sync status's 活動紀錄", () => {
+  const openSyncStatus = async () => {
+    await userEvent.click(page.getByRole("button", { name: "已同步" }));
+    return page.getByRole("dialog", { name: "同步狀態" });
+  };
+
+  test("sums up the latest entry and opens the activity log", async () => {
+    const { router } = await openActivity("/");
+
+    const details = await openSyncStatus();
+    await expect.element(details.getByText("最近：08:40 改了 1 篇筆記")).toBeVisible();
+    await userEvent.click(details.getByRole("link", { name: "活動紀錄" }));
+
+    await expect.poll(() => addressOf(router)).toBe("/activity");
+    await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
+    expect(page.getByRole("dialog", { name: "同步狀態" }).query()).toBeNull();
+  });
+});
