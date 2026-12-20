@@ -896,17 +896,17 @@ export class VaultObject extends DurableObject {
     });
   }
 
-  createFolder(path: NotePath, device = ""): Outcome<null> {
+  createFolder(path: NotePath, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
-      this.addFolders([...place.value, path], device);
+      this.addFolders([...place.value, path], actor);
       return done(null);
     });
   }
 
   /** Deletes the file at `path`, if it is still at `expected`, into the trash. */
-  deleteFile(path: NotePath, expected: ServerVersion, device = ""): Outcome<null> {
+  deleteFile(path: NotePath, expected: ServerVersion, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "file" || row.hash === null) return refused("not_found");
@@ -921,7 +921,7 @@ export class VaultObject extends DurableObject {
       );
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
       this.sql.exec("DELETE FROM links WHERE source = ?", path);
-      this.log({ type: "delete", path }, device, "file");
+      this.log({ type: "delete", path }, actor, "file");
       return done(null);
     });
   }
@@ -959,7 +959,7 @@ export class VaultObject extends DurableObject {
     });
   }
 
-  deleteFolder(path: NotePath, device = ""): Outcome<null> {
+  deleteFolder(path: NotePath, actor = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "directory") return refused("not_found");
@@ -969,7 +969,7 @@ export class VaultObject extends DurableObject {
         .toArray();
       if (inside.length > 0) return refused("folder_not_empty");
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
-      this.log({ type: "delete", path }, device, "folder");
+      this.log({ type: "delete", path }, actor, "folder");
       return done(null);
     });
   }
