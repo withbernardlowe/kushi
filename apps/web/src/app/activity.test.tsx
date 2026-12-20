@@ -98,6 +98,15 @@ describe("the activity log", () => {
     ]);
   });
 
+  test("ends with the note that what is older than 90 days is gone", async () => {
+    await openActivity();
+
+    await expect.element(page.getByText("更早的紀錄超過 90 天，已經清掉。")).toBeVisible();
+    expect(document.querySelector(".activity-log")?.lastElementChild?.textContent).toBe(
+      "更早的紀錄超過 90 天，已經清掉。",
+    );
+  });
+
   test("a path opens its file", async () => {
     const { router } = await openActivity();
 

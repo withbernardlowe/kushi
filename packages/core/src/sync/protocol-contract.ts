@@ -5,6 +5,7 @@ import { notePath } from "../core/vault/vault-contract.ts";
 import {
   API_VERSION,
   type ChangeEvent,
+  CursorExpired,
   type Cursor,
   type ActivityEntry,
   type ListEntry,
@@ -1195,6 +1196,69 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         "b.md",
         "a.md",
       ]);
+    });
+  });
+
+  describe("keeping the change log (變更紀錄) 90 days", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    const cursorNow = async (server: ServerVault): Promise<Cursor> =>
+      unwrap(await server.list()).cursor;
+
+    /** The path of each entry of the activity log, newest first. */
+    const activityPaths = async (server: ServerVault): Promise<string[]> =>
+      unwrap(await server.activity()).entries.map(({ event }) =>
+        "path" in event ? event.path : event.from,
+      );
+
+    test("forgets the changes made more than 90 days ago: a cursor from before them is CursorExpired", async () => {
+      const server = await open({ files: {} });
+      const beforeA = await cursorNow(server);
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      const afterA = await cursorNow(server);
+      later(60 * DAY);
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      later(31 * DAY);
+
+      const fromBefore = await server.changesSince(beforeA);
+      const pushingFromBefore = await server.subscribe(beforeA, {
+        changes: () => undefined,
+        lost: () => undefined,
+      });
+      const fromAfter = unwrap(await server.changesSince(afterA));
+
+      expect(failure(fromBefore)).toEqual(new CursorExpired(beforeA));
+      expect(pushingFromBefore._tag === "Err" ? pushingFromBefore.error._tag : "Ok").toBe(
+        "CursorExpired",
+      );
+      expect(fromAfter.changes.map((event) => event.type)).toEqual(["create"]);
+      expect(await activityPaths(server)).toEqual(["b.md"]);
+    });
+
+    test("a cursor that missed nothing still follows on once every change it saw is forgotten", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      const cursor = await cursorNow(server);
+      later(91 * DAY);
+
+      const nothingNew = unwrap(await server.changesSince(cursor));
+      unwrap(await server.create(notePath("b.md"), bytes("二")));
+      const followed = unwrap(await server.changesSince(nothingNew.cursor));
+
+      expect(nothingNew.changes).toEqual([]);
+      expect(followed.changes.map((event) => event.type)).toEqual(["create"]);
+      expect(await activityPaths(server)).toEqual(["b.md"]);
     });
   });
 };

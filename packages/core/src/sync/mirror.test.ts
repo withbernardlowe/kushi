@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { err, match, panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
@@ -165,6 +165,32 @@ const apply = async (op: Op, local: MemoryLocalFolder, remote: ServerVault) => {
   }
   return undefined;
 };
+
+describe("a mirror whose cursor the server no longer keeps", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("lists both sides again: what changed here is sent, and nothing is taken as deleted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const remote = createMemoryServerVault({ files: { "a.md": "v0", "b.md": "v0" } });
+    const local = createMemoryLocalFolder({});
+    const first = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await writeOnServer(remote, "b.md", "theirs");
+    await local.write(path("a.md"), encodeUtf8("mine"), first.base.files["a.md"]);
+    await local.write(path("新.md"), encodeUtf8("new here"), undefined);
+    vi.setSystemTime(Date.now() + 91 * 24 * 60 * 60 * 1000);
+    const expired = await remote.changesSince(first.cursor);
+
+    const report = await sync(local, remote, first.base);
+
+    const expected = { "a.md": "mine", "b.md": "theirs", "新.md": "new here" };
+    expect(expired._tag === "Err" ? expired.error._tag : "Ok").toBe("CursorExpired");
+    expect(await serverFiles(remote)).toEqual(expected);
+    expect(local.files()).toEqual(expected);
+    expect([report.deletedOnServer, report.deletedLocally]).toEqual([[], []]);
+  });
+});
 
 describe("a mirror the server stops accepting the sign-in of", () => {
   test("stops the sync with Unauthenticated, rather than skipping the file", async () => {

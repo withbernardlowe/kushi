@@ -31,3 +31,13 @@ export const startsNewVersion = (
 
 /** The time before which what `KEPT_MS` keeps is gone. */
 export const keptSince = (now: number): number => now - KEPT_MS;
+
+/**
+ * How long the change log (變更紀錄) keeps a change, and so the activity
+ * log (活動紀錄) shows it. A cursor from before the oldest change kept is
+ * CursorExpired: its client lists the vault from scratch.
+ */
+export const CHANGES_KEPT_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** The time before which the change log has forgotten what changed. */
+export const changesKeptSince = (now: number): number => now - CHANGES_KEPT_MS;

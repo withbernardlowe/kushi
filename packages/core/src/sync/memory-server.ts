@@ -39,7 +39,7 @@ import {
   VersionConflict,
 } from "./protocol.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
-import { keptSince, startsNewVersion } from "./history.ts";
+import { changesKeptSince, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
 import { searchNotes } from "./search.ts";
 import { activityEventOf } from "./activity.ts";
@@ -153,6 +153,13 @@ export const createMemoryServerVault = (
   const cursorAt = (seen: number): string => (era === 0 ? String(seen) : `${era}.${seen}`);
   /** The activity log: each change of `log` with who made it and when, oldest first. */
   const activity: ActivityEntry[] = [];
+  /** How many of the oldest changes, in `log` and `activity`, are forgotten: see `CHANGES_KEPT_MS`. */
+  let forgotten = 0;
+  /** Forgets the changes made before what the change log keeps. */
+  const forgetOldChanges = () => {
+    const since = changesKeptSince(clock());
+    while ((activity[forgotten]?.at ?? since) < since) forgotten += 1;
+  };
   /** Each subscription, and how many events of the log it has been given. */
   const subscribers = new Map<ChangeListener, { seen: number }>();
 
@@ -180,12 +187,13 @@ export const createMemoryServerVault = (
 
   /** The position in the log `cursor` stands for; CursorExpired when this server never gave it. */
   const seenAt = (cursor: string): Result<number, CursorExpired> => {
+    forgetOldChanges();
     const prefix = era === 0 ? "" : `${era}.`;
     const seen = Number(cursor.slice(prefix.length));
     return cursor.startsWith(prefix) &&
       cursor.length > prefix.length &&
       Number.isInteger(seen) &&
-      seen >= 0 &&
+      seen >= forgotten &&
       seen <= log.length
       ? ok(seen)
       : err(new CursorExpired(cursor));
@@ -491,8 +499,9 @@ export const createMemoryServerVault = (
         return ok({ path: entry.path, version, hash });
       },
       activity: async (query = {}) => {
+        forgetOldChanges();
         const before = query.before === undefined ? activity.length : Number(query.before) - 1;
-        const older = activity.slice(0, Math.max(before, 0)).toReversed();
+        const older = activity.slice(forgotten, Math.max(before, forgotten)).toReversed();
         const limit = activityLimit(query);
         const page = older.slice(0, limit);
         const last = page.at(-1);
