@@ -56,6 +56,9 @@ const STATE_TEXT = `{
         }
       }
     ]
+  },
+  "unsentConflictCopies": {
+    "a（Kushi 衝突 12-10 09.05）.md": "a.md"
   }
 }
 `;
@@ -91,14 +94,16 @@ test("a sync state reads from and writes to the CLI's text", () => {
         },
       ],
     },
+    unsentConflictCopies: { "a（Kushi 衝突 12-10 09.05）.md": "a.md" },
   });
   expect(state === undefined ? "" : localStateText(state)).toBe(STATE_TEXT);
 });
 
-test("a sync state from before reports were kept has reported nothing", () => {
+test("a sync state from before reports were kept has reported nothing, and no copy to mark", () => {
   const state = parseLocalSyncState({ cursor: "c", base: { files: {}, folders: [] } });
 
   expect(state?.reports).toEqual({ reported: [], unsent: [] });
+  expect(state?.unsentConflictCopies).toEqual({});
 });
 
 test("what is not a binding or a sync state is undefined", () => {

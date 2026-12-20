@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { err, match, panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
-import { isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
+import { AlreadyExists, isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault } from "./memory-server.ts";
 import {
@@ -95,6 +95,60 @@ describe("a full mirror between a local folder and a vault on a server", () => {
     ).toEqual([
       { type: "conflictCopy", path: "散步（Kushi 衝突 12-10 09.05）.md", from: "散步.md" },
     ]);
+  });
+
+  test("a conflict copy the server did not take at first is still logged as one when it goes later", async () => {
+    const memory = createMemoryServerVault({ files: { "散步.md": "v0" } });
+    const local = createMemoryLocalFolder({});
+    const { base } = await sync(local, memory, EMPTY_MIRROR_BASE);
+    await local.write(path("散步.md"), encodeUtf8("mine"), base.files["散步.md"]);
+    await writeOnServer(memory, "散步.md", "theirs");
+    const failing: ServerVault = {
+      ...memory,
+      create: async (at, content, options) =>
+        // A refusal that skips only the copy, which stays in the folder.
+        at.includes("衝突") ? err(new AlreadyExists(at)) : memory.create(at, content, options),
+    };
+    const first = await sync(local, failing, base);
+    // Saved and loaded again, as between two runs of the CLI.
+    const saved = parseLocalSyncState(
+      JSON.parse(
+        localStateText({
+          cursor: first.cursor,
+          base: first.base,
+          skipped: first.skipped,
+          reports: first.reports,
+          unsentConflictCopies: first.unsentConflictCopies,
+        }),
+      ),
+    );
+    const loaded = saved ?? panic("not a sync state");
+
+    await sync(local, memory, loaded.base, {
+      unsentConflictCopies: loaded.unsentConflictCopies,
+    });
+
+    const problems = await memory.activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([
+      { type: "conflictCopy", path: "散步（Kushi 衝突 12-10 09.05）.md", from: "散步.md" },
+    ]);
+  });
+
+  test("a file to mark as a conflict copy goes to the server marked so, once", async () => {
+    const memory = createMemoryServerVault({ files: { "散步.md": "v0" } });
+    const local = createMemoryLocalFolder({ "散步.md": "v0", "散步 copy.md": "mine" });
+
+    const first = await sync(local, memory, EMPTY_MIRROR_BASE, {
+      unsentConflictCopies: { "散步 copy.md": "散步.md" },
+    });
+
+    const problems = await memory.activity({ problems: true });
+    expect(
+      problems._tag === "Ok" ? problems.value.entries.map((entry) => entry.event) : [],
+    ).toEqual([{ type: "conflictCopy", path: "散步 copy.md", from: "散步.md" }]);
+    expect(first.unsentConflictCopies).toEqual({});
   });
 
   test("an attachment's conflict copy keeps its extension", async () => {
@@ -479,6 +533,7 @@ describe("reporting (回報) the files that did not sync", () => {
       base: first.base,
       skipped: first.skipped,
       reports: first.reports,
+      unsentConflictCopies: first.unsentConflictCopies,
     });
 
     const loaded = parseLocalSyncState(JSON.parse(saved)) ?? panic("not a sync state");

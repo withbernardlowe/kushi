@@ -206,17 +206,21 @@ export const localCopyAdapter = (
     options.exclusively ??
     (<T>(run: () => Promise<T>): Promise<T> =>
       navigator.locks.request(`kushi-local-copy ${options.origin} ${options.vaultId}`, run));
+  /** Changes the folder's sync state with `change`, alone; undefined when it cannot be read or written. */
+  const updateState = (change: (state: LocalSyncState) => LocalSyncState) =>
+    exclusively(async () => {
+      const read = await readSyncState(folder);
+      if (read._tag === "Err") return undefined;
+      const next = change(read.value);
+      const written = await writeSyncState(folder, next);
+      return written._tag === "Err" ? undefined : next;
+    });
+
   // Reports such as an import's result are kept with the folder's sync state,
   // which each sync sends what is left of: after a reload, or once back online.
   const reportsKept = reportQueue(server, now, {
-    update: (change) =>
-      exclusively(async () => {
-        const read = await readSyncState(folder);
-        if (read._tag === "Err") return undefined;
-        const next = { ...read.value, reports: change(read.value.reports) };
-        const written = await writeSyncState(folder, next);
-        return written._tag === "Err" ? undefined : next.reports;
-      }),
+    update: async (change) =>
+      (await updateState((kept) => ({ ...kept, reports: change(kept.reports) })))?.reports,
   });
 
   let online = true;
@@ -278,7 +282,7 @@ export const localCopyAdapter = (
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
       state = readSyncState(folder);
       const opened = yield* await local;
-      const { base, reports } = yield* await state;
+      const { base, reports, unsentConflictCopies } = yield* await state;
       const first = Object.keys(base.files).length === 0 && base.folders.length === 0;
       if (!first && downloading) {
         downloading = false;
@@ -292,6 +296,7 @@ export const localCopyAdapter = (
         base,
         now,
         reports,
+        unsentConflictCopies,
         folderName: folder.name,
         onProgress: (done: number, total: number) => {
           if (first) {
@@ -307,6 +312,7 @@ export const localCopyAdapter = (
         base: report.base,
         skipped: report.skipped,
         reports: report.reports,
+        unsentConflictCopies: report.unsentConflictCopies,
       };
       state = Promise.resolve(ok(next));
       yield* await writeSyncState(folder, next);
@@ -523,7 +529,17 @@ export const localCopyAdapter = (
       schedule(syncDelay);
       return ok<FileVersion>({ token: written.value.version });
     },
-    createNote: async (path, text) => changed(path, await files.createNote(path, text)),
+    createNote: async (path, text, createOptions) => {
+      const of = createOptions?.conflictOf;
+      // Kept before the note is there, so no sync sends it unmarked.
+      if (of !== undefined) {
+        await updateState((kept) => ({
+          ...kept,
+          unsentConflictCopies: { ...kept.unsentConflictCopies, [path]: of },
+        }));
+      }
+      return changed(path, await files.createNote(path, text));
+    },
     createFile: async (path, bytes) => changed(path, await files.createFile(path, bytes)),
     moveFile: async (from, to, expected) =>
       changed(to, changed(from, await files.moveFile(from, to, expected))),

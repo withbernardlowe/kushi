@@ -394,6 +394,7 @@ const syncFolder = (
             base: state.base,
             now: deps.now,
             reports: state.reports,
+            unsentConflictCopies: state.unsentConflictCopies,
             folderName: basename(resolve(folder)),
             ...(deps.limits === undefined ? {} : { limits: deps.limits }),
           }),
@@ -404,6 +405,7 @@ const syncFolder = (
           base: done.base,
           skipped: done.skipped,
           reports: done.reports,
+          unsentConflictCopies: done.unsentConflictCopies,
         };
         yield* await deps.store.saveState(folder, state);
         report(deps, done);

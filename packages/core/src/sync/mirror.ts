@@ -82,6 +82,13 @@ export type { UnsyncedReason };
 /** A file that did not sync (沒同步的檔案), and why. */
 export type UnsyncedFile = { readonly path: string; readonly reason: UnsyncedReason };
 
+/**
+ * Conflict copies (衝突副本) not on the server yet, each copy's path with the
+ * path of the file it copies: kept with the folder's sync state, so the
+ * sync that sends one, however much later, marks it as one.
+ */
+export type UnsentConflictCopies = Readonly<Record<string, string>>;
+
 /** A file or folder that moved from one path to another. */
 export type MovedPath = { readonly from: string; readonly to: string };
 
@@ -109,6 +116,8 @@ export type MirrorReport = {
   readonly unsynced: readonly UnsyncedFile[];
   /** What is reported now, to give the next sync. */
   readonly reports: ReportState;
+  /** The conflict copies still to send marked as such, to give the next sync. */
+  readonly unsentConflictCopies: UnsentConflictCopies;
 };
 
 export type MirrorOptions = {
@@ -132,6 +141,12 @@ export type MirrorOptions = {
   readonly reports?: ReportState;
   /** The local folder's name, which a report of a file left in it tells. */
   readonly folderName?: string;
+  /**
+   * Local files to send as conflict copies when they first go to the
+   * server, as the last sync left them, or a conflict copy made in the
+   * folder since (none by default).
+   */
+  readonly unsentConflictCopies?: UnsentConflictCopies;
 };
 
 /** What stops a sync: the server or the local folder cannot be used at all. */
@@ -290,6 +305,10 @@ export const syncMirror = async (
   const movedLocally: MovedPath[] = [];
   const skipped: SkippedPath[] = [];
   const unsynced: UnsyncedFile[] = [];
+  /** The conflict copies to mark as such when they go to the server; those made by this sync too. */
+  const unsentCopies = new Map(Object.entries(options.unsentConflictCopies ?? {}));
+  /** The conflict copies this sync made locally. */
+  const madeCopies = new Set<string>();
   const excludedOnServer = [...remoteFiles.keys()]
     .filter((path) => excluded(path, "file"))
     .toSorted(byPath);
@@ -332,12 +351,14 @@ export const syncMirror = async (
         leaveUnsynced(path, { _tag: "TooLarge", size, limit });
         return false;
       }
+      const copyOf = unsentCopies.get(path);
+      const conflictOf = copyOf === undefined ? undefined : toPath(copyOf);
       const response: Result<
         Written,
         AlreadyExists | VersionConflict | FileNotFound | TooLarge | RequestError
       > =
         remoteFile === undefined
-          ? await remote.create(path, content)
+          ? await remote.create(path, content, conflictOf === undefined ? {} : { conflictOf })
           : await remote.write(remoteFile.path, content, remoteFile.version);
       const sent = yield* soft(response);
       if (sent._tag === "Err") {
@@ -411,8 +432,11 @@ export const syncMirror = async (
         skip(path, "changedDuringSync");
         return;
       }
+      // Kept to mark until it is on the server: this sync may fail to send it.
+      madeCopies.add(copy);
+      unsentCopies.set(copy, path);
       const keptRemotely = yield* soft(await remote.create(copy, content, { conflictOf: path }));
-      // Ok or not, the copy is local; the next sync sends it if it did not get there.
+      // Ok or not, the copy is local; the next sync sends it, marked, if it did not get there.
       if (keptRemotely._tag === "Ok") nextFiles.set(copy, keptRemotely.value.hash);
       conflictCopies.push(copy);
       const fetched = yield* await download(path, remoteFile, hash);
@@ -693,6 +717,12 @@ export const syncMirror = async (
     excludedOnServer,
     unsynced: unsynced.toSorted((a, b) => byPath(a.path, b.path)),
     reports: { reported: reports.reported, unsent },
+    // A copy on the server now, or gone from the folder, needs no mark.
+    unsentConflictCopies: Object.fromEntries(
+      [...unsentCopies].filter(
+        ([copy]) => !nextFiles.has(copy) && (localFiles.has(copy) || madeCopies.has(copy)),
+      ),
+    ),
   });
 };
 
