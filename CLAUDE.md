@@ -39,6 +39,7 @@ After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints 
 - Building UI or writing styles (colours, fonts, spacing, layout) → `docs/design-system.md`
 - Adding or changing a keyboard shortcut → `docs/keyboard-shortcuts.md`
 - Touching the editor's input handling, or fixing a Chinese IME bug → `docs/agents/editor-input.md`
+- Changing the sync protocol (ServerVault ops, events) → `docs/agents/sync-protocol.md`
 - Before writing HTML, CSS, or using browser APIs → consult the `modern-web-guidance` skill
 
 ## Agent skills
