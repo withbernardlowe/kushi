@@ -62,7 +62,8 @@ export const strayDefaults = (reportJson: string, read: (file: string) => string
     const clause = Buffer.from(read(filename))
       .subarray(offset, offset + length)
       .toString();
-    return UNREACHABLE_DEFAULT.test(clause) ? [] : [`${filename}:${line}`];
+    const code = clause.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, " ");
+    return UNREACHABLE_DEFAULT.test(code) ? [] : [`${filename}:${line}`];
   });
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -101,14 +102,25 @@ const lintReport = (): string => {
     "--format",
     "json",
   ]);
-  const result = spawnSync(plan.command, plan.args, {
-    cwd: ROOT,
-    shell: plan.shell,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  rmSync(dir, { recursive: true, force: true });
+  const result = (() => {
+    try {
+      return spawnSync(plan.command, plan.args, {
+        cwd: ROOT,
+        shell: plan.shell,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  })();
   if (result.error !== undefined) throw result.error;
+  // oxlint exits 1 when it reports problems, so only a report that is not JSON means it failed.
+  if (!result.stdout.trimStart().startsWith("{")) {
+    throw new Error(
+      `oxlint failed (exit ${String(result.status)}):\n${result.stderr}${result.stdout}`,
+    );
+  }
   return result.stdout;
 };
 

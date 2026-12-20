@@ -18,7 +18,10 @@ export const pxSpacing = (css: string): PxSpacing[] => {
   for (const comment of css.matchAll(COMMENT)) {
     if (!ALLOW_PX.test(comment[0].slice(2, -2))) continue;
     const end = lineAt(css, comment.index + comment[0].length);
-    allowedLines.add(end).add(end + 1);
+    allowedLines.add(end);
+    // A comment on a line of its own also covers the declaration below it.
+    const lineStart = css.lastIndexOf("\n", comment.index) + 1;
+    if (css.slice(lineStart, comment.index).trim() === "") allowedLines.add(end + 1);
   }
   // Blank out comments, keeping newlines so offsets and lines still match `css`.
   const code = css.replace(COMMENT, (comment) => comment.replace(/[^\n]/g, " "));
@@ -26,6 +29,6 @@ export const pxSpacing = (css: string): PxSpacing[] => {
     const { property = "", value = "" } = match.groups ?? {};
     const line = lineAt(code, match.indices?.groups?.["property"]?.[0] ?? match.index);
     if (!/\dpx\b/.test(value) || allowedLines.has(line)) return [];
-    return [{ line, declaration: `${property}: ${value.trim()}` }];
+    return [{ line, declaration: `${property}: ${value.trim().replace(/\s+/g, " ")}` }];
   });
 };

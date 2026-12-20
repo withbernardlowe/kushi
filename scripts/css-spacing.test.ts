@@ -53,6 +53,16 @@ describe("pxSpacing", () => {
     ].join("\n");
     expect(pxSpacing(css)).toEqual([{ line: 6, declaration: "gap: 2px" }]);
   });
+
+  test("an allow-px comment after a declaration lets only that line through", () => {
+    const css = ".a {\n  padding: 1px; /* allow-px: the 1px border */\n  gap: 2px;\n}";
+    expect(pxSpacing(css)).toEqual([{ line: 3, declaration: "gap: 2px" }]);
+  });
+
+  test("writes a value that spans lines on one line", () => {
+    const css = ".a {\n  margin:\n    var(--space-1)\n    2px;\n}";
+    expect(pxSpacing(css)).toEqual([{ line: 2, declaration: "margin: var(--space-1) 2px" }]);
+  });
 });
 
 const STYLES = "apps/web/src/app/styles";

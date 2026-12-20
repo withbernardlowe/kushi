@@ -42,6 +42,8 @@ describe("strayDefaults", () => {
     "default:\n    return unreachable(kind);",
     "default:\n    unreachable(kind);",
     "default: {\n    return unreachable(kind);\n  }",
+    "default:\n    // Every kind is handled above.\n    return unreachable(kind);",
+    "default: /* never */ return unreachable(kind);",
   ])("allows %j", (clause) => {
     const { json, read } = fileEndingIn(clause);
     expect(strayDefaults(json, read)).toEqual([]);
