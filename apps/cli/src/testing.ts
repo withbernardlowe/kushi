@@ -112,6 +112,7 @@ export const createMemoryServers = (): MemoryServers => {
         (await allowed()) ? vault.restoreVersion(path, id, expected) : refused,
       trash: async () => ((await allowed()) ? vault.trash() : refused),
       restoreTrashed: async (id) => ((await allowed()) ? vault.restoreTrashed(id) : refused),
+      activity: async (query) => ((await allowed()) ? vault.activity(query) : refused),
     };
     return checked;
   };

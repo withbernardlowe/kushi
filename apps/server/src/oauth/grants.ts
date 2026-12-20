@@ -188,6 +188,14 @@ export const accountGrants = async (
     .toSorted((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt));
 };
 
+/**
+ * A grant as a device (裝置) is named wherever a change is told apart by
+ * who made it (the activity log): the client and where it was approved,
+ * such as "Kushi · macOS 上的 Chrome".
+ */
+export const deviceName = (grant: GrantView): string =>
+  grant.device === undefined ? grant.clientName : `${grant.clientName} · ${grant.device}`;
+
 /** The account has no grant with this ID. */
 export class GrantNotFound {
   readonly _tag = "GrantNotFound";

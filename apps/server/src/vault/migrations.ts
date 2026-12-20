@@ -139,6 +139,14 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     `);
     sql.exec("CREATE INDEX appends_by_time ON appends (appended_at)");
   },
+  // The activity log (活動紀錄, ADR 0016): who made each change (the actor
+  // `actorOf` gives: a grant, or an integration key) and when, in
+  // milliseconds. Changes logged before this step have neither, and the
+  // activity log leaves them out.
+  (sql) => {
+    sql.exec("ALTER TABLE changes ADD COLUMN actor TEXT");
+    sql.exec("ALTER TABLE changes ADD COLUMN at INTEGER");
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

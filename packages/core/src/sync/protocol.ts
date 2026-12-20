@@ -250,6 +250,62 @@ export type TrashedFile = {
 /** What putting a file back from the trash gives: where it is, its new version and hash. */
 export type Untrashed = Written & { readonly path: NotePath };
 
+/**
+ * Who made a change in the activity log (活動紀錄): a device (裝置, one
+ * sign-in) or an integration key (整合金鑰), by the name the server shows
+ * for it now. `name` is absent when the grant or key is gone.
+ */
+export type ActivityActor = {
+  readonly kind: "device" | "integrationKey";
+  readonly name?: string;
+};
+
+/** What happened to the vault's files, in one entry of the activity log. */
+export type ActivityEvent =
+  /** A file or folder appeared: created, or put back from the trash. */
+  | { readonly type: "create"; readonly kind: "file" | "folder"; readonly path: NotePath }
+  /** A file got new content, written by a client or rewritten for a rename (`reason`). */
+  | { readonly type: "write"; readonly path: NotePath; readonly reason: ChangeReason }
+  /** A file went to the trash, or an empty folder went away. */
+  | { readonly type: "delete"; readonly kind: "file" | "folder"; readonly path: NotePath }
+  /** A file moved. */
+  | { readonly type: "moveFile"; readonly from: NotePath; readonly to: NotePath }
+  /** A folder moved with everything in it. */
+  | { readonly type: "moveFolder"; readonly from: NotePath; readonly to: NotePath };
+
+/** One entry of the activity log: what happened, when, and who did it. */
+export type ActivityEntry = {
+  /** Opaque: the server makes it, and a client only sends it back (`ActivityQuery.before`). */
+  readonly id: string;
+  /** When it happened, in milliseconds since the epoch. */
+  readonly at: number;
+  readonly actor: ActivityActor;
+  readonly event: ActivityEvent;
+};
+
+/** Which page of the activity log to read. */
+export type ActivityQuery = {
+  /** Only entries older than the entry with this ID: a page's `next`. From the newest when absent. */
+  readonly before?: string;
+  /** At most this many entries (`ACTIVITY_PAGE` when absent, never more than `ACTIVITY_PAGE_MAX`). */
+  readonly limit?: number;
+};
+
+/** A page of the activity log, newest first; `next` reads the page after it, absent on the last. */
+export type ActivityPage = {
+  readonly entries: readonly ActivityEntry[];
+  readonly next?: string;
+};
+
+/** How many entries a page of the activity log holds when the query does not say. */
+export const ACTIVITY_PAGE = 50;
+/** The most entries a page of the activity log holds. */
+export const ACTIVITY_PAGE_MAX = 200;
+
+/** The page size a query asks for, within 1 and `ACTIVITY_PAGE_MAX`. */
+export const activityLimit = (query: ActivityQuery): number =>
+  Math.min(Math.max(Math.floor(query.limit ?? ACTIVITY_PAGE), 1), ACTIVITY_PAGE_MAX);
+
 /** The error codes as they travel over the wire. */
 export type ErrorCode =
   | "version_conflict"
@@ -379,6 +435,13 @@ export interface ServerVault {
   readonly restoreTrashed: (
     id: string,
   ) => AsyncResult<Untrashed, NotInTrash | AlreadyExists | FileNotFound | RequestError>;
+  /**
+   * The activity log (活動紀錄), newest first, a page at a time: each change
+   * to a file or folder, when and by whom, the same for every device. Every
+   * save is an entry of its own. What was logged before the server kept who
+   * and when is left out.
+   */
+  readonly activity: (query?: ActivityQuery) => AsyncResult<ActivityPage, RequestError>;
 }
 
 /** The oldest server version this client still speaks: the one before the current. */

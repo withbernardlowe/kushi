@@ -26,7 +26,10 @@ import {
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
+import { createIntegrationKey } from "../access/testing.ts";
+import type { GrantMetadata } from "../oauth/grants.ts";
 import {
+  APP,
   authorize,
   type Browser,
   CLI,
@@ -45,11 +48,17 @@ let owner: Browser;
 let token = "";
 let accountId = "";
 
+/** How the activity log names the devices the contract writes as. */
+const THIS_DEVICE = { clientName: "Kushi", device: "macOS 上的 Chrome" };
+const ANOTHER_DEVICE = { clientName: "Kushi CLI", device: "macOS" };
+
 beforeAll(async () => {
   routeFetchToWorker();
   owner = await signedInOwner();
-  token = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
-  accountId = token.split(":")[0] ?? panic("Not a token of the provider");
+  const signedIn = (await authorize(owner, { access: "write", vaults: "all" })).access_token;
+  accountId = signedIn.split(":")[0] ?? panic("Not a token of the provider");
+  token = (await grantDirectly(accountId, { access: "write", vaults: "all" }, APP, THIS_DEVICE))
+    .access_token;
 });
 
 beforeEach(() => {
@@ -65,12 +74,13 @@ const TOKEN_REFRESHED_AFTER_MS = 50 * 60 * 1000;
  * (the history tests fake it a month ahead), it signs in again: as a new
  * grant, as the old one has expired too.
  */
-const device = (first: string) => {
+const device = (first: string, metadata: GrantMetadata = THIS_DEVICE) => {
   let current = first;
   let issuedAt = Date.now();
   return async (): Promise<string> => {
     if (Math.abs(Date.now() - issuedAt) > TOKEN_REFRESHED_AFTER_MS) {
-      current = (await grantDirectly(accountId, { access: "write", vaults: "all" })).access_token;
+      const consent = { access: "write", vaults: "all" } as const;
+      current = (await grantDirectly(accountId, consent, APP, metadata)).access_token;
       issuedAt = Date.now();
     }
     return current;
@@ -120,11 +130,22 @@ const open = async (seed: ProtocolSeed): Promise<ServerVault> => {
 
 describeProtocolContract(open, {
   anotherDevice: async (server) => {
-    const tokens = await grantDirectly(accountId, { access: "write", vaults: "all" });
+    const consent = { access: "write", vaults: "all" } as const;
+    const tokens = await grantDirectly(accountId, consent, APP, ANOTHER_DEVICE);
     const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
-    return client(vault, undefined, device(tokens.access_token));
+    return client(vault, undefined, device(tokens.access_token, ANOTHER_DEVICE));
   },
   limits: env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS"),
+  deviceNames: { opened: "Kushi · macOS 上的 Chrome", another: "Kushi CLI · macOS" },
+  integrationKey: async (server, name) => {
+    const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
+    const { key } = await createIntegrationKey(owner, {
+      name,
+      vaults: [vault],
+      abilities: ["read", "write"],
+    });
+    return client(vault, undefined, async () => key);
+  },
 });
 
 describe("over HTTP", () => {
@@ -181,6 +202,29 @@ describe("over HTTP", () => {
     const listed = await client(other, undefined, async () => one).list();
 
     expect(listed._tag === "Err" ? listed.error : undefined).toEqual(new Forbidden());
+  });
+
+  test("the activity log of a vault the token was not given is forbidden (403)", async () => {
+    const given = await createVault(token, crypto.randomUUID());
+    const other = await createVault(token, crypto.randomUUID());
+    const { access_token: one } = await authorize(owner, { access: "write", vaults: [given] });
+
+    const read = await client(other, undefined, async () => one).activity();
+
+    expect(read._tag === "Err" ? read.error : undefined).toEqual(new Forbidden());
+  });
+
+  test("an integration key cannot read the activity log (403)", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const { key } = await createIntegrationKey(owner, {
+      name: "排程",
+      vaults: [vault],
+      abilities: ["read", "write"],
+    });
+
+    const read = await client(vault, undefined, async () => key).activity();
+
+    expect(read._tag === "Err" ? read.error : undefined).toEqual(new Forbidden());
   });
 
   test("a cursor this vault never gave is gone (410, cursor_expired)", async () => {

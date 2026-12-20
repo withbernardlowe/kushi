@@ -22,7 +22,9 @@ import {
   parseChangeEvent,
 } from "@kushi/core/sync/http-server-vault.ts";
 import { keptSince, startsNewVersion } from "@kushi/core/sync/history.ts";
+import { activityEventOf } from "@kushi/core/sync/activity.ts";
 import type {
+  ActivityEvent,
   ChangeEvent,
   Changes,
   ContentHash,
@@ -99,6 +101,23 @@ type TrashRow = {
   hash: string;
   text: string | null;
 };
+
+/**
+ * An entry of the activity log as the vault keeps it: who made the change
+ * is the actor `actorOf` gave, which the API names (`namedActivity`).
+ */
+export type LoggedActivity = {
+  readonly id: string;
+  readonly at: number;
+  readonly actor: string;
+  readonly event: ActivityEvent;
+};
+
+/** What a `delete` in the change log took away, as it is kept beside the event. */
+const deletedKindOf = (stored: unknown): "file" | "folder" =>
+  typeof stored === "object" && stored !== null && "kind" in stored && stored.kind === "folder"
+    ? "folder"
+    : "file";
 
 /** A path as the database holds it: only ever one a request brought in, parsed. */
 const storedPath = (raw: string): NotePath => {
@@ -212,8 +231,20 @@ export class VaultObject extends DurableObject {
     return String(row.seq ?? 0);
   }
 
-  private log(event: ChangeEvent): void {
-    this.sql.exec("INSERT INTO changes (event) VALUES (?)", JSON.stringify(event));
+  /**
+   * Logs `event`, made by `actor` (`actorOf`; "" when nobody said, and the
+   * activity log leaves it out), now. `deleted` says what a `delete` took
+   * away; it is kept in the event's JSON, where a client reading the change
+   * log does not see it.
+   */
+  private log(event: ChangeEvent, actor: string, deleted?: "file" | "folder"): void {
+    const stored = deleted === undefined ? event : { ...event, kind: deleted };
+    this.sql.exec(
+      "INSERT INTO changes (event, actor, at) VALUES (?, ?, ?)",
+      JSON.stringify(stored),
+      actor === "" ? null : actor,
+      Date.now(),
+    );
     this.pushSoon();
   }
 
@@ -352,13 +383,13 @@ export class VaultObject extends DurableObject {
     return done(above.filter((_, index) => rows[index] === undefined));
   }
 
-  private addFolders(missing: readonly NotePath[]): void {
+  private addFolders(missing: readonly NotePath[], actor: string): void {
     for (const path of missing) {
       this.sql.exec(
         "INSERT INTO files (path, kind, version, hash, text) VALUES (?, 'directory', '', NULL, NULL)",
         path,
       );
-      this.log({ type: "create", entry: { kind: "folder", path } });
+      this.log({ type: "create", entry: { kind: "folder", path } }, actor);
     }
   }
 
@@ -611,7 +642,7 @@ export class VaultObject extends DurableObject {
       if (restored === undefined || row === undefined) return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
       const version = this.storeFile(path, restored.hash, restored.text, device, true);
-      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" });
+      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" }, device);
       return done({ version, hash: restored.hash });
     });
   }
@@ -641,10 +672,13 @@ export class VaultObject extends DurableObject {
       const path = storedPath(trashed.path);
       const place = this.placeFor(path);
       if (place._tag === "Err") return refused(place.error.error, { path });
-      this.addFolders(place.value);
+      this.addFolders(place.value, device);
       this.sql.exec("DELETE FROM trash WHERE seq = ?", trashed.seq);
       const version = this.storeFile(path, trashed.hash, trashed.text, device, true);
-      this.log({ type: "create", entry: { kind: "file", path, version, hash: trashed.hash } });
+      this.log(
+        { type: "create", entry: { kind: "file", path, version, hash: trashed.hash } },
+        device,
+      );
       return done({ path, version, hash: trashed.hash });
     });
   }
@@ -705,7 +739,7 @@ export class VaultObject extends DurableObject {
       if (row?.kind !== "file") return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
       const version = this.storeFile(path, hash, text, device);
-      this.log({ type: "write", path, version, hash, reason: "edit" });
+      this.log({ type: "write", path, version, hash, reason: "edit" }, device);
       return done({ version, hash });
     });
   }
@@ -727,9 +761,9 @@ export class VaultObject extends DurableObject {
     return this.ctx.storage.transactionSync((): Outcome<Written> => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
-      this.addFolders(place.value);
+      this.addFolders(place.value, device);
       const version = this.storeFile(path, hash, text, device, true);
-      this.log({ type: "create", entry: { kind: "file", path, version, hash } });
+      this.log({ type: "create", entry: { kind: "file", path, version, hash } }, device);
       return done({ version, hash });
     });
   }
@@ -772,12 +806,13 @@ export class VaultObject extends DurableObject {
       if (place._tag === "Err") return place;
       const appended = appendToSection(row?.text ?? undefined, heading, text);
       const hash = sha256HexNow(encodeUtf8(appended.text));
-      this.addFolders(place.value);
+      this.addFolders(place.value, actor);
       const version = this.storeFile(path, hash, appended.text, actor, appended.created);
       this.log(
         appended.created
           ? { type: "create", entry: { kind: "file", path, version, hash } }
           : { type: "write", path, version, hash, reason: "edit" },
+        actor,
       );
       const result: AppendResult = {
         version,
@@ -798,17 +833,17 @@ export class VaultObject extends DurableObject {
     });
   }
 
-  createFolder(path: NotePath): Outcome<null> {
+  createFolder(path: NotePath, device = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
-      this.addFolders([...place.value, path]);
+      this.addFolders([...place.value, path], device);
       return done(null);
     });
   }
 
   /** Deletes the file at `path`, if it is still at `expected`, into the trash. */
-  deleteFile(path: NotePath, expected: ServerVersion): Outcome<null> {
+  deleteFile(path: NotePath, expected: ServerVersion, device = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "file" || row.hash === null) return refused("not_found");
@@ -823,7 +858,7 @@ export class VaultObject extends DurableObject {
       );
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
       this.sql.exec("DELETE FROM links WHERE source = ?", path);
-      this.log({ type: "delete", path });
+      this.log({ type: "delete", path }, device, "file");
       return done(null);
     });
   }
@@ -847,21 +882,21 @@ export class VaultObject extends DurableObject {
       const plan = planServerMove(this.filePaths(), from, to);
       const rewrites =
         options.links === "rewrite" ? rewriteLinks(plan, this.notesToCheck(plan)) : [];
-      this.addFolders(place.value);
+      this.addFolders(place.value, device);
       this.moveRows(from, to);
-      this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to });
+      this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to }, device);
       const rewritten = rewrites.map((rewrite): RewrittenNote => {
         const path = plan.moves.get(rewrite.path) ?? rewrite.path;
         const hash = sha256HexNow(encodeUtf8(rewrite.text));
         const version = this.storeFile(path, hash, rewrite.text, device);
-        this.log({ type: "write", path, version, hash, reason: "renameLinks" });
+        this.log({ type: "write", path, version, hash, reason: "renameLinks" }, device);
         return { path, version, hash };
       });
       return done({ rewritten });
     });
   }
 
-  deleteFolder(path: NotePath): Outcome<null> {
+  deleteFolder(path: NotePath, device = ""): Outcome<null> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(path);
       if (row?.kind !== "directory") return refused("not_found");
@@ -871,8 +906,42 @@ export class VaultObject extends DurableObject {
         .toArray();
       if (inside.length > 0) return refused("folder_not_empty");
       this.sql.exec("DELETE FROM files WHERE path = ?", path);
-      this.log({ type: "delete", path });
+      this.log({ type: "delete", path }, device, "folder");
       return done(null);
     });
+  }
+
+  /**
+   * A page of the activity log (活動紀錄), newest first: up to `limit` of
+   * the changes logged before the entry `before` (from the newest when
+   * undefined) with who made them and when, and whether older ones remain.
+   * Changes logged before the vault kept who and when are left out.
+   */
+  activity(
+    before: string | undefined,
+    limit: number,
+  ): { entries: LoggedActivity[]; more: boolean } {
+    const below = before === undefined ? Number.MAX_SAFE_INTEGER : Number(before);
+    if (!Number.isSafeInteger(below)) return { entries: [], more: false };
+    const rows = this.sql
+      .exec<{ seq: number; event: string; actor: string; at: number }>(
+        `SELECT seq, event, actor, at FROM changes
+         WHERE seq < ? AND actor IS NOT NULL AND at IS NOT NULL
+         ORDER BY seq DESC LIMIT ?`,
+        below,
+        limit + 1,
+      )
+      .toArray();
+    const entries = rows.slice(0, limit).map((row): LoggedActivity => {
+      const stored: unknown = JSON.parse(row.event);
+      const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
+      return {
+        id: String(row.seq),
+        at: row.at,
+        actor: row.actor,
+        event: activityEventOf(event, deletedKindOf(stored)),
+      };
+    });
+    return { entries, more: rows.length > limit };
   }
 }
