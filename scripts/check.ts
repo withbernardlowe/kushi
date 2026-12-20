@@ -30,6 +30,9 @@ export const STEPS: readonly Step[] = [
   // Checking the whole repo catches those (it takes well under a second).
   { name: "format", command: ["oxfmt", "--check"] },
   { name: "lint", command: ["oxlint", "--type-aware", "--format", "agent"] },
+  // An exhaustive switch's default must be unreachable(...); oxlint's rule
+  // cannot allow that one default, so this script filters its report.
+  { name: "switch-defaults", command: ["node", "scripts/switch-defaults.ts"] },
   // The timing gates (`*.perf.test.ts`, the `perf` project) depend on how
   // busy the machine is, so they run in `pnpm test:perf` instead.
   {

@@ -19,7 +19,7 @@ Kushi 用 `packages/core/src/lib/result/` 裡自己寫的 Result library 處理�
 - `match(value, handlers)` 依 `_tag` 分派，`Result` 和錯誤 union 都用它：`match(result, { Ok: ({ value }) => …, Err: ({ error }) => … })`。
 - `gen(function* () { const a = yield* stepA(); … return x; })` 回傳 `Result`；用 `async function*` 並對每個 `AsyncResult` 寫 `yield* await`，就回傳 `AsyncResult`。遇到第一個 `Err` 就停下並回傳它，generator 裡的 `finally` 仍會執行。
 - `mapError(result, (error) => new OtherError(error))` 把 `Err` 裡的錯誤換成另一種，`Ok` 原樣留著；在 `gen` 裡寫 `yield* mapError(...)`。要在 `gen` 裡直接以錯誤結束，寫 `return yield* fail(new SomeError())`（`fail` 就是型別寫成 `Result` 的 `err`，單獨的 `Err` 不能在 `gen` 裡 `yield*`）。
-- `panic(message, cause?)` 丟出 `Panic`；`unreachable(value)` 放在窮舉 `switch` 的 `default`，參數型別是 `never`。
+- `panic(message, cause?)` 丟出 `Panic`；`unreachable(value)` 放在窮舉 `switch` 的 `default`，參數型別是 `never`。窮舉的 `switch` 寫了別的 `default`（例如 `return undefined`），`pnpm check` 的 `switch-defaults` 步驟（`scripts/switch-defaults.ts`）會擋下。
 - `tryCatch(() => call(), (cause) => new SomeError(cause))` 包同步的例外；`fromPromise(promiseOrThunk, (cause) => new SomeError(cause))` 包 Promise 的 reject。兩者都不攔 `Panic`，缺陷會繼續往外丟。
 
 ## 錯誤的寫法

@@ -255,6 +255,7 @@ body {
   flex: none;
   inline-size: 16px;
   block-size: 16px;
+  /* allow-px: centred on the first 20px line of ui-body. */
   margin-block-start: 2px;
   color: var(--warn);
 }

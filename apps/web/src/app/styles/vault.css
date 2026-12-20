@@ -335,6 +335,7 @@
 /* A row being renamed: a text box in place of its name (TextField in
    docs/design-system.md), the name where the row's was, no label. */
 .file-tree-rename {
+  /* allow-px: makes up for the text box's 1px border, so the row keeps its height. */
   padding-block: calc(var(--space-1) - 1px);
   padding-inline-end: var(--space-2);
 }
@@ -342,6 +343,7 @@
 .file-tree-rename-box {
   display: block;
   box-sizing: border-box;
+  /* allow-px: the 1px border, so the text inside starts where the name did. */
   margin-inline-start: calc(-1 * var(--space-1) - 1px);
   inline-size: calc(100% + var(--space-1) + 1px);
   padding: 0 var(--space-1);
