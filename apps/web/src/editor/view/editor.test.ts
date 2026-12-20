@@ -1,17 +1,10 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { caret } from "@kushi/core/editor/core/index.ts";
 import type { EditorView } from "./index.ts";
 import { snapshotOf } from "./snapshot.ts";
-import {
-  inChromium,
-  lineAt,
-  lineElements,
-  mountForTest,
-  placeCaret,
-  unmountAll,
-} from "./testing.ts";
+import { lineAt, lineElements, mountForTest, placeCaret, unmountAll } from "./testing.ts";
 
 afterEach(unmountAll);
 
@@ -29,46 +22,20 @@ describe("showing a note", () => {
     expect(lineTexts(view)[0]).toBe("a  ");
   });
 
-  test.runIf(inChromium)(
-    "body text turns to weight 400 only below 1.5 device pixels per CSS pixel",
-    async () => {
-      mountForTest("正文");
-      // Emulating a pixel ratio from the test does not re-evaluate the test
-      // frame's stylesheets, only matchMedia, so ask matchMedia whether the
-      // rule that turns body text to 400 applies at each ratio.
-      const regularBody = [...document.styleSheets]
-        .flatMap((sheet) => [...sheet.cssRules])
-        .find(
-          (rule): rule is CSSMediaRule =>
-            rule instanceof CSSMediaRule &&
-            [...rule.cssRules].some(
-              (inner) =>
-                inner instanceof CSSStyleRule &&
-                inner.selectorText === ".kushi-editor" &&
-                inner.style.fontWeight === "400",
-            ),
-        );
-      const condition = regularBody?.conditionText ?? panic("no rule turns body text to 400");
-      const regularAt = async (deviceScaleFactor: number) => {
-        await cdp().send("Emulation.setDeviceMetricsOverride", {
-          width: 0,
-          height: 0,
-          deviceScaleFactor,
-          mobile: false,
-        });
-        await expect.poll(() => devicePixelRatio).toBe(deviceScaleFactor);
-        return matchMedia(condition).matches;
-      };
-      try {
-        expect(await regularAt(1)).toBe(true);
-        expect(await regularAt(1.25)).toBe(true);
-        expect(await regularAt(1.5)).toBe(false);
-        expect(await regularAt(2)).toBe(false);
-      } finally {
-        await cdp().send("Emulation.clearDeviceMetricsOverride");
-      }
-    },
-  );
+  test("body text keeps its weight at every pixel ratio: no rule changes it for the screen", () => {
+    mountForTest("正文");
+    const reweighsBody = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .filter((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule)
+      .flatMap((rule) => [...rule.cssRules])
+      .some(
+        (inner) =>
+          inner instanceof CSSStyleRule &&
+          inner.selectorText === ".kushi-editor" &&
+          inner.style.fontWeight !== "",
+      );
+    expect(reweighsBody).toBe(false);
+  });
 });
 
 describe("typing", () => {

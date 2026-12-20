@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import {
   createSampleVault,
   SAMPLE_NOTE,
@@ -47,7 +48,13 @@ describe("a note page", () => {
     const style = getComputedStyle(editor);
     expect(style.fontSize).toBe("17px");
     expect(style.lineHeight).toBe(`${17 * 1.8}px`);
-    expect(fontFamilies(style).slice(0, 2)).toEqual(["IBM Plex Sans", "Noto Sans TC"]);
+    expect(fontFamilies(style).slice(0, 4)).toEqual([
+      "Inter Variable",
+      "Noto Sans TC Variable",
+      "Noto Sans SC Variable",
+      "Noto Sans JP Variable",
+    ]);
+    expect(style.fontWeight).toBe("350");
     expect(style.getPropertyValue("text-autospace")).toBe("normal");
     // Firefox has no text-spacing-trim yet, so there it reads as unset.
     const trimSupported = inChromium || CSS.supports("text-spacing-trim: normal");
@@ -65,6 +72,59 @@ describe("a note page", () => {
     expect(getComputedStyle(editor).color).toBe(ink);
     expect(getComputedStyle(document.body).backgroundColor).toBe(paper);
   });
+
+  test.runIf(inChromium)(
+    "draws traditional Chinese, simplified Chinese and Japanese with the bundled fonts, none with a system font",
+    async () => {
+      // Noto Sans TC has no 简这们 or 気続; the faces after it in font-sans
+      // must fill them in.
+      const paragraphs = [
+        "繁體中文：寫字的時候要清楚，說話也是。",
+        "简体中文：这是我们说的汤，没写对时为什么。",
+        "日本語：気持ちを続けて書いています。",
+      ];
+      const vault = createMemoryVault({
+        name: "混排",
+        files: { "混排.md": paragraphs.join("\n\n") },
+      });
+      await editorIn(
+        (await renderApp("/n/混排.md", fakeVaultSource({ start: { _tag: "Ready", vault } })))
+          .container,
+      );
+      await document.fonts.ready;
+      // Checking unicode-range or document.fonts.check() is not enough: the
+      // faces claim code points they have no glyph for. Ask which fonts the
+      // text was actually drawn with.
+      const session = cdp();
+      await session.send("DOM.enable");
+      await session.send("CSS.enable");
+      // Tests run in an iframe; search pierces into it.
+      await session.send("DOM.getDocument", { depth: -1, pierce: true });
+      const drawnWith = new Set<string>();
+      for (const paragraph of paragraphs) {
+        const { searchId, resultCount } = await session.send("DOM.performSearch", {
+          query: paragraph,
+        });
+        expect({ paragraph, resultCount }).not.toEqual({ paragraph, resultCount: 0 });
+        const { nodeIds } = await session.send("DOM.getSearchResults", {
+          searchId,
+          fromIndex: 0,
+          toIndex: resultCount,
+        });
+        for (const nodeId of nodeIds) {
+          const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
+          for (const { familyName, isCustomFont } of fonts) {
+            drawnWith.add(isCustomFont ? familyName : `${familyName} (system)`);
+          }
+        }
+      }
+      // CDP names the font itself, such as "Noto Sans TC Thin" for a variable
+      // font's default instance, not the CSS family: compare prefixes.
+      const bundled = /^(Inter|Noto Sans (TC|SC|JP))\b/;
+      expect([...drawnWith].filter((name) => !bundled.test(name))).toEqual([]);
+      expect([...drawnWith].some((name) => name.startsWith("Noto Sans SC"))).toBe(true);
+    },
+  );
 
   test("shows the short commit hash it was built from, as the button to the version panel", async () => {
     await renderAt("/");

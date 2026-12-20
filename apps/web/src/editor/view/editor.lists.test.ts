@@ -123,7 +123,7 @@ describe("lists", () => {
   test("inline styles show inside an item", () => {
     const view = mount("- 有**粗體**的項目");
     const { node } = textAt(view, 0, 5);
-    expect(getComputedStyle(node.parentElement ?? panic("no parent")).fontWeight).toBe("600");
+    expect(getComputedStyle(node.parentElement ?? panic("no parent")).fontWeight).toBe("700");
   });
 
   test("when a note's indent changes from four spaces to two, its items move to their new levels", async () => {

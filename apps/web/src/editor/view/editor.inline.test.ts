@@ -44,11 +44,11 @@ const styleAt = (view: EditorView, line: number, column: number): CSSStyleDeclar
 };
 
 describe("inline styles", () => {
-  test("**bold** is weight 600 and its ** stay, faint", () => {
+  test("**bold** is weight 700 and its ** stay, faint", () => {
     const view = mount("一段**粗體**文字");
     expect(lineOf(view, 0).text).toBe("一段**粗體**文字");
-    expect(styleAt(view, 0, 4).fontWeight).toBe("600");
-    expect(styleAt(view, 0, 0).fontWeight).not.toBe("600");
+    expect(styleAt(view, 0, 4).fontWeight).toBe("700");
+    expect(styleAt(view, 0, 0).fontWeight).not.toBe("700");
     for (const column of [2, 3, 6, 7]) expect(styleAt(view, 0, column).color).toBe(INK_FAINT);
     expect(styleAt(view, 0, 4).color).toBe(INK);
   });
@@ -59,20 +59,20 @@ describe("inline styles", () => {
     expect(style.fontStyle).toBe("italic");
     // Latin-only body face first, so English keeps the body font's italic and
     // only what that face lacks (Chinese) falls through to kai.
-    expect(fontFamilies(style).slice(0, 2)).toEqual(["IBM Plex Sans", "LXGW WenKai TC"]);
+    expect(fontFamilies(style).slice(0, 2)).toEqual(["Inter Variable", "LXGW WenKai TC"]);
     // Chinese is never slanted by synthesis: it takes the kai face instead.
     expect(style.fontSynthesisStyle).toBe("none");
     expect(styleAt(view, 0, 0).color).toBe(INK_FAINT);
     expect(styleAt(view, 0, 10).color).toBe(INK_FAINT);
   });
 
-  test("the kai face ships with the editor in each weight it uses: 300 body, 400 low-res, 700 bold", () => {
+  test("the kai face ships with the editor in each weight it uses: 300 for the 350 body, 700 bold", () => {
     mount("*斜體*");
     const weights = new Set<string>();
     for (const face of document.fonts) {
       if (face.family.replaceAll('"', "") === "LXGW WenKai TC") weights.add(face.weight);
     }
-    expect([...weights].toSorted()).toEqual(["300", "400", "700"]);
+    expect([...weights].toSorted()).toEqual(["300", "700"]);
   });
 
   test.runIf(inChromium)(
@@ -98,10 +98,13 @@ describe("inline styles", () => {
       });
       const nodeId = nodeIds[0] ?? panic("no .kushi-em text node");
       const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
-      // isCustomFont: the bundled web font, not a copy installed on this machine.
-      expect(fonts).toContainEqual(
-        expect.objectContaining({ familyName: "LXGW WenKai TC", isCustomFont: true }),
-      );
+      // isCustomFont: the bundled web font, not a copy installed on this
+      // machine. CDP names the face, "LXGW WenKai TC Light" in the 350 body.
+      const bundledKai = fonts
+        .filter(({ isCustomFont }) => isCustomFont)
+        .map(({ familyName }) => familyName)
+        .filter((name) => /^LXGW WenKai TC\b/.test(name));
+      expect(bundledKai).not.toEqual([]);
     },
   );
 
@@ -255,7 +258,7 @@ describe("editing a line with inline styles", () => {
     await userEvent.keyboard("ab");
     await view.settled();
     expect(view.text()).toBe("**粗體ab** 和 *斜");
-    expect(styleAt(view, 0, 5).fontWeight).toBe("600");
+    expect(styleAt(view, 0, 5).fontWeight).toBe("700");
     expect(styleAt(view, 0, 12).fontStyle).toBe("normal");
     await placeCaret(view, 0, 13);
     await userEvent.keyboard("*");
@@ -281,7 +284,7 @@ describe("editing a line with inline styles", () => {
       await cdp().send("Input.insertText", { text: "新" });
       await view.settled();
       expect(view.text()).toBe("**粗新體**\n下一行");
-      expect(styleAt(view, 0, 3).fontWeight).toBe("600");
+      expect(styleAt(view, 0, 3).fontWeight).toBe("700");
       expect(view.state().selection).toEqual(caret(0, 4));
     },
   );

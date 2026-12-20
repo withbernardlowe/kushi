@@ -33,13 +33,17 @@ const STYLE = `
   --warn: light-dark(#8a5a00, #e0b45c);
   --warn-soft: light-dark(#f6ead2, #33291a);
   --danger: light-dark(#a3332a, #ef8f83);
-  --font-sans: "IBM Plex Sans", "Noto Sans TC", sans-serif;
-  --font-mono: "IBM Plex Mono", "Noto Sans TC", monospace;
+  --font-sans:
+    "Inter Variable", "Noto Sans TC Variable", "Noto Sans SC Variable", "Noto Sans JP Variable",
+    sans-serif;
+  --font-mono:
+    "JetBrains Mono Variable", "Noto Sans TC Variable", "Noto Sans SC Variable",
+    "Noto Sans JP Variable", monospace;
   --ui-body: 400 13px/20px var(--font-sans);
   --ui-section: 400 12px/16px var(--font-sans);
-  --note-body: 300 17px/1.8 var(--font-sans);
-  --note-h1: 600 25.5px/1.4 var(--font-sans);
-  --note-h2: 600 20.4px/1.4 var(--font-sans);
+  --note-body: 350 17px/1.8 var(--font-sans);
+  --note-h1: 700 25.5px/1.4 var(--font-sans);
+  --note-h2: 700 20.4px/1.4 var(--font-sans);
 }
 * { box-sizing: border-box; }
 body {
