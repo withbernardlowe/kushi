@@ -36,6 +36,7 @@ After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints 
 - Writing tests → `docs/agents/testing.md`
 - A test fails only sometimes, or only in CI → `docs/agents/testing.md` (測試偶爾失敗): 15 minutes to reproduce it, then add diagnostics instead
 - Before handing a human something to check (how it looks or behaves) → screenshot and drive it yourself first, see `docs/agents/testing.md` (交給人之前先自己驗證)
+- Opening a PR that changes how the UI looks → attach screenshots with `gh pr create --attach`, see `docs/agents/testing.md` (PR 附截圖)
 - Building UI or writing styles (colours, fonts, spacing, layout) → `docs/design-system.md`
 - Adding or changing a keyboard shortcut → `docs/keyboard-shortcuts.md`
 - Touching the editor's input handling, or fixing a Chinese IME bug → `docs/agents/editor-input.md`
