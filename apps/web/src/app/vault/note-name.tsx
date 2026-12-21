@@ -92,9 +92,13 @@ export const NoteName = (props: {
   const checked = checkName(typed);
   const problem = checked?._tag === "Err" ? checked.error : undefined;
 
-  // The text is the browser's to edit: React never redraws it.
+  // The text is the browser's to edit: React never redraws it. Set only when
+  // it differs: setting it replaces the text, and the selection in it with it
+  // (strict mode runs this again after the name was selected to be typed).
   useLayoutEffect(() => {
-    if (field.current !== null) field.current.textContent = name;
+    if (field.current !== null && field.current.textContent !== name) {
+      field.current.textContent = name;
+    }
   }, [name]);
 
   useImperativeHandle(

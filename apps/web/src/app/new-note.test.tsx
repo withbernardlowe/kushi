@@ -96,6 +96,18 @@ describe("making a note from the file tree (新增筆記)", () => {
     expect(selectedInName()).toBe("未命名");
   });
 
+  test.each([
+    ["no note open", "/"],
+    ["a note open", "/n/想法.md"],
+  ])("with %s, typing once the name has the focus replaces 未命名", async (_, at) => {
+    await renderApp(at, ready(notes()));
+    await newNoteIn("日記");
+    await expect.element(nameField()).toHaveFocus();
+    expect(selectedInName()).toBe("未命名");
+    await userEvent.keyboard("abc");
+    await expect.poll(() => nameField().element().textContent).toBe("abc");
+  });
+
   test("the blank space's 新增筆記 makes 未命名.md at the top", async () => {
     const vault = notes();
     const { router } = await renderApp("/", ready(vault));
