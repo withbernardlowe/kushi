@@ -46,9 +46,10 @@ describe("a note page", () => {
     await page.viewport(1280, 800);
     const editor = await editorIn(await renderAt(SAMPLE));
     const style = getComputedStyle(editor);
-    expect(style.fontSize).toBe("17px");
-    expect(style.lineHeight).toBe(`${17 * 1.8}px`);
-    expect(fontFamilies(style).slice(0, 4)).toEqual([
+    expect(style.fontSize).toBe("16px");
+    expect(Number.parseFloat(style.lineHeight)).toBeCloseTo(16 * 1.7, 1);
+    expect(fontFamilies(style).slice(0, 5)).toEqual([
+      "Kushi CJK Punct Sans",
       "Inter Variable",
       "Noto Sans TC Variable",
       "Noto Sans SC Variable",
@@ -60,13 +61,33 @@ describe("a note page", () => {
     // Firefox has no text-spacing-trim yet, so there it reads as unset.
     const trimSupported = inChromium || CSS.supports("text-spacing-trim: normal");
     expect(style.getPropertyValue("text-spacing-trim")).toBe(trimSupported ? "normal" : "");
-    // measure: 36 characters of 17px.
-    expect(editor.getBoundingClientRect().width).toBeCloseTo(36 * 17, 0);
+    // measure: 46 characters of 16px.
+    expect(editor.getBoundingClientRect().width).toBeCloseTo(46 * 16, 0);
+  });
+
+  test("sets headings and the gap between paragraphs in the note typography", async () => {
+    await page.viewport(1280, 800);
+    const editor = await editorIn(await renderAt(SAMPLE));
+    const lineWith = (text: string) =>
+      Array.from(editor.querySelectorAll<HTMLElement>(".kushi-line")).find(
+        (line) => line.textContent === text,
+      ) ?? panic(`no line ${text}`);
+    const h1 = getComputedStyle(lineWith("# 在咖啡店寫字的一年"));
+    expect(h1.fontSize).toBe("25.6px");
+    expect(Number.parseFloat(h1.lineHeight)).toBeCloseTo(25.6 * 1.3, 1);
+    const h2 = getComputedStyle(lineWith("## 工具"));
+    expect(h2.fontSize).toBe("20.8px");
+    expect(Number.parseFloat(h2.lineHeight)).toBeCloseTo(20.8 * 1.3, 1);
+    const h3 = getComputedStyle(lineWith("### 筆電與編輯器"));
+    expect(h3.fontSize).toBe("16px");
+    expect(h3.fontWeight).toBe("700");
+    // paragraph-gap: one character of the 16px body.
+    expect(lineWith("").getBoundingClientRect().height).toBeCloseTo(16, 0);
   });
 
   test.each([
-    ["light", "rgb(43, 42, 39)", "rgb(246, 245, 242)"],
-    ["dark", "rgb(222, 220, 215)", "rgb(23, 24, 27)"],
+    ["light", "rgb(54, 52, 49)", "rgb(237, 235, 231)"],
+    ["dark", "rgb(209, 209, 209)", "rgb(38, 38, 38)"],
   ])("uses the %s ink and paper colours", async (theme, ink, paper) => {
     document.documentElement.dataset["theme"] = theme;
     const editor = await editorIn(await renderAt(SAMPLE));
@@ -104,6 +125,45 @@ describe("a note page", () => {
     },
   );
 
+  describe.runIf(inChromium)("the punctuation Chinese shares with English (— ‘ ’ “ ” …)", () => {
+    // CDP names faces, not CSS families: compare prefixes.
+    const faces = (names: string[]) =>
+      names.map((name) => /^(Inter|Noto Sans TC)\b/.exec(name)?.[0] ?? name).toSorted();
+
+    const openNote = async (name: string, text: string) => {
+      await page.viewport(1280, 800);
+      const vault = createMemoryVault({ name: "標點", files: { [`${name}.md`]: text } });
+      await editorIn(
+        (
+          await renderApp(
+            `/n/${encodeURIComponent(name)}.md`,
+            fakeVaultSource({ start: { _tag: "Ready", vault } }),
+          )
+        ).container,
+      );
+      await document.fonts.ready;
+    };
+
+    test("is drawn with Noto Sans TC in the note, the English around it with Inter", async () => {
+      await openNote("筆記", "Kushi……“draft”");
+      // Without the Chinese face first, Inter draws all of it.
+      expect(faces(await drawnFonts("Kushi……“draft”"))).toEqual(["Inter", "Noto Sans TC"]);
+    });
+
+    test("is drawn with Noto Sans TC in the file tree and the breadcrumb too", async () => {
+      await openNote("Plan——“draft”", "正文");
+      for (const at of [
+        '//*[@aria-label="目錄樹"]//text()[contains(., "draft")]',
+        '//*[@class="breadcrumb"]//text()[contains(., "draft")]',
+      ]) {
+        expect({ at, faces: faces(await drawnFonts(at)) }).toEqual({
+          at,
+          faces: ["Inter", "Noto Sans TC"],
+        });
+      }
+    });
+  });
+
   test("shows the short commit hash it was built from, as the button to the version panel", async () => {
     await renderAt("/");
     await expect.element(page.getByRole("button", { name: /^[0-9a-f]{7}$/ })).toBeVisible();
@@ -111,8 +171,8 @@ describe("a note page", () => {
 });
 
 describe("the theme toggle", () => {
-  const LIGHT_PAPER = "rgb(246, 245, 242)";
-  const DARK_PAPER = "rgb(23, 24, 27)";
+  const LIGHT_PAPER = "rgb(237, 235, 231)";
+  const DARK_PAPER = "rgb(38, 38, 38)";
 
   // Headless Chromium reports a light system theme; these tests start from it.
   const expectSystemLight = () =>

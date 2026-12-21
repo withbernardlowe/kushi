@@ -25,8 +25,8 @@ const NOTE = [
   "後面",
 ].join("\n");
 
-const FAINT = "rgb(179, 176, 170)";
-const META = "rgb(154, 151, 146)";
+const FAINT = "rgb(170, 168, 165)";
+const META = "rgb(146, 144, 141)";
 
 const kinds = (view: ReturnType<typeof mount>) =>
   snapshotOf(view).lines.map(({ kind }) => kind.kind);

@@ -17,7 +17,6 @@
     "@fontsource-variable/noto-serif-sc": "^5.3.2",
     "@fontsource-variable/noto-serif-tc": "^5.3.2",
     "@fontsource-variable/source-serif-4": "^5.3.2",
-    "@fontsource/lxgw-wenkai-tc": "^5.3.2",
     "@kushi/core": "workspace:*",
     "@tanstack/react-router": "^1.171.0",
     "react": "^19.3.1",

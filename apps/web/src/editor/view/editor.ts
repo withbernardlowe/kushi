@@ -1,8 +1,3 @@
-// The kai face for Chinese in *em*, in the weights editor.css relies on.
-// Bundled so it works where LXGW WenKai TC is not installed, such as phones;
-// split by unicode-range, so only the slices a note uses are downloaded.
-import "@fontsource/lxgw-wenkai-tc/300.css";
-import "@fontsource/lxgw-wenkai-tc/700.css";
 import "./editor.css";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import {
@@ -326,7 +321,7 @@ export const mountEditor = (
 
   /**
    * Where a caret move ends when the editor makes it itself: into or inside
-   * the opening mark of a heading or task, where every column is one stop,
+   * the opening mark of a heading, task or list item, where every column is one stop,
    * and Home on its first visual row. Undefined leaves the move to the browser.
    */
   const motionTarget = (motion: Motion, selection: Selection): Position | undefined => {

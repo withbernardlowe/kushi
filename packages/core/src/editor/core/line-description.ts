@@ -22,9 +22,12 @@ export type { Embed, ImageSize, InlineStyle, Link, TextRange } from "./inline.ts
  *   and a table's delimiter row, a code block's or frontmatter's opening and
  *   closing lines, or a frontmatter property's name. Always drawn, faint,
  *   so the layout never changes as the caret moves.
- * - `line-mark`: a list item's marker (`-`, `1.`) with the indent before it.
- *   Drawn faint, hanging outside the text, its right edge `marker-gap` left
- *   of where the text starts.
+ * - `line-mark`: an ordered list item's marker (`1.`) with the indent before
+ *   it, or a quote's `>`. Drawn faint, hanging outside the text, its right
+ *   edge `marker-gap` left of where the text starts.
+ * - `bullet-mark`: an unordered list item's marker (`-`, `*`, `+`) with the
+ *   indent before it. Drawn as a bullet hanging where the marker would, or,
+ *   while the caret is at the line's start, as its faint source.
  * - `task-mark`: a task's marker and box (`- [ ]`) with the indent before
  *   them. Drawn as a box hanging where a list marker would, or, while the
  *   caret is at the line's start, as its faint source growing leftwards.
@@ -43,6 +46,7 @@ export type SpanRole =
   | "heading-mark"
   | "mark"
   | "line-mark"
+  | "bullet-mark"
   | "task-mark"
   | "hanging-space"
   | "link-mark"
@@ -86,12 +90,13 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
  *   paragraph is a divider too: Setext headings are not supported (ADR 0005).
  * - `list-item`: a list item: indent, a marker (`-`, `*`, `+`, or one to
  *   nine digits and `.` or `)`), then a space or tab. Its first span is the
- *   `line-mark`, then the `hanging-space` after the marker. Its `level`
+ *   `line-mark` (the `bullet-mark` when unordered), then the `hanging-space` after the marker. Its `level`
  *   (from 1) comes from the indent alone; see `listIndentUnit`.
- * - `task`: a list item whose text starts with a box, `[ ]` or `[x]` (or
- *   `[X]`), then a space, a tab or the end of the line. Its first span is
- *   the `task-mark` (indent, marker, spaces and box), then the
- *   `hanging-space` after the box, if any. `checked` when the box holds an x.
+ * - `task`: a list item whose text starts with a box, `[ ]`, `[x]` (or
+ *   `[X]`) or `[-]`, then a space, a tab or the end of the line. Its first
+ *   span is the `task-mark` (indent, marker, spaces and box), then the
+ *   `hanging-space` after the box, if any. Its `state` is what the box
+ *   holds: open (a space), done (an x) or cancelled (a -).
  * - `list-continuation`: text indented at least two columns without a marker,
  *   such as the second paragraph of a list item. Its indent is a
  *   `hanging-space` and its text lines up with the text of the item at
@@ -129,6 +134,9 @@ export type LineDescription = LineShape & {
   readonly fileEmbeds?: readonly Embed[];
 };
 
+/** What a task's box holds: a space (open), an x (done) or a - (cancelled). */
+export type TaskState = "open" | "done" | "cancelled";
+
 type LineShape =
   | { readonly kind: "blank" | "divider" | "body"; readonly spans: readonly Span[] }
   | { readonly kind: "heading"; readonly level: HeadingLevel; readonly spans: readonly Span[] }
@@ -145,14 +153,14 @@ type LineShape =
     }
   | {
       readonly kind: "task";
-      readonly checked: boolean;
+      readonly state: TaskState;
       readonly ordered: boolean;
       readonly level: number;
       /** How many `>`s the task is quoted in; absent outside a quote. */
       readonly quoteDepth?: number;
       /** The list marker before the box: `-`, `*`, `+`, or the number and its `.` or `)`. */
       readonly marker: TextRange;
-      /** The box, `[ ]` or `[x]`; the one character inside it says whether it is checked. */
+      /** The box, `[ ]`, `[x]` or `[-]`; the one character inside it is its state. */
       readonly box: TextRange;
       readonly spans: readonly Span[];
     }
@@ -202,7 +210,27 @@ const LIST_ITEM = /^([ \t]*)(?:([-*+])|(\d{1,9}[.)]))([ \t]+|$)/;
 const isListItem = (match: RegExpExecArray): boolean => (match[4] ?? "") !== "";
 
 /** A task's box at the start of an item's text, then the spaces or tabs before its text. */
-const TASK_BOX = /^\[([ xX])\]([ \t]+|$)/;
+const TASK_BOX = /^\[([ xX-])\]([ \t]+|$)/;
+
+/**
+ * The characters a task's box holds for each state, the first being the one
+ * Kushi writes. TASK_BOX accepts exactly these.
+ */
+const BOX_CHARS: Readonly<Record<TaskState, readonly [string, ...string[]]>> = {
+  open: [" "],
+  done: ["x", "X"],
+  cancelled: ["-"],
+};
+
+const STATES: readonly TaskState[] = ["open", "done", "cancelled"];
+
+/** The state of a task, as the one character in its box says. */
+const taskStateOf = (inside: string | undefined): TaskState =>
+  STATES.find((state) => inside !== undefined && BOX_CHARS[state].includes(inside)) ??
+  panic(`a task box holds ${JSON.stringify(inside)}, which TASK_BOX should not accept`);
+
+/** The character Kushi writes in a task's box for `state`. */
+export const boxCharOf = (state: TaskState): string => BOX_CHARS[state][0];
 
 const LEADING_WHITESPACE = /^[ \t]*/;
 
@@ -250,26 +278,31 @@ export const headingMarkEnd = (text: string): number | undefined =>
   HEADING_OPENING.exec(text)?.[0].length;
 
 /**
- * Where a task's opening mark (its quote marks if it is quoted, indent,
- * marker, box and the spaces after the box) ends, or undefined when `text`
- * is not a task.
+ * Where a list item's opening mark (its quote marks if it is quoted, indent,
+ * marker, the task's box if any, and the spaces after them) ends, or
+ * undefined when `text` is neither a task nor an unordered list item. An
+ * ordered item's number is drawn as written, so it has no opening mark.
  */
-const taskMarkEnd = (text: string): number | undefined => {
+const listMarkEnd = (text: string): number | undefined => {
   const from = quoteMarksOf(text)?.spans.at(-1)?.to ?? 0;
-  return listMarksOf(text, from)?.task?.textFrom;
+  const marks = listMarksOf(text, from);
+  if (marks === undefined) return undefined;
+  if (marks.task !== undefined) return marks.task.textFrom;
+  return marks.ordered ? undefined : marks.contentFrom;
 };
 
 /**
  * Where a line's opening mark ends, or undefined when it has none. An
  * opening mark hangs outside the text, drawn as something else (a heading's
- * level marker, a task's box), and shows as its raw source while the caret
- * is at the line's start: a heading's `#`s and the spaces after them, or a
- * task's indent, marker, box and spaces. Only the line's own text is read,
- * so a line in a block (a code block or the frontmatter) is not told apart:
- * `openingMarkEnd` in opening-mark.ts is the one that knows the note.
+ * level marker, a task's box, an unordered item's bullet), and shows as its
+ * raw source while the caret is at the line's start: a heading's `#`s and
+ * the spaces after them, or a list item's indent, marker, box and spaces.
+ * Only the line's own text is read, so a line in a block (a code block or
+ * the frontmatter) is not told apart: `openingMarkEnd` in opening-mark.ts
+ * is the one that knows the note.
  */
 export const textOpeningMarkEnd = (text: string): number | undefined =>
-  headingMarkEnd(text) ?? taskMarkEnd(text);
+  headingMarkEnd(text) ?? listMarkEnd(text);
 
 /** The marks a list item starts with, as `listMarksOf` reads them. */
 type ListMarks = {
@@ -281,7 +314,7 @@ type ListMarks = {
   /** Where the item's content starts, after the spaces that follow the marker. */
   readonly contentFrom: number;
   /** The task's box when the content starts with one, and where its text starts after it. */
-  readonly task?: { readonly box: TextRange; readonly checked: boolean; readonly textFrom: number };
+  readonly task?: { readonly box: TextRange; readonly state: TaskState; readonly textFrom: number };
 };
 
 /**
@@ -303,7 +336,7 @@ const listMarksOf = (text: string, from: number): ListMarks | undefined => {
     ...marks,
     task: {
       box: { from: contentFrom, to: contentFrom + 3 },
-      checked: box[1] !== " ",
+      state: taskStateOf(box[1]),
       textFrom: contentFrom + box[0].length,
     },
   };
@@ -576,14 +609,14 @@ const describeListLine = (
     const { marker, ordered, contentFrom, task } = marks;
     const level = Math.floor(columnsOf(marks.indent, indentUnit) / indentUnit) + 1;
     if (task !== undefined) {
-      const { box, checked, textFrom } = task;
+      const { box, state, textFrom } = task;
       const spans: Span[] = [{ from, to: box.to, role: "task-mark", styles: [] }];
       if (textFrom > box.to) {
         spans.push({ from: box.to, to: textFrom, role: "hanging-space", styles: [] });
       }
       return {
         kind: "task",
-        checked,
+        state,
         ordered,
         level,
         marker,
@@ -597,7 +630,7 @@ const describeListLine = (
       level,
       marker,
       spans: [
-        { from, to: marker.to, role: "line-mark", styles: [] },
+        { from, to: marker.to, role: ordered ? "line-mark" : "bullet-mark", styles: [] },
         { from: marker.to, to: contentFrom, role: "hanging-space", styles: [] },
         ...inlineSpans(text, contentFrom, text.length, found),
       ],

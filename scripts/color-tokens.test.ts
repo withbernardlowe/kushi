@@ -31,6 +31,34 @@ describe("colorToken", () => {
   });
 });
 
+describe("tokens.css", () => {
+  /** The custom properties declared in the block that starts at `opening`. */
+  const declarations = (tokens: string, opening: string): Map<string, string> => {
+    const start = tokens.indexOf(opening);
+    expect(start, `tokens.css has no block starting with ${opening}`).toBeGreaterThan(-1);
+    const block = tokens.slice(start, tokens.indexOf("}", start));
+    return new Map(
+      [...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name = "", value = ""]) => [
+        name,
+        value.trim(),
+      ]),
+    );
+  };
+
+  test("the system dark block matches the [data-theme=dark] block", () => {
+    const tokens = readTokensCss();
+    expect(declarations(tokens, ':root:not([data-theme="light"]) {')).toEqual(
+      declarations(tokens, '[data-theme="dark"] {'),
+    );
+  });
+
+  test("links use the accent in both themes", () => {
+    const tokens = readTokensCss();
+    expect(colorToken(tokens, "light", "link")).toBe("var(--accent)");
+    expect(colorToken(tokens, "dark", "link")).toBe("var(--accent)");
+  });
+});
+
 // Files that cannot use CSS variables copy the colours, so check they still match.
 describe("copies of the design tokens", () => {
   test("apps/web/public/icon.svg uses the light paper and ink", () => {
@@ -68,6 +96,39 @@ describe("copies of the design tokens", () => {
     expect(
       declared,
       "the custom properties in apps/server/src/auth/pages.ts must match tokens.css",
+    ).toEqual(declared.map(expected));
+  });
+
+  test("the editor's browser tests (apps/web/src/editor/view/testing.ts) copy the light tokens", () => {
+    const testing = readFileSync("apps/web/src/editor/view/testing.ts", "utf8");
+    const tokens = readTokensCss();
+    const declared = [...testing.matchAll(/^\s*"--([\w-]+)":\s*"([^"]+)",/gm)].map(
+      ([, name = "", value = ""]) => [name, value] as const,
+    );
+    const light = tokens.slice(
+      tokens.indexOf('[data-theme="light"] {'),
+      tokens.indexOf("}", tokens.indexOf('[data-theme="light"] {')),
+    );
+    /**
+     * What tokens.css says the copy should be: the light colour, or the
+     * value as declared, a font stack standing for its generic family alone.
+     */
+    const expected = ([name]: readonly [string, string]) => {
+      const pattern = new RegExp(`--${name}:\\s*([^;]+);`);
+      const value = (pattern.exec(light) ?? pattern.exec(tokens))?.[1]?.trim() ?? "";
+      const simplified = value
+        .replaceAll("var(--font-sans)", "sans-serif")
+        .replaceAll("var(--font-mono)", "monospace");
+      return [
+        name,
+        simplified.includes('"') ? simplified.split(",").at(-1)?.trim() : simplified,
+      ] as const;
+    };
+
+    expect(declared.length).toBeGreaterThan(0);
+    expect(
+      declared,
+      "the tokens in apps/web/src/editor/view/testing.ts must match the light tokens in tokens.css",
     ).toEqual(declared.map(expected));
   });
 });

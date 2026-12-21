@@ -86,7 +86,7 @@ describe("the note name", () => {
     expect(shownName()).toBe("想法");
   });
 
-  test("is set larger than H1, in the note's font, 1.8 times its text", async () => {
+  test("is set a step above H1, about 1.2 times it, in the note's font", async () => {
     await openNote(walk(), "日記/散步.md", "# 河堤\n傍晚沿著河堤走到第二座橋。\n");
     const name = fontOf(noteName().element());
     const h1 = fontOf(
@@ -94,7 +94,7 @@ describe("the note name", () => {
     );
     const text = fontOf(document.querySelector(".kushi-editor") ?? panic("no editor on screen"));
     expect(name.size).toBeGreaterThan(h1.size);
-    expect(name.size / text.size).toBeCloseTo(1.8);
+    expect(name.size / h1.size).toBeCloseTo(1.2, 1);
     expect(name.family).toBe(text.family);
     expect(name.family).toBe(h1.family);
   });

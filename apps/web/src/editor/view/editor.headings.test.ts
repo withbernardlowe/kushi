@@ -14,6 +14,7 @@ import {
   unmountAll,
   ONE_CALL_AT_A_TIME_TIMEOUT_MS,
   whileRunning,
+  withClipboard,
 } from "./testing.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -48,11 +49,8 @@ const charLeft = (view: EditorView, line: number, column: number): number => {
   return panic(`no character at ${line}:${column}`);
 };
 
-/**
- * The top of the character at `column` in a heading `line` with plain text,
- * rounded to a pixel: the row it is drawn on.
- */
-const charTop = (view: EditorView, line: number, column: number): number => {
+/** The box of the character at `column` in a heading `line` with plain text. */
+const charRect = (view: EditorView, line: number, column: number): DOMRect => {
   const text =
     Array.from(lineAt(view, line).childNodes).findLast((node) => node instanceof Text) ??
     panic(`line ${line} has no heading text`);
@@ -60,8 +58,15 @@ const charTop = (view: EditorView, line: number, column: number): number => {
   const range = document.createRange();
   range.setStart(text, column - textStart);
   range.setEnd(text, column - textStart + 1);
-  return Math.round(range.getBoundingClientRect().top);
+  return range.getBoundingClientRect();
 };
+
+/**
+ * The top of the character at `column` in a heading `line` with plain text,
+ * rounded to a pixel: the row it is drawn on.
+ */
+const charTop = (view: EditorView, line: number, column: number): number =>
+  Math.round(charRect(view, line, column).top);
 
 /** Whether a heading shows its raw `#`s, its hanging level marker, or neither. */
 const showsSource = (view: EditorView, line: number) => {
@@ -77,13 +82,13 @@ const MARKER = { source: false, marker: true };
 const NEITHER = { source: false, marker: false };
 
 describe("headings", () => {
-  test("H1 is 1.5 times the body size, H2 1.2 times, and every level is weight 700", () => {
+  test("H1 is 1.6 times the body size, H2 1.3 times, and every level is weight 700", () => {
     const view = mount("# 一\n## 二\n### 三\n###### 六\n正文");
     const style = (line: number) => getComputedStyle(lineAt(view, line));
     expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "heading", level: 1 });
-    expect(style(0).fontSize).toBe("25.5px");
-    expect(style(1).fontSize).toBe("20.4px");
-    expect(style(2).fontSize).toBe("17px");
+    expect(style(0).fontSize).toBe("25.6px");
+    expect(style(1).fontSize).toBe("20.8px");
+    expect(style(2).fontSize).toBe("16px");
     for (const line of [0, 1, 2, 3]) expect(style(line).fontWeight).toBe("700");
     expect(style(4).fontWeight).not.toBe("700");
   });
@@ -102,8 +107,85 @@ describe("headings", () => {
   test("# with no space after it is plain text", () => {
     const view = mount("#標題");
     expect(snapshotOf(view).lines[0]?.kind.kind).toBe("body");
-    expect(getComputedStyle(lineAt(view, 0)).fontSize).toBe("17px");
+    expect(getComputedStyle(lineAt(view, 0)).fontSize).toBe("16px");
   });
+
+  test("H3 is muted and H4 to H6 fainter, all four in spaced capitals; H1 and H2 keep ink and their case", () => {
+    const view = mount("# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\nBody");
+    const style = (line: number) => getComputedStyle(lineAt(view, line));
+    const INK = "rgb(54, 52, 49)";
+    const INK_MUTED = "rgb(117, 115, 112)";
+    const INK_META = "rgb(146, 144, 141)";
+    expect([0, 1, 2, 3, 4, 5, 6].map((line) => style(line).color)).toEqual([
+      INK,
+      INK,
+      INK_MUTED,
+      INK_META,
+      INK_META,
+      INK_META,
+      INK,
+    ]);
+    for (const line of [0, 1, 6]) {
+      expect(style(line).textTransform).toBe("none");
+      expect(style(line).letterSpacing).toBe("normal");
+    }
+    for (const line of [2, 3, 4, 5]) {
+      expect(style(line).textTransform).toBe("uppercase");
+      // 0.06em of the 16px body.
+      expect(Number.parseFloat(style(line).letterSpacing)).toBeCloseTo(0.96, 2);
+      expect(style(line).fontSize).toBe("16px");
+      expect(style(line).fontWeight).toBe("700");
+    }
+    // The file keeps the case it was written in.
+    expect(view.text()).toBe("# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\nBody");
+  });
+
+  test.each([1, 2, 3, 6])(
+    "an H%i has space-2 above and below its text, and its ## and level marker sit on its first line",
+    async (level) => {
+      const hashes = "#".repeat(level);
+      const view = mount(
+        `正文\n${hashes} 標題寫得很長很長，長到一行放不下，要換到第二行才寫得完，再多寫幾個字。\n正文`,
+      );
+      const line = lineAt(view, 1).getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(lineAt(view, 1)).lineHeight);
+      const glyphs = charRect(view, 1, level + 1);
+      // The first row's line box starts half its leading above the glyphs,
+      // within a pixel: the glyph box is not quite the font's ascent and descent.
+      const firstRowTop = glyphs.top - (lineHeight - glyphs.height) / 2;
+      expect(Math.abs(firstRowTop - line.top - 8)).toBeLessThan(1);
+      const length = view.state().note.lines[1]?.text.length ?? 0;
+      const rows = Math.round((charRect(view, 1, length - 1).top - glyphs.top) / lineHeight) + 1;
+      expect(rows).toBeGreaterThanOrEqual(2);
+      expect(line.height).toBeCloseTo(rows * lineHeight + 16, 0);
+      expect(lineAt(view, 0).getBoundingClientRect().bottom).toBeCloseTo(line.top, 0);
+      expect(lineAt(view, 2).getBoundingClientRect().top).toBeCloseTo(line.bottom, 0);
+      await placeCaret(view, 1, level + 3);
+      expect(showsSource(view, 1)).toEqual(MARKER);
+      expect(markOf(view, 1).getBoundingClientRect().top).toBeCloseTo(line.top + 8, 0);
+      await placeCaret(view, 1, 0);
+      expect(showsSource(view, 1)).toEqual(SOURCE);
+      expect(markOf(view, 1).getBoundingClientRect().top).toBeCloseTo(line.top + 8, 0);
+    },
+  );
+
+  test("copying an H3 copies the case it was written in, not the capitals it shows", () =>
+    withClipboard(async () => {
+      const view = mount("### Notes on tools\nBody");
+      await selectRange(view, range([0, 4], [0, 18]));
+      await userEvent.copy();
+      const target = document.createElement("textarea");
+      let pasted = "";
+      target.addEventListener("paste", (event) => {
+        pasted = event.clipboardData?.getData("text/plain") ?? "";
+        event.preventDefault();
+      });
+      document.body.append(target);
+      target.focus();
+      await userEvent.paste();
+      target.remove();
+      expect(pasted).toBe("Notes on tools");
+    }));
 
   test("with the caret at the start of a heading, the faint ## shows instead and the text stays put", async () => {
     const view = mount("## 標題\n正文");
@@ -116,7 +198,7 @@ describe("headings", () => {
     }
     const source = markOf(view, 0).getBoundingClientRect();
     expect(source.right).toBeLessThanOrEqual(textLeft + 0.5);
-    expect(getComputedStyle(markOf(view, 0)).color).toBe("rgb(179, 176, 170)");
+    expect(getComputedStyle(markOf(view, 0)).color).toBe("rgb(170, 168, 165)");
 
     await placeCaret(view, 0, 4);
     expect(showsSource(view, 0)).toEqual({ source: false, marker: true });
@@ -190,6 +272,7 @@ describe("the layout does not jump", () => {
     "",
     "## 第二節",
     "### 小節",
+    "#### Subsection",
     "最後一段。",
   ].join("\n");
 
@@ -221,7 +304,7 @@ describe("the layout does not jump", () => {
         await view.settled();
         expect(measureLayout(view.element), `after ${key}`).toEqual(before);
       }
-      for (let line = 0; line < 9; line++) {
+      for (let line = 0; line < 10; line++) {
         for (const column of whileRunning(signal, [0, 1, 2, 3])) {
           if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
           await placeCaret(view, line, column);
@@ -467,7 +550,7 @@ describe("moving through a heading's mark", () => {
       expect(measureLayout(view.element), `at ${column}`).toEqual(before);
     }
     expect(getComputedStyle(markOf(view, 0), "::selection").backgroundColor).toBe(
-      "rgba(47, 111, 176, 0.22)",
+      "rgba(68, 99, 138, 0.22)",
     );
     await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
     await view.settled();

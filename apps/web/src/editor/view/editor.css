@@ -35,7 +35,10 @@
 }
 
 /*
- * Headings: H1 1.5x, H2 1.2x, the rest body size; all weight 700. The raw
+ * Headings: H1 1.6x, H2 1.3x, the rest body size; all weight 700, with
+ * space-2 above and below. H3 is muted and H4 to H6 fainter still, all four
+ * in spaced capitals; the capitals are only drawn, the file keeps its case,
+ * and copying takes the text from the note, not the screen. The raw
  * #s hang left of the margin so heading text lines up with body text. They
  * stay in the DOM (they are raw text, and the caret can sit in them) but are
  * hidden until the caret is at the heading's start: then the faint #s show
@@ -49,6 +52,7 @@
 }
 
 .kushi-line[data-kind="heading"] {
+  padding-block: var(--space-2);
   font-weight: 700;
 }
 
@@ -60,9 +64,25 @@
   font: var(--note-h2);
 }
 
+.kushi-line[data-kind="heading"]:is(
+    [data-level="3"],
+    [data-level="4"],
+    [data-level="5"],
+    [data-level="6"]
+  ) {
+  color: var(--ink-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.kushi-line[data-kind="heading"][data-level="3"] {
+  color: var(--ink-muted);
+}
+
+/* On the heading's first row: below its top padding. */
 .kushi-heading-mark {
   position: absolute;
-  inset-block-start: 0;
+  inset-block-start: var(--space-2);
   inset-inline-end: 100%;
   white-space: pre;
   color: var(--ink-faint);
@@ -82,6 +102,7 @@
   background: var(--label);
   color: var(--ink-muted);
   font: var(--note-level);
+  letter-spacing: normal;
   visibility: visible;
 }
 
@@ -157,6 +178,7 @@
 }
 
 .kushi-line-mark,
+.kushi-bullet-mark,
 .kushi-hanging-space {
   --hang-start: var(--list-text-start);
 
@@ -170,10 +192,48 @@
   --hang-start: calc(var(--hang-level) * var(--indent));
 }
 
-.kushi-line-mark {
+.kushi-line-mark,
+.kushi-bullet-mark {
   inset-inline-end: calc(100% - var(--hang-start) + var(--marker-gap));
   color: var(--ink-faint);
+}
+
+.kushi-line-mark {
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Bullets: an unordered item's raw `-`, `*` or `+` hangs where the marker
+ * would, but stays hidden behind an ink-faint dot drawn by ::before, its
+ * right edge on the marker's and centred on the first line. It is a
+ * proportion of the font size (bullet-size), so it scales with the text.
+ * With the caret at the item's start, or a selection over the marker, the
+ * faint source shows instead (data-show-source, as for tasks); both hang
+ * outside the text, so switching moves nothing.
+ */
+.kushi-bullet-mark {
+  visibility: hidden;
+}
+
+.kushi-bullet-mark::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--bullet-size);
+  block-size: var(--bullet-size);
+  margin-block: auto;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  visibility: visible;
+  content: "";
+}
+
+.kushi-line[data-show-source] > .kushi-bullet-mark {
+  visibility: visible;
+}
+
+.kushi-line[data-show-source] > .kushi-bullet-mark::before {
+  display: none;
 }
 
 .kushi-hanging-space {
@@ -187,7 +247,7 @@
  * the faint source shows instead and grows leftwards; both hang outside the
  * text, so switching moves nothing. Clicking the box toggles the task (see
  * onMarkerPress in editor.ts); the hidden source under it takes no clicks. A done task's text
- * steps back to ink-meta, without a line through it.
+ * steps back to ink-meta, a cancelled one's (`[-]`) to ink-faint, both struck through.
  */
 .kushi-task-mark {
   position: absolute;
@@ -217,15 +277,29 @@
   cursor: pointer;
 }
 
-.kushi-line[data-checked] {
+.kushi-line[data-task-state="done"] {
   color: var(--ink-meta);
+}
+
+/*
+ * A finished task is struck through in its text's colour. The line is drawn
+ * on the line element, so it covers only that line, not the subtasks on the
+ * lines below; and a text decoration skips out-of-flow descendants, so the
+ * hanging box and source stay unstruck.
+ */
+.kushi-line:is([data-task-state="done"], [data-task-state="cancelled"]) {
+  text-decoration: line-through currentColor;
+}
+
+.kushi-line[data-task-state="cancelled"] {
+  color: var(--ink-faint);
 }
 
 /*
  * The check is an L turned 45°, its size and place proportions of the box
  * (task-box), so it scales with it; its stroke is task-check-stroke.
  */
-.kushi-line[data-checked] > .kushi-task-mark::after {
+.kushi-line[data-task-state="done"] > .kushi-task-mark::after {
   inset-inline-end: calc(var(--task-box) * 0.375);
   box-sizing: border-box;
   inline-size: calc(var(--task-box) * 0.275);
@@ -234,6 +308,18 @@
   border-width: 0 var(--task-check-stroke) var(--task-check-stroke) 0;
   pointer-events: none;
   transform: translateY(calc(var(--task-box) * -0.0625)) rotate(45deg);
+}
+
+/*
+ * A cancelled task's box holds a dash, half the box long, at its middle,
+ * so it scales with the box like the check; its stroke is task-check-stroke.
+ */
+.kushi-line[data-task-state="cancelled"] > .kushi-task-mark::after {
+  inset-inline-end: calc(var(--task-box) * 0.25);
+  inline-size: calc(var(--task-box) * 0.5);
+  block-size: var(--task-check-stroke);
+  background: var(--ink-meta);
+  pointer-events: none;
 }
 
 .kushi-line[data-show-source] > .kushi-task-mark {
@@ -258,19 +344,17 @@
 }
 
 /*
- * Chinese has no italic, and slanting it distorts the strokes. Inside *em*,
- * Chinese takes the kai face (font-kai) and the rest the font's true italic.
- * Inter, the Latin half of font-sans, has no CJK glyphs, so listing it first
- * keeps English in its italic while Chinese falls through to kai. editor.ts
- * loads kai in each weight the editor uses: light for the body text (350
- * picks the nearest lighter face, 300) and bold in bold text and headings
- * (700).
- * Synthesis is off so a missing face never slants Chinese.
+ * Emphasis (*em*) is never slanted: Chinese has no italic, and one rule for
+ * every script and every font (sans, serif, mono) keeps mixed text even. It
+ * stays in the body face, upright, with a dotted ink-muted underline; in
+ * ***bold em*** the underline sits on bold text. Synthesis stays off so
+ * nothing is ever slanted by the browser.
  */
 .kushi-em {
-  font-family: "Inter Variable", "LXGW WenKai TC", var(--font-sans);
-  font-style: italic;
+  font-style: normal;
   font-synthesis-style: none;
+  text-decoration: underline dotted 1px var(--ink-muted);
+  text-underline-offset: 0.3em;
 }
 
 /* Inline code: mono at .88em on code-bg, backticks included. */
@@ -331,13 +415,16 @@
 }
 
 /*
- * Links: only the text shows, in the text colour, with a faint underline.
+ * Links: only the text shows, in the link colour, without an underline.
  * While the selection touches the link (data-expanded), its source shows
- * too, faint like other marks.
+ * too, faint like other marks. In a done task the link fades with the line.
  */
 .kushi-link-text {
-  text-decoration-line: underline;
-  text-decoration-color: var(--line-strong);
+  color: var(--link);
+}
+
+.kushi-line:is([data-task-state="done"], [data-task-state="cancelled"]) .kushi-link-text {
+  color: inherit;
 }
 
 .kushi-link-mark {

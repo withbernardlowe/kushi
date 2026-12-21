@@ -24,8 +24,8 @@ afterEach(async () => {
   await unmountAll();
 });
 
-const INK_FAINT = "rgb(179, 176, 170)";
-const INK_META = "rgb(154, 151, 146)";
+const INK_FAINT = "rgb(170, 168, 165)";
+const INK_META = "rgb(146, 144, 141)";
 
 /** A PNG `width` by `height`, filled with one colour. */
 const png = (width: number, height: number): Uint8Array<ArrayBuffer> =>

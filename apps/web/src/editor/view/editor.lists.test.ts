@@ -16,10 +16,10 @@ import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
-const INK_FAINT = "rgb(179, 176, 170)";
-/** `indent` is 1.5em and `marker-gap` 0.5em of the 17px body text. */
-const INDENT = 25.5;
-const MARKER_GAP = 8.5;
+const INK_FAINT = "rgb(170, 168, 165)";
+/** `indent` is 1.5em and `marker-gap` 0.5em of the 16px body text. */
+const INDENT = 24;
+const MARKER_GAP = 8;
 
 /** The text node and offset of `column` in `line`. */
 const textAt = (view: EditorView, line: number, column: number): { node: Text; offset: number } => {
@@ -54,6 +54,48 @@ const rangeRight = (view: EditorView, line: number, from: number, to: number): n
 /** The left edge of body text: where the text of a line with no indent starts. */
 const marginOf = (view: EditorView): number => view.element.getBoundingClientRect().left;
 
+const BULLET = ".kushi-bullet-mark";
+
+/** The element holding an unordered item's raw marker, which draws the bullet. */
+const markOf = (view: EditorView, line: number): HTMLElement =>
+  lineAt(view, line).querySelector<HTMLElement>(BULLET) ?? panic(`line ${line} has no bullet`);
+
+/** Where the drawn bullet of the item on `line` is, and its style. */
+const bulletOf = (view: EditorView, line: number) => {
+  const mark = markOf(view, line);
+  const style = getComputedStyle(mark, "::before");
+  const rect = mark.getBoundingClientRect();
+  const width = parseFloat(style.width);
+  const height = parseFloat(style.height);
+  const top = rect.top + parseFloat(style.top) + parseFloat(style.marginTop);
+  const right = rect.right - parseFloat(style.right);
+  return {
+    style,
+    width,
+    height,
+    top,
+    bottom: top + height,
+    right,
+    shown: style.display !== "none" && style.content !== "none",
+  };
+};
+
+/** Whether the raw marker shows, rather than the bullet. */
+const showsSource = (view: EditorView, line: number) => ({
+  source: getComputedStyle(markOf(view, line)).visibility === "visible",
+  bullet: bulletOf(view, line).shown,
+});
+
+/** The font size of the text on `line`. */
+const bodySize = (view: EditorView, line: number): number =>
+  parseFloat(getComputedStyle(lineAt(view, line)).fontSize);
+
+/** The middle of the first visual row of `line`: half a line height below its top. */
+const firstLineMiddle = (view: EditorView, line: number): number => {
+  const element = lineAt(view, line);
+  return element.getBoundingClientRect().top + parseFloat(getComputedStyle(element).lineHeight) / 2;
+};
+
 describe("lists", () => {
   test("each level's text is indented one indent more, the first level too", () => {
     const view = mount("正文\n- 一\n  - 二\n    - 三");
@@ -65,19 +107,98 @@ describe("lists", () => {
     expect(snapshotOf(view).lines[2]?.text).toBe("  - 二");
   });
 
-  test("the marker shows as written, faint, its right edge marker-gap left of the text", () => {
-    const view = mount("- 一\n  * 二\n+ 三");
-    for (const [line, column] of [
-      [0, 0],
+  test("an unordered item's marker shows as a faint bullet, its right edge marker-gap left of the text", async () => {
+    const view = mount("正文\n- 一\n  * 二\n+ 三\n> - 引用");
+    await placeCaret(view, 0, 1);
+    for (const [line, textColumn] of [
       [1, 2],
-      [2, 0],
+      [2, 4],
+      [3, 2],
+      [4, 4],
     ] as const) {
-      const marker = charBox(view, line, column);
-      const text = charBox(view, line, column + 2);
-      expect(marker.right).toBeCloseTo(text.left - MARKER_GAP, 0);
-      const { node } = textAt(view, line, column);
-      expect(getComputedStyle(node.parentElement ?? panic("no parent")).color).toBe(INK_FAINT);
+      const text = charBox(view, line, textColumn);
+      const bullet = bulletOf(view, line);
+      expect(showsSource(view, line), `on ${line}`).toEqual({ source: false, bullet: true });
+      expect(bullet.right).toBeCloseTo(text.left - MARKER_GAP, 0);
+      expect(bullet.width).toBeCloseTo(0.3 * bodySize(view, line), 0);
+      expect(bullet.height).toBeCloseTo(bullet.width, 1);
+      expect((bullet.top + bullet.bottom) / 2).toBeCloseTo(firstLineMiddle(view, line), 0);
+      expect(bullet.style.backgroundColor).toBe(INK_FAINT);
+      expect(bullet.style.borderRadius).toBe("50%");
     }
+  });
+
+  test("the bullet grows with the text it hangs beside", async () => {
+    const view = mount("正文\n- 一");
+    await placeCaret(view, 0, 1);
+    const small = bulletOf(view, 1).width;
+    view.element.style.fontSize = `${2 * bodySize(view, 1)}px`;
+    expect(bulletOf(view, 1).width).toBeCloseTo(2 * small, 0);
+  });
+
+  test("an ordered item's number, and a quote's >, show as written, faint", async () => {
+    const view = mount("正文\n1. 一\n> 引用");
+    await placeCaret(view, 0, 1);
+    for (const [line, textColumn] of [
+      [1, 3],
+      [2, 2],
+    ] as const) {
+      const marker = charBox(view, line, textColumn - 2);
+      expect(marker.right).toBeCloseTo(charBox(view, line, textColumn).left - MARKER_GAP, 0);
+      const { node } = textAt(view, line, 0);
+      const style = getComputedStyle(node.parentElement ?? panic("no parent"));
+      expect(style.color).toBe(INK_FAINT);
+      expect(style.visibility).toBe("visible");
+    }
+  });
+
+  test("with the caret at an item's start, or a selection over its marker, the faint marker shows instead of the bullet", async () => {
+    const view = mount("- 一\n  * 二\n正文");
+    await placeCaret(view, 2, 1);
+    const textLeft = charBox(view, 1, 4).left;
+    const bulletRight = bulletOf(view, 1).right;
+    for (const column of [0, 2, 4]) {
+      await placeCaret(view, 1, column);
+      expect(showsSource(view, 1), `at ${column}`).toEqual({ source: true, bullet: false });
+      expect(charBox(view, 1, 4).left).toBe(textLeft);
+    }
+    expect(charBox(view, 1, 2).right).toBeCloseTo(bulletRight, 0);
+    expect(getComputedStyle(markOf(view, 1)).color).toBe(INK_FAINT);
+    await placeCaret(view, 1, 5);
+    expect(showsSource(view, 1)).toEqual({ source: false, bullet: true });
+    view.select({ anchor: { line: 0, column: 3 }, focus: { line: 1, column: 5 } });
+    await view.settled();
+    expect(showsSource(view, 1)).toEqual({ source: true, bullet: false });
+    expect(showsSource(view, 0)).toEqual({ source: false, bullet: true });
+  });
+
+  test("arrow keys step through the marker one column at a time, and Home goes to the line start", async () => {
+    const view = mount("正文\n  - 項目");
+    await placeCaret(view, 0, 2);
+    await userEvent.keyboard("{ArrowRight}");
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
+    expect(snapshotOf(view).lines[1]?.showsSource).toBe(true);
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 3));
+    await placeCaret(view, 1, 6);
+    await userEvent.keyboard("{Home}");
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 4));
+    await userEvent.keyboard("{ArrowLeft}");
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 3));
+    await userEvent.keyboard("{Home}");
+    await view.settled();
+    expect(view.state().selection).toEqual(caret(1, 0));
+  });
+
+  test("a task shows its box, not a bullet", async () => {
+    const view = mount("正文\n- [ ] 任務");
+    await placeCaret(view, 0, 1);
+    expect(lineAt(view, 1).querySelector(BULLET)).toBeNull();
+    expect(lineAt(view, 1).querySelector(".kushi-task-mark")).not.toBeNull();
   });
 
   test("two spaces, four spaces and a tab each nest one level", async () => {

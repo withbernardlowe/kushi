@@ -23,6 +23,7 @@ import {
   selectionTouches,
   type Span,
   type SpanRole,
+  type TaskState,
 } from "@kushi/core/editor/core/index.ts";
 import { lineElementsOf, lineTextOf, readDomSelection } from "./dom-position.ts";
 import type { EditorView } from "./editor.ts";
@@ -34,7 +35,7 @@ import {
 } from "./link-suggestions.ts";
 import {
   BOX_CLASSES,
-  CHECKED_ATTRIBUTE,
+  BULLET_MARK_CLASS,
   EMBED_ONLY_ATTRIBUTE,
   EXPANDED_ATTRIBUTE,
   FIGURE_CLASS,
@@ -50,6 +51,7 @@ import {
   SOURCE_ATTRIBUTE,
   STYLE_CLASSES,
   TASK_MARK_CLASS,
+  TASK_STATE_ATTRIBUTE,
 } from "./render.ts";
 
 /**
@@ -63,7 +65,7 @@ export type KnownLineKind = {
   readonly level?: number;
   readonly quoteDepth?: number;
   readonly part?: BlockPart;
-  readonly checked?: true;
+  readonly taskState?: TaskState;
   readonly embedOnly?: true;
 };
 
@@ -204,29 +206,35 @@ const isLineKind = (value: string): value is LineDescription["kind"] =>
 
 const PARTS: readonly BlockPart[] = ["open", "content", "close"];
 
+const TASK_STATES: Readonly<Record<TaskState, true>> = { open: true, done: true, cancelled: true };
+
+const isTaskState = (value: string): value is TaskState => Object.hasOwn(TASK_STATES, value);
+
 /** A kind without the fields that are undefined, so two kinds compare equal by value. */
 const lineKind = (fields: {
   kind: LineDescription["kind"];
   level: number | undefined;
   quoteDepth: number | undefined;
   part: BlockPart | undefined;
-  checked: boolean;
+  taskState: TaskState | undefined;
   embedOnly: boolean;
 }): KnownLineKind => ({
   kind: fields.kind,
   ...(fields.level === undefined ? {} : { level: fields.level }),
   ...(fields.quoteDepth === undefined ? {} : { quoteDepth: fields.quoteDepth }),
   ...(fields.part === undefined ? {} : { part: fields.part }),
-  ...(fields.checked ? { checked: true } : {}),
+  ...(fields.taskState === undefined ? {} : { taskState: fields.taskState }),
   ...(fields.embedOnly ? { embedOnly: true } : {}),
 });
 
 /** What a line element records of its kind, by name, leaving out what it does not record. */
 const drawnKindOf = (element: HTMLElement): Record<string, string> => {
   const { kind, level, part, quoteDepth } = element.dataset;
+  const taskState = element.getAttribute(TASK_STATE_ATTRIBUTE) ?? undefined;
   const listLevel = element.style.getPropertyValue("--list-level");
   const drawn: Record<string, string> = {};
-  for (const [name, value] of Object.entries({ kind, level, part, quoteDepth, listLevel })) {
+  const fields = { kind, level, part, quoteDepth, taskState, listLevel };
+  for (const [name, value] of Object.entries(fields)) {
     if (value !== undefined && value !== "") drawn[name] = value;
   }
   return drawn;
@@ -234,12 +242,13 @@ const drawnKindOf = (element: HTMLElement): Record<string, string> => {
 
 const kindOf = (element: HTMLElement): LineKind => {
   const drawn = drawnKindOf(element);
-  const { kind = "", level, part, quoteDepth, listLevel } = drawn;
+  const { kind = "", level, part, quoteDepth, taskState, listLevel } = drawn;
   const numbers = [level, quoteDepth, listLevel];
   const recognized =
     isLineKind(kind) &&
     numbers.every((value) => value === undefined || /^\d+$/.test(value)) &&
-    (part === undefined || PARTS.some((known) => known === part));
+    (part === undefined || PARTS.some((known) => known === part)) &&
+    (taskState === undefined || isTaskState(taskState));
   if (!recognized) return { kind: "unrecognized", drawn };
   const numberIn = (value: string | undefined) => (value === undefined ? undefined : Number(value));
   return lineKind({
@@ -247,7 +256,7 @@ const kindOf = (element: HTMLElement): LineKind => {
     level: numberIn(level ?? listLevel),
     quoteDepth: numberIn(quoteDepth),
     part: PARTS.find((known) => known === part),
-    checked: element.hasAttribute(CHECKED_ATTRIBUTE),
+    taskState: taskState !== undefined && isTaskState(taskState) ? taskState : undefined,
     embedOnly: element.hasAttribute(EMBED_ONLY_ATTRIBUTE),
   });
 };
@@ -259,6 +268,7 @@ const ROLE_CLASSES: readonly (readonly [string, SpanRole])[] = [
   [MARK_CLASS, "mark"],
   [HEADING_MARK_CLASS, "heading-mark"],
   [LINE_MARK_CLASS, "line-mark"],
+  [BULLET_MARK_CLASS, "bullet-mark"],
   [TASK_MARK_CLASS, "task-mark"],
   [HANGING_SPACE_CLASS, "hanging-space"],
 ];
@@ -372,7 +382,7 @@ const expectedKind = (description: LineDescription): KnownLineKind =>
           ? description.quoteDepth
           : undefined,
     part: "part" in description ? description.part : undefined,
-    checked: description.kind === "task" && description.checked,
+    taskState: description.kind === "task" ? description.state : undefined,
     embedOnly: description.embedOnly === true,
   });
 

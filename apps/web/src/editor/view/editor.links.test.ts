@@ -17,9 +17,10 @@ afterEach(async () => {
   await unmountAll();
 });
 
-const INK = "rgb(42, 42, 42)";
-const INK_FAINT = "rgb(179, 176, 170)";
-const LINE_STRONG = "rgb(201, 198, 192)";
+const INK_FAINT = "rgb(170, 168, 165)";
+const LINE_STRONG = "rgb(197, 195, 191)";
+const INK_META = "rgb(146, 144, 141)";
+const LINK = "rgb(68, 99, 138)";
 
 const LINE = "前面[文字](https://example.com)後面";
 
@@ -36,15 +37,14 @@ const linkTextAt = (view: EditorView, line: number): HTMLElement =>
   panic(`no link text on ${line}`);
 
 describe("external links", () => {
-  test("a link shows only its text, in the text colour, with a faint line-strong underline", async () => {
+  test("a link shows only its text, in the link colour, without an underline", async () => {
     const view = mount(`${LINE}\n下一行`);
     await placeCaret(view, 1, 0);
     expect(snapshotOf(view).lines[0]?.text).toBe(LINE);
     expect(shown(view, 0)).toBe("前面文字後面");
     const style = getComputedStyle(linkTextAt(view, 0));
-    expect(style.color).toBe(INK);
-    expect(style.textDecorationLine).toBe("underline");
-    expect(style.textDecorationColor).toBe(LINE_STRONG);
+    expect(style.color).toBe(LINK);
+    expect(style.textDecorationLine).toBe("none");
   });
 
   test("with the caret anywhere from before [ to after ), the whole link shows its source, faint", async () => {
@@ -93,14 +93,16 @@ describe("external links", () => {
     expect(copied).toBe(`一行\n${LINE}\n下`);
   });
 
-  test("a bare URL is a link shown in full, with the same underline", () => {
+  test("a bare URL is a link shown in full, in the same link colour", () => {
     const view = mount("見 https://example.com/a 這裡");
     const [line] = snapshotOf(view).lines;
     expect(line?.links.map(({ from, to }) => line.text.slice(from, to))).toEqual([
       "https://example.com/a",
     ]);
     expect(shown(view, 0)).toBe("見 https://example.com/a 這裡");
-    expect(getComputedStyle(linkTextAt(view, 0)).textDecorationColor).toBe(LINE_STRONG);
+    const style = getComputedStyle(linkTextAt(view, 0));
+    expect(style.color).toBe(LINK);
+    expect(style.textDecorationLine).toBe("none");
   });
 
   test("Ctrl/Cmd+click opens the link in a new tab without moving the caret", async () => {
@@ -163,15 +165,15 @@ describe("internal links", () => {
     return text;
   };
 
-  test("[[note]] shows the note, [[note|alias]] the alias, [[note#heading]] 'note › heading', underlined", async () => {
+  test("[[note]] shows the note, [[note|alias]] the alias, [[note#heading]] 'note › heading', in the link colour", async () => {
     const view = mount(NOTE);
     await placeCaret(view, 1, 0);
     expect(snapshotOf(view).lines[0]?.text).toBe(NOTE.split("\n")[0]);
     expect(linksAt(view, 0).map(drawn)).toEqual(COLLAPSED);
     for (const link of linksAt(view, 0)) {
       const text = link.querySelector(".kushi-link-text") ?? panic("no link text");
-      expect(getComputedStyle(text).color).toBe(INK);
-      expect(getComputedStyle(text).textDecorationColor).toBe(LINE_STRONG);
+      expect(getComputedStyle(text).color).toBe(LINK);
+      expect(getComputedStyle(text).textDecorationLine).toBe("none");
     }
   });
 
@@ -232,6 +234,25 @@ describe("internal links", () => {
   });
 });
 
+describe("links in task lines", () => {
+  test("a link in a done task fades with the line; in an open task it keeps the link colour", async () => {
+    const view = mount("- [x] 買[[牛奶]]和[麵包](https://example.com)\n- [ ] 買[[蛋]]\n下一行");
+    await placeCaret(view, 2, 0);
+    for (const text of lineAt(view, 0).querySelectorAll(".kushi-link-text")) {
+      expect(getComputedStyle(text).color).toBe(INK_META);
+    }
+    expect(getComputedStyle(linkTextAt(view, 1)).color).toBe(LINK);
+  });
+
+  test("a link in a cancelled task fades with the line to ink-faint", async () => {
+    const view = mount("- [-] 買[[牛奶]]和[麵包](https://example.com)\n下一行");
+    await placeCaret(view, 1, 0);
+    const texts = lineAt(view, 0).querySelectorAll(".kushi-link-text");
+    expect(texts).toHaveLength(2);
+    for (const text of texts) expect(getComputedStyle(text).color).toBe(INK_FAINT);
+  });
+});
+
 describe("the link preview", () => {
   /** The open link preview, if any. */
   const openPreview = (): HTMLElement | null =>
@@ -250,11 +271,11 @@ describe("the link preview", () => {
     const edit = preview.querySelector("button") ?? panic("no 編輯");
     expect(url.textContent).toBe("https://example.com");
     expect(edit.textContent).toBe("編輯");
-    expect(getComputedStyle(url).color).toBe("rgb(92, 90, 86)");
+    expect(getComputedStyle(url).color).toBe("rgb(86, 84, 81)");
     expect(getComputedStyle(url).fontFamily).toBe("monospace");
-    expect(getComputedStyle(edit).color).toBe("rgb(47, 111, 176)");
+    expect(getComputedStyle(edit).color).toBe("rgb(68, 99, 138)");
     const style = getComputedStyle(preview);
-    expect(style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(style.backgroundColor).toBe("rgb(244, 243, 241)");
     expect(style.borderTopColor).toBe(LINE_STRONG);
     expect(style.borderTopLeftRadius).toBe("6px");
     expect(style.boxShadow).not.toBe("none");

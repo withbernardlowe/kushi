@@ -81,7 +81,7 @@ describe("quotes in a line's description", () => {
       spans: [
         { from: 0, to: 1, role: "line-mark", styles: [], hangLevel: 1 },
         { from: 1, to: 2, role: "hanging-space", styles: [], hangLevel: 1 },
-        { from: 2, to: 3, role: "line-mark", styles: [] },
+        { from: 2, to: 3, role: "bullet-mark", styles: [] },
         { from: 3, to: 4, role: "hanging-space", styles: [] },
         { from: 4, to: 6, role: "text", styles: [] },
       ],

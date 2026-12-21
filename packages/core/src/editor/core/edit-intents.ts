@@ -1,5 +1,6 @@
 import { panic, unreachable } from "../../lib/result/index.ts";
 import { scanBlocks } from "./blocks.ts";
+import { boxCharOf } from "./line-description.ts";
 import { linkCompletion } from "./link-completion.ts";
 import { itemMarksOf, reindentItems, taskBoxOf } from "./list-editing.ts";
 import { type NoteText, type Line, type LineEnding, lineAt, parseNoteText } from "./note-text.ts";
@@ -273,13 +274,19 @@ const breakInItem = (note: NoteText, start: Position, end: Position): Edit => {
   return replaceRange(note, start, end, newline + marks.breakIndent);
 };
 
-/** Swaps the character in the box of the task on `line`, keeping the selection. */
+/**
+ * Changes the character in the box of the task on `line`, keeping the
+ * selection: an open task becomes done, a done or cancelled one open.
+ */
 const toggleTask = (state: EditorState, line: number): Edit => {
   const task = taskBoxOf(state.note, line);
   if (task === undefined) return unchanged(state);
   const { text, ending } = lineAt(state.note, line);
   const inside = task.box.from + 1;
-  const toggled = text.slice(0, inside) + (task.checked ? " " : "x") + text.slice(inside + 1);
+  const toggled =
+    text.slice(0, inside) +
+    boxCharOf(task.state === "open" ? "done" : "open") +
+    text.slice(inside + 1);
   return {
     state: {
       note: { lines: state.note.lines.toSpliced(line, 1, { text: toggled, ending }) },
