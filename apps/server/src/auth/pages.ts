@@ -34,8 +34,8 @@ const STYLE = `
   --warn-soft: light-dark(#f6ead2, #33291a);
   --danger: light-dark(#a3332a, #ef8f83);
   --font-sans:
-    "Inter Variable", "Noto Sans TC Variable", "Noto Sans SC Variable", "Noto Sans JP Variable",
-    sans-serif;
+    "Kushi CJK Punct Sans", "Inter Variable", "Noto Sans TC Variable", "Noto Sans SC Variable",
+    "Noto Sans JP Variable", sans-serif;
   --font-mono:
     "JetBrains Mono Variable", "Noto Sans TC Variable", "Noto Sans SC Variable",
     "Noto Sans JP Variable", monospace;

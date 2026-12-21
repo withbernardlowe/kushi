@@ -48,7 +48,8 @@ describe("a note page", () => {
     const style = getComputedStyle(editor);
     expect(style.fontSize).toBe("17px");
     expect(style.lineHeight).toBe(`${17 * 1.8}px`);
-    expect(fontFamilies(style).slice(0, 4)).toEqual([
+    expect(fontFamilies(style).slice(0, 5)).toEqual([
+      "Kushi CJK Punct Sans",
       "Inter Variable",
       "Noto Sans TC Variable",
       "Noto Sans SC Variable",
@@ -103,6 +104,45 @@ describe("a note page", () => {
       expect([...drawnWith].some((name) => name.startsWith("Noto Sans SC"))).toBe(true);
     },
   );
+
+  describe.runIf(inChromium)("the punctuation Chinese shares with English (— ‘ ’ “ ” …)", () => {
+    // CDP names faces, not CSS families: compare prefixes.
+    const faces = (names: string[]) =>
+      names.map((name) => /^(Inter|Noto Sans TC)\b/.exec(name)?.[0] ?? name).toSorted();
+
+    const openNote = async (name: string, text: string) => {
+      await page.viewport(1280, 800);
+      const vault = createMemoryVault({ name: "標點", files: { [`${name}.md`]: text } });
+      await editorIn(
+        (
+          await renderApp(
+            `/n/${encodeURIComponent(name)}.md`,
+            fakeVaultSource({ start: { _tag: "Ready", vault } }),
+          )
+        ).container,
+      );
+      await document.fonts.ready;
+    };
+
+    test("is drawn with Noto Sans TC in the note, the English around it with Inter", async () => {
+      await openNote("筆記", "Kushi……“draft”");
+      // Without the Chinese face first, Inter draws all of it.
+      expect(faces(await drawnFonts("Kushi……“draft”"))).toEqual(["Inter", "Noto Sans TC"]);
+    });
+
+    test("is drawn with Noto Sans TC in the file tree and the breadcrumb too", async () => {
+      await openNote("Plan——“draft”", "正文");
+      for (const at of [
+        '//*[@aria-label="目錄樹"]//text()[contains(., "draft")]',
+        '//*[@class="breadcrumb"]//text()[contains(., "draft")]',
+      ]) {
+        expect({ at, faces: faces(await drawnFonts(at)) }).toEqual({
+          at,
+          faces: ["Inter", "Noto Sans TC"],
+        });
+      }
+    });
+  });
 
   test("shows the short commit hash it was built from, as the button to the version panel", async () => {
     await renderAt("/");
