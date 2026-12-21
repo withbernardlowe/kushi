@@ -220,12 +220,20 @@ describe("task lines", () => {
    * as a selection: `|` marks the caret, and each `☐` (`☒`, `⊟`) in the text
    * and the result stands for `[ ]` (`[x]`, `[-]`).
    */
+  /**
+   * Each box as the tests write it, as one character standing in for it in
+   * the marked text, and as it is in the note.
+   */
+  const BOXES = [
+    ["☐", "\0", "[ ]"],
+    ["☒", "\u0001", "[x]"],
+    ["⊟", "\u0002", "[-]"],
+  ] as const;
   const runTasks = (before: string, ...intents: EditIntent[]): string => {
-    const state = stateOf(
-      before.replaceAll("☐", "\0").replaceAll("☒", "\u0001").replaceAll("⊟", "\u0002"),
-    );
-    const unboxed = (text: string) =>
-      text.replaceAll("\0", "[ ]").replaceAll("\u0001", "[x]").replaceAll("\u0002", "[-]");
+    const swapped = (text: string, from: 0 | 1 | 2, to: 0 | 1 | 2) =>
+      BOXES.reduce((swapping, box) => swapping.replaceAll(box[from], box[to]), text);
+    const state = stateOf(swapped(before, 0, 1));
+    const unboxed = (text: string) => swapped(text, 1, 2);
     // Each box is one character in the marked text and three in the note, so shift columns past it.
     const boxedColumn = (line: number, column: number) => {
       const text = state.note.lines[line]?.text ?? "";
@@ -244,12 +252,8 @@ describe("task lines", () => {
     const lines = after.note.lines.map((l) => l.text);
     const text = lines[line] ?? "";
     lines[line] = `${text.slice(0, column)}|${text.slice(column)}`;
-    return lines
-      .map((l, i) => l + (after.note.lines[i]?.ending ?? ""))
-      .join("")
-      .replaceAll("[ ]", "☐")
-      .replaceAll("[x]", "☒")
-      .replaceAll("[-]", "⊟");
+    const withCaret = lines.map((l, i) => l + (after.note.lines[i]?.ending ?? "")).join("");
+    return swapped(withCaret, 2, 0);
   };
 
   test("toggling a task swaps the one character in its box, leaving the caret where it was", () => {
