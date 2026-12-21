@@ -51,6 +51,8 @@ export type Action =
       readonly title: string;
       readonly body: string;
       readonly labels: readonly string[];
+      /** The first record, to comment on the new issue right after opening it. */
+      readonly comment: string;
     }
   | { readonly _tag: "Reopen"; readonly issue: number }
   | {
@@ -75,6 +77,40 @@ export type Decision = {
   readonly summary: string;
 };
 
+/**
+ * The marker in a flaky issue's body that names a test it tracks: an HTML
+ * comment, so the issue shows only the human text. Its full name is the one
+ * RetriedTest has; the browser is never part of it. An issue about several
+ * tests with one cause carries one marker for each.
+ */
+export const testMarker = (fullName: string): string => `<!-- kushi-flaky-test: ${fullName} -->`;
+
+const TEST_MARKER = /<!-- kushi-flaky-test: (.+?) -->/g;
+
+/** The full names of the tests an issue's body marks. */
+export const markedTests = (body: string): string[] =>
+  Array.from(body.matchAll(TEST_MARKER), ([, fullName = ""]) => fullName);
+
+/**
+ * What a CI record on a flaky issue says happened: `flaky` when the test
+ * passed on its retry, `failed` when the retry failed too.
+ */
+export type RecordKind = RetriedTest["outcome"];
+
+/**
+ * The marker that opens each comment CI leaves on a flaky issue, so its
+ * records can be told apart from what people write, and counted.
+ */
+export const recordMarker = (kind: RecordKind): string => `<!-- kushi-flaky-record: ${kind} -->`;
+
+const RECORD_MARKER = /^<!-- kushi-flaky-record: (flaky|failed) -->/;
+
+/** The kind of CI record a comment is, or undefined when a person wrote it. */
+export const recordKind = (body: string): RecordKind | undefined => {
+  const kind = RECORD_MARKER.exec(body)?.[1];
+  return kind === "flaky" || kind === "failed" ? kind : undefined;
+};
+
 /** How many lines of an error message the summary shows. */
 const MAX_ERROR_LINES = 40;
 
@@ -93,19 +129,94 @@ const codeBlock = (text: string): string => {
 };
 
 const flakySection = (test: RetriedTest): string =>
-  [
-    `### \`${test.fullName}\``,
-    test.browser === null ? `project：${test.project}` : `瀏覽器：${test.browser}`,
-    codeBlock(test.errors.map(cut).join("\n\n")),
-  ].join("\n\n");
+  [`### \`${test.fullName}\``, where(test), codeBlock(test.errors.map(cut).join("\n\n"))].join(
+    "\n\n",
+  );
 
-export const decide = ({ tests }: DecideInput): Decision => {
+const where = (test: RetriedTest): string =>
+  test.browser === null ? `project：${test.project}` : `瀏覽器：${test.browser}`;
+
+/** One record of a run on an issue: what happened, where, and the errors. */
+const record = (kind: RecordKind, tests: readonly RetriedTest[], run: RunInfo): string =>
+  [
+    recordMarker(kind),
+    kind === "flaky"
+      ? "CI 又遇到一次：第一次失敗，重試後才通過。"
+      : "CI 又遇到一次：重試後仍失敗。",
+    [
+      `- run：${run.url}`,
+      `- branch：\`${run.branch}\``,
+      `- commit：\`${run.commit}\``,
+      ...tests.map((test) => `- ${where(test)}`),
+      `- 截圖：${run.screenshots ?? "這次沒有上傳截圖"}`,
+    ].join("\n"),
+    codeBlock(tests.flatMap((test) => test.errors.map(cut)).join("\n\n")),
+  ].join("\n\n") + "\n";
+
+/** The issue title: the test file's name rather than its whole path. */
+const title = (fullName: string): string => {
+  const [file = "", ...rest] = fullName.split(" > ");
+  const name = [file.slice(file.lastIndexOf("/") + 1), ...rest].join(" > ");
+  return `測試：${name} 偶爾失敗`;
+};
+
+const newIssue = (fullName: string, tests: readonly RetriedTest[], run: RunInfo): Action => ({
+  _tag: "OpenIssue",
+  title: title(fullName),
+  body:
+    [
+      testMarker(fullName),
+      `CI 在 ${run.url} 發現這個測試不穩：第一次失敗，重試後才通過。`,
+      `測試：\`${fullName}\``,
+      "CI 每遇到一次就在這裡留言記一筆（run 連結、branch、瀏覽器、錯誤訊息與截圖）。處理方式見 `docs/agents/testing.md` 的「測試偶爾失敗」。",
+    ].join("\n\n") + "\n",
+  labels: ["needs-triage", "flaky"],
+  comment: record("flaky", tests, run),
+});
+
+/** The tests grouped by full name, in the order they first appear. */
+const byName = (tests: readonly RetriedTest[]): Map<string, RetriedTest[]> => {
+  const groups = new Map<string, RetriedTest[]>();
+  for (const test of tests) groups.set(test.fullName, [...(groups.get(test.fullName) ?? []), test]);
+  return groups;
+};
+
+/** The issue that tracks a test: an open one first, then the oldest. */
+const issueFor = (fullName: string, issues: readonly FlakyIssue[]): FlakyIssue | undefined =>
+  issues
+    .filter((issue) => markedTests(issue.body).includes(fullName))
+    .toSorted((a, b) =>
+      a.state === b.state ? a.number - b.number : a.state === "open" ? -1 : 1,
+    )[0];
+
+const recordFlaky = (
+  fullName: string,
+  tests: readonly RetriedTest[],
+  run: RunInfo,
+  issues: readonly FlakyIssue[],
+): Action[] => {
+  const tracked = issueFor(fullName, issues);
+  if (tracked === undefined) return [newIssue(fullName, tests, run)];
+  const comment: Action = {
+    _tag: "Comment",
+    issue: tracked.number,
+    body: record("flaky", tests, run),
+  };
+  return tracked.state === "closed"
+    ? [{ _tag: "Reopen", issue: tracked.number }, comment]
+    : [comment];
+};
+
+export const decide = ({ tests, run, issues }: DecideInput): Decision => {
   const flaky = tests.filter((test) => test.outcome === "flaky");
   if (flaky.length === 0) return { actions: [], summary: "" };
+  const actions = Array.from(byName(flaky), ([fullName, group]) =>
+    recordFlaky(fullName, group, run, issues),
+  ).flat();
   const summary = [
     "## 不穩的測試",
     `這次 run 有 ${flaky.length} 個測試第一次失敗，重試後才通過。`,
     ...flaky.map(flakySection),
   ].join("\n\n");
-  return { actions: [], summary: `${summary}\n` };
+  return { actions, summary: `${summary}\n` };
 };
