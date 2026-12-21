@@ -1,6 +1,7 @@
 // What CI does about the tests that needed a retry (#255): which flaky issues
 // to comment on, open, reopen or relabel, and what to write in the job
-// summary. Pure: scripts/flaky/record.ts fetches the issues with `gh`, calls
+// summary, for the tests that passed on their retry and for the ones that
+// failed it but have a flaky issue (#258). Pure: scripts/flaky/record.ts fetches the issues with `gh`, calls
 // decide, then carries out the actions and writes the summary.
 import type { RetriedTest } from "./results.ts";
 
@@ -207,16 +208,60 @@ const recordFlaky = (
     : [comment];
 };
 
+/**
+ * A test that failed after its retry is left to the failing job, unless it
+ * has a flaky issue: then CI records the failure there too, and the summary
+ * names the issue, so whoever reads the failure learns the test is known to
+ * be flaky without searching. Its issue stays as it is, closed or open: the
+ * failure may be a real breakage rather than the old flakiness.
+ */
+const recordFailed = (
+  tests: readonly RetriedTest[],
+  run: RunInfo,
+  issues: readonly FlakyIssue[],
+): { actions: Action[]; known: { test: RetriedTest; issue: number }[] } => {
+  const actions: Action[] = [];
+  const known: { test: RetriedTest; issue: number }[] = [];
+  for (const [fullName, group] of byName(tests)) {
+    const tracked = issueFor(fullName, issues);
+    if (tracked === undefined) continue;
+    actions.push({ _tag: "Comment", issue: tracked.number, body: record("failed", group, run) });
+    known.push(...group.map((test) => ({ test, issue: tracked.number })));
+  }
+  return { actions, known };
+};
+
+const failedSection = ({ test, issue }: { test: RetriedTest; issue: number }): string =>
+  [`### \`${test.fullName}\``, where(test), `這個測試有已知的不穩紀錄：#${issue}`].join("\n\n");
+
 export const decide = ({ tests, run, issues }: DecideInput): Decision => {
   const flaky = tests.filter((test) => test.outcome === "flaky");
-  if (flaky.length === 0) return { actions: [], summary: "" };
-  const actions = Array.from(byName(flaky), ([fullName, group]) =>
-    recordFlaky(fullName, group, run, issues),
-  ).flat();
-  const summary = [
-    "## 不穩的測試",
-    `這次 run 有 ${flaky.length} 個測試第一次失敗，重試後才通過。`,
-    ...flaky.map(flakySection),
-  ].join("\n\n");
-  return { actions, summary: `${summary}\n` };
+  const failed = recordFailed(
+    tests.filter((test) => test.outcome === "failed"),
+    run,
+    issues,
+  );
+  const actions = [
+    ...Array.from(byName(flaky), ([fullName, group]) =>
+      recordFlaky(fullName, group, run, issues),
+    ).flat(),
+    ...failed.actions,
+  ];
+  const sections = [
+    ...(flaky.length === 0
+      ? []
+      : [
+          "## 不穩的測試",
+          `這次 run 有 ${flaky.length} 個測試第一次失敗，重試後才通過。`,
+          ...flaky.map(flakySection),
+        ]),
+    ...(failed.known.length === 0
+      ? []
+      : [
+          "## 重試後仍失敗的不穩測試",
+          `這次 run 有 ${failed.known.length} 個測試重試後仍失敗，而且有已知的不穩紀錄。失敗可能是這個測試又不穩了，也可能是真的壞了，先看 issue 裡以前的紀錄。`,
+          ...failed.known.map(failedSection),
+        ]),
+  ];
+  return { actions, summary: sections.length === 0 ? "" : `${sections.join("\n\n")}\n` };
 };
