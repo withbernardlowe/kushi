@@ -51,3 +51,13 @@ describe("focusing a note once it opens", () => {
     expect(later.focused()).toBe(0);
   });
 });
+
+describe("editing a note's name once it opens", () => {
+  test("is asked for once, for that note only", () => {
+    const notes = createOpenNotes();
+    notes.editNameOnceOpen(path("未命名.md"));
+    expect(notes.takeNameToEdit(path("舊.md"))).toBe(false);
+    expect(notes.takeNameToEdit(path("未命名.md"))).toBe(true);
+    expect(notes.takeNameToEdit(path("未命名.md"))).toBe(false);
+  });
+});

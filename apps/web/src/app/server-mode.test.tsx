@@ -84,7 +84,7 @@ const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** Fills in the server's address on the vault list and signs in. */
 const askToSignIn = async (address: string, source: VaultSource) => {

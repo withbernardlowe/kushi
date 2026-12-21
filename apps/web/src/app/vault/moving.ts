@@ -172,12 +172,15 @@ const fileMoveOf = (from: NotePath, to: NotePath) => ({
  * move that fails says why in a notice and rewrites no link; a folder's
  * move that stops partway says which file stayed, and rewrites the links
  * the files that moved change. Either way the vault is listed again.
- * Resolves to whether everything moved.
+ * `onNotMoved`, when given, is told why a move failed first, and says it
+ * itself when it returns true, in place of the notice. Resolves to whether
+ * everything moved.
  */
 export const useMoveEntry = (): ((
   from: NotePath,
   to: NotePath,
   onMoved?: () => void,
+  onNotMoved?: (error: CreateFolderError | MoveError) => boolean,
 ) => Promise<boolean>) => {
   const vault = useVault();
   const { renameWithLinks } = useCapabilities();
@@ -188,7 +191,7 @@ export const useMoveEntry = (): ((
   const router = useRouter();
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw);
-  return async (from, to, onMoved) => {
+  return async (from, to, onMoved, onNotMoved) => {
     await autosaves.flush();
     const folder = folderAt(listing.tree() ?? [], from);
     const { moves, move } = folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
@@ -234,9 +237,9 @@ export const useMoveEntry = (): ((
       }
       case "Err":
         notices.dismiss(LINKS_NOTICE);
-        showNotMoved(notices, from, to, result.error);
         // Some of it may have changed all the same (a folder created before a move failed).
         await listing.list();
+        if (onNotMoved?.(result.error) !== true) showNotMoved(notices, from, to, result.error);
         return false;
       default:
         return unreachable(result);

@@ -114,7 +114,7 @@ const textOn = async (server: FakeKushiServer, path: string) => {
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** The sync status on the top bar, as its text reads. */
 const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;

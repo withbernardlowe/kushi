@@ -37,7 +37,7 @@ const chosenId = () => searchBox().element().getAttribute("aria-activedescendant
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
 
 const openSwitcher = async () => {
