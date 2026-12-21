@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { FAST_STEPS, inCi, report, STEPS } from "./check.ts";
+import { FAST_STEPS, withRetriedTestsReporter, report, STEPS } from "./check.ts";
 
 const stepNamed = (name: string) => STEPS.find((candidate) => candidate.name === name);
 const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), stepNamed("test")];
@@ -78,7 +78,7 @@ describe("pnpm check", () => {
 
 describe("pnpm check in CI", () => {
   test("also writes the tests that needed a retry, for the job summary; the agent report stays", () => {
-    const ci = inCi(STEPS);
+    const ci = withRetriedTestsReporter(STEPS);
     expect(ci.find((step) => step.name === "test")?.command).toEqual([
       "vitest",
       "run",
