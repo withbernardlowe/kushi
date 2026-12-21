@@ -50,7 +50,7 @@ repo 是 pnpm workspace（`pnpm-workspace.yaml`）：部署的東西放在 `apps
 
 - 預設可以使用 Baseline Newly available（新近可用）的功能，不寫 polyfill，也不寫 fallback。
 - Chromium 限定的 API，例如 File System Access、EditContext，只能用在本機模式（local mode）。
-- M1 只支援電腦上的 Chromium。M2 會上手機（包括 iOS Safari），但手機只走遠端模式（remote mode），所以遠端模式的程式碼不能依賴 Chromium 限定的 API。
+- M1 只支援電腦上的 Chromium。之後會上手機（包括 iOS Safari），但手機只走遠端模式（remote mode），所以遠端模式的程式碼不能依賴 Chromium 限定的 API。
 - 寫 HTML、CSS 或使用瀏覽器 API 之前，先查 `modern-web-guidance` skill，確認寫法是否現代、是否在 Baseline 範圍內。
 
 ## 語言
