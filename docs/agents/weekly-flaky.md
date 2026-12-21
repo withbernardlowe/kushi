@@ -20,8 +20,26 @@ CI 把每一次不穩（flaky test）記到標了 `flaky` 的 issue 上，累積
 ### 1. 準備
 
 - 先讀根目錄的 `CLAUDE.md`，照它的規則做事（語言、檢查、一個 issue 一個 branch 一個 PR）。再讀 `docs/agents/testing.md` 的「測試偶爾失敗」，那是這一輪要照的流程；這份 prompt 只補上怎麼挑 issue、怎麼收尾。
-- 照 `CLAUDE.md` 的 First-time setup 裝好環境：`pnpm install`、`pnpm exec playwright install chromium`。issue 在 Firefox 上不穩時，再 `pnpm exec playwright install firefox`。
-- 用 `gh` 讀寫 GitHub。`gh issue view` 一定要加 `--json`（原因見 `docs/agents/issue-tracker.md`）。
+- 照 `CLAUDE.md` 的 First-time setup 裝好環境：`pnpm install`、`pnpm exec playwright install chromium`。雲端環境的瀏覽器見下面的「瀏覽器」。
+- 讀寫 GitHub 一律用 `gh api`（REST），下面每一步都附了指令。雲端環境擋掉了 GraphQL，`gh issue list`、`gh issue view`、`gh issue comment`、`gh pr list`、`gh pr create` 都是走 GraphQL，會失敗。
+
+#### 瀏覽器
+
+雲端環境下載不了瀏覽器（proxy 擋掉），只有預裝在 `/opt/pw-browsers` 的 Chromium，版本可能比 Playwright 要的舊；沒有 Firefox。
+
+- 先試 `pnpm exec playwright install chromium`。成功就照常用。
+- 下載失敗時，跑一個瀏覽器測試檔，錯誤訊息 `Executable doesn't exist at …/chromium_headless_shell-<要的版本>/…` 會寫出 Playwright 要的版本號。在 scratchpad 建一個資料夾，用 symlink 把預裝的版本接成要的版本，再把 `PLAYWRIGHT_BROWSERS_PATH` 指過去，之後每個指令都帶著它：
+
+  ```bash
+  pw=<scratchpad>/pw && mkdir -p "$pw"
+  have=$(ls /opt/pw-browsers | sed -n 's/^chromium-\([0-9]*\)$/\1/p' | sort -n | tail -1)
+  want=<要的版本>
+  ln -sfn "/opt/pw-browsers/chromium-$have" "$pw/chromium-$want"
+  ln -sfn "/opt/pw-browsers/chromium_headless_shell-$have" "$pw/chromium_headless_shell-$want"
+  export PLAYWRIGHT_BROWSERS_PATH="$pw"
+  ```
+
+- 沒有 Firefox，所以只在 Firefox 上不穩的測試，本機只能用 Chromium 試著重現、跑 `pnpm check`。PR 內文要寫明「本機沒跑 Firefox，靠 CI 的 Firefox job 驗證」。
 
 ### 2. 挑一個 issue
 
@@ -29,8 +47,9 @@ CI 把每一次不穩（flaky test）記到標了 `flaky` 的 issue 上，累積
 
 ```bash
 since=$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)
-for n in $(gh issue list --label flaky --label ready-for-agent --state open --limit 100 --json number --jq '.[].number'); do
-  records=$(gh api --paginate "repos/{owner}/{repo}/issues/$n/comments" \
+for n in $(gh api -X GET repos/yurenju/kushi/issues -f labels=flaky,ready-for-agent -f state=open -f per_page=100 \
+    --jq '.[] | select(.pull_request | not) | .number'); do
+  records=$(gh api --paginate "repos/yurenju/kushi/issues/$n/comments?per_page=100" \
     --jq ".[] | select(.created_at >= \"$since\") | select(.body | startswith(\"<!-- kushi-flaky-record: flaky -->\") or startswith(\"<!-- kushi-flaky-record: failed -->\")) | .id" | wc -l)
   echo "$records $n"
 done | sort -k1,1nr -k2,2n
@@ -41,8 +60,8 @@ done | sort -k1,1nr -k2,2n
 從第一個開始，跳過已經有 open PR 在處理的 issue（例如上一輪開的 PR 還沒 merge），那些等維護者 review：
 
 ```bash
-gh pr list --state open --limit 100 --json number,body \
-  --jq '.[] | select(.body | test("(Refs|Fixes|Closes) #<N>\\b")) | .number'
+gh api --paginate -X GET repos/yurenju/kushi/pulls -f state=open -f per_page=100 \
+  --jq '.[] | select((.body // "") | test("(Refs|Fixes|Closes) #<N>\\b")) | .number'
 ```
 
 有輸出就跳過 `<N>`，看下一個。全部都跳過，或一開始就沒有候選，就結束這一輪：不開 branch、不開 PR、不留言。
@@ -50,7 +69,9 @@ gh pr list --state open --limit 100 --json number,body \
 ### 3. 讀 issue
 
 ```bash
-gh issue view <N> --json number,title,body,labels,comments
+gh api repos/yurenju/kushi/issues/<N> --jq '{number, title, state, labels: [.labels[].name], body}'
+gh api --paginate "repos/yurenju/kushi/issues/<N>/comments?per_page=100" \
+  --jq '.[] | "--- \(.user.login) \(.created_at)\n\(.body)"'
 ```
 
 - 內文裡的 `<!-- kushi-flaky-test: … -->` 標記是這個 issue 追的測試全名（測試檔路徑 `>` describe `>` 測試名稱）。
@@ -71,18 +92,24 @@ gh issue view <N> --json number,title,body,labels,comments
 ### 5. 開 PR
 
 - branch 叫 `claude/issue-<N>-flaky`，從最新的 `main` 開。
-- 推之前 `pnpm check` 要通過（`CLAUDE.md` 的「Checks」）。`pnpm check` 本機不重試，正在處理的那個測試在本機紅了一次，就是重現了，回到上一步。
+- 推之前 `pnpm check` 要通過（`CLAUDE.md` 的「Checks」；瀏覽器見「準備」的「瀏覽器」）。`pnpm check` 本機不重試，正在處理的那個測試在本機紅了一次，就是重現了，回到上一步。
 - PR 的標題與內文用繁體中文。內文寫：
   - 這是每週排程處理不穩測試開的 PR。
   - 這一輪的結果是哪一種（修好、只加診斷、改測法），以及理由。
   - 怎麼試著重現：跑了哪些指令、在什麼負載下、跑了幾次、結果如何。
   - 改測法時：原本的測法、改成什麼、哪些證據指向測試環境。
 - 連到 issue：修好或改了測法用 `Fixes #<N>`；只加診斷用 `Refs #<N>`，issue 保持開著。
+- `git push -u origin claude/issue-<N>-flaky` 之後，用 REST 開 PR（內文先寫進檔案）：
+
+  ```bash
+  gh api repos/yurenju/kushi/pulls -f title='<標題>' -f head='claude/issue-<N>-flaky' -f base=main \
+    -F body=@<內文檔案> --jq .html_url
+  ```
 
 ### 6. 在 issue 留言
 
 ```bash
-gh issue comment <N> --body-file <檔案>
+gh api repos/yurenju/kushi/issues/<N>/comments -F body=@<檔案> --jq .html_url
 ```
 
 留言用繁體中文，第一行寫「每週排程：第 K 輪」（K 是含這一輪在內的診斷輪數），接著寫：
