@@ -31,8 +31,8 @@ CDP 只有 Chromium 有，所以用它模擬組字的測試只在 Chromium 跑�
 | ------------------------ | ---------------------------------------- | ---------- |
 | Windows Chrome + 新酷音  | Windows 桌面、Blink                      | M1         |
 | macOS Chrome + 原生注音  | macOS 桌面、Blink                        | M1         |
-| Pixel 預設鍵盤（Gboard） | Android 虛擬鍵盤，連英文單字也會進入組字 | M2 開始時  |
-| iPhone 原生注音          | iOS、WebKit                              | M2 開始時  |
+| Pixel 預設鍵盤（Gboard） | Android 虛擬鍵盤，連英文單字也會進入組字 | 做手機版時 |
+| iPhone 原生注音          | iOS、WebKit                              | 做手機版時 |
 
 Windows 微軟注音和 macOS 小麥輸入法只放進人工檢查清單，不錄。
 
