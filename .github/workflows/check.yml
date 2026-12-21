@@ -141,7 +141,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           KUSHI_SCREENSHOTS_URL: ${{ steps.screenshots.outputs.artifact-url }}
-          KUSHI_TEST_BROWSER: firefox
 
   # Production: kushi.yurenju.me. See docs/deploy.md. Only in
   # this repo: a fork that self-hosts deploys with self-host-upgrade.yml.

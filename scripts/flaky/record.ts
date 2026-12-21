@@ -6,8 +6,16 @@
 // flaky test must never turn the job red itself.
 import { spawn } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
-import { type Action, decide, type FlakyIssue, markedTests, type RunInfo } from "./decide.ts";
-import { parseResults, RESULTS_FILE } from "./results.ts";
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
+import {
+  type Action,
+  decide,
+  type FlakyIssue,
+  issueFor,
+  markedTests,
+  type RunInfo,
+} from "./decide.ts";
+import { parseResults, RESULTS_FILE, type RetriedTest } from "./results.ts";
 
 const env = (name: string): string | undefined => {
   const value = process.env[name];
@@ -21,7 +29,6 @@ const runInfo = (): RunInfo => ({
   branch: env("GITHUB_HEAD_REF") ?? env("GITHUB_REF_NAME") ?? "",
   // The workflow passes a PR's head: GITHUB_SHA is GitHub's merge commit.
   commit: env("KUSHI_COMMIT_SHA") ?? env("GITHUB_SHA") ?? "",
-  browser: env("KUSHI_TEST_BROWSER") ?? "chromium",
   screenshots: env("KUSHI_SCREENSHOTS_URL") ?? null,
   now: new Date(),
 });
@@ -48,9 +55,6 @@ const gh = (args: readonly string[], input?: string): Promise<string> =>
     });
     child.stdin.end(input ?? "");
   });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const strings = (value: unknown, field: string): string[] =>
   Array.isArray(value)
@@ -114,22 +118,29 @@ const comment = async (issue: number, body: string): Promise<void> => {
   await gh(["issue", "comment", String(issue), "--body-file", "-"], body);
 };
 
+/** What carrying out an action needs to know beyond the action itself. */
+type Context = { readonly tests: readonly RetriedTest[]; readonly run: RunInfo };
+
 /**
  * Opens the issue an OpenIssue action asks for, then comments its first
  * record. The Chromium and Firefox jobs run side by side, so the other job may
- * have opened the issue since this one fetched the list: look again first and
- * record on that one instead.
+ * have opened the issue since this one fetched the list: look again first,
+ * and if it is there, decide again for this test on the new list, so the
+ * record lands there with the same reopen and relabel rules as any other.
  */
-const openIssue = async (action: Extract<Action, { _tag: "OpenIssue" }>): Promise<void> => {
+const openIssue = async (
+  action: Extract<Action, { _tag: "OpenIssue" }>,
+  context: Context,
+): Promise<void> => {
   const [fullName] = markedTests(action.body);
-  const existing = (await fetchIssues())
-    .filter((issue) => fullName !== undefined && markedTests(issue.body).includes(fullName))
-    .toSorted((a, b) =>
-      a.state === b.state ? a.number - b.number : a.state === "open" ? -1 : 1,
-    )[0];
-  if (existing !== undefined) {
-    if (existing.state === "closed") await gh(["issue", "reopen", String(existing.number)]);
-    await comment(existing.number, action.comment);
+  const issues = await fetchIssues();
+  if (fullName !== undefined && issueFor(fullName, issues) !== undefined) {
+    const tests = context.tests.filter(
+      (test) => test.outcome === "flaky" && test.fullName === fullName,
+    );
+    // The issue is in the list now, so this decides no OpenIssue again.
+    for (const next of decide({ tests, run: context.run, issues }).actions)
+      await carryOut(next, context);
     return;
   }
   const labels = action.labels.flatMap((label) => ["--label", label]);
@@ -142,12 +153,12 @@ const openIssue = async (action: Extract<Action, { _tag: "OpenIssue" }>): Promis
   await comment(Number(number), action.comment);
 };
 
-const carryOut = async (action: Action): Promise<void> => {
+const carryOut = async (action: Action, context: Context): Promise<void> => {
   switch (action._tag) {
     case "Comment":
       return comment(action.issue, action.body);
     case "OpenIssue":
-      return openIssue(action);
+      return openIssue(action, context);
     case "Reopen":
       await gh(["issue", "reopen", String(action.issue)]);
       return;
@@ -191,11 +202,8 @@ const main = async (): Promise<void> => {
     // to match against, CI would open duplicates of the issues it has.
     warn(`Fetching the flaky issues failed, so nothing is recorded on them: ${String(error)}`);
   }
-  const { actions, summary } = decide({
-    tests: parsed.tests,
-    run: runInfo(),
-    issues: issues ?? [],
-  });
+  const context: Context = { tests: parsed.tests, run: runInfo() };
+  const { actions, summary } = decide({ ...context, issues: issues ?? [] });
   if (summary !== "") {
     const summaryFile = env("GITHUB_STEP_SUMMARY");
     if (summaryFile === undefined) process.stdout.write(summary);
@@ -205,7 +213,7 @@ const main = async (): Promise<void> => {
   // One after another: a Reopen comes before the Comment on the same issue.
   for (const action of actions) {
     try {
-      await carryOut(action);
+      await carryOut(action, context);
       process.stdout.write(`Done: ${describeAction(action)}\n`);
     } catch (error) {
       warn(`${describeAction(action)} failed: ${String(error)}`);
