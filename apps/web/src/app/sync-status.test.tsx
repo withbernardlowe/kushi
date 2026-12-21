@@ -214,7 +214,7 @@ describe("the sync status on the top bar", () => {
       `/n/${SAMPLE_NOTE_PATH}`,
       fakeVaultSource({ start: { _tag: "Ready", vault: createSampleVault() } }),
     );
-    await expect.element(page.getByRole("button", { name: "更多" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "這篇筆記的選單" })).toBeVisible();
     expect(document.querySelector(".sync-status")).toBeNull();
   });
 });

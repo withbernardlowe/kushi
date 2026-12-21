@@ -2,19 +2,24 @@ import { type ReactNode, type ToggleEvent, useId, useRef, useState } from "react
 import { type CommandName, commandTitle, shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
 import type { CommandActions } from "./commands.ts";
-import { itemsIn, moveFocus } from "./menu.ts";
+import { itemsIn } from "./menu.ts";
+import { MenuList, type MenuListItem } from "./menu-list.tsx";
+
+/** A command as a menu item. */
+type CommandItem = MenuListItem & { readonly run?: () => void };
 
 /**
  * A button and the Menu it opens (docs/design-system.md), its items
- * commands from the command registry: each item is the command's title and
- * shortcut, and runs the command's action. A command with no action now is
- * left out, as the command palette leaves it out. The menu is a popover the
- * button toggles: it closes on Esc, on a click outside, and once an item is
- * chosen.
+ * commands from the command registry, in groups: each item is the
+ * command's title and shortcut, and runs the command's action. A command
+ * with no action now is left out, as the command palette leaves it out; one
+ * that is off (`Off`) is listed off, its reason under the items. The menu is
+ * a popover the button toggles: it closes on Esc, on a click outside, and
+ * once an item is chosen.
  */
 export const CommandMenu = (props: {
-  /** The commands listed, in this order, where they have an action. */
-  readonly commands: readonly CommandName[];
+  /** The commands listed, in groups, in this order, where they have an action. */
+  readonly commands: readonly (readonly CommandName[])[];
   readonly actions: CommandActions;
   /** The button's class. */
   readonly className: string;
@@ -41,10 +46,17 @@ export const CommandMenu = (props: {
     byPointer.current = false;
   };
 
-  const choose = (action: () => void) => () => {
-    // The action runs inside the click: opening a folder needs the user's gesture.
-    action();
-    menu.current?.hidePopover();
+  /** The item for `command`; none when it is not there now. */
+  const itemOf = (command: CommandName): CommandItem[] => {
+    const action = props.actions[command];
+    if (action === undefined) return [];
+    return [
+      {
+        label: commandTitle(command),
+        shortcut: shortcutLabel(command, platform()),
+        ...(typeof action === "function" ? { run: action } : { off: action.off }),
+      },
+    ];
   };
 
   return (
@@ -78,30 +90,15 @@ export const CommandMenu = (props: {
         popover="auto"
         onToggle={onToggle}
       >
-        <div
-          focusgroup="menu nomemory"
-          role="menu"
-          aria-labelledby={triggerId}
-          onKeyDown={moveFocus}
-        >
-          {props.commands.map((command) => {
-            const action = props.actions[command];
-            if (action === undefined) return null;
-            const shortcut = shortcutLabel(command, platform());
-            return (
-              <button
-                key={command}
-                type="button"
-                className="menu-item"
-                role="menuitem"
-                onClick={choose(action)}
-              >
-                {commandTitle(command)}
-                {shortcut !== "" && <span className="menu-shortcut">{shortcut}</span>}
-              </button>
-            );
-          })}
-        </div>
+        <MenuList
+          groups={props.commands.map((group) => group.flatMap((command) => itemOf(command)))}
+          labelledBy={triggerId}
+          onChoose={(item) => {
+            // The action runs inside the click: opening a folder needs the user's gesture.
+            item.run?.();
+            menu.current?.hidePopover();
+          }}
+        />
       </div>
     </>
   );

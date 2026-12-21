@@ -147,10 +147,10 @@ describe("the vault menu, for a vault on a server", () => {
 });
 
 describe("the ⋯ menu", () => {
-  test("no longer has the vault's items", async () => {
-    await renderApp("/", onServer());
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toBeVisible();
-    expect(itemsOf(page.getByRole("menuitem", { name: /快速切換…/ }).element())).toHaveLength(1);
+  test("no longer has the vault's items, nor 快速切換…", async () => {
+    await renderApp("/n/a.md", onServer());
+    await userEvent.click(page.getByRole("button", { name: "這篇筆記的選單" }));
+    await expect.element(item("改名")).toBeVisible();
+    expect(itemsOf(item("改名").element())).toEqual(["改名", "搬移到…", "列印…"]);
   });
 });

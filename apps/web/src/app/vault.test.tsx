@@ -200,10 +200,13 @@ describe("the file tree from the keyboard", () => {
     return element instanceof HTMLElement ? element.dataset["entryPath"] : undefined;
   };
 
-  /** Tabs past the top bar's ☰ and ⋯, and the sidebar's vault menu, into the tree. */
-  const tabIntoTree = async () => {
+  /**
+   * Tabs past the top bar's ☰, and ⋯ when a note is open, and the sidebar's
+   * vault menu, into the tree.
+   */
+  const tabIntoTree = async (noteOpen = false) => {
     await userEvent.tab();
-    await userEvent.tab();
+    if (noteOpen) await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
   };
@@ -294,7 +297,7 @@ describe("the file tree from the keyboard", () => {
   test("the Tab stop is the open note when there is one", async () => {
     await renderApp("/n/日記/2026-12-11.md", sampleReady());
     await expect.element(row("2026-12-11.md")).toHaveAttribute("aria-current", "page");
-    await tabIntoTree();
+    await tabIntoTree(true);
     expect(focused()).toBe("日記/2026-12-11.md");
   });
 

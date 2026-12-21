@@ -229,6 +229,41 @@ describe("offline on a Kushi server", () => {
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
   });
 
+  test("offline, the note's ⋯ lists 改名 and 搬移到… off, saying why, and the command palette leaves them out", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    await expect.poll(() => document.querySelector(".sync-status")?.textContent).toBe("離線");
+    await userEvent.click(page.getByRole("button", { name: "這篇筆記的選單" }));
+    const rename = page.getByRole("menuitem", { name: "改名", exact: true });
+    const move = page.getByRole("menuitem", { name: "搬移到…", exact: true });
+    await expect.element(rename).toHaveAttribute("aria-disabled", "true");
+    await expect.element(rename).toHaveAccessibleDescription("離線時無法改名");
+    await expect.element(move).toHaveAttribute("aria-disabled", "true");
+    await expect.element(move).toHaveAccessibleDescription("離線時無法改名");
+    await expect
+      .element(page.getByRole("menuitem", { name: "列印…" }))
+      .not.toHaveAttribute("aria-disabled");
+    // Forced: Playwright takes an aria-disabled item for not clickable.
+    await userEvent.click(rename, { force: true });
+    await userEvent.click(move, { force: true });
+    expect(page.getByRole("textbox", { name: "筆記名稱" }).element()).not.toBe(
+      document.activeElement,
+    );
+    expect(page.getByRole("dialog").query()).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{ControlOrMeta>}p{/ControlOrMeta}");
+    await expect.element(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
+    const rows = Array.from(
+      document.querySelectorAll("dialog[open] [role=option] .quick-switcher-name"),
+      (name) => name.textContent,
+    );
+    expect(rows).not.toContain("改名");
+    expect(rows).not.toContain("搬移到…");
+  });
+
   test("offline, creating an integration key is off, saying why", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());

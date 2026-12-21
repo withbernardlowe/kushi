@@ -1,6 +1,21 @@
-import { Outlet, useNavigate, useRouteContext } from "@tanstack/react-router";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Vault } from "@kushi/core/core/vault/index.ts";
+import { Outlet, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  childPath,
+  isNote,
+  nameOf,
+  type NotePath,
+  parseNotePath,
+  type Vault,
+  type VaultEntry,
+} from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 import {
@@ -19,13 +34,17 @@ import {
   ImportRunContext,
   useConfirmLeavingWhileImporting,
 } from "../vault/import-progress.ts";
-import { useRemoteStatus } from "../vault/remote-status.ts";
+import { MoveDialog } from "../vault/move-dialog.tsx";
+import { useMoveEntry } from "../vault/moving.ts";
+import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
+import { useSaving } from "../vault/saving-context.ts";
+import { useVaultListing } from "../vault/vault-listing.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
-import { MoreMenu } from "./more-menu.tsx";
+import { NoteMenu } from "./note-menu.tsx";
 import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher, type QuickSwitcherMode } from "./quick-switcher.tsx";
@@ -62,6 +81,13 @@ export const VaultShell = (props: {
   const readActivity = remoteOf(props.vault)?.activity;
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
+  const { openNotes } = useSaving();
+  const { _splat: address } = useParams({ strict: false });
+  const note = openNoteOf(address);
+  /** The note 搬移到… is open for, from ⋯ or the command palette. */
+  const [movingNote, setMovingNote] = useState<NotePath | undefined>(undefined);
+  /** Why renaming and moving the note are off now; undefined while they are not. */
+  const noteRenamingOff = renamingOff(remote);
   /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
   const [stopping, setStopping] = useState<BrowserOfflineAccess | undefined>(undefined);
   const { onSwitch } = props;
@@ -151,6 +177,14 @@ export const VaultShell = (props: {
       ? {}
       : { activityLog: () => void navigate({ to: "/activity" }) }),
     switchVault: props.onSwitchVault,
+    ...(note === undefined
+      ? {}
+      : noteRenamingOff === undefined
+        ? {
+            renameNote: () => openNotes.editName(note),
+            moveNote: () => setMovingNote(note),
+          }
+        : { renameNote: { off: noteRenamingOff }, moveNote: { off: noteRenamingOff } }),
   };
   useCommandShortcuts(actions);
   return (
@@ -177,7 +211,7 @@ export const VaultShell = (props: {
                 ? {}
                 : { activity: { read: readActivity, now: clock.now } })}
             />
-            <MoreMenu actions={actions} />
+            {note !== undefined && <NoteMenu actions={actions} />}
           </header>
           <aside className="sidebar" hidden={!sidebarOpen}>
             <div className="sidebar-head">
@@ -197,6 +231,7 @@ export const VaultShell = (props: {
           commands={actions}
           onClose={() => setSwitching(undefined)}
         />
+        <NoteMoveDialog moving={movingNote} onClose={() => setMovingNote(undefined)} />
         {remote !== undefined && settingOfflineAccess && (
           <OfflineAccessDialog
             vaultName={props.vault.name}
@@ -238,6 +273,39 @@ export const VaultShell = (props: {
         )}
       </ImportRunContext>
     </VaultContext>
+  );
+};
+
+/** The note the address has open; undefined when none is (the vault list, 活動紀錄). */
+const openNoteOf = (raw: string | undefined): NotePath | undefined =>
+  match(parseNotePath(raw ?? ""), {
+    Ok: ({ value }): NotePath | undefined => (isNote(value) ? value : undefined),
+    Err: () => undefined,
+  });
+
+const NOTHING_LISTED: readonly VaultEntry[] = [];
+
+/**
+ * 搬移到… for the note open, from ⋯ or the command palette: the dialog and
+ * the move of the file tree's 搬移到….
+ */
+const NoteMoveDialog = (props: {
+  readonly moving: NotePath | undefined;
+  readonly onClose: () => void;
+}) => {
+  const listing = useVaultListing();
+  const entries = useSyncExternalStore(listing.subscribe, listing.tree) ?? NOTHING_LISTED;
+  const moveEntry = useMoveEntry();
+  return (
+    <MoveDialog
+      moving={props.moving}
+      entries={entries}
+      onMove={(from, folder) => {
+        props.onClose();
+        void moveEntry(from, childPath(folder, nameOf(from)));
+      }}
+      onClose={props.onClose}
+    />
   );
 };
 

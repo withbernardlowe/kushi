@@ -1,6 +1,6 @@
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import type { MenuGroup, MenuItem, MenuTarget } from "./entry-menu.tsx";
-import { type NewKeyPage, OFFLINE_NEW_KEY, OFFLINE_RENAME } from "./remote-status.ts";
+import { type NewKeyPage, OFFLINE_NEW_KEY } from "./remote-status.ts";
 
 /** What the file tree does for the items of its menu, and what holds them back. */
 export type MenuActions = {
@@ -10,8 +10,8 @@ export type MenuActions = {
   readonly newFolder: (folder: NotePath | undefined) => void;
   readonly rename: (path: NotePath) => void;
   readonly move: (path: NotePath) => void;
-  /** Renaming and moving wait for the connection (ADR 0011). */
-  readonly movingWaits: boolean;
+  /** Why renaming and moving are off now (`renamingOff`); undefined while they are not. */
+  readonly renamingOff: string | undefined;
   /** Where the vault makes integration keys; absent when it makes none. */
   readonly newKey: NewKeyPage | undefined;
 };
@@ -40,10 +40,9 @@ export const menuGroups = (target: MenuTarget, actions: MenuActions): MenuGroup[
   if (target.kind === "root") return [creating];
   const { path } = target;
   const folder = target.kind === "folder";
-  const offlineRename = actions.movingWaits ? OFFLINE_RENAME : undefined;
   const editing: MenuItem[] = [
-    { label: "改名", shortcut: "F2", off: offlineRename, choose: () => actions.rename(path) },
-    { label: "搬移到…", off: offlineRename, choose: () => actions.move(path) },
+    { label: "改名", shortcut: "F2", off: actions.renamingOff, choose: () => actions.rename(path) },
+    { label: "搬移到…", off: actions.renamingOff, choose: () => actions.move(path) },
   ];
   const deleting: MenuItem[] = [];
   const { newKey } = actions;

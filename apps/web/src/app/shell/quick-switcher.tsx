@@ -36,7 +36,7 @@ import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
-import { availableCommands, type CommandActions } from "./commands.ts";
+import { availableCommands, type CommandActions, runnable } from "./commands.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
 const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
@@ -267,7 +267,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   /** Closes it, the focus given back, then runs `command`: what it opens takes the focus. */
   const run = (command: CommandName) => {
     close();
-    commands[command]?.();
+    runnable(commands, command)?.();
   };
 
   /** Runs the command at `index`, or opens the note there, or creates one from the row after them. */

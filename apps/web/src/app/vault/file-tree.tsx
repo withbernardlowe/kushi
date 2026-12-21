@@ -48,6 +48,7 @@ import { useMoveEntry } from "./moving.ts";
 import { showClosableWarning, useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "./not-created.ts";
 import {
+  renamingOff,
   showMovingWaits,
   useMovingWaits,
   useNewKeyPage,
@@ -561,7 +562,7 @@ export const FileTree = () => {
         openNotes.focusOnceOpen(path);
         showMovingWaits(notices);
       } else {
-        openNotes.editNameOnceOpen(path);
+        openNotes.editName(path);
       }
       void navigate({ to: "/n/$", params: { _splat: path } });
       return;
@@ -751,7 +752,7 @@ export const FileTree = () => {
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
-      movingWaits,
+      renamingOff: renamingOff(remoteView),
       newKey,
     });
 

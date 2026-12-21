@@ -12,7 +12,7 @@ export const VaultMenu = (props: {
   readonly actions: CommandActions;
 }) => (
   <CommandMenu
-    commands={["offlineAccess", "activityLog", "switchVault"]}
+    commands={[["offlineAccess", "activityLog", "switchVault"]]}
     actions={props.actions}
     className="vault-menu-button"
     menuClassName="vault-menu"

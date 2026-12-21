@@ -2,16 +2,17 @@ import { CommandMenu } from "./command-menu.tsx";
 import type { CommandActions } from "./commands.ts";
 
 /**
- * The top bar's ⋯ menu (Menu in docs/design-system.md): 快速切換… with its
- * shortcut, for now. The vault's and the app's actions are in the vault
- * menu (VaultMenu); ⋯ is to hold this note's.
+ * The top bar's ⋯, the menu of the note open (這篇筆記的選單; AppShell and
+ * Menu in docs/design-system.md): 改名、搬移到… / 列印…. The vault's and the
+ * app's actions are in the vault menu (VaultMenu). The shell shows it only
+ * while a note is open.
  */
-export const MoreMenu = (props: { readonly actions: CommandActions }) => (
+export const NoteMenu = (props: { readonly actions: CommandActions }) => (
   <CommandMenu
-    commands={["quickSwitcher"]}
+    commands={[["renameNote", "moveNote"], ["print"]]}
     actions={props.actions}
     className="top-bar-button"
-    label="更多"
+    label="這篇筆記的選單"
   >
     <MoreIcon />
   </CommandMenu>
