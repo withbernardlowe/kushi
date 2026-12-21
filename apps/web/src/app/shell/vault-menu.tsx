@@ -1,4 +1,4 @@
-import { CommandMenu } from "./command-menu.tsx";
+import { MenuButton } from "./menu-button.tsx";
 import type { CommandActions } from "./commands.ts";
 
 /**
@@ -11,7 +11,7 @@ export const VaultMenu = (props: {
   readonly vaultName: string;
   readonly actions: CommandActions;
 }) => (
-  <CommandMenu
+  <MenuButton
     commands={[["offlineAccess", "activityLog", "switchVault"]]}
     actions={props.actions}
     className="vault-menu-button"
@@ -20,7 +20,7 @@ export const VaultMenu = (props: {
   >
     <span className="vault-menu-name">{props.vaultName}</span>
     <ChevronIcon />
-  </CommandMenu>
+  </MenuButton>
 );
 
 /** ⌄: a chevron pointing down, 14px in the sidebar (Icons in docs/design-system.md). */

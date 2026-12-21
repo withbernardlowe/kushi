@@ -1,4 +1,4 @@
-import { CommandMenu } from "./command-menu.tsx";
+import { MenuButton } from "./menu-button.tsx";
 import type { CommandActions } from "./commands.ts";
 
 /**
@@ -8,14 +8,14 @@ import type { CommandActions } from "./commands.ts";
  * while a note is open.
  */
 export const NoteMenu = (props: { readonly actions: CommandActions }) => (
-  <CommandMenu
+  <MenuButton
     commands={[["renameNote", "moveNote"], ["print"]]}
     actions={props.actions}
     className="top-bar-button"
     label="這篇筆記的選單"
   >
     <MoreIcon />
-  </CommandMenu>
+  </MenuButton>
 );
 
 /** ⋯: three dots, 16px, in the text colour (Icons in docs/design-system.md). */

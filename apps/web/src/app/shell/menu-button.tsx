@@ -9,15 +9,15 @@ import { MenuList, type MenuListItem } from "./menu-list.tsx";
 type CommandItem = MenuListItem & { readonly run?: () => void };
 
 /**
- * A button and the Menu it opens (docs/design-system.md), its items
- * commands from the command registry, in groups: each item is the
+ * A menu button: a button and the Menu it opens (docs/design-system.md),
+ * its items commands from the command registry, in groups: each item is the
  * command's title and shortcut, and runs the command's action. A command
  * with no action now is left out, as the command palette leaves it out; one
  * that is off (`Off`) is listed off, its reason under the items. The menu is
  * a popover the button toggles: it closes on Esc, on a click outside, and
  * once an item is chosen.
  */
-export const CommandMenu = (props: {
+export const MenuButton = (props: {
   /** The commands listed, in groups, in this order, where they have an action. */
   readonly commands: readonly (readonly CommandName[])[];
   readonly actions: CommandActions;
