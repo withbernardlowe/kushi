@@ -66,14 +66,13 @@ export const SOURCE_ATTRIBUTE = "data-show-source";
  */
 export const CARET_LINE_ATTRIBUTE = "data-caret-line";
 
-/** Set on a done task's line element, whose text steps back to ink-meta, struck through. */
-export const CHECKED_ATTRIBUTE = "data-checked";
-
 /**
- * Set on a cancelled task's line element, whose text steps back to
- * ink-faint, struck through, its box holding a dash.
+ * Set on a task's line element to the task's state: `open`, `done` or
+ * `cancelled`. A done task's text steps back to ink-meta and a cancelled
+ * one's to ink-faint, both struck through; a cancelled task's box holds a
+ * dash.
  */
-export const CANCELLED_ATTRIBUTE = "data-cancelled";
+export const TASK_STATE_ATTRIBUTE = "data-task-state";
 
 /**
  * Holds a list marker and the indent before it, drawn faint and hanging
@@ -341,12 +340,7 @@ const renderLine = (
   if (isListLine(description)) {
     element.style.setProperty("--list-level", String(description.level));
   }
-  if (description.kind === "task" && description.state === "done") {
-    element.setAttribute(CHECKED_ATTRIBUTE, "");
-  }
-  if (description.kind === "task" && description.state === "cancelled") {
-    element.setAttribute(CANCELLED_ATTRIBUTE, "");
-  }
+  if (description.kind === "task") element.setAttribute(TASK_STATE_ATTRIBUTE, description.state);
   if (description.embedOnly === true) element.setAttribute(EMBED_ONLY_ATTRIBUTE, "");
   const embeds = embedsOf(description);
   if (embeds.length > 0) figuresOf.set(element, renderFigures(embeds));

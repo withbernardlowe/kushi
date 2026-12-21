@@ -277,7 +277,7 @@
   cursor: pointer;
 }
 
-.kushi-line[data-checked] {
+.kushi-line[data-task-state="done"] {
   color: var(--ink-meta);
 }
 
@@ -287,12 +287,11 @@
  * lines below; and a text decoration skips out-of-flow descendants, so the
  * hanging box and source stay unstruck.
  */
-.kushi-line[data-checked],
-.kushi-line[data-cancelled] {
+.kushi-line:is([data-task-state="done"], [data-task-state="cancelled"]) {
   text-decoration: line-through currentColor;
 }
 
-.kushi-line[data-cancelled] {
+.kushi-line[data-task-state="cancelled"] {
   color: var(--ink-faint);
 }
 
@@ -300,7 +299,7 @@
  * The check is an L turned 45°, its size and place proportions of the box
  * (task-box), so it scales with it; its stroke is task-check-stroke.
  */
-.kushi-line[data-checked] > .kushi-task-mark::after {
+.kushi-line[data-task-state="done"] > .kushi-task-mark::after {
   inset-inline-end: calc(var(--task-box) * 0.375);
   box-sizing: border-box;
   inline-size: calc(var(--task-box) * 0.275);
@@ -315,7 +314,7 @@
  * A cancelled task's box holds a dash, half the box long, at its middle,
  * so it scales with the box like the check; its stroke is task-check-stroke.
  */
-.kushi-line[data-cancelled] > .kushi-task-mark::after {
+.kushi-line[data-task-state="cancelled"] > .kushi-task-mark::after {
   inset-inline-end: calc(var(--task-box) * 0.25);
   inline-size: calc(var(--task-box) * 0.5);
   block-size: var(--task-check-stroke);
@@ -424,8 +423,7 @@
   color: var(--link);
 }
 
-.kushi-line[data-checked] .kushi-link-text,
-.kushi-line[data-cancelled] .kushi-link-text {
+.kushi-line:is([data-task-state="done"], [data-task-state="cancelled"]) .kushi-link-text {
   color: inherit;
 }
 

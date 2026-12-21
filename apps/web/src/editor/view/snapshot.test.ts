@@ -42,7 +42,7 @@ describe("snapshotOf", () => {
         ],
       },
       {
-        kind: { kind: "task", level: 2, checked: true },
+        kind: { kind: "task", level: 2, taskState: "done" },
         spans: [
           { from: 0, to: 7, role: "task-mark", styles: [] },
           { from: 7, to: 8, role: "hanging-space", styles: [] },

@@ -100,7 +100,11 @@ describe("task lines", () => {
     const view = mount("- [-] 取消\n- [ ] 還沒");
     await placeCaret(view, 1, 8);
     const style = getComputedStyle(lineAt(view, 0));
-    expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "task", level: 1, cancelled: true });
+    expect(snapshotOf(view).lines[0]?.kind).toEqual({
+      kind: "task",
+      level: 1,
+      taskState: "cancelled",
+    });
     expect(style.color).toBe(INK_FAINT);
     expect(style.textDecorationLine).toBe("line-through");
     expect(style.textDecorationColor).toBe(INK_FAINT);
@@ -182,7 +186,10 @@ describe("task lines", () => {
     const view = mount("- [ ] 一\n  - [-] 二\n> - [-] 三\n正文");
     await placeCaret(view, 3, 1);
     for (const line of [1, 2]) {
-      expect(snapshotOf(view).lines[line]?.kind).toMatchObject({ kind: "task", cancelled: true });
+      expect(snapshotOf(view).lines[line]?.kind).toMatchObject({
+        kind: "task",
+        taskState: "cancelled",
+      });
       expect(getComputedStyle(lineAt(view, line)).color).toBe(INK_FAINT);
       expect(getComputedStyle(markOf(view, line), "::after").backgroundColor).toBe(INK_META);
       expect(boxOf(view, line).right).toBeCloseTo(charBox(view, line, 8).left - MARKER_GAP, 0);
