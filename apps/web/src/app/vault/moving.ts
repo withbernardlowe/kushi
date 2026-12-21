@@ -7,6 +7,7 @@
 import { useParams, useRouter } from "@tanstack/react-router";
 import { vaultFilesOf } from "@kushi/core/core/links/index.ts";
 import {
+  folderAt,
   folderOf,
   type CreateFolderError,
   type MoveError,
@@ -17,7 +18,6 @@ import {
   parseNotePath,
   type PartlyMoved,
   planFolderMove,
-  type VaultEntry,
   type Vault,
   type VaultFolder,
   withoutNoteExtension,
@@ -136,16 +136,6 @@ const notePathOf = (raw: string | undefined): NotePath | undefined =>
     Ok: ({ value }): NotePath | undefined => value,
     Err: () => undefined,
   });
-
-/** The folder at `path` in `entries`, at any level, if there is one. */
-const folderAt = (entries: readonly VaultEntry[], path: NotePath): VaultFolder | undefined => {
-  for (const entry of entries) {
-    if (entry.kind !== "folder") continue;
-    if (entry.path === path) return entry;
-    if (path.startsWith(`${entry.path}/`)) return folderAt(entry.children, path);
-  }
-  return undefined;
-};
 
 /** Moving files in a folder: the steps, and every file's path before and after. */
 const folderMoveOf = (folder: VaultFolder, to: NotePath) => {

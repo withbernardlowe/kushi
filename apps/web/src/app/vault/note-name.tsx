@@ -11,10 +11,10 @@ import {
 import {
   checkEntryName,
   childPath,
+  entriesIn,
   folderOf,
   nameOf,
   type NotePath,
-  type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
@@ -35,20 +35,6 @@ export type NoteNameHandle = {
    * cannot be edited, and does not.
    */
   readonly focusAtEnd: () => boolean;
-};
-
-/** The entries of `folder` (the root when undefined) in `tree`, as last listed. */
-const entriesIn = (
-  tree: readonly VaultEntry[],
-  folder: NotePath | undefined,
-): readonly VaultEntry[] => {
-  if (folder === undefined) return tree;
-  for (const entry of tree) {
-    if (entry.kind !== "folder") continue;
-    if (entry.path === folder) return entry.children;
-    if (folder.startsWith(`${entry.path}/`)) return entriesIn(entry.children, folder);
-  }
-  return [];
 };
 
 /** Puts the selection in `element`: all of its text, or a caret at its end. */
