@@ -66,8 +66,14 @@ export const SOURCE_ATTRIBUTE = "data-show-source";
  */
 export const CARET_LINE_ATTRIBUTE = "data-caret-line";
 
-/** Set on a checked task's line element, whose text steps back to ink-meta, struck through. */
+/** Set on a done task's line element, whose text steps back to ink-meta, struck through. */
 export const CHECKED_ATTRIBUTE = "data-checked";
+
+/**
+ * Set on a cancelled task's line element, whose text steps back to
+ * ink-faint, struck through, its box holding a dash.
+ */
+export const CANCELLED_ATTRIBUTE = "data-cancelled";
 
 /**
  * Holds a list marker and the indent before it, drawn faint and hanging
@@ -335,8 +341,11 @@ const renderLine = (
   if (isListLine(description)) {
     element.style.setProperty("--list-level", String(description.level));
   }
-  if (description.kind === "task" && description.checked) {
+  if (description.kind === "task" && description.state === "done") {
     element.setAttribute(CHECKED_ATTRIBUTE, "");
+  }
+  if (description.kind === "task" && description.state === "cancelled") {
+    element.setAttribute(CANCELLED_ATTRIBUTE, "");
   }
   if (description.embedOnly === true) element.setAttribute(EMBED_ONLY_ATTRIBUTE, "");
   const embeds = embedsOf(description);

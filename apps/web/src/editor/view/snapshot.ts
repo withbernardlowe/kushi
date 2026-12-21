@@ -35,6 +35,7 @@ import {
 import {
   BOX_CLASSES,
   BULLET_MARK_CLASS,
+  CANCELLED_ATTRIBUTE,
   CHECKED_ATTRIBUTE,
   EMBED_ONLY_ATTRIBUTE,
   EXPANDED_ATTRIBUTE,
@@ -65,6 +66,7 @@ export type KnownLineKind = {
   readonly quoteDepth?: number;
   readonly part?: BlockPart;
   readonly checked?: true;
+  readonly cancelled?: true;
   readonly embedOnly?: true;
 };
 
@@ -212,6 +214,7 @@ const lineKind = (fields: {
   quoteDepth: number | undefined;
   part: BlockPart | undefined;
   checked: boolean;
+  cancelled: boolean;
   embedOnly: boolean;
 }): KnownLineKind => ({
   kind: fields.kind,
@@ -219,6 +222,7 @@ const lineKind = (fields: {
   ...(fields.quoteDepth === undefined ? {} : { quoteDepth: fields.quoteDepth }),
   ...(fields.part === undefined ? {} : { part: fields.part }),
   ...(fields.checked ? { checked: true } : {}),
+  ...(fields.cancelled ? { cancelled: true } : {}),
   ...(fields.embedOnly ? { embedOnly: true } : {}),
 });
 
@@ -249,6 +253,7 @@ const kindOf = (element: HTMLElement): LineKind => {
     quoteDepth: numberIn(quoteDepth),
     part: PARTS.find((known) => known === part),
     checked: element.hasAttribute(CHECKED_ATTRIBUTE),
+    cancelled: element.hasAttribute(CANCELLED_ATTRIBUTE),
     embedOnly: element.hasAttribute(EMBED_ONLY_ATTRIBUTE),
   });
 };
@@ -374,7 +379,8 @@ const expectedKind = (description: LineDescription): KnownLineKind =>
           ? description.quoteDepth
           : undefined,
     part: "part" in description ? description.part : undefined,
-    checked: description.kind === "task" && description.checked,
+    checked: description.kind === "task" && description.state === "done",
+    cancelled: description.kind === "task" && description.state === "cancelled",
     embedOnly: description.embedOnly === true,
   });
 

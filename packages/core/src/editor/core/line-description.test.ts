@@ -443,10 +443,10 @@ describe("describing a line for rendering", () => {
   });
 
   describe("task lines", () => {
-    test("a list item starting with [ ] is an unchecked task; its marker and box are one task mark", () => {
+    test("a list item starting with [ ] is an open task; its marker and box are one task mark", () => {
       expect(describeLine("- [ ] 買咖啡豆")).toEqual({
         kind: "task",
-        checked: false,
+        state: "open",
         ordered: false,
         level: 1,
         marker: { from: 0, to: 1 },
@@ -459,9 +459,33 @@ describe("describing a line for rendering", () => {
       });
     });
 
-    test("[x] and [X] are checked", () => {
-      expect(describeLine("- [x] 完成")).toMatchObject({ kind: "task", checked: true });
-      expect(describeLine("* [X] 完成")).toMatchObject({ kind: "task", checked: true });
+    test("[x] and [X] are done", () => {
+      expect(describeLine("- [x] 完成")).toMatchObject({ kind: "task", state: "done" });
+      expect(describeLine("* [X] 完成")).toMatchObject({ kind: "task", state: "done" });
+    });
+
+    test("[-] is cancelled, a task like the others", () => {
+      expect(describeLine("- [-] 取消")).toMatchObject({
+        kind: "task",
+        state: "cancelled",
+        marker: { from: 0, to: 1 },
+        box: { from: 2, to: 5 },
+        spans: [
+          { from: 0, to: 5, role: "task-mark", styles: [] },
+          { from: 5, to: 6, role: "hanging-space", styles: [] },
+          { from: 6, to: 8, role: "text", styles: [] },
+        ],
+      });
+      expect(describeLine("  * [-] 二", 2)).toMatchObject({
+        kind: "task",
+        state: "cancelled",
+        level: 2,
+      });
+      expect(describeLine("> - [-] 引用")).toMatchObject({
+        kind: "task",
+        state: "cancelled",
+        quoteDepth: 1,
+      });
     });
 
     test("any list marker can start a task, at any level", () => {
@@ -486,18 +510,27 @@ describe("describing a line for rendering", () => {
       });
     });
 
-    test("a box needs a space, x or X inside and a space or the line end after it; otherwise the line is a plain item", () => {
-      for (const text of ["- [] 項目", "- [-] 項目", "- [xx] 項目", "- [ ]項目", "-[ ] 項目"]) {
+    test("a box needs a space, x, X or - inside and a space or the line end after it; otherwise the line is a plain item", () => {
+      for (const text of [
+        "- [] 項目",
+        "- [/] 項目",
+        "- [>] 項目",
+        "- [xx] 項目",
+        "- [ ]項目",
+        "- [-]項目",
+        "-[ ] 項目",
+      ]) {
         expect(describeLine(text).kind).not.toBe("task");
       }
       expect(describeLine("- [x]").kind).toBe("task");
-      expect(describeLine("- [-] 項目").kind).toBe("list-item");
+      expect(describeLine("- [-]").kind).toBe("task");
+      expect(describeLine("- [/] 項目").kind).toBe("list-item");
     });
 
     test("a task in a quote is a task with the quote's depth, its box after the >", () => {
       expect(describeLine("> - [x] 引用裡的任務")).toMatchObject({
         kind: "task",
-        checked: true,
+        state: "done",
         quoteDepth: 1,
         level: 1,
         marker: { from: 2, to: 3 },
