@@ -132,7 +132,7 @@ describe("lists", () => {
     const view = mount("正文\n- 一");
     await placeCaret(view, 0, 1);
     const small = bulletOf(view, 1).width;
-    view.element.style.fontSize = "34px";
+    view.element.style.fontSize = `${2 * bodySize(view, 1)}px`;
     expect(bulletOf(view, 1).width).toBeCloseTo(2 * small, 0);
   });
 
