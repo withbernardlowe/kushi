@@ -68,7 +68,9 @@ const signIn = async (server: FakeKushiServer): Promise<Device> => {
   await renderApp("/", visit(server, device, { redirects }));
   await userEvent.click(page.getByRole("button", { name: "連到 Kushi 伺服器" }));
   await userEvent.fill(page.getByRole("textbox", { name: "伺服器網址" }), server.origin);
-  await userEvent.click(page.getByRole("button", { name: "登入" }));
+  // Enter in the address field, not a click on 登入: in Firefox under Playwright the
+  // click's mousedown is sometimes lost after a fill, so the form never submits (#174).
+  await userEvent.keyboard("{Enter}");
   await expect
     .poll(() => signInProgress(redirects, []))
     .toEqual(expect.objectContaining({ redirects: 1 }));
