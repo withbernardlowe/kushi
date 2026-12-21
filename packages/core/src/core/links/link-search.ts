@@ -77,12 +77,12 @@ const bestOf = (): Best => {
 };
 
 /**
- * The score of `name`, the name at `target` of a file whose path searches as `pathKey`, when
+ * The score of `name`, the name at `target` of a file whose path searches as `pathSearchKey`, when
  * it or the path holds every one of `terms`; undefined when they do not.
  */
 const nameScoreOf = (
   name: LinkName,
-  pathKey: string,
+  pathSearchKey: string,
   terms: readonly string[],
   target: number,
 ): number | undefined => {
@@ -92,7 +92,7 @@ const nameScoreOf = (
     const at = name.searchKey.indexOf(term);
     if (at === 0) starts = true;
     if (at !== -1) continue;
-    if (!pathKey.includes(term)) return undefined;
+    if (!pathSearchKey.includes(term)) return undefined;
     inName = false;
   }
   return scoreOf(inName, starts, name.text.length, target);

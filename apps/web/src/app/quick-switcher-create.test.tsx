@@ -57,6 +57,14 @@ describe("the row creating a note", () => {
     expect(switcher().getByText("沒有相符的筆記").query()).toBeNull();
   });
 
+  test("is listed when a note matches only without its punctuation and spaces", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("會議記錄1210");
+    // Found by the search, yet another name: it can still be created.
+    await expect.poll(options).toEqual(["會議記錄 12-10/", "建立〈會議記錄1210〉/"]);
+  });
+
   test("is not listed with nothing typed", async () => {
     await renderApp("/", ready(notes()));
     await openSwitcher();
