@@ -125,6 +125,7 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
   - issue 已經關掉：重新打開再留言，不另開新的。
   - 沒有 issue：開一個「測試：…」issue，標上 `needs-triage` 和 `flaky`，第一筆紀錄寫在留言裡。
 - **每筆紀錄**附上 run 連結、branch、commit、瀏覽器、錯誤訊息和截圖 artifact 的連結。同一個測試在 Chromium 和 Firefox 的紀錄記在同一個 issue，留言寫明是哪個瀏覽器。
+- **重試後仍失敗時，指出已知的不穩紀錄。** 失敗的測試有對應的 `flaky` issue（open 或 closed）時，job summary 寫出「這個測試有已知的不穩紀錄：#N」，CI 也在那個 issue 留一筆「重試後仍失敗」的紀錄；issue 維持原本的狀態，關掉的不會重新打開。比對不到 issue 就什麼都不做，失敗本身已經讓 job 紅了。
 - 記錄這一步出錯（例如 GitHub API 失敗）只印警告，不讓 job 紅。
 
 比對靠兩個寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
@@ -132,7 +133,7 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 - issue 內文裡的 `<!-- kushi-flaky-test: <測試全名> -->`，標出這個 issue 追的是哪個測試。測試全名是從 repo 根目錄算起的測試檔路徑，接著 describe 與測試名稱，用 `>` 連起來，不含瀏覽器，例如 `apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in`。同一個原因造成好幾個測試不穩時，一個 issue 可以放好幾行標記，每個測試一行；但一個測試只放在一個 issue。手動開的不穩 issue 也要加上標記和 `flaky` label，CI 才不會再開一個重複的。測試改名或搬檔時，也要更新標記。
 - CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。
 
-所以 CI 紅了，先看是哪個測試：重試後還紅，是真的壞了，照一般的 bug 處理；只是重試後才過，不用另外做什麼，紀錄已經在 issue 上。修不穩的測試時，issue 的留言就是每次發生的時間、branch 與錯誤訊息。
+所以 CI 紅了，先看是哪個測試：重試後還紅，job summary 又沒指出不穩 issue，是真的壞了，照一般的 bug 處理；summary 指出了 issue，先讀 issue 裡以前的紀錄，判斷是又不穩了還是這次的改動弄壞的；只是重試後才過，不用另外做什麼，紀錄已經在 issue 上。修不穩的測試時，issue 的留言就是每次發生的時間、branch 與錯誤訊息。
 
 ### 先用 15 分鐘重現
 

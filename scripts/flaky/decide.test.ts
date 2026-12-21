@@ -249,6 +249,90 @@ describe("recording each flaky test on its issue", () => {
   });
 });
 
+describe("pointing out a known flaky issue when a test failed after its retry", () => {
+  const failed = (overrides: Partial<RetriedTest> = {}): RetriedTest =>
+    flaky({ outcome: "failed", ...overrides });
+
+  test("a failed test with an issue gets a failed record there, and the summary names the issue", () => {
+    const { actions, summary } = decide({ tests: [failed()], run, issues: [issue()] });
+    expect(steps(actions)).toEqual(["comment #254"]);
+    expect(posted(actions)).toBe(
+      [
+        "<!-- kushi-flaky-record: failed -->",
+        "",
+        "CI 又遇到一次：重試後仍失敗。",
+        "",
+        "- run：https://github.com/yurenju/kushi/actions/runs/42",
+        "- branch：`claude/issue-1`",
+        "- commit：`0123456789abcdef`",
+        "- 瀏覽器：chromium",
+        "- 截圖：https://github.com/yurenju/kushi/actions/runs/42/artifacts/7",
+        "",
+        "```text",
+        "AssertionError: expected 'a.md' to be 'b.md'",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    expect(summary).toBe(
+      [
+        "## 重試後仍失敗的不穩測試",
+        "",
+        "這次 run 有 1 個測試重試後仍失敗，而且有已知的不穩紀錄。失敗可能是這個測試又不穩了，也可能是真的壞了，先看 issue 裡以前的紀錄。",
+        "",
+        "### `apps/web/src/adapters/local/local-copy.test.ts > offline > renames a note`",
+        "",
+        "瀏覽器：chromium",
+        "",
+        "這個測試有已知的不穩紀錄：#254",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("a failed record reads differently from a flaky one", () => {
+    const flakyRecord = posted(decide({ tests: [flaky()], run, issues: [issue()] }).actions);
+    const failedRecord = posted(decide({ tests: [failed()], run, issues: [issue()] }).actions);
+    expect(recordKind(flakyRecord)).toBe("flaky");
+    expect(recordKind(failedRecord)).toBe("failed");
+    expect(flakyRecord).toContain("重試後才通過");
+    expect(failedRecord).toContain("重試後仍失敗");
+  });
+
+  test("a failed test whose issue was closed gets the record there without reopening it", () => {
+    const { actions, summary } = decide({
+      tests: [failed()],
+      run,
+      issues: [issue({ number: 119, state: "closed" })],
+    });
+    expect(steps(actions)).toEqual(["comment #119"]);
+    expect(summary).toContain("這個測試有已知的不穩紀錄：#119");
+  });
+
+  test("a failed test with no issue gets nothing, next to a flaky one that is recorded", () => {
+    const signIn = "apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in";
+    const { actions, summary } = decide({
+      tests: [flaky({ fullName: signIn }), failed()],
+      run,
+      issues: [issue({ number: 174, body: testMarker(signIn) })],
+    });
+    expect(steps(actions)).toEqual(["comment #174"]);
+    expect(summary).toContain("## 不穩的測試");
+    expect(summary).not.toContain("重試後仍失敗");
+  });
+
+  test("the flaky tests and the known failed ones each get their own section", () => {
+    const signIn = "apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in";
+    const { actions, summary } = decide({
+      tests: [failed(), flaky({ fullName: signIn })],
+      run,
+      issues: [issue(), issue({ number: 174, body: testMarker(signIn) })],
+    });
+    expect(steps(actions)).toEqual(["comment #174", "comment #254"]);
+    expect(summary).toMatch(/^## 不穩的測試\n[\s\S]*\n## 重試後仍失敗的不穩測試\n[\s\S]*#254\n$/);
+  });
+});
+
 describe("the markers CI reads back from GitHub", () => {
   test("an issue body names the tests its markers hold, wherever they sit", () => {
     const other = "scripts/a.test.ts > b";
