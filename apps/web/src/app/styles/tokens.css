@@ -143,11 +143,11 @@
   --duration-hover-delay: 500ms;
   --duration-blink: 1100ms;
   --font-sans:
-    "Inter Variable", "Noto Sans TC Variable", "Noto Sans SC Variable", "Noto Sans JP Variable",
-    sans-serif;
+    "Kushi CJK Punct Sans", "Inter Variable", "Noto Sans TC Variable", "Noto Sans SC Variable",
+    "Noto Sans JP Variable", sans-serif;
   --font-serif:
-    "Source Serif 4 Variable", "Noto Serif TC Variable", "Noto Serif SC Variable",
-    "Noto Serif JP Variable", serif;
+    "Kushi CJK Punct Serif", "Source Serif 4 Variable", "Noto Serif TC Variable",
+    "Noto Serif SC Variable", "Noto Serif JP Variable", serif;
   --font-mono:
     "JetBrains Mono Variable", "Noto Sans TC Variable", "Noto Sans SC Variable",
     "Noto Sans JP Variable", monospace;

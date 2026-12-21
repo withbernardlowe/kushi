@@ -79,3 +79,22 @@ test("Chinese falls back from traditional to simplified to Japanese in every tok
     "Noto Sans JP Variable",
   ]);
 });
+
+// — ‘ ’ “ ” …, shared by Chinese and English, drawn with the Chinese face.
+const SHARED_PUNCTUATION = "U+2014, U+2018-2019, U+201C-201D, U+2026";
+
+test.each([
+  ["--font-sans", "Kushi CJK Punct Sans"],
+  ["--font-serif", "Kushi CJK Punct Serif"],
+])(
+  "%s starts with %s, a Chinese face for the punctuation Chinese shares with English",
+  (token, alias) => {
+    expect(familiesOf(token)[0]).toBe(alias);
+    const faces = [...document.fonts].filter((face) => face.family.replaceAll('"', "") === alias);
+    expect(faces.map((face) => face.unicodeRange)).toEqual([SHARED_PUNCTUATION]);
+  },
+);
+
+test("font-mono keeps its own punctuation, so code stays monospaced", () => {
+  expect(familiesOf("--font-mono")[0]).toBe("JetBrains Mono Variable");
+});
