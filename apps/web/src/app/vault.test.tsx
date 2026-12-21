@@ -200,8 +200,9 @@ describe("the file tree from the keyboard", () => {
     return element instanceof HTMLElement ? element.dataset["entryPath"] : undefined;
   };
 
-  /** Tabs past the top bar's ☰ and ⋯ into the tree. */
+  /** Tabs past the top bar's ☰ and ⋯, and the sidebar's vault menu, into the tree. */
   const tabIntoTree = async () => {
+    await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
