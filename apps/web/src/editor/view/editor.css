@@ -119,15 +119,11 @@
  * The mark is a block of its own, so a selection running past it paints a
  * line-end highlight beyond its last space, over the heading text. Clip it
  * to the #s, so what is drawn selected is what is selected. The level marker
- * is hidden here, so clipping cannot cut it off.
+ * never shows here (see above), so clipping cannot cut it off.
  */
 .kushi-line[data-show-source] > .kushi-heading-mark {
   overflow: clip;
   visibility: visible;
-}
-
-.kushi-line[data-show-source] > .kushi-heading-mark::before {
-  display: none;
 }
 
 /*

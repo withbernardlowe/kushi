@@ -56,7 +56,7 @@ import {
   renderChange,
   renderNote,
   revealFocusInCodeBlock,
-  showLineSource,
+  showLineMarks,
   showLinkSource,
 } from "./render.ts";
 
@@ -181,7 +181,7 @@ export const mountEditor = (
   /** Redraws the source that shows depending on where the selection is. */
   const showSource = () => {
     selectionSourceShown = true;
-    showLineSource(element, state.note, state.selection);
+    showLineMarks(element, state.note, state.selection);
     showLinkSource(element, state.selection);
   };
 

@@ -494,30 +494,32 @@ const placeChildren = (parent: HTMLElement, children: readonly HTMLElement[]): v
 };
 
 /**
- * Shows the raw `#`s of the headings, and the raw `- [ ]` of the tasks, the
- * selection reaches into (see `linesShowingSource`), so the selected marks
- * are drawn selected, and the box on every other task. Marks the line the
- * selection's focus is on, whose heading, if it is one, shows its level
- * marker. Both hang outside the text, so nothing moves.
+ * Sets `attribute` on exactly the line elements `marked`, under `root`,
+ * touching no element whose state stays the same.
  */
-export const showLineSource = (root: HTMLElement, note: NoteText, selection: Selection): void => {
+const markLines = (root: HTMLElement, attribute: string, marked: ReadonlySet<Element>): void => {
+  for (const element of root.querySelectorAll(`.${LINE_CLASS}[${attribute}]`)) {
+    if (!marked.has(element)) element.removeAttribute(attribute);
+  }
+  for (const element of marked) {
+    if (!element.hasAttribute(attribute)) element.setAttribute(attribute, "");
+  }
+};
+
+/**
+ * Draws the line marks that depend on where the selection is. The headings
+ * and tasks the selection reaches into (see `linesShowingSource`) show their
+ * raw `#`s or `- [ ]`, so the selected marks are drawn selected; every other
+ * task shows its box. The line the selection's focus is on is marked, so a
+ * heading there shows its level marker. All of them hang outside the text,
+ * so nothing moves.
+ */
+export const showLineMarks = (root: HTMLElement, note: NoteText, selection: Selection): void => {
   const lineElements = lineElementsOf(root);
-  const elements = new Set<Element>(
-    linesShowingSource(note, selection).map(
-      (line) => lineElements[line] ?? panic(`the editor has no line ${line}`),
-    ),
-  );
-  for (const shown of root.querySelectorAll(`.${LINE_CLASS}[${SOURCE_ATTRIBUTE}]`)) {
-    if (!elements.has(shown)) shown.removeAttribute(SOURCE_ATTRIBUTE);
-  }
-  for (const element of elements) element.setAttribute(SOURCE_ATTRIBUTE, "");
-  const caretLine =
-    lineElements[selection.focus.line] ?? panic(`the editor has no line ${selection.focus.line}`);
-  for (const marked of root.querySelectorAll(`.${LINE_CLASS}[${CARET_LINE_ATTRIBUTE}]`)) {
-    if (marked !== caretLine) marked.removeAttribute(CARET_LINE_ATTRIBUTE);
-  }
-  if (!caretLine.hasAttribute(CARET_LINE_ATTRIBUTE))
-    caretLine.setAttribute(CARET_LINE_ATTRIBUTE, "");
+  const elementOf = (line: number): Element =>
+    lineElements[line] ?? panic(`the editor has no line ${line}`);
+  markLines(root, SOURCE_ATTRIBUTE, new Set(linesShowingSource(note, selection).map(elementOf)));
+  markLines(root, CARET_LINE_ATTRIBUTE, new Set([elementOf(selection.focus.line)]));
 };
 
 /**

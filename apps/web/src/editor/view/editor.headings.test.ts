@@ -63,7 +63,7 @@ const charTop = (view: EditorView, line: number, column: number): number => {
   return Math.round(range.getBoundingClientRect().top);
 };
 
-/** Whether the raw `#`s are showing, rather than the hanging level marker. */
+/** Whether a heading shows its raw `#`s, its hanging level marker, or neither. */
 const showsSource = (view: EditorView, line: number) => {
   const mark = markOf(view, line);
   return {
