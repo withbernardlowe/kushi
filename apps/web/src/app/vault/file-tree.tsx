@@ -535,14 +535,21 @@ export const FileTree = () => {
     for (let attempt = 0; attempt < NEW_NOTE_ATTEMPTS; attempt += 1) {
       const path = untitledNotePath(folder, listing.tree() ?? [], tried);
       const made = await vault.createNote(path, "");
-      if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
+      if (made._tag === "Err") {
+        const { error } = made;
+        const tryNext = match(error, {
+          // Taken outside Kushi since the vault was listed: the next name is tried.
+          AlreadyExists: () => true,
+          FileNotFound: () => false,
+          VaultAccessFailed: () => false,
+        });
+        if (!tryNext) {
+          showNotCreated(notices, path, error);
+          return;
+        }
         tried.push(path);
         await listing.list();
         continue;
-      }
-      if (made._tag === "Err") {
-        showNotCreated(notices, path, made.error);
-        return;
       }
       setOpened((state) => ({
         ...state,
@@ -595,23 +602,29 @@ export const FileTree = () => {
     }
     const path = childPath(folder, name);
     const made = await vault.createFolder(path);
-    if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
-      await listing.list();
-      return false;
-    }
-    setNewFolder(undefined);
-    match(made, {
-      Ok: () => {
+    const notMade = (gone: boolean) => {
+      setNewFolder(undefined);
+      sayNotMade(path, gone);
+      if (refocus) focusRow(folder ?? tabStop);
+      return true;
+    };
+    const ended = match(made, {
+      Ok: (): boolean => {
+        setNewFolder(undefined);
         if (refocus) focusNext.current = path;
         setOpened((state) => ({ ...state, folders: new Set([...state.folders, path]) }));
+        return true;
       },
-      Err: ({ error }) => {
-        sayNotMade(path, error._tag === "FileNotFound");
-        if (refocus) focusRow(folder ?? tabStop);
-      },
+      Err: ({ error }) =>
+        match(error, {
+          // Taken outside Kushi meanwhile: the box stays, the name said taken once listed.
+          AlreadyExists: () => false,
+          FileNotFound: () => notMade(true),
+          VaultAccessFailed: () => notMade(false),
+        }),
     });
     await listing.list();
-    return true;
+    return ended;
   };
 
   const startMoving = (path: NotePath) => {
