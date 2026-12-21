@@ -120,12 +120,11 @@ export const commandTitle = (command: CommandName): string => registry[command].
 export const shortcutOf = (command: CommandName): Shortcut | undefined =>
   registry[command].shortcut;
 
-/** The shortcuts of the commands of `registered` that have one, by command name. */
-export const shortcutsOf = (
-  registered: Readonly<Record<string, Command>>,
-): Readonly<Record<string, Shortcut>> =>
+/** The shortcut of every command that has one, by command name. */
+export const commandShortcuts: Readonly<Partial<Record<CommandName, Shortcut>>> =
   Object.fromEntries(
-    Object.entries(registered).flatMap(([name, { shortcut }]) =>
-      shortcut === undefined ? [] : [[name, shortcut]],
-    ),
+    commandNames.flatMap((command) => {
+      const shortcut = shortcutOf(command);
+      return shortcut === undefined ? [] : [[command, shortcut]];
+    }),
   );

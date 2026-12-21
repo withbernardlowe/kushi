@@ -1,4 +1,5 @@
 import { MenuButton } from "./menu-button.tsx";
+import { MoreIcon } from "../icons.tsx";
 import type { CommandActions } from "./commands.ts";
 
 /**
@@ -16,13 +17,4 @@ export const NoteMenu = (props: { readonly actions: CommandActions }) => (
   >
     <MoreIcon />
   </MenuButton>
-);
-
-/** ⋯: three dots, 16px, in the text colour (Icons in docs/design-system.md). */
-export const MoreIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-    <circle cx="3.5" cy="8" r="1.25" />
-    <circle cx="8" cy="8" r="1.25" />
-    <circle cx="12.5" cy="8" r="1.25" />
-  </svg>
 );

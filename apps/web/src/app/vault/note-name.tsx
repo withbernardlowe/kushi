@@ -117,7 +117,7 @@ export const NoteName = (props: {
   // 改名, and a note just created to be named, edit the name, all of it selected (`OpenNotes.editName`).
   useEffect(
     () =>
-      openNotes.addNoteName(path, () => {
+      openNotes.addNameEditor(path, () => {
         if (field.current === null) return;
         field.current.focus();
         selectIn(field.current, true);

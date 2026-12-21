@@ -19,15 +19,22 @@ export type MenuListItem = {
  * and focusable, `aria-disabled`, and choosing it does nothing; each reason
  * is written once, and read out with every item it holds back.
  */
-export const MenuList = <Item extends MenuListItem>(props: {
-  readonly groups: readonly (readonly Item[])[];
-  /** An item that is not off was chosen. */
-  readonly onChoose: (item: Item) => void;
-  /** The menu's accessible name; or `labelledBy`. */
-  readonly label?: string;
-  /** The id of what names the menu: the button that opens it. */
-  readonly labelledBy?: string;
-}) => {
+export const MenuList = <Item extends MenuListItem>(
+  props: {
+    readonly groups: readonly (readonly Item[])[];
+    /** An item that is not off was chosen. */
+    readonly onChoose: (item: Item) => void;
+  } & (
+    | {
+        /** The menu's accessible name. */
+        readonly label: string;
+      }
+    | {
+        /** The id of what names the menu: the button that opens it. */
+        readonly labelledBy: string;
+      }
+  ),
+) => {
   const groups = props.groups.filter((group) => group.length > 0);
   const reasons = [...new Set(groups.flatMap((group) => group.flatMap((item) => item.off ?? [])))];
   const idPrefix = useId();
@@ -58,8 +65,8 @@ export const MenuList = <Item extends MenuListItem>(props: {
       <div
         focusgroup="menu nomemory"
         role="menu"
-        aria-label={props.label}
-        aria-labelledby={props.labelledBy}
+        aria-label={"label" in props ? props.label : undefined}
+        aria-labelledby={"labelledBy" in props ? props.labelledBy : undefined}
         onKeyDown={moveFocus}
       >
         {groups.map((group, index) => (

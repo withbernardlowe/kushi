@@ -56,11 +56,11 @@ export type OpenNotes = {
    */
   readonly editName: (path: NotePath) => void;
   /**
-   * Adds the note name of the note at `path`, which `edit` puts in editing;
-   * edits it now if that was asked for before. Returns a function that
-   * removes it.
+   * Adds the note name on screen for the note at `path`: `edit` puts it in
+   * editing, for `editName`; called now if that was asked for before.
+   * Returns a function that removes it.
    */
-  readonly addNoteName: (path: NotePath, edit: () => void) => () => void;
+  readonly addNameEditor: (path: NotePath, edit: () => void) => () => void;
   /** Keeps the changes of the note at `path`, closed before they could be written. */
   readonly keepUnwritten: (path: NotePath, changes: Unwritten) => void;
   /** Forgets `changes`, written after all, unless others were kept for `path` since. */
@@ -101,7 +101,7 @@ export const createOpenNotes = (): OpenNotes => {
       nameToEdit = edit === undefined ? path : undefined;
       edit?.();
     },
-    addNoteName: (path, edit) => {
+    addNameEditor: (path, edit) => {
       names.set(path, edit);
       if (nameToEdit === path) {
         nameToEdit = undefined;

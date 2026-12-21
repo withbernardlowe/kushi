@@ -15,6 +15,6 @@ export {
   commands,
   commandTitle,
   shortcutOf,
-  shortcutsOf,
+  commandShortcuts,
 } from "./commands.ts";
 export { type Platform, type Shortcut } from "./shortcuts.ts";

@@ -63,20 +63,20 @@ describe("editing a note's name", () => {
     const notes = createOpenNotes();
     notes.editName(path("未命名.md"));
     const old = counted();
-    notes.addNoteName(path("舊.md"), old.edit);
+    notes.addNameEditor(path("舊.md"), old.edit);
     expect(old.edited()).toBe(0);
     const untitled = counted();
-    const remove = notes.addNoteName(path("未命名.md"), untitled.edit);
+    const remove = notes.addNameEditor(path("未命名.md"), untitled.edit);
     expect(untitled.edited()).toBe(1);
     remove();
-    notes.addNoteName(path("未命名.md"), untitled.edit);
+    notes.addNameEditor(path("未命名.md"), untitled.edit);
     expect(untitled.edited()).toBe(1);
   });
 
   test("asked for while the note is open, is done at once", () => {
     const notes = createOpenNotes();
     const name = counted();
-    notes.addNoteName(path("想法.md"), name.edit);
+    notes.addNameEditor(path("想法.md"), name.edit);
     notes.editName(path("想法.md"));
     expect(name.edited()).toBe(1);
   });
@@ -84,7 +84,7 @@ describe("editing a note's name", () => {
   test("is not done for a note name removed", () => {
     const notes = createOpenNotes();
     const name = counted();
-    notes.addNoteName(path("想法.md"), name.edit)();
+    notes.addNameEditor(path("想法.md"), name.edit)();
     notes.editName(path("想法.md"));
     expect(name.edited()).toBe(0);
   });

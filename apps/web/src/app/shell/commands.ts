@@ -8,10 +8,10 @@ import { isShortcut } from "../../editor/view/index.ts";
  * docs/design-system.md); the command palette leaves it out and its
  * shortcut does nothing, as for a command with no action.
  */
-export type Off = { readonly off: string };
+export type OffWithReason = { readonly off: string };
 
 /** What a command does now, or why it cannot for now. */
-export type CommandAction = (() => void) | Off;
+export type CommandAction = (() => void) | OffWithReason;
 
 /**
  * What each command does in the vault open now, by its name in the command

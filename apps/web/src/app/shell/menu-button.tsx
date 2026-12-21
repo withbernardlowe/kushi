@@ -13,7 +13,7 @@ type CommandItem = MenuListItem & { readonly run?: () => void };
  * its items commands from the command registry, in groups: each item is the
  * command's title and shortcut, and runs the command's action. A command
  * with no action now is left out, as the command palette leaves it out; one
- * that is off (`Off`) is listed off, its reason under the items. The menu is
+ * that is off (`OffWithReason`) is listed off, its reason under the items. The menu is
  * a popover the button toggles: it closes on Esc, on a click outside, and
  * once an item is chosen.
  */

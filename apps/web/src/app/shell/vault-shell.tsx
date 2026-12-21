@@ -149,6 +149,18 @@ export const VaultShell = (props: {
   // The shell is made again for each vault, so an import belongs to the vault it runs in.
   const [importRun] = useState(createImportRun);
   useConfirmLeavingWhileImporting(importRun);
+  /** 改名 and 搬移到… for the note open, off with why while renaming is; none with no note open. */
+  const noteActions = (): CommandActions => {
+    if (note === undefined) return {};
+    if (noteRenamingOff !== undefined) {
+      const off = { off: noteRenamingOff };
+      return { renameNote: off, moveNote: off };
+    }
+    return {
+      renameNote: () => openNotes.editName(note),
+      moveNote: () => setMovingNote(note),
+    };
+  };
   /** What each command does here; one left out cannot run now (commands.ts). */
   const actions: CommandActions = {
     toggleSidebar,
@@ -160,14 +172,7 @@ export const VaultShell = (props: {
       ? {}
       : { activityLog: () => void navigate({ to: "/activity" }) }),
     switchVault: props.onSwitchVault,
-    ...(note === undefined
-      ? {}
-      : noteRenamingOff === undefined
-        ? {
-            renameNote: () => openNotes.editName(note),
-            moveNote: () => setMovingNote(note),
-          }
-        : { renameNote: { off: noteRenamingOff }, moveNote: { off: noteRenamingOff } }),
+    ...noteActions(),
   };
   useCommandShortcuts(actions);
   return (
