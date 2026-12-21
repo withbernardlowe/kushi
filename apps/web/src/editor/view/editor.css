@@ -279,19 +279,17 @@
 }
 
 /*
- * Chinese has no italic, and slanting it distorts the strokes. Inside *em*,
- * Chinese takes the kai face (font-kai) and the rest the font's true italic.
- * Inter, the Latin half of font-sans, has no CJK glyphs, so listing it first
- * keeps English in its italic while Chinese falls through to kai. editor.ts
- * loads kai in each weight the editor uses: light for the body text (350
- * picks the nearest lighter face, 300) and bold in bold text and headings
- * (700).
- * Synthesis is off so a missing face never slants Chinese.
+ * Emphasis (*em*) is never slanted: Chinese has no italic, and one rule for
+ * every script and every font (sans, serif, mono) keeps mixed text even. It
+ * stays in the body face, upright, with a dotted ink-muted underline; in
+ * ***bold em*** the underline sits on bold text. Synthesis stays off so
+ * nothing is ever slanted by the browser.
  */
 .kushi-em {
-  font-family: "Inter Variable", "LXGW WenKai TC", var(--font-sans);
-  font-style: italic;
+  font-style: normal;
   font-synthesis-style: none;
+  text-decoration: underline dotted 1px var(--ink-muted);
+  text-underline-offset: 0.3em;
 }
 
 /* Inline code: mono at .88em on code-bg, backticks included. */

@@ -31,6 +31,34 @@ describe("colorToken", () => {
   });
 });
 
+describe("tokens.css", () => {
+  /** The custom properties declared in the block that starts at `opening`. */
+  const declarations = (tokens: string, opening: string): Map<string, string> => {
+    const start = tokens.indexOf(opening);
+    expect(start, `tokens.css has no block starting with ${opening}`).toBeGreaterThan(-1);
+    const block = tokens.slice(start, tokens.indexOf("}", start));
+    return new Map(
+      [...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name = "", value = ""]) => [
+        name,
+        value.trim(),
+      ]),
+    );
+  };
+
+  test("the system dark block matches the [data-theme=dark] block", () => {
+    const tokens = readTokensCss();
+    expect(declarations(tokens, ':root:not([data-theme="light"]) {')).toEqual(
+      declarations(tokens, '[data-theme="dark"] {'),
+    );
+  });
+
+  test("links use the accent in both themes", () => {
+    const tokens = readTokensCss();
+    expect(colorToken(tokens, "light", "link")).toBe("var(--accent)");
+    expect(colorToken(tokens, "dark", "link")).toBe("var(--accent)");
+  });
+});
+
 // Files that cannot use CSS variables copy the colours, so check they still match.
 describe("copies of the design tokens", () => {
   test("apps/web/public/icon.svg uses the light paper and ink", () => {

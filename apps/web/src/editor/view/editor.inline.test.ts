@@ -5,9 +5,7 @@ import { caret } from "@kushi/core/editor/core/index.ts";
 import type { EditorView } from "./index.ts";
 import { snapshotOf } from "./snapshot.ts";
 import {
-  drawnFonts,
   lineAt,
-  fontFamilies,
   measureLayout,
   mountForTest as mount,
   ONE_CALL_AT_A_TIME_TIMEOUT_MS,
@@ -44,6 +42,16 @@ const styleAt = (view: EditorView, line: number, column: number): CSSStyleDeclar
   return panic(`no character at ${line}:${column}`);
 };
 
+/** The computed colour a token resolves to in `view`, such as "rgb(1, 2, 3)". */
+const tokenColor = (view: EditorView, token: string): string => {
+  const probe = document.createElement("span");
+  probe.style.color = `var(${token})`;
+  (view.element.parentElement ?? panic("an editor without a host")).append(probe);
+  const { color } = getComputedStyle(probe);
+  probe.remove();
+  return color;
+};
+
 describe("inline styles", () => {
   test("**bold** is weight 700 and its ** stay, faint", () => {
     const view = mount("一段**粗體**文字");
@@ -54,42 +62,56 @@ describe("inline styles", () => {
     expect(styleAt(view, 0, 4).color).toBe(INK);
   });
 
-  test("*italic* uses the font's true italic for English and the kai face for Chinese; * stays faint", () => {
-    const view = mount("*斜體 italic*");
+  test("*em* is upright with a dotted ink-muted underline; * stays faint", () => {
+    const view = mount("*強調 emphasis*");
     const style = styleAt(view, 0, 1);
-    expect(style.fontStyle).toBe("italic");
-    // Latin-only body face first, so English keeps the body font's italic and
-    // only what that face lacks (Chinese) falls through to kai.
-    expect(fontFamilies(style).slice(0, 2)).toEqual(["Inter Variable", "LXGW WenKai TC"]);
-    // Chinese is never slanted by synthesis: it takes the kai face instead.
+    expect(style.fontStyle).toBe("normal");
+    expect(style.textDecorationLine).toBe("underline");
+    expect(style.textDecorationStyle).toBe("dotted");
+    expect(style.textDecorationThickness).toBe("1px");
+    expect(style.textDecorationColor).toBe(tokenColor(view, "--ink-muted"));
+    // 0.3em of the body font size.
+    expect(Number.parseFloat(style.textUnderlineOffset)).toBeCloseTo(
+      0.3 * Number.parseFloat(style.fontSize),
+      1,
+    );
+    // Em keeps the body face: no kai, no italic face.
+    expect(style.fontFamily).toBe(getComputedStyle(lineAt(view, 0)).fontFamily);
+    // Nothing is ever slanted by synthesis.
     expect(style.fontSynthesisStyle).toBe("none");
     expect(styleAt(view, 0, 0).color).toBe(INK_FAINT);
-    expect(styleAt(view, 0, 10).color).toBe(INK_FAINT);
+    expect(styleAt(view, 0, 12).color).toBe(INK_FAINT);
   });
 
-  test("the kai face ships with the editor in each weight it uses: 300 for the 350 body, 700 bold", () => {
-    mount("*斜體*");
-    const weights = new Set<string>();
-    for (const face of document.fonts) {
-      if (face.family.replaceAll('"', "") === "LXGW WenKai TC") weights.add(face.weight);
-    }
-    expect([...weights].toSorted()).toEqual(["300", "700"]);
-  });
-
-  test.runIf(inChromium)(
-    "Chinese in *em* is drawn with the kai face even where it is not installed",
-    async () => {
-      mount("正文*斜體*");
-      await document.fonts.ready;
-      // The * marks are .kushi-em too, and may be drawn in another face; only
-      // the span holding 斜體 says which face draws the Chinese. "(system)"
-      // would mean a copy installed on this machine, not the bundled one.
-      const bundledKai = (await drawnFonts(".kushi-em:not(.kushi-mark)")).filter((name) =>
-        /^LXGW WenKai TC\b(?!.*\(system\)$)/.test(name),
-      );
-      expect(bundledKai).not.toEqual([]);
+  // The editor's own font setting, which picks font-sans, font-serif or
+  // font-mono; generic families stand in for them here.
+  test.each(["sans-serif", "serif", "monospace"])(
+    "*em* looks the same whichever font the body uses (%s): that face, upright, dotted underline",
+    (family) => {
+      const view = mount("*強調 emphasis*");
+      view.element.style.fontFamily = family;
+      const style = styleAt(view, 0, 1);
+      expect(style.fontFamily).toBe(family);
+      expect(style.fontStyle).toBe("normal");
+      expect(style.textDecorationStyle).toBe("dotted");
+      expect(style.textEmphasisStyle).toBe("none");
     },
   );
+
+  test("***bold em*** is weight 700 with the dotted underline", () => {
+    const view = mount("***粗強調***");
+    const style = styleAt(view, 0, 4);
+    expect(style.fontWeight).toBe("700");
+    expect(style.fontStyle).toBe("normal");
+    expect(style.textDecorationLine).toBe("underline");
+    expect(style.textDecorationStyle).toBe("dotted");
+  });
+
+  test("the editor ships no kai face", () => {
+    mount("*強調*");
+    const kai = [...document.fonts].filter((face) => face.family.includes("LXGW"));
+    expect(kai).toEqual([]);
+  });
 
   test("`code` is mono at .88em on code-bg, its backticks faint", () => {
     const view = mount("用 `git log` 看");
@@ -235,19 +257,19 @@ describe("editing a line with inline styles", () => {
     expect(view.state().selection.focus.line).toBe(1);
   });
 
-  test("typing inside bold adds bold text; typing the closing * turns the text italic", async () => {
+  test("typing inside bold adds bold text; typing the closing * turns the text into em", async () => {
     const view = mount("**粗體** 和 *斜");
     await placeCaret(view, 0, 4);
     await userEvent.keyboard("ab");
     await view.settled();
     expect(view.text()).toBe("**粗體ab** 和 *斜");
     expect(styleAt(view, 0, 5).fontWeight).toBe("700");
-    expect(styleAt(view, 0, 12).fontStyle).toBe("normal");
+    expect(styleAt(view, 0, 12).textDecorationLine).toBe("none");
     await placeCaret(view, 0, 13);
     await userEvent.keyboard("*");
     await view.settled();
     expect(view.text()).toBe("**粗體ab** 和 *斜*");
-    expect(styleAt(view, 0, 12).fontStyle).toBe("italic");
+    expect(styleAt(view, 0, 12).textDecorationLine).toBe("underline");
     expect(view.state().selection).toEqual(caret(0, 14));
   });
 
