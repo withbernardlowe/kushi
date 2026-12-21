@@ -46,6 +46,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--ink-faint": "#b3b0aa",
   "--ink-quote": "#5c5a56",
   "--accent": "#2f6fb0",
+  "--link": "var(--accent)",
   "--paper-raised": "#ffffff",
   "--shadow-popover": "0 6px 18px rgba(43, 42, 39, 0.14)",
   "--radius-md": "6px",

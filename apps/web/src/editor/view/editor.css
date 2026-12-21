@@ -331,13 +331,16 @@
 }
 
 /*
- * Links: only the text shows, in the text colour, with a faint underline.
+ * Links: only the text shows, in the link colour, without an underline.
  * While the selection touches the link (data-expanded), its source shows
- * too, faint like other marks.
+ * too, faint like other marks. In a done task the link fades with the line.
  */
 .kushi-link-text {
-  text-decoration-line: underline;
-  text-decoration-color: var(--line-strong);
+  color: var(--link);
+}
+
+.kushi-line[data-checked] .kushi-link-text {
+  color: inherit;
 }
 
 .kushi-link-mark {
