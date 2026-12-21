@@ -43,7 +43,7 @@ import {
   sourceText,
 } from "./importing.ts";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
-import { MoveDialog } from "./move-dialog.tsx";
+import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { showClosableWarning, useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "./not-created.ts";
@@ -407,8 +407,6 @@ export const FileTree = () => {
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
   const [newFolder, setNewFolder] = useState<NewFolder | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
-  /** The entry the move dialog (搬移到…) is open for. */
-  const [moving, setMoving] = useState<NotePath | undefined>(undefined);
   /** Waiting for the button's release to open the menu; aborted once the tree goes. */
   const pendingMenu = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => pendingMenu.current?.abort(), []);
@@ -617,6 +615,22 @@ export const FileTree = () => {
     return ended;
   };
 
+  /** The entry the move dialog (搬移到…) is open for. */
+  const [moving, setMoving] = useState<NotePath | undefined>(undefined);
+
+  /**
+   * Once `from` has moved to `to` (搬移到…): a folder open there stays open,
+   * the folders above it open, so its row is on screen, and focus goes there.
+   */
+  const revealMoved = (from: NotePath, to: NotePath) => {
+    keepOpen(from, to)();
+    focusNext.current = to;
+    setOpened((state) => ({
+      ...state,
+      folders: new Set([...state.folders, ...foldersAbove(to)]),
+    }));
+  };
+
   const startMoving = (path: NotePath) => {
     setMenu(undefined);
     if (movingWaits) {
@@ -624,26 +638,6 @@ export const FileTree = () => {
       return;
     }
     setMoving(path);
-  };
-
-  /**
-   * Moves `from` into `folder` (the root when undefined). Once moved, the
-   * folders above it open, so its row is on screen, and focus goes there.
-   */
-  const endMoving = (from: NotePath, folder: NotePath | undefined) => {
-    setMoving(undefined);
-    const to = childPath(folder, nameOf(from));
-    void moveEntry(from, to, keepOpen(from, to)).then((moved) => {
-      if (!moved) {
-        focusRow(from);
-        return;
-      }
-      focusNext.current = to;
-      setOpened((state) => ({
-        ...state,
-        folders: new Set([...state.folders, ...foldersAbove(to)]),
-      }));
-    });
   };
 
   /**
@@ -903,14 +897,13 @@ export const FileTree = () => {
           focusRow(target.kind === "root" ? tabStop : target.path);
         }}
       />
-      <MoveDialog
+      <MoveEntryDialog
         moving={moving}
-        entries={entries}
-        onMove={endMoving}
-        onClose={(path) => {
-          setMoving(undefined);
-          focusRow(path);
-        }}
+        onEnd={() => setMoving(undefined)}
+        onMoved={revealMoved}
+        // Back on its row, where 搬移到… started.
+        onNotMoved={focusRow}
+        onClose={focusRow}
       />
     </nav>
   );

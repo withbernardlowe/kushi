@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import {
+  childPath,
   type MoveDestination,
   moveDestinations,
   nameOf,
@@ -7,6 +8,53 @@ import {
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
+import { useMoveEntry } from "./moving.ts";
+import { useVaultListing } from "./vault-listing.ts";
+
+/** What the dialog lists until the vault is first listed. */
+const NOTHING_LISTED: readonly VaultEntry[] = [];
+
+/**
+ * 搬移到…, the one flow wherever it starts (the file tree's menu, ⋯, the
+ * command palette): the dialog for `moving`, and a folder chosen moves it
+ * there (`useMoveEntry`: its links rewritten, an open note following it, a
+ * notice when it fails). The note open moved, the file tree opens the
+ * folders above its new path. What follows is the caller's, by where it
+ * started: the file tree focuses the row.
+ */
+export const MoveEntryDialog = (props: {
+  /** What is moved; undefined while the dialog is closed. */
+  readonly moving: NotePath | undefined;
+  /** The dialog closed, a folder chosen or not: `moving` is to be undefined. */
+  readonly onEnd: () => void;
+  /** `from` moved to `to`; called before the vault is listed again. */
+  readonly onMoved?: (from: NotePath, to: NotePath) => void;
+  /** `from` did not move, or a folder only partly; a notice says why. */
+  readonly onNotMoved?: (from: NotePath) => void;
+  /** Closed without moving. */
+  readonly onClose?: (from: NotePath) => void;
+}) => {
+  const moveEntry = useMoveEntry();
+  const listing = useVaultListing();
+  const entries = useSyncExternalStore(listing.subscribe, listing.tree) ?? NOTHING_LISTED;
+  return (
+    <MoveDialog
+      moving={props.moving}
+      entries={entries}
+      onMove={(from, folder) => {
+        props.onEnd();
+        const to = childPath(folder, nameOf(from));
+        void moveEntry(from, to, () => props.onMoved?.(from, to)).then((moved) => {
+          if (!moved) props.onNotMoved?.(from);
+        });
+      }}
+      onClose={(from) => {
+        props.onEnd();
+        props.onClose?.(from);
+      }}
+    />
+  );
+};
 
 /** How the dialog shows a folder: its path from the root, the root itself as `/`. */
 const shownFolder = (folder: NotePath | undefined): string => folder ?? "/";

@@ -1,21 +1,6 @@
 import { Outlet, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import {
-  childPath,
-  isNote,
-  nameOf,
-  type NotePath,
-  parseNotePath,
-  type Vault,
-  type VaultEntry,
-} from "@kushi/core/core/vault/index.ts";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { isNote, type NotePath, parseNotePath, type Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 import {
@@ -34,11 +19,9 @@ import {
   ImportRunContext,
   useConfirmLeavingWhileImporting,
 } from "../vault/import-progress.ts";
-import { MoveDialog } from "../vault/move-dialog.tsx";
-import { useMoveEntry } from "../vault/moving.ts";
+import { MoveEntryDialog } from "../vault/move-dialog.tsx";
 import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
 import { useSaving } from "../vault/saving-context.ts";
-import { useVaultListing } from "../vault/vault-listing.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
@@ -231,7 +214,8 @@ export const VaultShell = (props: {
           commands={actions}
           onClose={() => setSwitching(undefined)}
         />
-        <NoteMoveDialog moving={movingNote} onClose={() => setMovingNote(undefined)} />
+        {/* The dialog gives the focus back to where 搬移到… started: ⋯, or the editor. */}
+        <MoveEntryDialog moving={movingNote} onEnd={() => setMovingNote(undefined)} />
         {remote !== undefined && settingOfflineAccess && (
           <OfflineAccessDialog
             vaultName={props.vault.name}
@@ -282,32 +266,6 @@ const openNoteOf = (raw: string | undefined): NotePath | undefined =>
     Ok: ({ value }): NotePath | undefined => (isNote(value) ? value : undefined),
     Err: () => undefined,
   });
-
-const NOTHING_LISTED: readonly VaultEntry[] = [];
-
-/**
- * 搬移到… for the note open, from ⋯ or the command palette: the dialog and
- * the move of the file tree's 搬移到….
- */
-const NoteMoveDialog = (props: {
-  readonly moving: NotePath | undefined;
-  readonly onClose: () => void;
-}) => {
-  const listing = useVaultListing();
-  const entries = useSyncExternalStore(listing.subscribe, listing.tree) ?? NOTHING_LISTED;
-  const moveEntry = useMoveEntry();
-  return (
-    <MoveDialog
-      moving={props.moving}
-      entries={entries}
-      onMove={(from, folder) => {
-        props.onClose();
-        void moveEntry(from, childPath(folder, nameOf(from)));
-      }}
-      onClose={props.onClose}
-    />
-  );
-};
 
 /** ☰: three lines, 16px, 1.5 stroke with round caps (Icons in docs/design-system.md). */
 const SidebarIcon = () => (

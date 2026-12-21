@@ -162,6 +162,21 @@ describe("搬移到… from ⋯", () => {
     await expect.element(row("想法.md")).toBeVisible();
   });
 
+  test("a move that fails says so, the note where it was and still open, focus back on ⋯", async () => {
+    const vault = walk();
+    const { router } = await openNote(vault, "想法.md", "# 想法\n");
+    vault.failWrites(true);
+    await userEvent.click(noteMenuButton());
+    await userEvent.click(item("搬移到…"));
+    await userEvent.keyboard("封存{Enter}");
+    await expect
+      .poll(() => Array.from(document.querySelectorAll(".notice"), (n) => n.textContent).join(""))
+      .toContain("「想法」沒有搬移。");
+    expect(vault.textOf("想法.md")).toBe("# 想法\n");
+    expect(addressOf(router)).toBe("/n/想法.md");
+    await expect.element(noteMenuButton()).toHaveFocus();
+  });
+
   test("Esc closes the dialog, the note where it was, focus back on ⋯", async () => {
     const vault = walk();
     await openNote(vault, "想法.md", "# 想法\n");
