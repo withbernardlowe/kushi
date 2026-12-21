@@ -9,6 +9,13 @@
  * back to a system font. Each face is split by unicode-range, so a browser
  * downloads only the slices a page's text uses, SC and JP only for what TC
  * lacks, and font-serif and font-mono only when chosen.
+ *
+ * The punctuation Chinese shares with English (— ‘ ’ “ ” …) is drawn with the
+ * Chinese face, not Inter or Source Serif 4: an ellipsis centred and two
+ * characters wide, the Chinese dash and quotes. The Kushi CJK Punct faces
+ * claim only those six characters, from the Noto files' latin slice, and come
+ * first in font-sans and font-serif; font-mono keeps its own, so code stays
+ * monospaced.
  */
 
 @import "@fontsource-variable/inter/wght.css";
@@ -22,3 +29,23 @@
 @import "@fontsource-variable/noto-serif-jp/wght.css";
 
 @import "@fontsource-variable/jetbrains-mono/wght.css";
+
+@font-face {
+  font-family: "Kushi CJK Punct Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/noto-sans-tc/files/noto-sans-tc-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+2014, U+2018-2019, U+201C-201D, U+2026;
+}
+
+@font-face {
+  font-family: "Kushi CJK Punct Serif";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url("@fontsource-variable/noto-serif-tc/files/noto-serif-tc-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+2014, U+2018-2019, U+201C-201D, U+2026;
+}
