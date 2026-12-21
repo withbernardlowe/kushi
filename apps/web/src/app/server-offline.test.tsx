@@ -9,7 +9,14 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { addressOf, loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  loggingFetch,
+  chooseInVaultMenu,
+  renderApp,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -326,14 +333,12 @@ describe("離線存取", () => {
   const KEEP_ALL = "在這個瀏覽器存下全部筆記";
 
   const openOfflineAccess = async () => {
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+    await chooseInVaultMenu("離線存取…");
   };
 
   /** Switches to `vault` from the vault list. */
   const switchVault = async (vault: string) => {
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await chooseInVaultMenu("切換筆記庫…");
     await userEvent.click(page.getByRole("button", { name: vault }));
   };
 

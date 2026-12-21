@@ -6,7 +6,7 @@ import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { createSampleVault, SAMPLE_NOTE_PATH } from "@kushi/core/core/vault/sample-vault.ts";
 import { mouse } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { addressOf, chooseInVaultMenu, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -117,21 +117,32 @@ describe("the breadcrumb", () => {
 
 describe("the ⋯ menu", () => {
   const more = () => page.getByRole("button", { name: "更多" });
-  const switchVault = () => page.getByRole("menuitem", { name: "切換筆記庫…" });
 
-  test("lists 快速切換… and 切換筆記庫… for a vault on this computer", async () => {
+  test("lists only 快速切換… for now: the vault's items are in the vault menu", async () => {
     await renderApp("/", sampleReady());
     await userEvent.click(more());
-    await expect.element(switchVault()).toBeVisible();
-    const menu = switchVault().element().closest('[role="menu"]') ?? panic("no menu");
+    const quickSwitcher = page.getByRole("menuitem", { name: /快速切換…/ });
+    await expect.element(quickSwitcher).toBeVisible();
+    const menu = quickSwitcher.element().closest('[role="menu"]') ?? panic("no menu");
     const items = [...menu.querySelectorAll('[role="menuitem"]')].map((item) =>
       item.textContent?.replace(/\s+/g, " ").trim(),
     );
-    expect(items).toHaveLength(2);
+    expect(items).toHaveLength(1);
     expect(items[0]).toMatch(/^快速切換…/);
-    expect(items[1]).toBe("切換筆記庫…");
   });
 
+  test("opens from the keyboard onto its first item, and Esc closes it", async () => {
+    await renderApp("/", sampleReady());
+    document.querySelector<HTMLElement>('button[aria-label="更多"]')?.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("menuitem", { name: /快速切換…/ }).query()).toBeNull();
+    await expect.element(more()).toHaveFocus();
+  });
+});
+
+describe("the vault menu", () => {
   test("切換筆記庫… stays in the vault, the change and its notice kept, when the change cannot be written", async () => {
     const first = createMemoryVault({ name: "日記本", files: { "a.md": "# 甲\n" } });
     const source = fakeVaultSource({ start: { _tag: "Ready", vault: first } });
@@ -142,11 +153,7 @@ describe("the ⋯ menu", () => {
     await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
     await expect.poll(() => editor.textContent).toContain("新甲");
 
-    // Typing faded the top bar out; moving the mouse brings it back.
-    await mouse.move(200, 25);
-    await mouse.move(210, 15);
-    await userEvent.click(more());
-    await userEvent.click(switchVault());
+    await chooseInVaultMenu("切換筆記庫…");
 
     await expect
       .poll(() => document.querySelector(".notice")?.textContent)
@@ -158,16 +165,6 @@ describe("the ⋯ menu", () => {
     first.failWrites(false);
     await userEvent.click(page.getByRole("button", { name: "再試一次" }));
     await expect.poll(() => first.textOf("a.md")).toBe("# 新甲\n");
-  });
-
-  test("opens from the keyboard onto its first item, and Esc closes it", async () => {
-    await renderApp("/", sampleReady());
-    document.querySelector<HTMLElement>('button[aria-label="更多"]')?.focus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await expect.poll(() => switchVault().query()).toBeNull();
-    await expect.element(more()).toHaveFocus();
   });
 });
 

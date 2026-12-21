@@ -1,0 +1,108 @@
+import { type ReactNode, type ToggleEvent, useId, useRef, useState } from "react";
+import { type CommandName, commandTitle, shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
+import { platform } from "../../editor/view/index.ts";
+import type { CommandActions } from "./commands.ts";
+import { itemsIn, moveFocus } from "./menu.ts";
+
+/**
+ * A button and the Menu it opens (docs/design-system.md), its items
+ * commands from the command registry: each item is the command's title and
+ * shortcut, and runs the command's action. A command with no action now is
+ * left out, as the command palette leaves it out. The menu is a popover the
+ * button toggles: it closes on Esc, on a click outside, and once an item is
+ * chosen.
+ */
+export const CommandMenu = (props: {
+  /** The commands listed, in this order, where they have an action. */
+  readonly commands: readonly CommandName[];
+  readonly actions: CommandActions;
+  /** The button's class. */
+  readonly className: string;
+  /** The menu's class, besides `menu`: where it opens, for one. */
+  readonly menuClassName?: string;
+  /** The button's accessible name, for a button with only an icon. */
+  readonly label?: string;
+  /** The button's tooltip. */
+  readonly title?: string;
+  /** What the button shows. */
+  readonly children: ReactNode;
+}) => {
+  const triggerId = useId();
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  // A click opens the menu with focus on the button; Enter, Space or ↓ go into it.
+  const byPointer = useRef(false);
+
+  const onToggle = (event: ToggleEvent<HTMLDivElement>) => {
+    const opened = event.newState === "open";
+    setOpen(opened);
+    if (opened && !byPointer.current) itemsIn(menu.current)[0]?.focus();
+    byPointer.current = false;
+  };
+
+  const choose = (action: () => void) => () => {
+    // The action runs inside the click: opening a folder needs the user's gesture.
+    action();
+    menu.current?.hidePopover();
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        id={triggerId}
+        className={props.className}
+        aria-label={props.label}
+        title={props.title}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        commandfor={menuId}
+        command="toggle-popover"
+        onPointerDown={() => {
+          byPointer.current = true;
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown") return;
+          event.preventDefault();
+          if (open) itemsIn(menu.current)[0]?.focus();
+          else menu.current?.showPopover({ source: event.currentTarget });
+        }}
+      >
+        {props.children}
+      </button>
+      <div
+        id={menuId}
+        ref={menu}
+        className={props.menuClassName === undefined ? "menu" : `menu ${props.menuClassName}`}
+        popover="auto"
+        onToggle={onToggle}
+      >
+        <div
+          focusgroup="menu nomemory"
+          role="menu"
+          aria-labelledby={triggerId}
+          onKeyDown={moveFocus}
+        >
+          {props.commands.map((command) => {
+            const action = props.actions[command];
+            if (action === undefined) return null;
+            const shortcut = shortcutLabel(command, platform());
+            return (
+              <button
+                key={command}
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={choose(action)}
+              >
+                {commandTitle(command)}
+                {shortcut !== "" && <span className="menu-shortcut">{shortcut}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+};

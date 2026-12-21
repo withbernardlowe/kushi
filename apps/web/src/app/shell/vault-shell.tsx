@@ -26,6 +26,7 @@ import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { MoreMenu } from "./more-menu.tsx";
+import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher, type QuickSwitcherMode } from "./quick-switcher.tsx";
 import { useSidebarOpen } from "./sidebar-open.ts";
@@ -145,6 +146,11 @@ export const VaultShell = (props: {
     quickSwitcher: openSwitcher,
     commandPalette: () => setSwitching("commands"),
     print: () => window.print(),
+    ...(remote === undefined ? {} : { offlineAccess: () => setSettingOfflineAccess(true) }),
+    ...(readActivity === undefined
+      ? {}
+      : { activityLog: () => void navigate({ to: "/activity" }) }),
+    switchVault: props.onSwitchVault,
   };
   useCommandShortcuts(actions);
   return (
@@ -171,19 +177,15 @@ export const VaultShell = (props: {
                 ? {}
                 : { activity: { read: readActivity, now: clock.now } })}
             />
-            <MoreMenu
-              onQuickSwitcher={openSwitcher}
-              onSwitchVault={props.onSwitchVault}
-              {...(remote === undefined
-                ? {}
-                : { onOfflineAccess: () => setSettingOfflineAccess(true) })}
-              {...(readActivity === undefined
-                ? {}
-                : { onActivity: () => void navigate({ to: "/activity" }) })}
-            />
+            <MoreMenu actions={actions} />
           </header>
           <aside className="sidebar" hidden={!sidebarOpen}>
-            <FileTree />
+            <div className="sidebar-head">
+              <VaultMenu vaultName={props.vault.name} actions={actions} />
+            </div>
+            <div className="sidebar-body">
+              <FileTree />
+            </div>
           </aside>
           <main ref={main} className="app-main">
             <Outlet />

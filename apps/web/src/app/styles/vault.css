@@ -201,12 +201,77 @@
   inset-block-start: var(--topbar-height);
   block-size: calc(100dvh - var(--topbar-height));
   box-sizing: border-box;
-  overflow-y: auto;
-  padding: var(--space-3) var(--space-2);
+  display: flex;
+  flex-direction: column;
   border-inline-end: 1px solid var(--line);
   background: var(--paper-sunk);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+/* The vault menu stays at the top while the tree below it scrolls. */
+.sidebar-head {
+  flex: none;
+  padding: var(--space-3) var(--space-2) var(--space-1);
+}
+
+.sidebar-body {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-2) var(--space-3);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* VaultMenu: the vault's name, a sidebar item that opens the vault menu.
+   A long name is cut with "…", the sidebar keeping its width. */
+.vault-menu-button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  inline-size: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: var(--ui-body);
+  font-weight: 600;
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--label);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  & svg {
+    flex: none;
+    inline-size: 14px;
+    block-size: 14px;
+    color: var(--ink-muted);
+  }
+}
+
+.vault-menu-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Under the name, from its left edge, as wide as its items need. */
+.vault-menu {
+  position-area: block-end span-inline-end;
+  min-inline-size: anchor-size(inline);
 }
 
 /* The note name above the note's text, in the text column: the column is

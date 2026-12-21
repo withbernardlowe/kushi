@@ -1,5 +1,5 @@
 // The activity log (活動紀錄) screen, on a vault of a memory server opened
-// as the app opens one on a Kushi server, and its entry in the ⋯ menu.
+// as the app opens one on a Kushi server, and its entry in the vault menu.
 import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
@@ -15,7 +15,7 @@ import {
 } from "@kushi/core/sync/index.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { kushiServerAdapter, kushiServerVault } from "../adapters/kushi-server-vault.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { addressOf, renderApp, unmountApps, vaultMenuButton } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -406,8 +406,8 @@ describe("the activity log", () => {
   });
 });
 
-describe("the ⋯ menu's 活動紀錄", () => {
-  const more = () => page.getByRole("button", { name: "更多" });
+describe("the vault menu's 活動紀錄", () => {
+  const more = vaultMenuButton;
 
   test("comes after 離線存取… and opens the activity log", async () => {
     const { router } = await openActivity("/");
@@ -431,8 +431,8 @@ describe("the ⋯ menu's 活動紀錄", () => {
 
     more().element().focus();
     await userEvent.keyboard("{ArrowDown}");
-    await expect.element(page.getByRole("menuitem", { name: /快速切換…/ })).toHaveFocus();
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(page.getByRole("menuitem", { name: "離線存取…" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
     await expect.element(page.getByRole("menuitem", { name: "活動紀錄" })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
 

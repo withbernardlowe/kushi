@@ -11,7 +11,14 @@ import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { mouse } from "../editor/view/testing.ts";
-import { addressOf, loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  loggingFetch,
+  chooseInVaultMenu,
+  renderApp,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 /** The OPFS folders and IndexedDB caches the tests made, removed after each test. */
 const folders: string[] = [];
@@ -153,8 +160,7 @@ const groupNames = () =>
   );
 
 const switchVault = async () => {
-  await userEvent.click(page.getByRole("button", { name: "更多" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+  await chooseInVaultMenu("切換筆記庫…");
 };
 
 const diary: Readonly<Record<string, MemoryServerSeed>> = {
@@ -314,8 +320,7 @@ describe("切換筆記庫…", () => {
     // Typing faded the top bar out; moving the mouse brings it back.
     await mouse.move(200, 25);
     await mouse.move(210, 15);
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await chooseInVaultMenu("切換筆記庫…");
 
     await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
     expect(first.textOf("a.md")).toBe("# 新甲\n");

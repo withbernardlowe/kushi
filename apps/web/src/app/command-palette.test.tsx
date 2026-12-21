@@ -88,6 +88,7 @@ describe("opening the command palette", () => {
         ["開合側欄", label("⌘⇧\\", "Ctrl+Shift+\\")],
         ["快速切換…", label("⌘O", "Ctrl+O")],
         ["列印…"],
+        ["切換筆記庫…"],
       ]);
     expect(chosen()).toBe("開合側欄");
   });

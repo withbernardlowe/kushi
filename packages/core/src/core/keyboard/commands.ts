@@ -49,6 +49,10 @@ export const commands = {
     },
   },
   print: { title: "列印…" },
+  // The vault menu's (筆記庫選單), in its order.
+  offlineAccess: { title: "離線存取…" },
+  activityLog: { title: "活動紀錄" },
+  switchVault: { title: "切換筆記庫…" },
   // Kept for the shortcut list, which is not made yet.
   showShortcuts: {
     title: "快速鍵清單",

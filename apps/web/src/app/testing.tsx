@@ -1,4 +1,5 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { VaultSource } from "../adapters/vault-source.ts";
@@ -131,4 +132,13 @@ export const asksToConfirmLeaving = (): boolean => {
   const event = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(event);
   return event.defaultPrevented;
+};
+
+/** The vault menu's button: the open vault's name at the top of the sidebar. */
+export const vaultMenuButton = () => page.getByRole("complementary").getByRole("button").first();
+
+/** Chooses `item` in the vault menu (離線存取…, 活動紀錄, 切換筆記庫…). */
+export const chooseInVaultMenu = async (item: string): Promise<void> => {
+  await userEvent.click(vaultMenuButton());
+  await userEvent.click(page.getByRole("menuitem", { name: item, exact: true }));
 };
