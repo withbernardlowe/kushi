@@ -9,6 +9,7 @@ import { browserLaunchOptions, testProjects } from "./test-projects.ts";
 const projects = testProjects({
   browserName: "chromium",
   tracing: false,
+  ci: false,
   provider: { name: "fake provider" },
   commands: {},
   serverPlugins: [],
@@ -99,4 +100,23 @@ test("Chromium on Windows on ARM runs in the installed Edge, elsewhere in Playwr
   expect(browserLaunchOptions("chromium", "win32", "arm64")).toEqual({ channel: "msedge" });
   expect(browserLaunchOptions("chromium", "win32", "x64")).toEqual({});
   expect(browserLaunchOptions("chromium", "linux", "x64")).toEqual({});
+});
+
+test("in CI each test in pnpm check runs once more after it fails; locally never", () => {
+  // A second try in CI tells a flaky test from a broken one (#255); locally a
+  // failure must always show, so it is never hidden by a lucky retry.
+  const retriesOf = (ci: boolean) =>
+    Object.fromEntries(
+      testProjects({
+        browserName: "chromium",
+        tracing: false,
+        ci,
+        provider: { name: "fake provider" },
+        commands: {},
+        serverPlugins: [],
+      }).map(({ test: options }) => [options.name, options.retry]),
+    );
+  // The timing gates are not in pnpm check and never retry.
+  expect(retriesOf(true)).toEqual({ node: 1, server: 1, browser: 1, perf: 0 });
+  expect(retriesOf(false)).toEqual({ node: 0, server: 0, browser: 0, perf: 0 });
 });

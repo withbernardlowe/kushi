@@ -21,6 +21,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Recording flaky tests comments on, opens and reopens issues.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
@@ -41,15 +45,30 @@ jobs:
       - run: pnpm check
       # A browser test that failed left a screenshot of the page; keep it, so a
       # test that fails only sometimes can be diagnosed from the run that caught
-      # it (docs/agents/testing.md, 測試偶爾失敗).
+      # it (docs/agents/testing.md, 測試偶爾失敗). Also when the job passed: a
+      # test that passed only on its retry left one too.
       - name: Upload failure screenshots
-        if: failure()
+        id: screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: failure-screenshots-chromium
           path: .vitest/attachments/failure-screenshots/
           if-no-files-found: ignore
           retention-days: 30
+      # In CI a failed test runs once more (scripts/test-projects.ts); one that
+      # passed only then is flaky. List those in the job summary and record
+      # each on its `flaky` issue, opening or reopening it as needed
+      # (docs/agents/testing.md, 測試偶爾失敗). Whatever goes wrong here only
+      # warns: it must never turn the job red.
+      - name: Record flaky tests
+        if: always()
+        continue-on-error: true
+        run: node scripts/flaky/record.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          KUSHI_SCREENSHOTS_URL: ${{ steps.screenshots.outputs.artifact-url }}
       # pnpm check regenerates apps/web/src/app/routeTree.gen.ts; it must match what was committed.
       - name: Check the route tree is committed
         run: |
@@ -67,6 +86,10 @@ jobs:
   firefox:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Recording flaky tests comments on, opens and reopens issues.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
@@ -84,21 +107,40 @@ jobs:
       - name: Install Firefox
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install firefox
+      # The default reporters (GitHub Actions adds its own), plus the one that
+      # writes the tests that needed a retry for the next steps.
       - name: Browser tests in Firefox
-        run: pnpm exec vitest run --project browser
+        run: >-
+          pnpm exec vitest run --project browser
+          --reporter default --reporter github-actions --reporter ./scripts/flaky/reporter.ts
         env:
           KUSHI_TEST_BROWSER: firefox
       # A browser test that failed left a screenshot of the page; keep it, so a
       # test that fails only sometimes can be diagnosed from the run that caught
-      # it (docs/agents/testing.md, 測試偶爾失敗).
+      # it (docs/agents/testing.md, 測試偶爾失敗). Also when the job passed: a
+      # test that passed only on its retry left one too.
       - name: Upload failure screenshots
-        if: failure()
+        id: screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: failure-screenshots-firefox
           path: .vitest/attachments/failure-screenshots/
           if-no-files-found: ignore
           retention-days: 30
+      # In CI a failed test runs once more (scripts/test-projects.ts); one that
+      # passed only then is flaky. List those in the job summary and record
+      # each on its `flaky` issue, opening or reopening it as needed
+      # (docs/agents/testing.md, 測試偶爾失敗). Whatever goes wrong here only
+      # warns: it must never turn the job red.
+      - name: Record flaky tests
+        if: always()
+        continue-on-error: true
+        run: node scripts/flaky/record.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          KUSHI_SCREENSHOTS_URL: ${{ steps.screenshots.outputs.artifact-url }}
 
   # Production: kushi.yurenju.me. See docs/deploy.md. Only in
   # this repo: a fork that self-hosts deploys with self-host-upgrade.yml.

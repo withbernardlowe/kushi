@@ -115,7 +115,27 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 
 ## 測試偶爾失敗
 
-這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。
+這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。CI 會自動重試並把每一次不穩記到 issue 上（見下面的「CI 自動重試與記錄」）；要修的時候，這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。診斷做了兩輪還沒找到原因，就改用別的方式測同一個行為（見「兩輪診斷的上限」）。
+
+### CI 自動重試與記錄
+
+- **只在 CI 重試一次。** 測試在 CI 失敗時，Vitest 會再跑它一次（`scripts/test-projects.ts`，看 `CI` 環境變數）。重試後通過，就判定為不穩，job 不紅；重試後還是失敗，就當成真的壞了，job 照樣紅。本機的 `pnpm check` 不重試，改壞的東西在本機一定看得到。效能關卡（`perf` project）不重試。
+- **每一次不穩都留下紀錄。** check job 和 Firefox job 跑完測試後，「Record flaky tests」步驟（`scripts/flaky/record.ts`）把不穩的測試列在 job summary，並用測試全名找標了 `flaky` 的 issue：
+  - 有 open 的 issue：在 issue 留言。
+  - issue 已經關掉：重新打開再留言，不另開新的。
+  - 沒有 issue：開一個「測試：…」issue，標上 `needs-triage` 和 `flaky`，第一筆紀錄寫在留言裡。
+- **每筆紀錄**附上 run 連結、branch、commit、瀏覽器、錯誤訊息和截圖 artifact 的連結。同一個測試在 Chromium 和 Firefox 的紀錄記在同一個 issue，留言寫明是哪個瀏覽器。
+- **重試後仍失敗時，指出已知的不穩紀錄。** 失敗的測試有對應的 `flaky` issue（open 或 closed）時，job summary 寫出「這個測試有已知的不穩紀錄：#N」，CI 也在那個 issue 留一筆「重試後仍失敗」的紀錄；issue 維持原本的狀態，關掉的不會重新打開。比對不到 issue 就什麼都不做，失敗本身已經讓 job 紅了。
+- **到了門檻自動排進待辦。** CI 留紀錄時順便數這個 issue 最近 14 天（含這次）有幾筆 CI 紀錄，「重試後才通過」和「重試後仍失敗」都算，人寫的留言不算。到了 3 筆，而且 issue 還標著 `needs-triage`，就把 `needs-triage` 換成 `ready-for-agent`；關著、這次也沒被重開的 issue（只記了一筆「重試後仍失敗」）不改。只出現一兩次的不穩先放著；已經被人改標成別的（例如 `ready-for-human`）的不會被動到。
+- **修好後復發，重新累積。** 被重新打開的 issue 只算關掉之後的紀錄。還標著 `ready-for-agent` 的，換回 `needs-triage`，等它再累積到門檻才回到待辦；這次就到了門檻的，維持 `ready-for-agent`。這樣復發一次不會靠修好之前的舊紀錄，佔掉每週排程那一輪。
+- 記錄這一步出錯（例如 GitHub API 失敗）只印警告，不讓 job 紅。
+
+比對靠兩個寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
+
+- issue 內文裡的 `<!-- kushi-flaky-test: <測試全名> -->`，標出這個 issue 追的是哪個測試。測試全名是從 repo 根目錄算起的測試檔路徑，接著 describe 與測試名稱，用 `>` 連起來，不含瀏覽器，例如 `apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in`。同一個原因造成好幾個測試不穩時，一個 issue 可以放好幾行標記，每個測試一行；但一個測試只放在一個 issue。手動開的不穩 issue 也要加上標記和 `flaky` label，CI 才不會再開一個重複的。測試改名或搬檔時，也要更新標記。
+- CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。
+
+所以 CI 紅了，先看是哪個測試：重試後還紅，job summary 又沒指出不穩 issue，是真的壞了，照一般的 bug 處理；summary 指出了 issue，先讀 issue 裡以前的紀錄，判斷是又不穩了還是這次的改動弄壞的；只是重試後才過，不用另外做什麼，紀錄已經在 issue 上。修不穩的測試時，issue 的留言就是每次發生的時間、branch 與錯誤訊息。
 
 ### 先用 15 分鐘重現
 
@@ -125,7 +145,7 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 
 1. **讀 CI log 與失敗時的 trace。** Vitest 會印出失敗前每個 `userEvent` 步驟的開始時間與耗時，看它分辨是「很慢」還是「根本沒發生」。例如 #174 的三個步驟在 150ms 內就做完了，之後一整秒都沒有 redirect，所以問題不是負載讓步驟變慢。CI 會把失敗截圖上傳成 artifact（`failure-screenshots-chromium`、`failure-screenshots-firefox`），也一起看。
 2. **用同一個瀏覽器單獨跑那個檔。** Firefox 的跑法見上面的「Chromium 與 Firefox」。
-3. **加 `--repeats`**，例如 `pnpm exec vitest run --project browser <檔案> --repeats 10`，每個測試重複跑十次。
+3. **加 `--repeats`**，例如 `pnpm exec vitest run --project browser <檔案> --repeats 10`，每個測試跑完後再重複十次，一共跑十一次。Vitest 把重複算成同一個測試，所以輸出的測試數不會變成十倍；有一次失敗，那個測試就算失敗。
 4. **加負載**，見下面的「在本機重現高負載」。
 5. **照 CI 的方式跑整個 project**：別的測試檔留下的狀態，也可能是原因。
 
@@ -136,9 +156,15 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 - 開一個只加診斷、不修 bug 的小 PR，用 `Refs #N` 連到 issue（不寫 `Fixes`），issue 保持開著。診斷要永久留著：讓那個斷言失敗時，訊息就帶出分辨各個假設所需的狀態。例如把 `expect.poll(() => redirects.length).toBe(1)` 改成 poll 一個物件，裡面放 redirect 次數、表單上的值、錯誤訊息與送出過的請求，再用 `toEqual(expect.objectContaining({ redirects: 1 }))` 比對，失敗時的 diff 就會印出整個物件（`apps/web/src/app/testing.tsx` 的 `signInProgress`）。不要用 `toMatchObject`：它的 diff 會把沒比對的欄位藏起來。不要用之後要刪掉的暫時 log。
 - 在 issue 上留言，列出已經排除的可能、各自的證據，以及還剩下哪些假設、每個假設在下次失敗時會留下什麼樣的證據。
 
-### CI 又紅的時候
+### 兩輪診斷的上限
 
-重跑紅掉的 job 之前，先找有沒有對應的 open issue（標題通常是「測試：…」）。有的話，把那次 run 的連結、失敗訊息和截圖 artifact 貼到 issue 上，再接著查。
+一輪診斷是一次「15 分鐘重現，重現不出來就加診斷、在 issue 留言」。同一個 issue 做了兩輪還沒找到原因，而且證據指向測試環境（瀏覽器、Playwright），不是產品程式碼，就不再追了，改用別的方式測同一個行為，例如用鍵盤送出表單，不用滑鼠點擊。在 issue 寫明繞開了什麼：原本的測法、改成什麼、哪些證據指向測試環境，日後才知道這個行為的測法換過，以及為什麼。
+
+證據指向產品程式碼（例如 race condition）時不適用這個上限：那是要修的 bug，繼續查。
+
+### 每週排程
+
+修不穩的測試不靠人記得去做：每週一次，cloud scheduled task 跑一個 agent，挑一個標了 `flaky` 和 `ready-for-agent`、CI 紀錄最多的 open issue，照這一節處理，開 PR 並在 issue 留言說明這輪做了什麼；沒有符合的 issue 就什麼都不做。它的 prompt 與排程名稱在 [weekly-flaky.md](weekly-flaky.md)，要改它的行為就改那份文件。
 
 ### 在本機重現高負載
 

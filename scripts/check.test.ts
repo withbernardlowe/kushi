@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { FAST_STEPS, report, STEPS } from "./check.ts";
+import { FAST_STEPS, withRetriedTestsReporter, report, STEPS } from "./check.ts";
 
 const stepNamed = (name: string) => STEPS.find((candidate) => candidate.name === name);
 const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), stepNamed("test")];
@@ -73,6 +73,29 @@ describe("pnpm check", () => {
       "--reporter",
       "agent",
     ]);
+  });
+});
+
+describe("pnpm check in CI", () => {
+  test("also writes the tests that needed a retry, for the job summary; the agent report stays", () => {
+    const ci = withRetriedTestsReporter(STEPS);
+    expect(ci.find((step) => step.name === "test")?.command).toEqual([
+      "vitest",
+      "run",
+      "--project",
+      "node",
+      "--project",
+      "server",
+      "--project",
+      "browser",
+      "--reporter",
+      "agent",
+      "--reporter",
+      "./scripts/flaky/reporter.ts",
+    ]);
+    expect(ci.filter((step) => step.name !== "test")).toEqual(
+      STEPS.filter((step) => step.name !== "test"),
+    );
   });
 });
 

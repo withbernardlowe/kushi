@@ -6,6 +6,7 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import { browserCommands } from "./scripts/browser-commands.ts";
+import { runsInCi } from "./scripts/ci.ts";
 import { browserLaunchOptions, testProjects } from "./scripts/test-projects.ts";
 import { traceCommands, tracingRequested } from "./scripts/trace.ts";
 
@@ -36,6 +37,8 @@ export default defineConfig({
     projects: testProjects({
       browserName: testBrowserName,
       tracing,
+      // In CI a failed test gets one retry (see scripts/test-projects.ts).
+      ci: runsInCi(process.env["CI"]),
       provider: browserProvider,
       commands: { ...browserCommands, ...traceCommands },
       // The server's tests run in workerd with the Worker that wrangler.jsonc
