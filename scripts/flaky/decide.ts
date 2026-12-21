@@ -207,6 +207,41 @@ const recordFlaky = (
     : [comment];
 };
 
+/** How many CI records within {@link RECORD_WINDOW_MS} queue an issue for an agent. */
+const RECORD_THRESHOLD = 3;
+const RECORD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * Swaps `needs-triage` for `ready-for-agent` on each issue this run records
+ * on that reaches RECORD_THRESHOLD CI records in RECORD_WINDOW_MS, this run's
+ * included. Both kinds of record count: a test that failed after its retry is
+ * as much a sign the issue is common as one that passed on it. Only an issue
+ * still waiting for triage moves, so a label a person chose stays.
+ */
+const relabels = (
+  actions: readonly Action[],
+  issues: readonly FlakyIssue[],
+  now: Date,
+): Action[] => {
+  const recordedNow = new Map<number, number>();
+  for (const action of actions)
+    if (action._tag === "Comment" && recordKind(action.body) !== undefined)
+      recordedNow.set(action.issue, (recordedNow.get(action.issue) ?? 0) + 1);
+  return Array.from(recordedNow).flatMap(([number, count]): Action[] => {
+    const tracked = issues.find((issue) => issue.number === number);
+    if (tracked === undefined) return [];
+    if (!tracked.labels.includes("needs-triage") || tracked.labels.includes("ready-for-agent"))
+      return [];
+    const since = now.getTime() - RECORD_WINDOW_MS;
+    const earlier = tracked.comments.filter(
+      (comment) => recordKind(comment.body) !== undefined && comment.createdAt.getTime() >= since,
+    ).length;
+    return earlier + count >= RECORD_THRESHOLD
+      ? [{ _tag: "Relabel", issue: number, add: ["ready-for-agent"], remove: ["needs-triage"] }]
+      : [];
+  });
+};
+
 export const decide = ({ tests, run, issues }: DecideInput): Decision => {
   const flaky = tests.filter((test) => test.outcome === "flaky");
   if (flaky.length === 0) return { actions: [], summary: "" };
@@ -218,5 +253,5 @@ export const decide = ({ tests, run, issues }: DecideInput): Decision => {
     `這次 run 有 ${flaky.length} 個測試第一次失敗，重試後才通過。`,
     ...flaky.map(flakySection),
   ].join("\n\n");
-  return { actions, summary: `${summary}\n` };
+  return { actions: [...actions, ...relabels(actions, issues, run.now)], summary: `${summary}\n` };
 };

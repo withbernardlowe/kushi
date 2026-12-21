@@ -125,6 +125,7 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
   - issue 已經關掉：重新打開再留言，不另開新的。
   - 沒有 issue：開一個「測試：…」issue，標上 `needs-triage` 和 `flaky`，第一筆紀錄寫在留言裡。
 - **每筆紀錄**附上 run 連結、branch、commit、瀏覽器、錯誤訊息和截圖 artifact 的連結。同一個測試在 Chromium 和 Firefox 的紀錄記在同一個 issue，留言寫明是哪個瀏覽器。
+- **到了門檻自動排進待辦。** CI 留紀錄時順便數這個 issue 最近 14 天（含這次）有幾筆 CI 紀錄，「重試後才通過」和「重試後仍失敗」都算，人寫的留言不算。到了 3 筆，而且 issue 還標著 `needs-triage`，就把 `needs-triage` 換成 `ready-for-agent`。只出現一兩次的不穩先放著；已經被人改標成別的（例如 `ready-for-human`）的不會被動到。
 - 記錄這一步出錯（例如 GitHub API 失敗）只印警告，不讓 job 紅。
 
 比對靠兩個寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：

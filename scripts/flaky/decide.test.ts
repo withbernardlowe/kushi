@@ -265,3 +265,105 @@ describe("the markers CI reads back from GitHub", () => {
     expect(recordKind(`I think this is it:\n> ${recordMarker("flaky")}`)).toBeUndefined();
   });
 });
+
+/** A comment on an issue, written the given number of days before the run. */
+const commentAt = (daysAgo: number, body: string) => ({
+  body,
+  createdAt: new Date(run.now.getTime() - daysAgo * 24 * 60 * 60 * 1000),
+});
+
+const ciRecord = (daysAgo: number) =>
+  commentAt(daysAgo, `${recordMarker("flaky")}\n\nCI 又遇到一次`);
+
+describe("queueing an issue for an agent once it is common", () => {
+  test("the third record in 14 days swaps needs-triage for ready-for-agent", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [issue({ comments: [ciRecord(10), ciRecord(1)] })],
+    });
+    expect(steps(actions)).toEqual(["comment #254", "relabel #254"]);
+    expect(actions[1]).toEqual({
+      _tag: "Relabel",
+      issue: 254,
+      add: ["ready-for-agent"],
+      remove: ["needs-triage"],
+    });
+  });
+
+  test("the second record leaves the labels alone", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [issue({ comments: [ciRecord(3)] })],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("records older than 14 days do not count", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [issue({ comments: [ciRecord(15), ciRecord(30), ciRecord(13)] })],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("comments people write do not count", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({
+          comments: [
+            commentAt(2, "Seen it again on my branch."),
+            commentAt(1, `Quoting CI:\n> ${recordMarker("flaky")}`),
+            ciRecord(1),
+          ],
+        }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("records of a test that failed after its retry count too", () => {
+    const failedRecord = commentAt(4, `${recordMarker("failed")}\n\nCI 又遇到一次`);
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [issue({ comments: [failedRecord, ciRecord(1)] })],
+    });
+    expect(steps(actions)).toEqual(["comment #254", "relabel #254"]);
+  });
+
+  test("an issue already ready for an agent is not relabelled again", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({ labels: ["flaky", "ready-for-agent"], comments: [ciRecord(5), ciRecord(1)] }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("an issue a person triaged some other way keeps its label", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({ labels: ["flaky", "ready-for-human"], comments: [ciRecord(5), ciRecord(1)] }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("a reopened issue that reaches the threshold is queued after its comment", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [issue({ state: "closed", comments: [ciRecord(6), ciRecord(2)] })],
+    });
+    expect(steps(actions)).toEqual(["reopen #254", "comment #254", "relabel #254"]);
+  });
+});

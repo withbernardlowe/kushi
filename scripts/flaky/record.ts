@@ -84,7 +84,9 @@ const parseIssue = (value: unknown): FlakyIssue | undefined => {
 /**
  * Every issue labelled `flaky`, open and closed. `gh` returns the first 100
  * comments of each, which is more than a flaky issue gathers before it is
- * fixed.
+ * fixed. Past that the newest records go uncounted, but an issue still
+ * waiting for triage with 100 comments has long reached the threshold for
+ * `ready-for-agent`, unless a person put `needs-triage` back on purpose.
  */
 const fetchIssues = async (): Promise<FlakyIssue[]> => {
   const json = await gh([
