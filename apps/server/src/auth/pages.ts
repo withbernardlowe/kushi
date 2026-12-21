@@ -21,15 +21,15 @@ import {
 const STYLE = `
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#f6f5f2, #17181b);
-  --paper-raised: light-dark(#ffffff, #24262b);
-  --label: light-dark(#e3e1dc, #2a2c31);
-  --ink: light-dark(#2b2a27, #dedcd7);
-  --ink-quote: light-dark(#5c5a56, #b5b3ae);
-  --ink-muted: light-dark(#7d7a75, #8d8b86);
-  --line: light-dark(#e0ddd8, #2a2c31);
-  --line-strong: light-dark(#c9c6c0, #44464c);
-  --focus-ring: light-dark(#2f6fb0, #6fa3d8);
+  --paper: light-dark(#edebe7, #262626);
+  --paper-raised: light-dark(#f4f3f1, #2c2c2c);
+  --label: light-dark(#dbd9d5, #303030);
+  --ink: light-dark(#363431, #d1d1d1);
+  --ink-quote: light-dark(#565451, #c2c2c2);
+  --ink-muted: light-dark(#757370, #999999);
+  --line: light-dark(#d7d5d1, #363636);
+  --line-strong: light-dark(#c5c3bf, #4a4a4a);
+  --focus-ring: light-dark(#44638a, #87a6cc);
   --warn: light-dark(#8a5a00, #e0b45c);
   --warn-soft: light-dark(#f6ead2, #33291a);
   --danger: light-dark(#a3332a, #ef8f83);

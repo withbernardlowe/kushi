@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <!-- Placeholder icon until Kushi has a real one. Colours: paper and ink from src/app/styles/tokens.css. -->
-  <rect width="512" height="512" fill="#f6f5f2"/>
-  <path d="M196 156v200M316 156L196 268M232 234l92 122" fill="none" stroke="#2b2a27" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="512" height="512" fill="#edebe7"/>
+  <path d="M196 156v200M316 156L196 268M232 234l92 122" fill="none" stroke="#363431" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -2,14 +2,13 @@
  * The families in tokens.css's font-sans, font-serif and font-mono, bundled
  * so text looks the same on every device, whether the fonts are installed or
  * not. Each is a variable font, so one face covers every weight the app uses
- * (note body 350, note headings and bold 700, the interface 400 and 600);
- * Latin families add italic for *em* (Chinese has none). Chinese falls back
+ * (note body 350, note headings and bold 700, the interface 400 and 600),
+ * upright only: *em* is a dotted underline, never italic. Chinese falls back
  * from TC to SC to JP: each fills in the characters the one before it lacks
  * (simplified-only characters, Japanese shinjitai), so mixed text never falls
  * back to a system font. Each face is split by unicode-range, so a browser
  * downloads only the slices a page's text uses, SC and JP only for what TC
- * lacks, and font-serif and font-mono only when chosen. Kai is the editor's
- * own (editor.ts).
+ * lacks, and font-serif and font-mono only when chosen.
  *
  * The punctuation Chinese shares with English (— ‘ ’ “ ” …) is drawn with the
  * Chinese face, not Inter or Source Serif 4: an ellipsis centred and two
@@ -20,19 +19,16 @@
  */
 
 @import "@fontsource-variable/inter/wght.css";
-@import "@fontsource-variable/inter/wght-italic.css";
 @import "@fontsource-variable/noto-sans-tc/wght.css";
 @import "@fontsource-variable/noto-sans-sc/wght.css";
 @import "@fontsource-variable/noto-sans-jp/wght.css";
 
 @import "@fontsource-variable/source-serif-4/wght.css";
-@import "@fontsource-variable/source-serif-4/wght-italic.css";
 @import "@fontsource-variable/noto-serif-tc/wght.css";
 @import "@fontsource-variable/noto-serif-sc/wght.css";
 @import "@fontsource-variable/noto-serif-jp/wght.css";
 
 @import "@fontsource-variable/jetbrains-mono/wght.css";
-@import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 
 @font-face {
   font-family: "Kushi CJK Punct Sans";
