@@ -72,11 +72,11 @@ export const FAST_STEPS: readonly Step[] = STEPS.map((step) =>
 );
 
 /**
- * The steps as CI runs them: the test step also writes the tests that needed
- * a retry to a file (scripts/flaky/reporter.ts), which the workflow's next
- * step lists in the job summary. The agent report stays as it is.
+ * The steps as CI runs them: the test step also gets the retried-tests
+ * reporter (scripts/flaky/reporter.ts), which writes the tests that needed a
+ * retry to a file for the workflow's next step. The agent report stays.
  */
-export const inCi = (steps: readonly Step[]): readonly Step[] =>
+export const withRetriedTestsReporter = (steps: readonly Step[]): readonly Step[] =>
   steps.map((step) =>
     step.name === "test"
       ? { ...step, command: [...step.command, "--reporter", "./scripts/flaky/reporter.ts"] }
@@ -129,7 +129,7 @@ const main = async (): Promise<void> => {
   const fast = process.argv.includes("--fast");
   const results: StepResult[] = [];
   const steps = fast ? FAST_STEPS : STEPS;
-  for (const step of runsInCi(process.env["CI"]) ? inCi(steps) : steps) {
+  for (const step of runsInCi(process.env["CI"]) ? withRetriedTestsReporter(steps) : steps) {
     results.push(await run(step));
   }
   const ok = results.every((result) => result.ok);

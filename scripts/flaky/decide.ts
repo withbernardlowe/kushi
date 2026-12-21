@@ -1,8 +1,9 @@
 // What CI does about the tests that needed a retry (#255): which flaky issues
 // to comment on, open, reopen or relabel, and what to write in the job
 // summary, for the tests that passed on their retry and for the ones that
-// failed it but have a flaky issue (#258). Pure: scripts/flaky/record.ts fetches the issues with `gh`, calls
-// decide, then carries out the actions and writes the summary.
+// failed it but have a flaky issue (#258). Pure: scripts/flaky/record.ts
+// fetches the issues with `gh`, calls decide, then carries out the actions
+// and writes the summary.
 import type { RetriedTest } from "./results.ts";
 
 /**
@@ -11,7 +12,6 @@ import type { RetriedTest } from "./results.ts";
  * - `url`: the run's page on GitHub.
  * - `branch`: the PR's branch, or `main`.
  * - `commit`: the commit tested (a PR's head, not GitHub's merge commit).
- * - `browser`: the job's browser, `chromium` or `firefox`.
  * - `screenshots`: the link to the failure-screenshot artifact, or null
  *   when the run uploaded none.
  * - `now`: when the step runs; CI records count back from it.
@@ -20,7 +20,6 @@ export type RunInfo = {
   readonly url: string;
   readonly branch: string;
   readonly commit: string;
-  readonly browser: string;
   readonly screenshots: string | null;
   readonly now: Date;
 };
@@ -141,9 +140,7 @@ const where = (test: RetriedTest): string =>
 const record = (kind: RecordKind, tests: readonly RetriedTest[], run: RunInfo): string =>
   [
     recordMarker(kind),
-    kind === "flaky"
-      ? "CI 又遇到一次：第一次失敗，重試後才通過。"
-      : "CI 又遇到一次：重試後仍失敗。",
+    kind === "flaky" ? "CI 遇到一次：第一次失敗，重試後才通過。" : "CI 遇到一次：重試後仍失敗。",
     [
       `- run：${run.url}`,
       `- branch：\`${run.branch}\``,
@@ -154,12 +151,11 @@ const record = (kind: RecordKind, tests: readonly RetriedTest[], run: RunInfo): 
     codeBlock(tests.flatMap((test) => test.errors.map(cut)).join("\n\n")),
   ].join("\n\n") + "\n";
 
-/** The issue title: the test file's name rather than its whole path. */
-const title = (fullName: string): string => {
-  const [file = "", ...rest] = fullName.split(" > ");
-  const name = [file.slice(file.lastIndexOf("/") + 1), ...rest].join(" > ");
-  return `測試：${name} 偶爾失敗`;
-};
+/**
+ * The issue title: the test's full name, its file path from the repo root
+ * included, so tests of the same name in different files get different titles.
+ */
+const title = (fullName: string): string => `測試：${fullName} 偶爾失敗`;
 
 const newIssue = (fullName: string, tests: readonly RetriedTest[], run: RunInfo): Action => ({
   _tag: "OpenIssue",
@@ -183,7 +179,7 @@ const byName = (tests: readonly RetriedTest[]): Map<string, RetriedTest[]> => {
 };
 
 /** The issue that tracks a test: an open one first, then the oldest. */
-const issueFor = (fullName: string, issues: readonly FlakyIssue[]): FlakyIssue | undefined =>
+export const issueFor = (fullName: string, issues: readonly FlakyIssue[]): FlakyIssue | undefined =>
   issues
     .filter((issue) => markedTests(issue.body).includes(fullName))
     .toSorted((a, b) =>
@@ -217,7 +213,9 @@ const RECORD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
  * on that reaches RECORD_THRESHOLD CI records in RECORD_WINDOW_MS, this run's
  * included. Both kinds of record count: a test that failed after its retry is
  * as much a sign the issue is common as one that passed on it. Only an issue
- * still waiting for triage moves, so a label a person chose stays.
+ * still waiting for triage moves, so a label a person chose stays; and only
+ * one open after this run, so a closed issue that got a failed record is not
+ * queued.
  */
 const relabels = (
   actions: readonly Action[],
@@ -231,6 +229,8 @@ const relabels = (
   return Array.from(recordedNow).flatMap(([number, count]): Action[] => {
     const tracked = issues.find((issue) => issue.number === number);
     if (tracked === undefined) return [];
+    const reopened = actions.some((action) => action._tag === "Reopen" && action.issue === number);
+    if (tracked.state === "closed" && !reopened) return [];
     if (!tracked.labels.includes("needs-triage") || tracked.labels.includes("ready-for-agent"))
       return [];
     const since = now.getTime() - RECORD_WINDOW_MS;

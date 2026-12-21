@@ -2,6 +2,7 @@
 // and scripts/flaky/record.ts reads in the next step. It lists only the tests
 // that needed a retry; a run where none did writes an empty list.
 import { fileURLToPath } from "node:url";
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 
 /** Where the reporter writes the results file: under .vitest/, which git ignores. */
 export const RESULTS_FILE = fileURLToPath(
@@ -32,9 +33,6 @@ export type ResultsFile = {
   readonly version: 1;
   readonly tests: readonly RetriedTest[];
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isStringArray = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
