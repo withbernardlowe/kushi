@@ -247,7 +247,7 @@
  * the faint source shows instead and grows leftwards; both hang outside the
  * text, so switching moves nothing. Clicking the box toggles the task (see
  * onMarkerPress in editor.ts); the hidden source under it takes no clicks. A done task's text
- * steps back to ink-meta, without a line through it.
+ * steps back to ink-meta, struck through.
  */
 .kushi-task-mark {
   position: absolute;
@@ -279,6 +279,16 @@
 
 .kushi-line[data-checked] {
   color: var(--ink-meta);
+}
+
+/*
+ * A finished task is struck through in its text's colour. The line is drawn
+ * on the line element, so it covers only that line, not the subtasks on the
+ * lines below; and a text decoration skips out-of-flow descendants, so the
+ * hanging box and source stay unstruck.
+ */
+.kushi-line[data-checked] {
+  text-decoration: line-through currentColor;
 }
 
 /*
