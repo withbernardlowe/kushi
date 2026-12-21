@@ -22,7 +22,7 @@ const walk = () =>
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 const noticeText = () =>
   Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
 /** The note name at the top of the text column, as it reads. */

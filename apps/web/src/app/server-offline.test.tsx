@@ -74,7 +74,7 @@ const noticeText = () =>
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** Signs in to `server` on `device` and opens the app at `path`. */
 const signIn = async (server: FakeKushiServer, device: Device, path = "/") => {
@@ -155,7 +155,7 @@ describe("offline on a Kushi server", () => {
     await expect.element(row("a.md")).toBeVisible();
     await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
     await userEvent.keyboard("新的{Enter}");
-    await expect.poll(() => document.activeElement?.matches("[contenteditable]")).toBe(true);
+    await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
     await userEvent.keyboard("離線寫的");
     clock.advance(1000);
     await expect.element(row("新的.md")).toBeVisible();
@@ -206,6 +206,19 @@ describe("offline on a Kushi server", () => {
     await userEvent.keyboard("{F2}");
     await expect.poll(noticeText).toBe("離線時無法改名。");
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
+  });
+
+  test("offline, clicking the note name says renaming waits for the connection, and it cannot be edited", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    const name = page.getByRole("textbox", { name: "筆記名稱" });
+    await userEvent.click(name);
+    await expect.poll(noticeText).toBe("離線時無法改名。");
+    expect(name.element().getAttribute("contenteditable")).toBe("false");
+    await userEvent.keyboard("乙{Enter}");
+    expect(name.element().textContent).toBe("a");
   });
 
   test("back online, 改名 works again", async () => {

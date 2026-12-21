@@ -257,7 +257,7 @@ describe("renaming a file rewrites the links in the open note through the editor
   const editorText = () =>
     Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
   const editor = () =>
-    document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+    document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
   const undoKeys = "{ControlOrMeta>}z{/ControlOrMeta}";
 
   /** Opens 寫作.md, which links to 想法, and types 新 at its start, not yet written. */

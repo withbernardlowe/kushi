@@ -14,7 +14,7 @@ const sampleReady = (vault = createSampleVault()) =>
 
 /** The editor on screen. */
 const editorOnScreen = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** The text of the editor `kushiDevEditor` is, if there is one. */
 const devEditorText = () => globalThis.kushiDevEditor?.text();

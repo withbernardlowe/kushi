@@ -230,6 +230,25 @@
   text-spacing-trim: normal;
 }
 
+/* The name itself: edited in place, with no box around it, like the note's text. */
+.note-name-field {
+  display: block;
+  outline: none;
+  caret-color: var(--ink);
+}
+
+/* A name it cannot take: said under the name in danger, the gap to the
+   text moving below the sentence. */
+.note-name:has(.note-name-field[aria-invalid="true"]) {
+  margin-block-end: 0;
+}
+
+.note-name-problem {
+  margin: var(--space-1) 0 var(--paragraph-gap);
+  font: var(--ui-section);
+  color: var(--danger);
+}
+
 .note-text-host > .kushi-editor {
   padding-block-start: 0;
 }

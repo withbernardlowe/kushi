@@ -365,7 +365,7 @@ const newServer = (
 const statusText = () => document.querySelector(".sync-status")?.textContent ?? undefined;
 const detailsText = () => document.querySelector(".sync-details")?.textContent ?? "";
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 const typeAtStart = async (text: string) => {
   await expect.poll(() => document.querySelector(".kushi-line")?.textContent).toBeTruthy();

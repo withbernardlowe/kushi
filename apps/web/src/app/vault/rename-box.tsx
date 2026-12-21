@@ -3,8 +3,8 @@ import { checkEntryName, type NameProblem, splitExtension } from "@kushi/core/co
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 
-/** What the box says about a name it cannot take (TextField in docs/design-system.md). */
-const problemText = (problem: NameProblem): string =>
+/** What a name box (TextField in docs/design-system.md) says about a name it cannot take. */
+export const problemText = (problem: NameProblem): string =>
   match(problem, {
     BlankName: (): string => "名稱不能是空白。",
     NameWithSlash: () => "名稱不能有「/」或「\\」。",

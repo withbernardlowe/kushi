@@ -304,9 +304,9 @@ describe("切換筆記庫…", () => {
     await renderApp("/n/a.md", fakeVaultSource({ start: { _tag: "Ready", vault: first } }), {
       clock,
     });
-    await expect.poll(() => document.querySelector("[contenteditable]")).not.toBeNull();
+    await expect.poll(() => document.querySelector(".kushi-editor-text")).not.toBeNull();
     const editor =
-      document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+      document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
     await userEvent.click(editor);
     await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
     await expect.poll(() => editor.textContent).toContain("新甲");
