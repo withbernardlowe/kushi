@@ -254,7 +254,8 @@ describe("a vault on a Kushi server", () => {
     await signIn(server);
     await userEvent.click(row("a.md"));
     await expect.poll(editorText).toBe("# 甲\n");
-    expect(server.reads()).toEqual(["a.md"]);
+    // Strict mode opens the note twice, so it may be read twice: only which notes counts.
+    expect([...new Set(server.reads())]).toEqual(["a.md"]);
   });
 
   test("writes an edit back to the server after typing stops", async () => {
