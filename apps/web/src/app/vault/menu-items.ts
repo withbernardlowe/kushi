@@ -4,6 +4,8 @@ import { type NewKeyPage, OFFLINE_NEW_KEY, OFFLINE_RENAME } from "./remote-statu
 
 /** What the file tree does for the items of its menu, and what holds them back. */
 export type MenuActions = {
+  /** Starts naming a new folder in `folder` (the root when undefined). */
+  readonly newFolder: (folder: NotePath | undefined) => void;
   readonly rename: (path: NotePath) => void;
   readonly move: (path: NotePath) => void;
   /** Renaming and moving wait for the connection (ADR 0011). */
@@ -26,6 +28,10 @@ export type MenuActions = {
  */
 export const menuGroups = (target: MenuTarget, actions: MenuActions): MenuGroup[] => {
   const creating: MenuItem[] = [];
+  if (target.kind !== "file") {
+    const folder = target.kind === "folder" ? target.path : undefined;
+    creating.push({ label: "新增目錄", choose: () => actions.newFolder(folder) });
+  }
   if (target.kind === "root") return [creating];
   const { path } = target;
   const folder = target.kind === "folder";
@@ -50,5 +56,5 @@ export const menuGroups = (target: MenuTarget, actions: MenuActions): MenuGroup[
             },
           },
         ];
-  return [folder ? creating : [], editing, deleting, integration];
+  return [creating, editing, deleting, integration];
 };

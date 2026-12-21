@@ -21,11 +21,18 @@ type RenameBoxProps = {
   readonly others: readonly string[];
   readonly style: CSSProperties;
   /**
+   * Whether it names something new (a folder about to be made): the name it
+   * starts with is checked and taken too, and leaving the box or Enter on an
+   * empty one makes nothing.
+   */
+  readonly fresh?: boolean;
+  /**
    * Renaming ends: with the new name, or undefined to leave the name as it
    * is; `refocus` when it ended from the keyboard, so focus goes back to the
-   * row.
+   * row. Resolving to false, the name could not be taken after all (taken
+   * outside Kushi meanwhile): the box stays, for another name.
    */
-  readonly onEnd: (name: string | undefined, refocus: boolean) => void;
+  readonly onEnd: (name: string | undefined, refocus: boolean) => void | Promise<boolean>;
 };
 
 /**
@@ -33,16 +40,24 @@ type RenameBoxProps = {
  * the part before the extension selected (a folder's whole name). Enter renames, Esc leaves it as
  * it was, and leaving the box renames too. A name it cannot take is said
  * under the box as it is typed; Enter then does nothing, and leaving the
- * box leaves the name as it was.
+ * box leaves the name as it was. Naming something new (`fresh`), it is the
+ * same box, but only Enter on a name it can take makes anything.
  */
 export const RenameBox = (props: RenameBoxProps) => {
-  const { name, wholeName = false, others, onEnd } = props;
+  const { name, wholeName = false, others, fresh = false, onEnd } = props;
   const box = useRef<HTMLInputElement>(null);
   const messageId = useId();
   const [value, setValue] = useState(name);
   // Ending once only: Enter or Esc take the box away, which may blur it too.
   const ended = useRef(false);
-  const checked = value === name ? undefined : checkEntryName(value, others);
+  const blank = value.trim() === "";
+  const checked = fresh
+    ? blank
+      ? undefined
+      : checkEntryName(value, others)
+    : value === name
+      ? undefined
+      : checkEntryName(value, others);
   const problem = checked?._tag === "Err" ? checked.error : undefined;
 
   useEffect(() => {
@@ -55,7 +70,15 @@ export const RenameBox = (props: RenameBoxProps) => {
   const end = (refocus: boolean, keep: boolean) => {
     if (ended.current) return;
     ended.current = true;
-    onEnd(keep || checked === undefined || checked._tag === "Err" ? undefined : value, refocus);
+    const kept = onEnd(
+      keep || checked === undefined || checked._tag === "Err" ? undefined : value,
+      refocus,
+    );
+    void kept?.then((done) => {
+      if (done) return;
+      ended.current = false;
+      box.current?.focus();
+    });
   };
 
   return (
@@ -81,7 +104,8 @@ export const RenameBox = (props: RenameBoxProps) => {
             end(true, true);
           }
         }}
-        onBlur={() => end(false, false)}
+        // Leaving a box naming something new makes nothing.
+        onBlur={() => end(false, fresh)}
       />
       {problem !== undefined && (
         <p id={messageId} className="file-tree-rename-problem">
