@@ -66,7 +66,7 @@ export const SOURCE_ATTRIBUTE = "data-show-source";
  */
 export const CARET_LINE_ATTRIBUTE = "data-caret-line";
 
-/** Set on a checked task's line element, whose text steps back to ink-meta. */
+/** Set on a checked task's line element, whose text steps back to ink-meta, struck through. */
 export const CHECKED_ATTRIBUTE = "data-checked";
 
 /**

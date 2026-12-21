@@ -85,13 +85,29 @@ describe("task lines", () => {
     }
   });
 
-  test("a checked task's text is ink-meta, not struck through; an unchecked one's is ink", async () => {
+  test("a checked task's text is ink-meta, struck through in its own colour; an unchecked one's is ink, unstruck", async () => {
     const view = mount("- [x] 完成\n- [ ] 還沒");
     await placeCaret(view, 1, 8);
-    const colorAt = (line: number) => getComputedStyle(lineAt(view, line));
-    expect(colorAt(0).color).toBe(INK_META);
-    expect(colorAt(0).textDecorationLine).toBe("none");
-    expect(colorAt(1).color).not.toBe(INK_META);
+    const styleOf = (line: number) => getComputedStyle(lineAt(view, line));
+    expect(styleOf(0).color).toBe(INK_META);
+    expect(styleOf(0).textDecorationLine).toBe("line-through");
+    expect(styleOf(0).textDecorationColor).toBe(INK_META);
+    expect(styleOf(1).color).not.toBe(INK_META);
+    expect(styleOf(1).textDecorationLine).toBe("none");
+  });
+
+  test("the line through a checked task misses its box and its subtasks", async () => {
+    const view = mount("- [x] 完成\n  - [ ] 子任務\n正文");
+    await placeCaret(view, 2, 1);
+    // A line's text decoration is not drawn on its out-of-flow descendants,
+    // so the hanging box, taken out of flow, stays unstruck.
+    const mark = getComputedStyle(markOf(view, 0));
+    expect(mark.position).toBe("absolute");
+    expect(mark.textDecorationLine).toBe("none");
+    expect(getComputedStyle(markOf(view, 0), "::before").textDecorationLine).toBe("none");
+    const child = getComputedStyle(lineAt(view, 1));
+    expect(child.textDecorationLine).toBe("none");
+    expect(child.color).not.toBe(INK_META);
   });
 
   test("clicking the box checks and unchecks the task, changing one character, the caret staying put", async () => {
