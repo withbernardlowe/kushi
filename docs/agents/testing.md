@@ -161,6 +161,10 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 
 證據指向產品程式碼（例如 race condition）時不適用這個上限：那是要修的 bug，繼續查。
 
+### 每週排程
+
+修不穩的測試不靠人記得去做：每週一次，cloud scheduled task 跑一個 agent，挑一個標了 `flaky` 和 `ready-for-agent`、CI 紀錄最多的 open issue，照這一節處理，開 PR 並在 issue 留言說明這輪做了什麼；沒有符合的 issue 就什麼都不做。它的 prompt 與排程名稱在 [weekly-flaky.md](weekly-flaky.md)，要改它的行為就改那份文件。
+
 ### 在本機重現高負載
 
 好幾個 agent 同時在一台機器上跑瀏覽器測試時（load average 4 到 10），只在負載下才出現的失敗會冒出來（#139）。懷疑一個測試在負載下不穩，或要確認修好了，就自己把負載拉高再跑：同時跑三份 `pnpm check`。不用另外安裝 `stress` 之類的工具，三份 `pnpm check` 的瀏覽器測試就是平常會遇到的那種負載。
