@@ -34,7 +34,7 @@ import {
   TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
-import { renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import { chooseInVaultMenu, renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const SCRATCH = "local-copy-tests";
@@ -204,8 +204,7 @@ const SYNC_TO_FOLDER = "同步到電腦上的目錄";
 const SYNCED = { timeout: 5000 };
 
 const openOfflineAccess = async () => {
-  await userEvent.click(page.getByRole("button", { name: "更多" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+  await chooseInVaultMenu("離線存取…");
 };
 
 /** 離線存取… → 同步到電腦上的目錄 → 選擇目錄…, the picker answering with the device's folder. */
@@ -426,8 +425,7 @@ describe("同步到電腦上的目錄", () => {
     await signIn(server, device);
     await syncToFolderAndSettle();
 
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await chooseInVaultMenu("切換筆記庫…");
 
     await expect
       .element(page.getByRole("button", { name: "日記本" }))
@@ -837,8 +835,7 @@ describe("停止同步電腦上的目錄", () => {
 
 /** 切換筆記庫…, then 離線存取… on the vault's row in the list. */
 const offlineAccessFromList = async () => {
-  await userEvent.click(page.getByRole("button", { name: "更多" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+  await chooseInVaultMenu("切換筆記庫…");
   await expect.element(page.getByRole("button", { name: "日記本" })).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "更多" }));
   await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));

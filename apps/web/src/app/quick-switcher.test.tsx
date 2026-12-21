@@ -100,17 +100,6 @@ describe("opening the quick switcher", () => {
     await expect.element(page.getByRole("textbox", { name: "新的名稱" })).toHaveFocus();
     await openSwitcher();
   });
-
-  test("the 更多 menu opens it, and shows its shortcut", async () => {
-    await renderApp("/", ready(notes()));
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    const item = page.getByRole("menuitem", { name: /快速切換…/ });
-    // The tests run in Chromium on Windows, Linux or macOS.
-    await expect.element(item).toBeVisible();
-    expect(item.element().textContent).toMatch(/^快速切換…(Ctrl\+O|⌘O)$/u);
-    await userEvent.click(item);
-    await expect.element(searchBox()).toHaveFocus();
-  });
 });
 
 describe("closing it without opening a note", () => {

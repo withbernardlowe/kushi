@@ -9,7 +9,7 @@ import type {
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalCopyRecord } from "../../adapters/local-copy-memory.ts";
 import { itemsIn, moveFocus } from "../shell/menu.ts";
-import { MoreIcon } from "../shell/more-menu.tsx";
+import { MoreIcon } from "../icons.tsx";
 import { agoLabel } from "../shell/sync-state.ts";
 import { OfflineAccessDialog } from "../shell/offline-access-dialog.tsx";
 import { CreateServerVault, hostOf, ServerConnect, troubleText } from "./server-sign-in.tsx";

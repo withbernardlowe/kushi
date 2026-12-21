@@ -52,12 +52,40 @@ describe("focusing a note once it opens", () => {
   });
 });
 
-describe("editing a note's name once it opens", () => {
-  test("is asked for once, for that note only", () => {
+describe("editing a note's name", () => {
+  /** A note name that counts how often it was put in editing. */
+  const counted = () => {
+    let edited = 0;
+    return { edit: () => (edited += 1), edited: () => edited };
+  };
+
+  test("asked for before the note opens, is done once it opens, for that note only, once", () => {
     const notes = createOpenNotes();
-    notes.editNameOnceOpen(path("未命名.md"));
-    expect(notes.takeNameToEdit(path("舊.md"))).toBe(false);
-    expect(notes.takeNameToEdit(path("未命名.md"))).toBe(true);
-    expect(notes.takeNameToEdit(path("未命名.md"))).toBe(false);
+    notes.editName(path("未命名.md"));
+    const old = counted();
+    notes.addNameEditor(path("舊.md"), old.edit);
+    expect(old.edited()).toBe(0);
+    const untitled = counted();
+    const remove = notes.addNameEditor(path("未命名.md"), untitled.edit);
+    expect(untitled.edited()).toBe(1);
+    remove();
+    notes.addNameEditor(path("未命名.md"), untitled.edit);
+    expect(untitled.edited()).toBe(1);
+  });
+
+  test("asked for while the note is open, is done at once", () => {
+    const notes = createOpenNotes();
+    const name = counted();
+    notes.addNameEditor(path("想法.md"), name.edit);
+    notes.editName(path("想法.md"));
+    expect(name.edited()).toBe(1);
+  });
+
+  test("is not done for a note name removed", () => {
+    const notes = createOpenNotes();
+    const name = counted();
+    notes.addNameEditor(path("想法.md"), name.edit)();
+    notes.editName(path("想法.md"));
+    expect(name.edited()).toBe(0);
   });
 });

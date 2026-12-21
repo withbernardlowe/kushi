@@ -1,11 +1,27 @@
 import { describe, expect, test } from "vitest";
-import { problemsOf, type Shortcut, shortcuts } from "./index.ts";
+import {
+  commandShortcuts,
+  commandTitle,
+  commandNames,
+  problemsOf,
+  type Shortcut,
+} from "./index.ts";
 
 const both = (keys: Shortcut["keys"]["other"]): Shortcut["keys"] => ({ apple: keys, other: keys });
 
 describe("problemsOf", () => {
   test("finds no problem with Kushi's shortcuts", () => {
-    expect(problemsOf(shortcuts)).toEqual([]);
+    expect(problemsOf(commandShortcuts)).toEqual([]);
+  });
+
+  test("checks the command palette's shortcut too", () => {
+    expect(Object.keys(commandShortcuts)).toContain("commandPalette");
+    expect(Object.keys(commandShortcuts)).not.toContain("print");
+  });
+
+  test("gives every command a title of its own", () => {
+    const titles = commandNames.map(commandTitle);
+    expect(new Set(titles).size).toBe(titles.length);
   });
 
   test("refuses a key the browser keeps, saying why", () => {

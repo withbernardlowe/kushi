@@ -9,7 +9,16 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { addressOf, loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  loggingFetch,
+  chooseInVaultMenu,
+  openCommandPalette,
+  paletteRows,
+  renderApp,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -222,6 +231,37 @@ describe("offline on a Kushi server", () => {
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
   });
 
+  test("offline, the note's ⋯ lists 改名 and 搬移到… off, saying why, and the command palette leaves them out", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    await expect.poll(() => document.querySelector(".sync-status")?.textContent).toBe("離線");
+    await userEvent.click(page.getByRole("button", { name: "這篇筆記的選單" }));
+    const rename = page.getByRole("menuitem", { name: "改名", exact: true });
+    const move = page.getByRole("menuitem", { name: "搬移到…", exact: true });
+    await expect.element(rename).toHaveAttribute("aria-disabled", "true");
+    await expect.element(rename).toHaveAccessibleDescription("離線時無法改名");
+    await expect.element(move).toHaveAttribute("aria-disabled", "true");
+    await expect.element(move).toHaveAccessibleDescription("離線時無法改名");
+    await expect
+      .element(page.getByRole("menuitem", { name: "列印…" }))
+      .not.toHaveAttribute("aria-disabled");
+    // Forced: Playwright takes an aria-disabled item for not clickable.
+    await userEvent.click(rename, { force: true });
+    await userEvent.click(move, { force: true });
+    expect(page.getByRole("textbox", { name: "筆記名稱" }).element()).not.toBe(
+      document.activeElement,
+    );
+    expect(page.getByRole("dialog").query()).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await openCommandPalette();
+    const rows = paletteRows();
+    expect(rows).not.toContain("改名");
+    expect(rows).not.toContain("搬移到…");
+  });
+
   test("offline, creating an integration key is off, saying why", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
@@ -326,14 +366,12 @@ describe("離線存取", () => {
   const KEEP_ALL = "在這個瀏覽器存下全部筆記";
 
   const openOfflineAccess = async () => {
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+    await chooseInVaultMenu("離線存取…");
   };
 
   /** Switches to `vault` from the vault list. */
   const switchVault = async (vault: string) => {
-    await userEvent.click(page.getByRole("button", { name: "更多" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await chooseInVaultMenu("切換筆記庫…");
     await userEvent.click(page.getByRole("button", { name: vault }));
   };
 

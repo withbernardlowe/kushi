@@ -10,6 +10,13 @@ import {
   SUGGESTION_LIMIT,
   type VaultFiles,
 } from "@kushi/core/core/links/index.ts";
+import {
+  type CommandName,
+  findCommands,
+  type FoundCommand,
+  shortcutLabel,
+  commandTitle,
+} from "@kushi/core/core/keyboard/index.ts";
 import { recentToShow } from "@kushi/core/core/recent-notes/index.ts";
 import {
   folderOf,
@@ -21,7 +28,7 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { isCompositionEvent, MATCH_CLASS } from "../../editor/view/index.ts";
+import { isCompositionEvent, MATCH_CLASS, platform } from "../../editor/view/index.ts";
 import { match, type Result } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "../vault/not-created.ts";
@@ -29,6 +36,7 @@ import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
+import { availableCommands, type CommandActions, runnable } from "./commands.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
 const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
@@ -116,10 +124,42 @@ const notesByName = (files: VaultFiles | undefined, open: NotePath | undefined):
   return paths;
 };
 
+/** What the box matches: notes' names (快速切換), or commands' titles (命令面板), after a `>`. */
+export type QuickSwitcherMode = "notes" | "commands";
+
+/** What starts the box's text in the command palette. */
+const COMMAND_PREFIX = ">";
+
+/** How the box opens: each a new value, so the same key pressed again opens it afresh. */
+export type QuickSwitcherOpening = { readonly mode: QuickSwitcherMode };
+
+/** What each mode starts the box with, and what it calls the dialog, the box and the list. */
+const MODES = {
+  notes: { start: "", dialog: "快速切換", box: "筆記名稱", list: "筆記" },
+  commands: { start: COMMAND_PREFIX, dialog: "命令面板", box: "命令名稱", list: "命令" },
+} as const satisfies Record<
+  QuickSwitcherMode,
+  { start: string; dialog: string; box: string; list: string }
+>;
+
+/** What the box matches when it holds `query`. */
+const modeOf = (query: string): QuickSwitcherMode =>
+  query.startsWith(COMMAND_PREFIX) ? "commands" : "notes";
+
+/** The commands the command palette lists: those that can run now, but itself. */
+const listedCommands = (actions: CommandActions): readonly CommandName[] =>
+  availableCommands(actions).filter((command) => command !== "commandPalette");
+
 type QuickSwitcherProps = {
-  /** Whether it is open. */
-  readonly open: boolean;
-  /** It closed, a note chosen or not. */
+  /**
+   * How it opens: matching notes, or commands with `>` typed; undefined
+   * while it is closed. A new opening while it is open starts it over in
+   * that mode (⌘P after deleting the `>`).
+   */
+  readonly opening: QuickSwitcherOpening | undefined;
+  /** What the commands do now, those the command palette lists and runs. */
+  readonly commands: CommandActions;
+  /** It closed, a note or a command chosen or not. */
   readonly onClose: () => void;
 };
 
@@ -136,9 +176,15 @@ type QuickSwitcherProps = {
  * a click outside close it, the focus back where it was.
  * While an IME composes, its keys are its own and the list waits for the
  * composition to end.
+ *
+ * 命令面板 (Command Palette) is the same box with a `>` typed first: it
+ * matches the titles of the commands that can run now, by the same rules,
+ * each with its shortcut; Enter or a click closes it and runs the command.
+ * Deleting the `>` goes back to notes, typing one goes to commands.
  */
 export const QuickSwitcher = (props: QuickSwitcherProps) => {
-  const { open, onClose } = props;
+  const { opening, commands, onClose } = props;
+  const open = opening !== undefined;
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLInputElement>(null);
   const ids = useId();
@@ -160,22 +206,41 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const composing = useRef(false);
+  /** Whether it is being closed by `close`, whose close event then needs nothing more. */
+  const closing = useRef(false);
   /** What had the focus before it opened, to give it back. */
   const before = useRef<Element | null>(null);
 
+  /** The opening the box was last started for. */
+  const [started, setStarted] = useState<QuickSwitcherOpening | undefined>(undefined);
+  // Started while rendering, not in the effect below: the effect focuses the
+  // box, and a key typed right after would land in it before a `>` set there
+  // showed, going to notes.
+  if (opening !== started) {
+    setStarted(opening);
+    if (opening !== undefined) {
+      const { start } = MODES[opening.mode];
+      setTyped(start);
+      setQuery(start);
+      setActive(0);
+    }
+  }
+
   useEffect(() => {
     const element = dialog.current;
-    if (!open || element === null) return;
-    before.current = document.activeElement;
-    setTyped("");
-    setQuery("");
-    setActive(0);
-    element.showModal();
+    if (opening === undefined || element === null) return;
+    if (!element.open) {
+      before.current = document.activeElement;
+      element.showModal();
+    }
     // React keeps `autoFocus` to itself, so the dialog would focus its first control.
     box.current?.focus();
-  }, [open]);
+  }, [opening]);
+
+  const mode = modeOf(query);
 
   const found = (): readonly LinkSuggestion[] => {
+    if (mode === "commands") return [];
     if (query.trim() !== "") return search?.search(query) ?? [];
     const recent = unmarked(recentToShow(recentNotes.list(), openNote), targets);
     return recent.length > 0 ? recent : unmarked(notesByName(files, openNote), targets);
@@ -183,10 +248,15 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const shown: Shown =
     search === undefined ? { _tag: "Listing" } : { _tag: "Found", notes: found() };
   const notes = shown._tag === "Found" ? shown.notes : [];
-  const creating = creatingFor(query, openNote, files, tree);
+  const foundCommands: readonly FoundCommand[] =
+    mode === "commands"
+      ? findCommands(listedCommands(commands), query.slice(COMMAND_PREFIX.length))
+      : [];
+  const creating = mode === "notes" ? creatingFor(query, openNote, files, tree) : undefined;
   /** Where the created note goes, when the create row can be chosen. */
   const creatable = creating?.path._tag === "Ok" ? creating.path.value : undefined;
-  const choices = notes.length + (creatable === undefined ? 0 : 1);
+  const choices =
+    mode === "commands" ? foundCommands.length : notes.length + (creatable === undefined ? 0 : 1);
   const activeIndex = Math.max(0, Math.min(active, choices - 1));
   const chosen = activeIndex < choices ? activeIndex : undefined;
   const optionId = (index: number) => `${ids}-option-${index}`;
@@ -196,7 +266,10 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   /** Closes it and gives the focus back, then opens `path` if it is not the note open now. */
   const close = (path?: NotePath) => {
     if (!open) return;
-    dialog.current?.close();
+    if (dialog.current?.open === true) {
+      closing.current = true;
+      dialog.current.close();
+    }
     if (before.current instanceof HTMLElement) before.current.focus({ preventScroll: true });
     onClose();
     if (path !== undefined && path !== current) {
@@ -218,9 +291,20 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     });
   };
 
-  /** Opens the note at `index` of the list, or creates one from the row after them. */
+  /** Closes it, the focus given back, then runs `command`: what it opens takes the focus. */
+  const run = (command: CommandName) => {
+    close();
+    runnable(commands, command)?.();
+  };
+
+  /** Runs the command at `index`, or opens the note there, or creates one from the row after them. */
   const choose = (index: number | undefined) => {
     if (index === undefined) return;
+    if (mode === "commands") {
+      const command = foundCommands[index]?.command;
+      if (command !== undefined) run(command);
+      return;
+    }
     const note = notes[index];
     if (note !== undefined) close(note.target.path);
     else if (creatable !== undefined) void create(creatable);
@@ -232,22 +316,26 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     <dialog
       ref={dialog}
       className="dialog quick-switcher"
-      aria-label="快速切換"
+      aria-label={MODES[mode].dialog}
       closedby="any"
-      // Esc, a click outside: `close` again, to give the focus back.
-      onClose={() => close()}
+      // Esc, a click outside: `close` again, to give the focus back. The event
+      // comes later: after a command that opened it again (快速切換…), it is not for now.
+      onClose={() => {
+        if (closing.current) closing.current = false;
+        else close();
+      }}
     >
       <input
         ref={box}
         className="text-field quick-switcher-box"
         role="combobox"
-        aria-label="筆記名稱"
+        aria-label={MODES[mode].box}
         aria-expanded
         aria-controls={`${ids}-list`}
         aria-autocomplete="list"
         aria-activedescendant={chosen === undefined ? undefined : optionId(chosen)}
         aria-describedby={problem === undefined ? undefined : problemId}
-        placeholder="輸入筆記名稱"
+        placeholder="輸入筆記名稱，或打 > 找命令"
         value={typed}
         spellCheck={false}
         autoComplete="off"
@@ -279,7 +367,31 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
           action();
         }}
       />
-      <ul id={`${ids}-list`} role="listbox" aria-label="筆記" className="quick-switcher-list">
+      <ul
+        id={`${ids}-list`}
+        role="listbox"
+        aria-label={MODES[mode].list}
+        className="quick-switcher-list"
+      >
+        {foundCommands.map(({ command, titleMatches }, index) => {
+          const shortcut = shortcutLabel(command, platform());
+          return (
+            <li
+              key={command}
+              id={optionId(index)}
+              role="option"
+              className="quick-switcher-option"
+              aria-selected={index === chosen}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => run(command)}
+            >
+              <span className="quick-switcher-name">
+                <Marked text={commandTitle(command)} ranges={titleMatches} />
+              </span>
+              {shortcut !== "" && <span className="quick-switcher-shortcut">{shortcut}</span>}
+            </li>
+          );
+        })}
         {notes.map((note, index) => (
           <li
             key={note.target.path}
@@ -316,10 +428,16 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
           </li>
         )}
       </ul>
-      {shown._tag === "Listing" && <p className="quick-switcher-status">正在列出檔案…</p>}
-      {shown._tag === "Found" && notes.length === 0 && creating === undefined && (
-        <p className="quick-switcher-status">沒有相符的筆記</p>
+      {mode === "commands" && foundCommands.length === 0 && (
+        <p className="quick-switcher-status">沒有相符的命令</p>
       )}
+      {mode === "notes" && shown._tag === "Listing" && (
+        <p className="quick-switcher-status">正在列出檔案…</p>
+      )}
+      {mode === "notes" &&
+        shown._tag === "Found" &&
+        notes.length === 0 &&
+        creating === undefined && <p className="quick-switcher-status">沒有相符的筆記</p>}
       {problem !== undefined && (
         <p id={problemId} className="quick-switcher-problem">
           {problem}

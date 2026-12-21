@@ -1,5 +1,6 @@
 import { chordOf } from "./matching.ts";
-import { type CommandName, type Platform, shortcuts } from "./shortcuts.ts";
+import { type CommandName, shortcutOf } from "./commands.ts";
+import type { Platform } from "./shortcuts.ts";
 
 /** How a key not a letter is written, by its code; any other code is written as it is (F2). */
 const codeLabels: Readonly<Record<string, string>> = {
@@ -15,7 +16,7 @@ const codeLabels: Readonly<Record<string, string>> = {
  * words joined by + (Ctrl+Shift+\).
  */
 export const shortcutLabel = (command: CommandName, platform: Platform): string => {
-  const [binding] = shortcuts[command].keys[platform];
+  const [binding] = shortcutOf(command)?.keys[platform] ?? [];
   if (binding === undefined) return "";
   const chord = chordOf(binding, platform);
   const key =

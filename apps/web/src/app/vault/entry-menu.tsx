@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useId, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
-import { itemsIn, moveFocus } from "../shell/menu.ts";
+import { itemsIn } from "../shell/menu.ts";
+import { MenuList, type MenuListItem } from "../shell/menu-list.tsx";
 
 /** What a file tree menu acts on: a row's folder or file, or the root, from the blank space. */
 export type MenuTarget =
@@ -15,15 +16,8 @@ export type MenuAt = {
   readonly y: number;
 };
 
-/** One item of the menu. Items are verbs. */
-export type MenuItem = {
-  readonly label: string;
-  /** A key that does the same, shown after the label. */
-  readonly shortcut?: string;
-  /** Why it is off now (offline, say); absent while it can be chosen. */
-  readonly off?: string | undefined;
-  /** In the danger colour: deleting. */
-  readonly danger?: boolean;
+/** One item of the menu (`MenuListItem`). */
+export type MenuItem = MenuListItem & {
   /**
    * Whether focus goes back to the tree once it is chosen: it opens nothing
    * here (a page in another tab). Otherwise focus goes to what it opens.
@@ -53,10 +47,6 @@ export const EntryMenu = (props: {
   readonly onClose: (target: MenuTarget) => void;
 }) => {
   const { at, onClose } = props;
-  const groups = props.groups.filter((group) => group.length > 0);
-  const reasons = [...new Set(groups.flatMap((group) => group.flatMap((item) => item.off ?? [])))];
-  const idPrefix = useId();
-  const reasonId = (reason: string) => `${idPrefix}-${reasons.indexOf(reason)}`;
   const menu = useRef<HTMLDivElement>(null);
   // Choosing an item sends focus to what it opens, not back to the tree.
   const chosen = useRef(false);
@@ -73,27 +63,6 @@ export const EntryMenu = (props: {
     itemsIn(element)[0]?.focus();
   }, [at]);
 
-  const menuItem = (item: MenuItem) => (
-    <button
-      type="button"
-      className="menu-item"
-      role="menuitem"
-      data-tone={item.danger === true ? "danger" : undefined}
-      // Still focusable, so the reason is read out with it.
-      aria-disabled={item.off === undefined ? undefined : true}
-      aria-describedby={item.off === undefined ? undefined : reasonId(item.off)}
-      onClick={() => {
-        if (at === undefined || item.off !== undefined) return;
-        chosen.current = item.refocus !== true;
-        menu.current?.hidePopover();
-        item.choose();
-      }}
-    >
-      {item.label}
-      {item.shortcut !== undefined && <span className="menu-shortcut">{item.shortcut}</span>}
-    </button>
-  );
-
   return (
     <div
       ref={menu}
@@ -105,27 +74,16 @@ export const EntryMenu = (props: {
         onClose(at.target);
       }}
     >
-      <div
-        focusgroup="menu nomemory"
-        role="menu"
-        aria-label={menuLabel(at?.target)}
-        onKeyDown={moveFocus}
-      >
-        {groups.map((group, index) => (
-          // Groups have no identity of their own; their place is fixed.
-          <Fragment key={index}>
-            {index > 0 && <hr className="menu-separator" aria-hidden="true" />}
-            {group.map((item) => (
-              <Fragment key={item.label}>{menuItem(item)}</Fragment>
-            ))}
-          </Fragment>
-        ))}
-      </div>
-      {reasons.map((reason) => (
-        <p key={reason} id={reasonId(reason)} className="menu-note">
-          {reason}
-        </p>
-      ))}
+      <MenuList
+        groups={props.groups}
+        label={menuLabel(at?.target)}
+        onChoose={(item) => {
+          if (at === undefined) return;
+          chosen.current = item.refocus !== true;
+          menu.current?.hidePopover();
+          item.choose();
+        }}
+      />
     </div>
   );
 };

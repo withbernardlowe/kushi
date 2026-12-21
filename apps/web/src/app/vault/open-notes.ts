@@ -49,12 +49,18 @@ export type OpenNotes = {
    */
   readonly focusOnceOpen: (path: NotePath) => void;
   /**
-   * Asks for the note name of the note at `path` to be edited, all of it
-   * selected, once it opens: a note just created, to be named.
+   * Edits the note name of the note at `path`, all of it selected: at once
+   * while it is on screen (改名 from ⋯ or the command palette), or else once
+   * it is added (a note just created, to be named). Only the last asked for
+   * waits.
    */
-  readonly editNameOnceOpen: (path: NotePath) => void;
-  /** Whether the note name of the note at `path` was asked to be edited; asked once only. */
-  readonly takeNameToEdit: (path: NotePath) => boolean;
+  readonly editName: (path: NotePath) => void;
+  /**
+   * Adds the note name on screen for the note at `path`: `edit` puts it in
+   * editing, for `editName`; called now if that was asked for before.
+   * Returns a function that removes it.
+   */
+  readonly addNameEditor: (path: NotePath, edit: () => void) => () => void;
   /** Keeps the changes of the note at `path`, closed before they could be written. */
   readonly keepUnwritten: (path: NotePath, changes: Unwritten) => void;
   /** Forgets `changes`, written after all, unless others were kept for `path` since. */
@@ -67,6 +73,7 @@ export const createOpenNotes = (): OpenNotes => {
   const notes = new Map<NotePath, OpenNote>();
   const unwritten = new Map<NotePath, Unwritten>();
   let toFocus: NotePath | undefined;
+  const names = new Map<NotePath, () => void>();
   let nameToEdit: NotePath | undefined;
   /** Whether the editor on `toFocus` was focused yet. */
   let focused = false;
@@ -89,13 +96,20 @@ export const createOpenNotes = (): OpenNotes => {
       toFocus = path;
       focused = false;
     },
-    editNameOnceOpen: (path) => {
-      nameToEdit = path;
+    editName: (path) => {
+      const edit = names.get(path);
+      nameToEdit = edit === undefined ? path : undefined;
+      edit?.();
     },
-    takeNameToEdit: (path) => {
-      if (nameToEdit !== path) return false;
-      nameToEdit = undefined;
-      return true;
+    addNameEditor: (path, edit) => {
+      names.set(path, edit);
+      if (nameToEdit === path) {
+        nameToEdit = undefined;
+        edit();
+      }
+      return () => {
+        if (names.get(path) === edit) names.delete(path);
+      };
     },
     keepUnwritten: (path, changes) => {
       unwritten.set(path, changes);

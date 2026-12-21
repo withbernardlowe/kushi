@@ -1,4 +1,6 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { expect } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { VaultSource } from "../adapters/vault-source.ts";
@@ -132,3 +134,34 @@ export const asksToConfirmLeaving = (): boolean => {
   window.dispatchEvent(event);
   return event.defaultPrevented;
 };
+
+/**
+ * The vault menu's button: the open vault's name at the top of the sidebar,
+ * the sidebar's one button that opens something (`aria-expanded`), open or not.
+ */
+export const vaultMenuButton = () => {
+  const sidebar = page.getByRole("complementary");
+  return sidebar
+    .getByRole("button", { expanded: false })
+    .or(sidebar.getByRole("button", { expanded: true }));
+};
+
+/** Chooses `item` in the vault menu (離線存取…, 活動紀錄, 切換筆記庫…). */
+export const chooseInVaultMenu = async (item: string): Promise<void> => {
+  await userEvent.click(vaultMenuButton());
+  await userEvent.click(page.getByRole("menuitem", { name: item, exact: true }));
+};
+
+/** Opens the command palette on ⌘P or Ctrl+P, and waits for the focus in its box. */
+export const openCommandPalette = async (): Promise<void> => {
+  await userEvent.keyboard("{ControlOrMeta>}p{/ControlOrMeta}");
+  await expect.element(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+};
+
+/** The rows the open quick switcher or command palette lists, by name. */
+export const paletteRows = (): (string | null)[] =>
+  Array.from(
+    document.querySelectorAll("dialog[open] [role=option] .quick-switcher-name"),
+    (name) => name.textContent,
+  );

@@ -114,12 +114,16 @@ export const NoteName = (props: {
     [movingWaits],
   );
 
-  // A note just created opens with its name to be typed (`OpenNotes.editNameOnceOpen`).
-  useEffect(() => {
-    if (field.current === null || !openNotes.takeNameToEdit(path)) return;
-    field.current.focus();
-    selectIn(field.current, true);
-  }, [openNotes, path]);
+  // 改名, and a note just created to be named, edit the name, all of it selected (`OpenNotes.editName`).
+  useEffect(
+    () =>
+      openNotes.addNameEditor(path, () => {
+        if (field.current === null) return;
+        field.current.focus();
+        selectIn(field.current, true);
+      }),
+    [openNotes, path],
+  );
 
   /** Back to the name as it is. */
   const revert = () => {

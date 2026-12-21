@@ -1,10 +1,5 @@
-import {
-  type AppleBinding,
-  type CommandName,
-  type Platform,
-  shortcuts,
-  type Target,
-} from "./shortcuts.ts";
+import { type CommandName, shortcutOf } from "./commands.ts";
+import type { AppleBinding, Platform, Target } from "./shortcuts.ts";
 
 /** The modifier keys held, by their names in DOM events (Meta is ⌘ or the Windows key). */
 export type Modifiers = {
@@ -65,7 +60,7 @@ export const isComposition = (press: Pick<KeyPress, "isComposing" | "keyCode">):
 /** Whether a key press is one of the bindings of a command on a platform. */
 export const matches = (command: CommandName, press: KeyPress, platform: Platform): boolean =>
   !isComposition(press) &&
-  shortcuts[command].keys[platform].some((binding) => {
+  (shortcutOf(command)?.keys[platform] ?? []).some((binding) => {
     const chord = chordOf(binding, platform);
     return sameModifiers(press, chord) && pressesTarget(press, chord.target);
   });
