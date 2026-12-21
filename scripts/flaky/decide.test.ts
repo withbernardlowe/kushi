@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { decide, type RunInfo } from "./decide.ts";
+import {
+  type Action,
+  decide,
+  type FlakyIssue,
+  markedTests,
+  recordKind,
+  recordMarker,
+  type RunInfo,
+  testMarker,
+} from "./decide.ts";
 import type { RetriedTest } from "./results.ts";
 
 const run: RunInfo = {
@@ -26,7 +35,7 @@ describe("what CI does about the tests that needed a retry", () => {
   });
 
   test("the summary lists each flaky test with its browser and error message", () => {
-    const { actions, summary } = decide({
+    const { summary } = decide({
       tests: [
         flaky(),
         flaky({
@@ -39,7 +48,6 @@ describe("what CI does about the tests that needed a retry", () => {
       run,
       issues: [],
     });
-    expect(actions).toEqual([]);
     expect(summary).toBe(
       [
         "## 不穩的測試",
@@ -96,5 +104,164 @@ describe("what CI does about the tests that needed a retry", () => {
   test("a test that failed after its retry is left to the failing job", () => {
     const failed = flaky({ outcome: "failed" });
     expect(decide({ tests: [failed], run, issues: [] })).toEqual({ actions: [], summary: "" });
+  });
+});
+
+const localCopy = "apps/web/src/adapters/local/local-copy.test.ts > offline > renames a note";
+
+const issue = (overrides: Partial<FlakyIssue> = {}): FlakyIssue => ({
+  number: 254,
+  state: "open",
+  body: `<!-- kushi-flaky-test: ${localCopy} -->\n\nlocal-copy fails now and then.`,
+  labels: ["flaky", "needs-triage"],
+  comments: [],
+  ...overrides,
+});
+
+/** Each action in a line, without the text it posts. */
+const steps = (actions: readonly Action[]): string[] =>
+  actions.map((action) =>
+    action._tag === "OpenIssue"
+      ? `open "${action.title}" labelled ${action.labels.join(", ")}`
+      : `${action._tag.toLowerCase()} #${action.issue}`,
+  );
+
+/** The text the actions post: comments, and a new issue's body and first comment. */
+const posted = (actions: readonly Action[]): string =>
+  actions
+    .flatMap((action) =>
+      action._tag === "Comment"
+        ? [action.body]
+        : action._tag === "OpenIssue"
+          ? [action.body, action.comment]
+          : [],
+    )
+    .join("\n");
+
+describe("recording each flaky test on its issue", () => {
+  test("a flaky test with no issue opens one, labelled for triage, its first record in a comment", () => {
+    const { actions } = decide({ tests: [flaky()], run, issues: [] });
+    expect(steps(actions)).toEqual([
+      'open "測試：local-copy.test.ts > offline > renames a note 偶爾失敗" labelled needs-triage, flaky',
+    ]);
+    const [opened] = actions;
+    expect(opened?._tag === "OpenIssue" && opened.body).toContain(
+      `<!-- kushi-flaky-test: ${localCopy} -->`,
+    );
+    expect(opened?._tag === "OpenIssue" && opened.body).toContain(run.url);
+    expect(opened?._tag === "OpenIssue" && opened.comment).toMatch(
+      /^<!-- kushi-flaky-record: flaky -->\n/,
+    );
+  });
+
+  test("the first record names the run, branch, commit, browser, screenshots and errors", () => {
+    const [opened] = decide({ tests: [flaky()], run, issues: [] }).actions;
+    expect(opened?._tag === "OpenIssue" && opened.comment).toBe(
+      [
+        "<!-- kushi-flaky-record: flaky -->",
+        "",
+        "CI 又遇到一次：第一次失敗，重試後才通過。",
+        "",
+        "- run：https://github.com/yurenju/kushi/actions/runs/42",
+        "- branch：`claude/issue-1`",
+        "- commit：`0123456789abcdef`",
+        "- 瀏覽器：chromium",
+        "- 截圖：https://github.com/yurenju/kushi/actions/runs/42/artifacts/7",
+        "",
+        "```text",
+        "AssertionError: expected 'a.md' to be 'b.md'",
+        "```",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("a flaky test with an open issue only gets a comment there", () => {
+    const { actions } = decide({ tests: [flaky()], run, issues: [issue()] });
+    expect(steps(actions)).toEqual(["comment #254"]);
+    expect(posted(actions)).toContain(`- run：${run.url}`);
+  });
+
+  test("a flaky test whose issue was closed reopens it and comments there", () => {
+    const { actions } = decide({ tests: [flaky()], run, issues: [issue({ state: "closed" })] });
+    expect(steps(actions)).toEqual(["reopen #254", "comment #254"]);
+    expect(posted(actions)).toMatch(/^<!-- kushi-flaky-record: flaky -->\n/);
+  });
+
+  test("an open issue for the test wins over a closed duplicate", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [issue({ number: 119, state: "closed" }), issue({ number: 300 })],
+    });
+    expect(steps(actions)).toEqual(["comment #300"]);
+  });
+
+  test("the same test flaky in Chromium and in Firefox is recorded on one issue, each naming its browser", () => {
+    const chromium = decide({ tests: [flaky()], run, issues: [issue()] }).actions;
+    const firefox = decide({
+      tests: [flaky({ project: "browser (firefox)", browser: "firefox" })],
+      run: { ...run, browser: "firefox" },
+      issues: [issue()],
+    }).actions;
+    expect(steps(chromium)).toEqual(["comment #254"]);
+    expect(posted(chromium)).toContain("- 瀏覽器：chromium");
+    expect(steps(firefox)).toEqual(["comment #254"]);
+    expect(posted(firefox)).toContain("- 瀏覽器：firefox");
+  });
+
+  test("each flaky test of a run is recorded on its own issue", () => {
+    const signIn = "apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in";
+    const { actions } = decide({
+      tests: [flaky(), flaky({ fullName: signIn }), flaky({ fullName: "scripts/a.test.ts > b" })],
+      run,
+      issues: [issue(), issue({ number: 174, body: `<!-- kushi-flaky-test: ${signIn} -->` })],
+    });
+    expect(steps(actions)).toEqual([
+      "comment #254",
+      "comment #174",
+      'open "測試：a.test.ts > b 偶爾失敗" labelled needs-triage, flaky',
+    ]);
+  });
+
+  test("an issue that marks several tests with one cause tracks each of them", () => {
+    const other = "apps/web/src/app/local-copy.test.tsx > offline > moves a folder";
+    const { actions } = decide({
+      tests: [flaky({ fullName: other })],
+      run,
+      issues: [issue({ body: `${testMarker(localCopy)}\n${testMarker(other)}\n\nSame cause.` })],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("an issue that marks another test, or none, is not the test's issue", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({ number: 1, body: `<!-- kushi-flaky-test: ${localCopy} > more -->` }),
+        issue({ number: 2, body: localCopy }),
+      ],
+    });
+    expect(steps(actions)).toEqual([
+      'open "測試：local-copy.test.ts > offline > renames a note 偶爾失敗" labelled needs-triage, flaky',
+    ]);
+  });
+});
+
+describe("the markers CI reads back from GitHub", () => {
+  test("an issue body names the tests its markers hold, wherever they sit", () => {
+    const other = "scripts/a.test.ts > b";
+    expect(markedTests(`Seen twice.\n\n${testMarker(localCopy)}\n${testMarker(other)}\n`)).toEqual([
+      localCopy,
+      other,
+    ]);
+    expect(markedTests("Seen twice.")).toEqual([]);
+  });
+
+  test("only a comment that opens with a record marker is a CI record", () => {
+    expect(recordKind(`${recordMarker("flaky")}\n\nCI 又遇到一次`)).toBe("flaky");
+    expect(recordKind(`${recordMarker("failed")}\n\nCI 又遇到一次`)).toBe("failed");
+    expect(recordKind(`I think this is it:\n> ${recordMarker("flaky")}`)).toBeUndefined();
   });
 });

@@ -115,7 +115,24 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 
 ## 測試偶爾失敗
 
-這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。
+這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。CI 會自動重試並把每一次不穩記到 issue 上（見下面的「CI 自動重試與記錄」）；要修的時候，這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。診斷做了兩輪還沒找到原因，就改用別的方式測同一個行為（見「兩輪診斷的上限」）。
+
+### CI 自動重試與記錄
+
+- **只在 CI 重試一次。** 測試在 CI 失敗時，Vitest 會再跑它一次（`scripts/test-projects.ts`，看 `CI` 環境變數）。重試後通過，就判定為不穩，job 不紅；重試後還是失敗，就當成真的壞了，job 照樣紅。本機的 `pnpm check` 不重試，改壞的東西在本機一定看得到。效能關卡（`perf` project）不重試。
+- **每一次不穩都留下紀錄。** check job 和 Firefox job 跑完測試後，「Record flaky tests」步驟（`scripts/flaky/record.ts`）把不穩的測試列在 job summary，並用測試全名找標了 `flaky` 的 issue：
+  - 有 open 的 issue：在 issue 留言。
+  - issue 已經關掉：重新打開再留言，不另開新的。
+  - 沒有 issue：開一個「測試：…」issue，標上 `needs-triage` 和 `flaky`，第一筆紀錄寫在留言裡。
+- **每筆紀錄**附上 run 連結、branch、commit、瀏覽器、錯誤訊息和截圖 artifact 的連結。同一個測試在 Chromium 和 Firefox 的紀錄記在同一個 issue，留言寫明是哪個瀏覽器。
+- 記錄這一步出錯（例如 GitHub API 失敗）只印警告，不讓 job 紅。
+
+比對靠兩個寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
+
+- issue 內文裡的 `<!-- kushi-flaky-test: <測試全名> -->`，標出這個 issue 追的是哪個測試。測試全名是從 repo 根目錄算起的測試檔路徑，接著 describe 與測試名稱，用 `>` 連起來，不含瀏覽器，例如 `apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in`。同一個原因造成好幾個測試不穩時，一個 issue 可以放好幾行標記，每個測試一行；但一個測試只放在一個 issue。手動開的不穩 issue 也要加上標記和 `flaky` label，CI 才不會再開一個重複的。測試改名或搬檔時，也要更新標記。
+- CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。
+
+所以 CI 紅了，先看是哪個測試：重試後還紅，是真的壞了，照一般的 bug 處理；只是重試後才過，不用另外做什麼，紀錄已經在 issue 上。修不穩的測試時，issue 的留言就是每次發生的時間、branch 與錯誤訊息。
 
 ### 先用 15 分鐘重現
 
@@ -136,9 +153,11 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 - 開一個只加診斷、不修 bug 的小 PR，用 `Refs #N` 連到 issue（不寫 `Fixes`），issue 保持開著。診斷要永久留著：讓那個斷言失敗時，訊息就帶出分辨各個假設所需的狀態。例如把 `expect.poll(() => redirects.length).toBe(1)` 改成 poll 一個物件，裡面放 redirect 次數、表單上的值、錯誤訊息與送出過的請求，再用 `toEqual(expect.objectContaining({ redirects: 1 }))` 比對，失敗時的 diff 就會印出整個物件（`apps/web/src/app/testing.tsx` 的 `signInProgress`）。不要用 `toMatchObject`：它的 diff 會把沒比對的欄位藏起來。不要用之後要刪掉的暫時 log。
 - 在 issue 上留言，列出已經排除的可能、各自的證據，以及還剩下哪些假設、每個假設在下次失敗時會留下什麼樣的證據。
 
-### CI 又紅的時候
+### 兩輪診斷的上限
 
-重跑紅掉的 job 之前，先找有沒有對應的 open issue（標題通常是「測試：…」）。有的話，把那次 run 的連結、失敗訊息和截圖 artifact 貼到 issue 上，再接著查。
+一輪診斷是一次「15 分鐘重現，重現不出來就加診斷、在 issue 留言」。同一個 issue 做了兩輪還沒找到原因，而且證據指向測試環境（瀏覽器、Playwright），不是產品程式碼，就不再追了，改用別的方式測同一個行為，例如用鍵盤送出表單，不用滑鼠點擊。在 issue 寫明繞開了什麼：原本的測法、改成什麼、哪些證據指向測試環境，日後才知道這個行為的測法換過，以及為什麼。
+
+證據指向產品程式碼（例如 race condition）時不適用這個上限：那是要修的 bug，繼續查。
 
 ### 在本機重現高負載
 

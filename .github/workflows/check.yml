@@ -21,6 +21,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Recording flaky tests comments on, opens and reopens issues.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
@@ -53,13 +57,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       # In CI a failed test runs once more (scripts/test-projects.ts); one that
-      # passed only then is flaky. List those in the job summary. Whatever goes
-      # wrong here only warns: it must never turn the job red.
-      - name: List flaky tests
+      # passed only then is flaky. List those in the job summary and record
+      # each on its `flaky` issue, opening or reopening it as needed
+      # (docs/agents/testing.md, 測試偶爾失敗). Whatever goes wrong here only
+      # warns: it must never turn the job red.
+      - name: Record flaky tests
         if: always()
         continue-on-error: true
         run: node scripts/flaky/record.ts
         env:
+          GH_TOKEN: ${{ github.token }}
           KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           KUSHI_SCREENSHOTS_URL: ${{ steps.screenshots.outputs.artifact-url }}
       # pnpm check regenerates apps/web/src/app/routeTree.gen.ts; it must match what was committed.
@@ -79,6 +86,10 @@ jobs:
   firefox:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Recording flaky tests comments on, opens and reopens issues.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
@@ -118,13 +129,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       # In CI a failed test runs once more (scripts/test-projects.ts); one that
-      # passed only then is flaky. List those in the job summary. Whatever goes
-      # wrong here only warns: it must never turn the job red.
-      - name: List flaky tests
+      # passed only then is flaky. List those in the job summary and record
+      # each on its `flaky` issue, opening or reopening it as needed
+      # (docs/agents/testing.md, 測試偶爾失敗). Whatever goes wrong here only
+      # warns: it must never turn the job red.
+      - name: Record flaky tests
         if: always()
         continue-on-error: true
         run: node scripts/flaky/record.ts
         env:
+          GH_TOKEN: ${{ github.token }}
           KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           KUSHI_SCREENSHOTS_URL: ${{ steps.screenshots.outputs.artifact-url }}
           KUSHI_TEST_BROWSER: firefox
