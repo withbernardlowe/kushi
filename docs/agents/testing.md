@@ -145,7 +145,7 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 
 1. **讀 CI log 與失敗時的 trace。** Vitest 會印出失敗前每個 `userEvent` 步驟的開始時間與耗時，看它分辨是「很慢」還是「根本沒發生」。例如 #174 的三個步驟在 150ms 內就做完了，之後一整秒都沒有 redirect，所以問題不是負載讓步驟變慢。CI 會把失敗截圖上傳成 artifact（`failure-screenshots-chromium`、`failure-screenshots-firefox`），也一起看。
 2. **用同一個瀏覽器單獨跑那個檔。** Firefox 的跑法見上面的「Chromium 與 Firefox」。
-3. **加 `--repeats`**，例如 `pnpm exec vitest run --project browser <檔案> --repeats 10`，每個測試重複跑十次。
+3. **加 `--repeats`**，例如 `pnpm exec vitest run --project browser <檔案> --repeats 10`，每個測試跑完後再重複十次，一共跑十一次。Vitest 把重複算成同一個測試，所以輸出的測試數不會變成十倍；有一次失敗，那個測試就算失敗。
 4. **加負載**，見下面的「在本機重現高負載」。
 5. **照 CI 的方式跑整個 project**：別的測試檔留下的狀態，也可能是原因。
 

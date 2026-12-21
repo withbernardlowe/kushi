@@ -20,26 +20,20 @@ CI 把每一次不穩（flaky test）記到標了 `flaky` 的 issue 上，累積
 ### 1. 準備
 
 - 先讀根目錄的 `CLAUDE.md`，照它的規則做事（語言、檢查、一個 issue 一個 branch 一個 PR）。再讀 `docs/agents/testing.md` 的「測試偶爾失敗」，那是這一輪要照的流程；這份 prompt 只補上怎麼挑 issue、怎麼收尾。
-- 照 `CLAUDE.md` 的 First-time setup 裝好環境：`pnpm install`、`pnpm exec playwright install chromium`。雲端環境的瀏覽器見下面的「瀏覽器」。
+- 照 `CLAUDE.md` 的 First-time setup 裝好環境：`pnpm install`、`pnpm exec playwright install chromium`。瀏覽器的裝法見下面的「瀏覽器」。
 - 讀寫 GitHub 一律用 `gh api`（REST），下面每一步都附了指令。雲端環境擋掉了 GraphQL，`gh issue list`、`gh issue view`、`gh issue comment`、`gh pr list`、`gh pr create` 都是走 GraphQL，會失敗。
 
 #### 瀏覽器
 
-雲端環境下載不了瀏覽器（proxy 擋掉），只有預裝在 `/opt/pw-browsers` 的 Chromium，版本可能比 Playwright 要的舊；沒有 Firefox。
+排程用的雲端環境（環境名稱 `Default`）把 Playwright 下載瀏覽器的網域加進了允許清單（Allowed domains：`cdn.playwright.dev`、`playwright.download.prss.microsoft.com`），所以 Chromium 和 Firefox 都裝得起來。預裝在 `/opt/pw-browsers` 的 Chromium 版本可能跟 Playwright 要的不一樣，那個資料夾也不一定寫得進去，所以裝到 scratchpad 裡自己的資料夾，之後每個指令都帶著 `PLAYWRIGHT_BROWSERS_PATH`：
 
-- 先試 `pnpm exec playwright install chromium`。成功就照常用。
-- 下載失敗時，跑一個瀏覽器測試檔，錯誤訊息 `Executable doesn't exist at …/chromium_headless_shell-<要的版本>/…` 會寫出 Playwright 要的版本號。在 scratchpad 建一個資料夾，用 symlink 把預裝的版本接成要的版本，再把 `PLAYWRIGHT_BROWSERS_PATH` 指過去，之後每個指令都帶著它：
+```bash
+export PLAYWRIGHT_BROWSERS_PATH=<scratchpad>/pw
+pnpm exec playwright install chromium firefox
+```
 
-  ```bash
-  pw=<scratchpad>/pw && mkdir -p "$pw"
-  have=$(ls /opt/pw-browsers | sed -n 's/^chromium-\([0-9]*\)$/\1/p' | sort -n | tail -1)
-  want=<要的版本>
-  ln -sfn "/opt/pw-browsers/chromium-$have" "$pw/chromium-$want"
-  ln -sfn "/opt/pw-browsers/chromium_headless_shell-$have" "$pw/chromium_headless_shell-$want"
-  export PLAYWRIGHT_BROWSERS_PATH="$pw"
-  ```
-
-- 沒有 Firefox，所以只在 Firefox 上不穩的測試，本機只能用 Chromium 試著重現、跑 `pnpm check`。PR 內文要寫明「本機沒跑 Firefox，靠 CI 的 Firefox job 驗證」。
+- issue 的紀錄多半在 Firefox 上時，照 `testing.md` 的「Chromium 與 Firefox」用 `KUSHI_TEST_BROWSER=firefox` 在 Firefox 上重現；`pnpm check` 本身只跑 Chromium。
+- 下載失敗（錯誤裡有 `403` 或 `host_not_allowed`）表示環境的允許清單被改掉了。照 `testing.md` 的步驟用能跑的瀏覽器繼續，在 PR 內文和 issue 留言寫明哪個瀏覽器沒裝起來、哪些驗證因此只能靠 CI；Chromium 也裝不起來時，可以用 symlink 把 `/opt/pw-browsers` 預裝的版本接成錯誤訊息 `Executable doesn't exist at …/chromium_headless_shell-<版本>/…` 要的版本號。
 
 ### 2. 挑一個 issue
 
