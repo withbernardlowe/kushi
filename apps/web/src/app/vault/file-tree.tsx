@@ -187,6 +187,12 @@ type LevelProps = {
   readonly renaming: NotePath | undefined;
   /** Renaming `path` ends: see `RenameBox`. */
   readonly endRenaming: (path: NotePath, name: string | undefined, refocus: boolean) => void;
+  /** The folder these entries are in; undefined at the top. */
+  readonly parent: NotePath | undefined;
+  /** Where a new folder is being named, its box first there. */
+  readonly newFolder: NewFolder | undefined;
+  /** Naming the new folder ends: see `RenameBox`. */
+  readonly endNewFolder: (name: string | undefined, refocus: boolean) => Promise<boolean>;
   /** Opens the row's menu (右鍵選單) for `entry`. */
   readonly openMenu: (entry: VaultEntry, event: MouseEvent<HTMLElement>) => void;
   /** The folder files dragged in from the computer would be imported into, lit with what is in it. */
@@ -195,7 +201,31 @@ type LevelProps = {
   readonly unsynced: ReadonlyMap<string, UnsyncedReason>;
 };
 
-const Entries = (props: LevelProps) =>
+/** The name a new folder's box starts with, all selected. */
+const NEW_FOLDER_NAME = "未命名目錄";
+
+/** A new folder being named in `in` (the root when undefined), before it is made. */
+type NewFolder = { readonly in: NotePath | undefined };
+
+const Entries = (props: LevelProps) => (
+  <>
+    {props.newFolder !== undefined && props.newFolder.in === props.parent && (
+      <li role="none">
+        <RenameBox
+          name={NEW_FOLDER_NAME}
+          wholeName
+          fresh
+          others={props.entries.map((entry) => entry.name)}
+          style={indent(props.depth)}
+          onEnd={props.endNewFolder}
+        />
+      </li>
+    )}
+    <EntryRows {...props} />
+  </>
+);
+
+const EntryRows = (props: LevelProps) =>
   props.entries.map((entry) => {
     const shared = {
       "data-entry-path": entry.path,
@@ -240,7 +270,12 @@ const Entries = (props: LevelProps) =>
           </span>
           {open && (
             <ul role="group" id={props.groupId(entry.path)} className="file-tree-level">
-              <Entries {...props} entries={entry.children} depth={props.depth + 1} />
+              <Entries
+                {...props}
+                entries={entry.children}
+                depth={props.depth + 1}
+                parent={entry.path}
+              />
             </ul>
           )}
         </li>
@@ -300,7 +335,8 @@ type Opened = {
  * open on click or Enter; other files are only listed. Any file or folder
  * is renamed in place, from F2 or its menu (右鍵選單), and moved to another
  * folder from its menu (搬移到…), a folder with everything in it and
- * staying open if it was. It shows the vault as last
+ * staying open if it was. A folder is made from the menu of a folder or
+ * of the blank space (新增目錄), named in place first. It shows the vault as last
  * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
@@ -358,6 +394,7 @@ export const FileTree = () => {
   const movingWaits = useMovingWaits();
   const newKey = useNewKeyPage();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
+  const [newFolder, setNewFolder] = useState<NewFolder | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   /** The entry the move dialog (搬移到…) is open for. */
   const [moving, setMoving] = useState<NotePath | undefined>(undefined);
@@ -466,6 +503,63 @@ export const FileTree = () => {
       focusNext.current = undefined;
       focusRow(from);
     });
+  };
+
+  /** Starts naming a new folder in `folder` (the root when undefined), which opens. */
+  const startNewFolder = (folder: NotePath | undefined) => {
+    setMenu(undefined);
+    setRenaming(undefined);
+    if (folder !== undefined) {
+      setOpened((state) => ({ ...state, folders: new Set([...state.folders, folder]) }));
+    }
+    setNewFolder({ in: folder });
+  };
+
+  /** Says the folder at `path` was not made, and why; it stays until closed. */
+  const sayNotMade = (path: NotePath, gone: boolean) => {
+    const key = `not-made:${path}`;
+    const above = folderOf(path);
+    const why = gone && above !== undefined ? `「${nameOf(above)}」已經不在原來的位置，` : "";
+    notices.show({
+      key,
+      tone: "warn",
+      text: `${why}「${nameOf(path)}」沒有建立。`,
+      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
+    });
+  };
+
+  /**
+   * Ends naming the new folder: makes it under `name` (undefined to make
+   * nothing), opens it and, ended from the keyboard, focuses its row. Taken
+   * outside Kushi meanwhile, the vault is listed again and the box stays,
+   * saying the name is taken: resolves to false then.
+   */
+  const endNewFolder = async (name: string | undefined, refocus: boolean): Promise<boolean> => {
+    const folder = newFolder?.in;
+    if (name === undefined) {
+      setNewFolder(undefined);
+      if (refocus) focusRow(folder ?? tabStop);
+      return true;
+    }
+    const path = childPath(folder, name);
+    const made = await vault.createFolder(path);
+    if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
+      await listing.list();
+      return false;
+    }
+    setNewFolder(undefined);
+    match(made, {
+      Ok: () => {
+        if (refocus) focusNext.current = path;
+        setOpened((state) => ({ ...state, folders: new Set([...state.folders, path]) }));
+      },
+      Err: ({ error }) => {
+        sayNotMade(path, error._tag === "FileNotFound");
+        if (refocus) focusRow(folder ?? tabStop);
+      },
+    });
+    await listing.list();
+    return true;
   };
 
   const startMoving = (path: NotePath) => {
@@ -599,6 +693,7 @@ export const FileTree = () => {
 
   const menuGroupsFor = (target: MenuTarget) =>
     menuGroups(target, {
+      newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
       movingWaits,
@@ -710,6 +805,9 @@ export const FileTree = () => {
           groupId={(path) => `${idPrefix}-${rows.findIndex((row) => row.entry.path === path)}`}
           renaming={renaming}
           endRenaming={endRenaming}
+          parent={undefined}
+          newFolder={newFolder}
+          endNewFolder={endNewFolder}
           dropFolder={dropAt?.folder}
           unsynced={unsynced}
           openMenu={(entry, event) => {
