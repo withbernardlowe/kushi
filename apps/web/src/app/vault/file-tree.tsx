@@ -28,7 +28,8 @@ import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { SIZE_LIMITS, type UnsyncedReason } from "@kushi/core/sync/index.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
-import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
+import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
+import { menuGroups } from "./menu-items.ts";
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import { ImportDialog } from "./import-dialog.tsx";
 import { useImportRun } from "./import-progress.ts";
@@ -596,6 +597,45 @@ export const FileTree = () => {
     });
   };
 
+  const menuGroupsFor = (target: MenuTarget) =>
+    menuGroups(target, {
+      rename: startRenaming,
+      move: startMoving,
+      movingWaits,
+      newKey,
+    });
+
+  /**
+   * Opens the menu `at`. Where the menu comes on pressing (Firefox on
+   * Linux), releasing the button would close it at once: it opens on
+   * release instead, while `buttons` still holds the right button.
+   */
+  const openMenuAt = (at: MenuAt, buttons: number) => {
+    pendingMenu.current?.abort();
+    if ((buttons & 2) === 0) {
+      setMenu(at);
+      return;
+    }
+    const waiting = new AbortController();
+    pendingMenu.current = waiting;
+    addEventListener("pointerup", () => setMenu(at), {
+      once: true,
+      signal: waiting.signal,
+    });
+  };
+
+  /**
+   * The menu of the blank space, which acts on the root. With no item in
+   * it, the browser's own menu comes as usual.
+   */
+  const onBlankContextMenu = (event: MouseEvent<HTMLElement>) => {
+    if (event.target !== navRef.current && event.target !== treeRef.current) return;
+    const target: MenuTarget = { kind: "root" };
+    if (menuGroupsFor(target).every((group) => group.length === 0)) return;
+    event.preventDefault();
+    openMenuAt({ target, x: event.clientX, y: event.clientY }, event.buttons);
+  };
+
   // The keys of the ARIA tree pattern, and the tree's shortcuts; Enter on a note is the link's own.
   const onKeyDown = (event: KeyboardEvent) => {
     const { target } = event;
@@ -645,6 +685,7 @@ export const FileTree = () => {
         if (stillIn !== true) setDropAt(undefined);
       }}
       onDrop={onDrop}
+      onContextMenu={onBlankContextMenu}
     >
       <ul
         ref={treeRef}
@@ -676,25 +717,14 @@ export const FileTree = () => {
             const from = event.currentTarget.getBoundingClientRect();
             // From the keyboard (the menu key, Shift+F10) there is no pointer: open below the row.
             const byPointer = event.button === 2;
-            const at = {
-              path: entry.path,
-              folder: entry.kind === "folder",
-              x: byPointer ? event.clientX : from.left + from.width / 2,
-              y: byPointer ? event.clientY : from.bottom,
-            };
-            // Where the menu comes on pressing (Firefox on Linux), releasing
-            // the button would close it at once: it opens on release instead.
-            pendingMenu.current?.abort();
-            if ((event.buttons & 2) === 0) {
-              setMenu(at);
-              return;
-            }
-            const waiting = new AbortController();
-            pendingMenu.current = waiting;
-            addEventListener("pointerup", () => setMenu(at), {
-              once: true,
-              signal: waiting.signal,
-            });
+            openMenuAt(
+              {
+                target: { kind: entry.kind === "folder" ? "folder" : "file", path: entry.path },
+                x: byPointer ? event.clientX : from.left + from.width / 2,
+                y: byPointer ? event.clientY : from.bottom,
+              },
+              event.buttons,
+            );
           }}
         />
       </ul>
@@ -713,13 +743,10 @@ export const FileTree = () => {
       />
       <EntryMenu
         at={menu}
-        onRename={startRenaming}
-        onMove={startMoving}
-        offline={movingWaits}
-        newKey={newKey}
-        onClose={(path) => {
+        groups={menu === undefined ? [] : menuGroupsFor(menu.target)}
+        onClose={(target) => {
           setMenu(undefined);
-          focusRow(path);
+          focusRow(target.kind === "root" ? tabStop : target.path);
         }}
       />
       <MoveDialog
