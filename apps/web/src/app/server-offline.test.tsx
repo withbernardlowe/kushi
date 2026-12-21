@@ -129,6 +129,13 @@ const textOn = async (server: FakeKushiServer, path: string) => {
   return text._tag === "Ok" ? text.value : undefined;
 };
 
+/** The paths of the folders in the vault on the server. */
+const foldersOn = async (server: FakeKushiServer) => {
+  const listed = await server.vault("日記本").list();
+  if (listed._tag === "Err") return [];
+  return listed.value.entries.flatMap((entry) => (entry.kind === "folder" ? [entry.path] : []));
+};
+
 describe("offline on a Kushi server", () => {
   test("an edit made offline is sent once the server can be reached again", async () => {
     const server = fakeKushiServer({ vaults: diary });
@@ -161,6 +168,22 @@ describe("offline on a Kushi server", () => {
     await expect.element(row("新的.md")).toBeVisible();
     goOnline(server);
     await expect.poll(() => textOn(server, "新的.md")).toBe("離線寫的");
+  });
+
+  test("新增目錄 works offline, the folder sent once the server can be reached again", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await expect.element(row("日記")).toBeVisible();
+    goOffline(server);
+    await userEvent.click(row("日記"), { button: "right" });
+    const newFolder = page.getByRole("menuitem", { name: "新增目錄" });
+    await expect.element(newFolder).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(newFolder);
+    await userEvent.keyboard("散文{Enter}");
+    await expect.element(row("散文")).toBeVisible();
+    expect(await foldersOn(server)).not.toContain("日記/散文");
+    goOnline(server);
+    await expect.poll(() => foldersOn(server)).toContain("日記/散文");
   });
 
   test("offline, 改名 and 搬移到… are off, saying why", async () => {

@@ -28,7 +28,8 @@ import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { SIZE_LIMITS, type UnsyncedReason } from "@kushi/core/sync/index.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
-import { EntryMenu, type MenuAt } from "./entry-menu.tsx";
+import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
+import { menuGroups } from "./menu-items.ts";
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import { ImportDialog } from "./import-dialog.tsx";
 import { useImportRun } from "./import-progress.ts";
@@ -186,6 +187,12 @@ type LevelProps = {
   readonly renaming: NotePath | undefined;
   /** Renaming `path` ends: see `RenameBox`. */
   readonly endRenaming: (path: NotePath, name: string | undefined, refocus: boolean) => void;
+  /** The folder these entries are in; undefined at the top. */
+  readonly parent: NotePath | undefined;
+  /** Where a new folder is being named, its box first there. */
+  readonly newFolder: NewFolder | undefined;
+  /** Naming the new folder ends: see `RenameBox`. */
+  readonly endNewFolder: (name: string | undefined, refocus: boolean) => Promise<boolean>;
   /** Opens the row's menu (右鍵選單) for `entry`. */
   readonly openMenu: (entry: VaultEntry, event: MouseEvent<HTMLElement>) => void;
   /** The folder files dragged in from the computer would be imported into, lit with what is in it. */
@@ -194,7 +201,31 @@ type LevelProps = {
   readonly unsynced: ReadonlyMap<string, UnsyncedReason>;
 };
 
-const Entries = (props: LevelProps) =>
+/** The name a new folder's box starts with, all selected. */
+const NEW_FOLDER_NAME = "未命名目錄";
+
+/** A new folder being named in `in` (the root when undefined), before it is made. */
+type NewFolder = { readonly in: NotePath | undefined };
+
+const Entries = (props: LevelProps) => (
+  <>
+    {props.newFolder !== undefined && props.newFolder.in === props.parent && (
+      <li role="none">
+        <RenameBox
+          name={NEW_FOLDER_NAME}
+          wholeName
+          fresh
+          others={props.entries.map((entry) => entry.name)}
+          style={indent(props.depth)}
+          onEnd={props.endNewFolder}
+        />
+      </li>
+    )}
+    <EntryRows {...props} />
+  </>
+);
+
+const EntryRows = (props: LevelProps) =>
   props.entries.map((entry) => {
     const shared = {
       "data-entry-path": entry.path,
@@ -239,7 +270,12 @@ const Entries = (props: LevelProps) =>
           </span>
           {open && (
             <ul role="group" id={props.groupId(entry.path)} className="file-tree-level">
-              <Entries {...props} entries={entry.children} depth={props.depth + 1} />
+              <Entries
+                {...props}
+                entries={entry.children}
+                depth={props.depth + 1}
+                parent={entry.path}
+              />
             </ul>
           )}
         </li>
@@ -299,7 +335,8 @@ type Opened = {
  * open on click or Enter; other files are only listed. Any file or folder
  * is renamed in place, from F2 or its menu (右鍵選單), and moved to another
  * folder from its menu (搬移到…), a folder with everything in it and
- * staying open if it was. It shows the vault as last
+ * staying open if it was. A folder is made from the menu of a folder or
+ * of the blank space (新增目錄), named in place first. It shows the vault as last
  * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
@@ -357,6 +394,7 @@ export const FileTree = () => {
   const movingWaits = useMovingWaits();
   const newKey = useNewKeyPage();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
+  const [newFolder, setNewFolder] = useState<NewFolder | undefined>(undefined);
   const [menu, setMenu] = useState<MenuAt | undefined>(undefined);
   /** The entry the move dialog (搬移到…) is open for. */
   const [moving, setMoving] = useState<NotePath | undefined>(undefined);
@@ -465,6 +503,63 @@ export const FileTree = () => {
       focusNext.current = undefined;
       focusRow(from);
     });
+  };
+
+  /** Starts naming a new folder in `folder` (the root when undefined), which opens. */
+  const startNewFolder = (folder: NotePath | undefined) => {
+    setMenu(undefined);
+    setRenaming(undefined);
+    if (folder !== undefined) {
+      setOpened((state) => ({ ...state, folders: new Set([...state.folders, folder]) }));
+    }
+    setNewFolder({ in: folder });
+  };
+
+  /** Says the folder at `path` was not made, and why; it stays until closed. */
+  const sayNotMade = (path: NotePath, gone: boolean) => {
+    const key = `not-made:${path}`;
+    const above = folderOf(path);
+    const why = gone && above !== undefined ? `「${nameOf(above)}」已經不在原來的位置，` : "";
+    notices.show({
+      key,
+      tone: "warn",
+      text: `${why}「${nameOf(path)}」沒有建立。`,
+      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
+    });
+  };
+
+  /**
+   * Ends naming the new folder: makes it under `name` (undefined to make
+   * nothing), opens it and, ended from the keyboard, focuses its row. Taken
+   * outside Kushi meanwhile, the vault is listed again and the box stays,
+   * saying the name is taken: resolves to false then.
+   */
+  const endNewFolder = async (name: string | undefined, refocus: boolean): Promise<boolean> => {
+    const folder = newFolder?.in;
+    if (name === undefined) {
+      setNewFolder(undefined);
+      if (refocus) focusRow(folder ?? tabStop);
+      return true;
+    }
+    const path = childPath(folder, name);
+    const made = await vault.createFolder(path);
+    if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
+      await listing.list();
+      return false;
+    }
+    setNewFolder(undefined);
+    match(made, {
+      Ok: () => {
+        if (refocus) focusNext.current = path;
+        setOpened((state) => ({ ...state, folders: new Set([...state.folders, path]) }));
+      },
+      Err: ({ error }) => {
+        sayNotMade(path, error._tag === "FileNotFound");
+        if (refocus) focusRow(folder ?? tabStop);
+      },
+    });
+    await listing.list();
+    return true;
   };
 
   const startMoving = (path: NotePath) => {
@@ -596,6 +691,46 @@ export const FileTree = () => {
     });
   };
 
+  const menuGroupsFor = (target: MenuTarget) =>
+    menuGroups(target, {
+      newFolder: startNewFolder,
+      rename: startRenaming,
+      move: startMoving,
+      movingWaits,
+      newKey,
+    });
+
+  /**
+   * Opens the menu `at`. Where the menu comes on pressing (Firefox on
+   * Linux), releasing the button would close it at once: it opens on
+   * release instead, while `buttons` still holds the right button.
+   */
+  const openMenuAt = (at: MenuAt, buttons: number) => {
+    pendingMenu.current?.abort();
+    if ((buttons & 2) === 0) {
+      setMenu(at);
+      return;
+    }
+    const waiting = new AbortController();
+    pendingMenu.current = waiting;
+    addEventListener("pointerup", () => setMenu(at), {
+      once: true,
+      signal: waiting.signal,
+    });
+  };
+
+  /**
+   * The menu of the blank space, which acts on the root. With no item in
+   * it, the browser's own menu comes as usual.
+   */
+  const onBlankContextMenu = (event: MouseEvent<HTMLElement>) => {
+    if (event.target !== navRef.current && event.target !== treeRef.current) return;
+    const target: MenuTarget = { kind: "root" };
+    if (menuGroupsFor(target).every((group) => group.length === 0)) return;
+    event.preventDefault();
+    openMenuAt({ target, x: event.clientX, y: event.clientY }, event.buttons);
+  };
+
   // The keys of the ARIA tree pattern, and the tree's shortcuts; Enter on a note is the link's own.
   const onKeyDown = (event: KeyboardEvent) => {
     const { target } = event;
@@ -645,6 +780,7 @@ export const FileTree = () => {
         if (stillIn !== true) setDropAt(undefined);
       }}
       onDrop={onDrop}
+      onContextMenu={onBlankContextMenu}
     >
       <ul
         ref={treeRef}
@@ -669,6 +805,9 @@ export const FileTree = () => {
           groupId={(path) => `${idPrefix}-${rows.findIndex((row) => row.entry.path === path)}`}
           renaming={renaming}
           endRenaming={endRenaming}
+          parent={undefined}
+          newFolder={newFolder}
+          endNewFolder={endNewFolder}
           dropFolder={dropAt?.folder}
           unsynced={unsynced}
           openMenu={(entry, event) => {
@@ -676,25 +815,14 @@ export const FileTree = () => {
             const from = event.currentTarget.getBoundingClientRect();
             // From the keyboard (the menu key, Shift+F10) there is no pointer: open below the row.
             const byPointer = event.button === 2;
-            const at = {
-              path: entry.path,
-              folder: entry.kind === "folder",
-              x: byPointer ? event.clientX : from.left + from.width / 2,
-              y: byPointer ? event.clientY : from.bottom,
-            };
-            // Where the menu comes on pressing (Firefox on Linux), releasing
-            // the button would close it at once: it opens on release instead.
-            pendingMenu.current?.abort();
-            if ((event.buttons & 2) === 0) {
-              setMenu(at);
-              return;
-            }
-            const waiting = new AbortController();
-            pendingMenu.current = waiting;
-            addEventListener("pointerup", () => setMenu(at), {
-              once: true,
-              signal: waiting.signal,
-            });
+            openMenuAt(
+              {
+                target: { kind: entry.kind === "folder" ? "folder" : "file", path: entry.path },
+                x: byPointer ? event.clientX : from.left + from.width / 2,
+                y: byPointer ? event.clientY : from.bottom,
+              },
+              event.buttons,
+            );
           }}
         />
       </ul>
@@ -713,13 +841,10 @@ export const FileTree = () => {
       />
       <EntryMenu
         at={menu}
-        onRename={startRenaming}
-        onMove={startMoving}
-        offline={movingWaits}
-        newKey={newKey}
-        onClose={(path) => {
+        groups={menu === undefined ? [] : menuGroupsFor(menu.target)}
+        onClose={(target) => {
           setMenu(undefined);
-          focusRow(path);
+          focusRow(target.kind === "root" ? tabStop : target.path);
         }}
       />
       <MoveDialog
