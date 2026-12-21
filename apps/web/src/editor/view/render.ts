@@ -51,6 +51,13 @@ export const TASK_MARK_CLASS = "kushi-task-mark";
  */
 export const SOURCE_ATTRIBUTE = "data-show-source";
 
+/**
+ * Set on the line element the selection's focus is on. A heading shows its
+ * level marker only there, and only while the editor has focus (see
+ * editor.css).
+ */
+export const CARET_LINE_ATTRIBUTE = "data-caret-line";
+
 /** Set on a checked task's line element, whose text steps back to ink-meta. */
 export const CHECKED_ATTRIBUTE = "data-checked";
 
@@ -487,22 +494,32 @@ const placeChildren = (parent: HTMLElement, children: readonly HTMLElement[]): v
 };
 
 /**
- * Shows the raw `#`s of the headings, and the raw `- [ ]` of the tasks, the
- * selection reaches into (see `linesShowingSource`), so the selected marks
- * are drawn selected, and the level marker or box on every other one. Both
- * hang outside the text, so nothing moves.
+ * Sets `attribute` on exactly the line elements `marked`, under `root`,
+ * touching no element whose state stays the same.
  */
-export const showLineSource = (root: HTMLElement, note: NoteText, selection: Selection): void => {
-  const lineElements = lineElementsOf(root);
-  const elements = new Set<Element>(
-    linesShowingSource(note, selection).map(
-      (line) => lineElements[line] ?? panic(`the editor has no line ${line}`),
-    ),
-  );
-  for (const shown of root.querySelectorAll(`.${LINE_CLASS}[${SOURCE_ATTRIBUTE}]`)) {
-    if (!elements.has(shown)) shown.removeAttribute(SOURCE_ATTRIBUTE);
+const markLines = (root: HTMLElement, attribute: string, marked: ReadonlySet<Element>): void => {
+  for (const element of root.querySelectorAll(`.${LINE_CLASS}[${attribute}]`)) {
+    if (!marked.has(element)) element.removeAttribute(attribute);
   }
-  for (const element of elements) element.setAttribute(SOURCE_ATTRIBUTE, "");
+  for (const element of marked) {
+    if (!element.hasAttribute(attribute)) element.setAttribute(attribute, "");
+  }
+};
+
+/**
+ * Draws the line marks that depend on where the selection is. The headings
+ * and tasks the selection reaches into (see `linesShowingSource`) show their
+ * raw `#`s or `- [ ]`, so the selected marks are drawn selected; every other
+ * task shows its box. The line the selection's focus is on is marked, so a
+ * heading there shows its level marker. All of them hang outside the text,
+ * so nothing moves.
+ */
+export const showLineMarks = (root: HTMLElement, note: NoteText, selection: Selection): void => {
+  const lineElements = lineElementsOf(root);
+  const elementOf = (line: number): Element =>
+    lineElements[line] ?? panic(`the editor has no line ${line}`);
+  markLines(root, SOURCE_ATTRIBUTE, new Set(linesShowingSource(note, selection).map(elementOf)));
+  markLines(root, CARET_LINE_ATTRIBUTE, new Set([elementOf(selection.focus.line)]));
 };
 
 /**

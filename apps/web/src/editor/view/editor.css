@@ -38,9 +38,11 @@
  * Headings: H1 1.5x, H2 1.2x, the rest body size; all weight 700. The raw
  * #s hang left of the margin so heading text lines up with body text. They
  * stay in the DOM (they are raw text, and the caret can sit in them) but are
- * hidden behind the level marker, which ::before draws, until the caret is at
- * the heading's start: then the faint #s show and grow leftwards. Both hang
- * outside the text, so switching between them moves nothing.
+ * hidden until the caret is at the heading's start: then the faint #s show
+ * and grow leftwards. The level marker, which ::before draws, shows only on
+ * the heading the caret is on (data-caret-line), and only while the editor
+ * has focus. Both hang outside the text, so switching between them moves
+ * nothing.
  */
 .kushi-line {
   position: relative;
@@ -69,6 +71,7 @@
 
 /* The level marker (H1 to H6): level-gap outside the text, centred on the first line. */
 .kushi-heading-mark::before {
+  display: none;
   position: absolute;
   inset-block: 0;
   inset-inline-end: var(--level-gap);
@@ -80,6 +83,12 @@
   color: var(--ink-muted);
   font: var(--note-level);
   visibility: visible;
+}
+
+.kushi-editor-text:focus
+  .kushi-line[data-caret-line]:not([data-show-source])
+  > .kushi-heading-mark::before {
+  display: block;
 }
 
 .kushi-line[data-level="1"] > .kushi-heading-mark::before {
@@ -110,15 +119,11 @@
  * The mark is a block of its own, so a selection running past it paints a
  * line-end highlight beyond its last space, over the heading text. Clip it
  * to the #s, so what is drawn selected is what is selected. The level marker
- * is hidden here, so clipping cannot cut it off.
+ * never shows here (see above), so clipping cannot cut it off.
  */
 .kushi-line[data-show-source] > .kushi-heading-mark {
   overflow: clip;
   visibility: visible;
-}
-
-.kushi-line[data-show-source] > .kushi-heading-mark::before {
-  display: none;
 }
 
 /*
