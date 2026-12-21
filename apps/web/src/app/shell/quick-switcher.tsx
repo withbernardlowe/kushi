@@ -211,13 +211,24 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   /** What had the focus before it opened, to give it back. */
   const before = useRef<Element | null>(null);
 
+  /** The opening the box was last started for. */
+  const [started, setStarted] = useState<QuickSwitcherOpening | undefined>(undefined);
+  // Started while rendering, not in the effect below: the effect focuses the
+  // box, and a key typed right after would land in it before a `>` set there
+  // showed, going to notes.
+  if (opening !== started) {
+    setStarted(opening);
+    if (opening !== undefined) {
+      const { start } = MODES[opening.mode];
+      setTyped(start);
+      setQuery(start);
+      setActive(0);
+    }
+  }
+
   useEffect(() => {
     const element = dialog.current;
     if (opening === undefined || element === null) return;
-    const { start } = MODES[opening.mode];
-    setTyped(start);
-    setQuery(start);
-    setActive(0);
     if (!element.open) {
       before.current = document.activeElement;
       element.showModal();

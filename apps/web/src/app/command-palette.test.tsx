@@ -52,6 +52,19 @@ const sidebarButton = () => page.getByRole("button", { name: "側欄" });
 
 const label = (apple: string, other: string) => (platform() === "apple" ? apple : other);
 
+/**
+ * Presses ⌘ or Ctrl with `key`, then types `text` into whatever has the focus
+ * once the page has handled the key press, as a fast typist does: before
+ * anything is painted, so before the box would show.
+ */
+const typeRightAfter = (key: string, text: string) => {
+  const apple = platform() === "apple";
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent("keydown", { key, metaKey: apple, ctrlKey: !apple, bubbles: true }),
+  );
+  queueMicrotask(() => document.execCommand("insertText", false, text));
+};
+
 /** Opens a note and puts the caret in its text. */
 const inNote = async () => {
   const app = await renderApp("/n/想法.md", ready());
@@ -70,6 +83,20 @@ describe("opening the command palette", () => {
     expect(input instanceof HTMLInputElement && input.selectionStart).toBe(1);
     expect(print).not.toHaveBeenCalled();
   });
+
+  test.each([
+    ["⌘P or Ctrl+P", "p", "命令面板", ">切"],
+    ["⌘O or Ctrl+O", "o", "快速切換", "切"],
+  ])(
+    "what is typed right after %s, before the box shows, goes in the box",
+    async (_, key, dialog, value) => {
+      await inNote();
+      typeRightAfter(key, "切");
+      await expect.element(page.getByRole("dialog", { name: dialog })).toBeVisible();
+      await expect.element(box()).toHaveValue(value);
+      expect(editorText()).toBe("# 想法\n");
+    },
+  );
 
   test("with only >, lists every command that can run, in a fixed order, with its shortcut", async () => {
     await renderApp("/", ready());
