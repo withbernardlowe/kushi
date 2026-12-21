@@ -41,9 +41,9 @@ const STYLE = `
     "Noto Sans JP Variable", monospace;
   --ui-body: 400 13px/20px var(--font-sans);
   --ui-section: 400 12px/16px var(--font-sans);
-  --note-body: 350 17px/1.8 var(--font-sans);
-  --note-h1: 700 25.5px/1.4 var(--font-sans);
-  --note-h2: 700 20.4px/1.4 var(--font-sans);
+  --note-body: 350 16px/1.7 var(--font-sans);
+  --note-h1: 700 25.6px/1.3 var(--font-sans);
+  --note-h2: 700 20.8px/1.3 var(--font-sans);
 }
 * { box-sizing: border-box; }
 body {

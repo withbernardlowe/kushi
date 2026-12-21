@@ -10,9 +10,9 @@ afterEach(unmountAll);
 
 const INK_FAINT = "rgb(179, 176, 170)";
 const INK_META = "rgb(154, 151, 146)";
-/** `indent` is 1.5em and `marker-gap` 0.5em of the 17px body text. */
-const INDENT = 25.5;
-const MARKER_GAP = 8.5;
+/** `indent` is 1.5em and `marker-gap` 0.5em of the 16px body text. */
+const INDENT = 24;
+const MARKER_GAP = 8;
 
 /** The element holding a task's raw marker and box, which draws the box. */
 const markOf = (view: EditorView, line: number): HTMLElement =>
