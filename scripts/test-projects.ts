@@ -55,10 +55,12 @@ export const browserLaunchOptions = (
 /**
  * What the browser projects run in, decided by vitest.config.ts from the
  * environment, and the plugins that run the server's tests in workerd.
+ * `ci` is whether the tests run in CI, where a failed test gets one retry.
  */
 export type BrowserSetup<Provider, Commands, ServerPlugins> = {
   readonly browserName: "chromium" | "firefox";
   readonly tracing: boolean;
+  readonly ci: boolean;
   readonly provider: Provider;
   readonly commands: Commands;
   readonly serverPlugins: ServerPlugins;
@@ -90,56 +92,67 @@ const browserTestOptions = <Provider, Commands>(
 /** The `test.projects` of vitest.config.ts. */
 export const testProjects = <Provider, Commands, ServerPlugins>(
   setup: BrowserSetup<Provider, Commands, ServerPlugins>,
-) => [
-  {
-    // Packages without a DOM, and tooling: plain Node.
-    test: {
-      name: "node",
-      environment: "node",
-      include: NODE_TESTS,
-      exclude: [...configDefaults.exclude, `**/${PERF_TESTS}`],
+) => {
+  // In CI a failed test runs once more: passing then marks it flaky, and
+  // scripts/flaky/ lists it in the job summary; failing again fails the job.
+  // Locally it never retries, so a failure always shows (#255).
+  const retry = setup.ci ? 1 : 0;
+  return [
+    {
+      // Packages without a DOM, and tooling: plain Node.
+      test: {
+        name: "node",
+        retry,
+        environment: "node",
+        include: NODE_TESTS,
+        exclude: [...configDefaults.exclude, `**/${PERF_TESTS}`],
+      },
     },
-  },
-  {
-    // The server: the Worker and its Durable Objects, in workerd.
-    plugins: setup.serverPlugins,
-    test: {
-      name: "server",
-      include: SERVER_TESTS,
-      exclude: [...configDefaults.exclude],
-      // The first request a test file sends to the Worker loads the Worker's
-      // whole module graph through Vite (passkey libraries included): about
-      // 3s alone, over 5s under a full `pnpm check`. Vitest's default 5s
-      // timeout would fail whichever test sends that first request.
-      testTimeout: 30_000,
+    {
+      // The server: the Worker and its Durable Objects, in workerd.
+      plugins: setup.serverPlugins,
+      test: {
+        name: "server",
+        retry,
+        include: SERVER_TESTS,
+        exclude: [...configDefaults.exclude],
+        // The first request a test file sends to the Worker loads the Worker's
+        // whole module graph through Vite (passkey libraries included): about
+        // 3s alone, over 5s under a full `pnpm check`. Vitest's default 5s
+        // timeout would fail whichever test sends that first request.
+        testTimeout: 30_000,
+      },
     },
-  },
-  {
-    // The app: a real browser, never jsdom (see docs/agents/testing.md).
-    extends: WEB_VITE_CONFIG,
-    test: {
-      name: "browser",
-      root: WEB_ROOT,
-      include: BROWSER_TESTS,
-      exclude: [...configDefaults.exclude, PERF_TESTS],
-      // A failed diff prints every line, not only the five around each
-      // change: a flaky test's diagnostics (`signInProgress`, #174) are
-      // fields far from the one that failed.
-      diff: { expand: true },
-      ...browserTestOptions(setup),
+    {
+      // The app: a real browser, never jsdom (see docs/agents/testing.md).
+      extends: WEB_VITE_CONFIG,
+      test: {
+        name: "browser",
+        retry,
+        root: WEB_ROOT,
+        include: BROWSER_TESTS,
+        exclude: [...configDefaults.exclude, PERF_TESTS],
+        // A failed diff prints every line, not only the five around each
+        // change: a flaky test's diagnostics (`signInProgress`, #174) are
+        // fields far from the one that failed.
+        diff: { expand: true },
+        ...browserTestOptions(setup),
+      },
     },
-  },
-  {
-    // The timing gates: how long an input takes depends on how busy the
-    // machine is, so they stay out of `pnpm check` and run in
-    // `pnpm test:perf` (see docs/agents/testing.md, 編輯器的效能關卡).
-    extends: WEB_VITE_CONFIG,
-    test: {
-      name: "perf",
-      root: WEB_ROOT,
-      include: [PERF_TESTS],
-      exclude: [...configDefaults.exclude],
-      ...browserTestOptions(setup),
+    {
+      // The timing gates: how long an input takes depends on how busy the
+      // machine is, so they stay out of `pnpm check` and run in
+      // `pnpm test:perf` (see docs/agents/testing.md, 編輯器的效能關卡).
+      extends: WEB_VITE_CONFIG,
+      test: {
+        name: "perf",
+        // A timing gate measures; a second try would hide a slow first one.
+        retry: 0,
+        root: WEB_ROOT,
+        include: [PERF_TESTS],
+        exclude: [...configDefaults.exclude],
+        ...browserTestOptions(setup),
+      },
     },
-  },
-];
+  ];
+};

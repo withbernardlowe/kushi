@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnPlan } from "./command.ts";
+import { runsInCi } from "./ci.ts";
 
 /** A command `pnpm exec` runs, in `cwd` (from the repo root) when given. */
 export type Step = {
@@ -70,6 +71,18 @@ export const FAST_STEPS: readonly Step[] = STEPS.map((step) =>
     : step,
 );
 
+/**
+ * The steps as CI runs them: the test step also writes the tests that needed
+ * a retry to a file (scripts/flaky/reporter.ts), which the workflow's next
+ * step lists in the job summary. The agent report stays as it is.
+ */
+export const inCi = (steps: readonly Step[]): readonly Step[] =>
+  steps.map((step) =>
+    step.name === "test"
+      ? { ...step, command: [...step.command, "--reporter", "./scripts/flaky/reporter.ts"] }
+      : step,
+  );
+
 export type StepResult = { readonly step: Step; readonly ok: boolean; readonly output: string };
 
 const MAX_LINES_PER_STEP = 150;
@@ -115,7 +128,10 @@ export const report = (results: readonly StepResult[], name = "pnpm check"): str
 const main = async (): Promise<void> => {
   const fast = process.argv.includes("--fast");
   const results: StepResult[] = [];
-  for (const step of fast ? FAST_STEPS : STEPS) results.push(await run(step));
+  const steps = fast ? FAST_STEPS : STEPS;
+  for (const step of runsInCi(process.env["CI"]) ? inCi(steps) : steps) {
+    results.push(await run(step));
+  }
   const ok = results.every((result) => result.ok);
   const name = fast ? "pnpm check:fast" : "pnpm check";
   (ok ? process.stdout : process.stderr).write(`${report(results, name)}\n`);
