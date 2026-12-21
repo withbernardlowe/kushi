@@ -7,6 +7,7 @@ import {
   remoteOf,
   type RemoteStatus,
 } from "../../adapters/remote-vault.ts";
+import type { Notices } from "../notice/notices.ts";
 import { useVault } from "./vault-context.ts";
 
 /**
@@ -118,6 +119,10 @@ export const useMovingWaits = (): boolean => {
 
 /** Why renaming and moving are off, as the menu and the notice say it. */
 export const OFFLINE_RENAME = "離線時無法改名";
+
+/** Says renaming and moving wait for the connection, in a notice that goes by itself. */
+export const showMovingWaits = (notices: Notices): void =>
+  notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
 
 /** Why creating an integration key is off, as the menu says it. */
 export const OFFLINE_NEW_KEY = "離線時無法建立整合金鑰";

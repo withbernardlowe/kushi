@@ -41,6 +41,7 @@ import {
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
+import { NoteName, type NoteNameHandle } from "../vault/note-name.tsx";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
@@ -102,6 +103,8 @@ type VaultServices = {
   readonly openNotes: Pick<OpenNotes, "keepUnwritten" | "forgetUnwritten" | "takeUnwritten">;
   /** Adds the note's editor at `path` for edits from outside it; returns a function that removes it. */
   readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
+  /** Focuses the note name above the editor: ↑ on the note's first row. Returns whether it did. */
+  readonly focusNoteName: () => boolean;
 };
 
 const saveFailedKey = (path: NotePath) => `save-failed:${path}`;
@@ -230,6 +233,7 @@ const editAndSave = (
     open,
     openNotes,
     addOpenNote,
+    focusNoteName,
   }: VaultServices,
 ): (() => void) => {
   /** Where the note's file is: where it was opened, until Kushi moves it (`OpenNote.movedTo`). */
@@ -239,6 +243,7 @@ const editAndSave = (
   const editorOptions = {
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
+    onUpFromTop: focusNoteName,
     ...devEditorOptions,
   };
   // Changes the note was closed with, over the size limit: the editor starts from them and writes them.
@@ -468,6 +473,7 @@ const editAndSave = (
 /** The editor on a note, saving as it is edited; another note needs a new key. */
 const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile }) => {
   const host = useRef<HTMLDivElement>(null);
+  const name = useRef<NoteNameHandle>(null);
   const vault = useVault();
   const { autosaves, clock, openNotes } = useSaving();
   const notices = useNotices();
@@ -491,10 +497,16 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         open: (at) => void router.navigate({ to: "/n/$", params: { _splat: at } }),
         openNotes,
         addOpenNote: openNotes.add,
+        focusNoteName: () => name.current?.focusAtEnd() ?? false,
       },
     );
   }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);
-  return <div ref={host} />;
+  return (
+    <>
+      <NoteName ref={name} path={path} />
+      <div ref={host} className="note-text-host" />
+    </>
+  );
 };
 
 class NotANote {

@@ -155,6 +155,7 @@
 
 /* Type styles */
 :root {
+  --note-name: 600 30.6px/1.35 var(--font-sans);
   --note-h1: 700 25.6px/1.3 var(--font-sans);
   --note-h2: 700 20.8px/1.3 var(--font-sans);
   --note-body: 350 16px/1.7 var(--font-sans);

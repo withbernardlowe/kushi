@@ -1,4 +1,5 @@
-import type { VaultEntry } from "./vault.ts";
+import type { NotePath } from "./note-path.ts";
+import type { VaultEntry, VaultFolder } from "./vault.ts";
 
 // `numeric` orders the numbers inside names by value: "2" before "10".
 const collator = new Intl.Collator("zh-Hant", { numeric: true });
@@ -20,3 +21,20 @@ export const visibleTree = (entries: readonly VaultEntry[]): readonly VaultEntry
       entry.kind === "folder" ? { ...entry, children: visibleTree(entry.children) } : entry,
     )
     .toSorted(byKindThenName);
+
+/** The folder at `path` in `tree`; undefined when no folder is there. */
+export const folderAt = (tree: readonly VaultEntry[], path: NotePath): VaultFolder | undefined => {
+  for (const entry of tree) {
+    if (entry.kind !== "folder") continue;
+    if (entry.path === path) return entry;
+    if (path.startsWith(`${entry.path}/`)) return folderAt(entry.children, path);
+  }
+  return undefined;
+};
+
+/** What is in the folder at `folder` of `tree` (the top when undefined); nothing when no folder is there. */
+export const entriesIn = (
+  tree: readonly VaultEntry[],
+  folder: NotePath | undefined,
+): readonly VaultEntry[] =>
+  folder === undefined ? tree : (folderAt(tree, folder)?.children ?? []);

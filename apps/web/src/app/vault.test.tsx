@@ -446,6 +446,6 @@ describe("opening a note", () => {
   ])("an address to %s says the note is not found", async (_, path) => {
     await renderApp(path, sampleReady());
     await expect.element(page.getByText("找不到筆記")).toBeVisible();
-    expect(document.querySelector("[contenteditable]")).toBeNull();
+    expect(document.querySelector(".kushi-editor-text")).toBeNull();
   });
 });

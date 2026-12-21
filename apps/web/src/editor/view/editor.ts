@@ -114,6 +114,14 @@ export type EditorOptions = {
    * a production build, which passes none, leaves the check out.
    */
   readonly checkAfterInput?: (view: EditorView, lines: readonly number[]) => void;
+  /**
+   * Called when ↑ (no Shift) is pressed with the caret on the note's first
+   * visual row, where the browser would only move it to the row's start:
+   * the way out of the editor above it (to the note name). It returns
+   * whether it took the caret away; when it did not, or without it, the
+   * browser moves the caret as usual.
+   */
+  readonly onUpFromTop?: () => boolean;
 };
 
 /** Resolves after the next frame and the tasks queued before it, such as a selectionchange. */
@@ -330,8 +338,18 @@ export const mountEditor = (
     return stepInOpeningMark(state.note, focus, motion === "left" ? "backward" : "forward");
   };
 
+  /** Whether ↑ from `selection` leaves the editor: a caret on the note's first visual row. */
+  const leavesUp = (selection: Selection): boolean =>
+    isCollapsed(selection) &&
+    selection.focus.line === 0 &&
+    onSameRow(element, selection.focus, caretAt(0, 0).focus);
+
   const onMotion = (motion: Motion, extend: boolean): boolean => {
     const { selection } = syncedState();
+    if (motion === "up") {
+      if (extend || options.onUpFromTop === undefined || !leavesUp(selection)) return false;
+      return options.onUpFromTop();
+    }
     // Without Shift, the browser collapses a selection to one of its ends.
     if (motion !== "lineStart" && !extend && !isCollapsed(selection)) return false;
     const target = motionTarget(motion, selection);

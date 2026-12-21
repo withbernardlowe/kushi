@@ -84,7 +84,7 @@ const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** Fills in the server's address on the vault list and signs in. */
 const askToSignIn = async (address: string, source: VaultSource) => {
@@ -254,7 +254,8 @@ describe("a vault on a Kushi server", () => {
     await signIn(server);
     await userEvent.click(row("a.md"));
     await expect.poll(editorText).toBe("# 甲\n");
-    expect(server.reads()).toEqual(["a.md"]);
+    // Strict mode opens the note twice, so it may be read twice: only which notes counts.
+    expect([...new Set(server.reads())]).toEqual(["a.md"]);
   });
 
   test("writes an edit back to the server after typing stops", async () => {

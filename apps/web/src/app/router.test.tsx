@@ -29,9 +29,9 @@ afterEach(() => {
 
 /** The editor, once the note has been read from the vault. */
 const editorIn = async (container: HTMLElement): Promise<HTMLElement> => {
-  await expect.poll(() => container.querySelector("[contenteditable]")).not.toBeNull();
+  await expect.poll(() => container.querySelector(".kushi-editor-text")).not.toBeNull();
   return (
-    container.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on the page")
+    container.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on the page")
   );
 };
 

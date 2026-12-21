@@ -365,6 +365,11 @@
     outline-offset: -2px;
   }
 
+  /* Deleting, in the danger colour even when hovered or focused. */
+  &[data-tone="danger"] {
+    color: var(--danger);
+  }
+
   &[aria-disabled="true"] {
     color: var(--ink-faint);
     cursor: default;

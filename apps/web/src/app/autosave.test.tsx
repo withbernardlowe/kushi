@@ -27,7 +27,7 @@ const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** `vault`, with each write held until the test lets it go, oldest first. */
 const withHeldWrites = (vault: MemoryVault) => {
