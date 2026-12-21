@@ -48,6 +48,13 @@ export type OpenNotes = {
    * for, and only until an editor on another note is added after it.
    */
   readonly focusOnceOpen: (path: NotePath) => void;
+  /**
+   * Asks for the note name of the note at `path` to be edited, all of it
+   * selected, once it opens: a note just created, to be named.
+   */
+  readonly editNameOnceOpen: (path: NotePath) => void;
+  /** Whether the note name of the note at `path` was asked to be edited; asked once only. */
+  readonly takeNameToEdit: (path: NotePath) => boolean;
   /** Keeps the changes of the note at `path`, closed before they could be written. */
   readonly keepUnwritten: (path: NotePath, changes: Unwritten) => void;
   /** Forgets `changes`, written after all, unless others were kept for `path` since. */
@@ -60,6 +67,7 @@ export const createOpenNotes = (): OpenNotes => {
   const notes = new Map<NotePath, OpenNote>();
   const unwritten = new Map<NotePath, Unwritten>();
   let toFocus: NotePath | undefined;
+  let nameToEdit: NotePath | undefined;
   /** Whether the editor on `toFocus` was focused yet. */
   let focused = false;
   return {
@@ -80,6 +88,14 @@ export const createOpenNotes = (): OpenNotes => {
     focusOnceOpen: (path) => {
       toFocus = path;
       focused = false;
+    },
+    editNameOnceOpen: (path) => {
+      nameToEdit = path;
+    },
+    takeNameToEdit: (path) => {
+      if (nameToEdit !== path) return false;
+      nameToEdit = undefined;
+      return true;
     },
     keepUnwritten: (path, changes) => {
       unwritten.set(path, changes);

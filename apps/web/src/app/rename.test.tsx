@@ -45,7 +45,7 @@ const focusedRow = () => {
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 const breadcrumb = () => document.querySelector(".breadcrumb")?.textContent;
 const noticeText = () =>
   Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");

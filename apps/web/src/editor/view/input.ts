@@ -7,7 +7,7 @@ import { isShortcut, platform } from "./keyboard.ts";
  * A caret move the editor may make itself: one character left or right, or
  * to the start of the line (Home, or Cmd+Left on Apple platforms).
  */
-export type Motion = "left" | "right" | "lineStart";
+export type Motion = "left" | "right" | "lineStart" | "up";
 
 /** Undo or redo: which way to move through the undo steps. */
 export type HistoryMove = "undo" | "redo";
@@ -151,6 +151,8 @@ const motionOf = (event: KeyboardEvent): { motion: Motion; extend: boolean } | u
       return { motion: "right", extend };
     case "Home":
       return { motion: "lineStart", extend };
+    case "ArrowUp":
+      return { motion: "up", extend };
     default:
       return undefined;
   }

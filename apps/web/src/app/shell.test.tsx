@@ -19,8 +19,8 @@ const menuButton = () => page.getByRole("button", { name: "側欄" });
 const tree = () => page.getByRole("navigation", { name: "目錄樹" });
 /** The editor, once the note has been read from the vault. */
 const editorOnPage = async (): Promise<HTMLElement> => {
-  await expect.poll(() => document.querySelector("[contenteditable]")).not.toBeNull();
-  return document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor");
+  await expect.poll(() => document.querySelector(".kushi-editor-text")).not.toBeNull();
+  return document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor");
 };
 const sidebarShown = () => document.querySelector<HTMLElement>(".sidebar")?.hidden === false;
 
@@ -153,7 +153,7 @@ describe("the ⋯ menu", () => {
       .toBe("「a」沒有存進去。再試一次");
     expect(page.getByRole("button", { name: "開啟電腦上的目錄" }).query()).toBeNull();
     expect(addressOf(router)).toBe("/n/a.md");
-    expect(document.querySelector("[contenteditable]")?.textContent).toContain("新甲");
+    expect(document.querySelector(".kushi-editor-text")?.textContent).toContain("新甲");
 
     first.failWrites(false);
     await userEvent.click(page.getByRole("button", { name: "再試一次" }));

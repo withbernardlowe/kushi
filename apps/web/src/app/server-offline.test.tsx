@@ -9,7 +9,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import { addressOf, loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -74,7 +74,7 @@ const noticeText = () =>
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const editor = () =>
-  document.querySelector<HTMLElement>("[contenteditable]") ?? panic("no editor on screen");
+  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
 /** Signs in to `server` on `device` and opens the app at `path`. */
 const signIn = async (server: FakeKushiServer, device: Device, path = "/") => {
@@ -129,6 +129,13 @@ const textOn = async (server: FakeKushiServer, path: string) => {
   return text._tag === "Ok" ? text.value : undefined;
 };
 
+/** The paths of the folders in the vault on the server. */
+const foldersOn = async (server: FakeKushiServer) => {
+  const listed = await server.vault("日記本").list();
+  if (listed._tag === "Err") return [];
+  return listed.value.entries.flatMap((entry) => (entry.kind === "folder" ? [entry.path] : []));
+};
+
 describe("offline on a Kushi server", () => {
   test("an edit made offline is sent once the server can be reached again", async () => {
     const server = fakeKushiServer({ vaults: diary });
@@ -155,12 +162,47 @@ describe("offline on a Kushi server", () => {
     await expect.element(row("a.md")).toBeVisible();
     await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
     await userEvent.keyboard("新的{Enter}");
-    await expect.poll(() => document.activeElement?.matches("[contenteditable]")).toBe(true);
+    await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
     await userEvent.keyboard("離線寫的");
     clock.advance(1000);
     await expect.element(row("新的.md")).toBeVisible();
     goOnline(server);
     await expect.poll(() => textOn(server, "新的.md")).toBe("離線寫的");
+  });
+
+  test("新增目錄 works offline, the folder sent once the server can be reached again", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await expect.element(row("日記")).toBeVisible();
+    goOffline(server);
+    await userEvent.click(row("日記"), { button: "right" });
+    const newFolder = page.getByRole("menuitem", { name: "新增目錄" });
+    await expect.element(newFolder).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(newFolder);
+    await userEvent.keyboard("散文{Enter}");
+    await expect.element(row("散文")).toBeVisible();
+    expect(await foldersOn(server)).not.toContain("日記/散文");
+    goOnline(server);
+    await expect.poll(() => foldersOn(server)).toContain("日記/散文");
+  });
+
+  test("新增筆記 works offline, the note name not to be typed: the caret goes to the text, a notice saying why", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { router } = await signIn(server, newDevice());
+    await expect.element(row("日記")).toBeVisible();
+    goOffline(server);
+    await userEvent.click(row("日記"), { button: "right" });
+    const newNote = page.getByRole("menuitem", { name: "新增筆記" });
+    await expect.element(newNote).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(newNote);
+    await expect.poll(() => addressOf(router)).toBe("/n/日記/未命名.md");
+    await expect.element(row("未命名.md")).toBeVisible();
+    await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
+    await expect.poll(noticeText).toBe("離線時無法改名。");
+    const name = page.getByRole("textbox", { name: "筆記名稱" });
+    expect(name.element().getAttribute("contenteditable")).toBe("false");
+    goOnline(server);
+    await expect.poll(() => textOn(server, "日記/未命名.md")).toBe("");
   });
 
   test("offline, 改名 and 搬移到… are off, saying why", async () => {
@@ -206,6 +248,33 @@ describe("offline on a Kushi server", () => {
     await userEvent.keyboard("{F2}");
     await expect.poll(noticeText).toBe("離線時無法改名。");
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
+  });
+
+  test("offline, clicking the note name says renaming waits for the connection, and it cannot be edited", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    const name = page.getByRole("textbox", { name: "筆記名稱" });
+    await userEvent.click(name);
+    await expect.poll(noticeText).toBe("離線時無法改名。");
+    expect(name.element().getAttribute("contenteditable")).toBe("false");
+    await userEvent.keyboard("乙{Enter}");
+    expect(name.element().textContent).toBe("a");
+  });
+
+  test("offline, ↑ on the text's first line moves the caret as usual, the note name not taking it", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    await userEvent.click(editor());
+    await userEvent.keyboard("{Control>}{End}{/Control}{ArrowUp}{ArrowRight}");
+    await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard("乙");
+    // The browser puts the caret at the row's start, after the heading's mark.
+    await expect.poll(editorText).toBe("# 乙甲\n");
+    expect(page.getByRole("textbox", { name: "筆記名稱" }).element().textContent).toBe("a");
   });
 
   test("back online, 改名 works again", async () => {

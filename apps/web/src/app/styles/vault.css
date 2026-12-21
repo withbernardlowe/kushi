@@ -209,6 +209,50 @@
   scrollbar-color: var(--scrollbar) transparent;
 }
 
+/* The note name above the note's text, in the text column: the column is
+   sized like the editor's (in note-body em), and the editor's own top space
+   moves above the name. */
+.note-name-column {
+  box-sizing: content-box;
+  max-inline-size: var(--measure);
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-6) 0;
+  font: var(--note-body);
+}
+
+.note-name {
+  /* paragraph-gap is in em, so it grows with the name as it does in the mock-up. */
+  margin: 0 0 var(--paragraph-gap);
+  font: var(--note-name);
+  color: var(--ink);
+  overflow-wrap: break-word;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+}
+
+/* The name itself: edited in place, with no box around it, like the note's text. */
+.note-name-field {
+  display: block;
+  outline: none;
+  caret-color: var(--ink);
+}
+
+/* A name it cannot take: said under the name in danger, the gap to the
+   text moving below the sentence. */
+.note-name:has(.note-name-field[aria-invalid="true"]) {
+  margin-block-end: 0;
+}
+
+.note-name-problem {
+  margin: var(--space-1) 0 var(--paragraph-gap);
+  font: var(--ui-section);
+  color: var(--danger);
+}
+
+.note-text-host > .kushi-editor {
+  padding-block-start: 0;
+}
+
 /* "Pick a note" and "not found": one faint sentence where the note's text
    would start. The column is sized like the editor's (in note-body em). */
 .main-hint {

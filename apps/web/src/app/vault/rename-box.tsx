@@ -3,8 +3,8 @@ import { checkEntryName, type NameProblem, splitExtension } from "@kushi/core/co
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 
-/** What the box says about a name it cannot take (TextField in docs/design-system.md). */
-const problemText = (problem: NameProblem): string =>
+/** What a name box (TextField in docs/design-system.md) says about a name it cannot take. */
+export const problemText = (problem: NameProblem): string =>
   match(problem, {
     BlankName: (): string => "名稱不能是空白。",
     NameWithSlash: () => "名稱不能有「/」或「\\」。",
@@ -21,11 +21,19 @@ type RenameBoxProps = {
   readonly others: readonly string[];
   readonly style: CSSProperties;
   /**
+   * What it names: an entry already there (the default), or something new
+   * (a folder about to be made), whose name it starts with is checked and
+   * taken too, and where leaving the box or Enter on an empty one makes
+   * nothing.
+   */
+  readonly naming?: "existing" | "new";
+  /**
    * Renaming ends: with the new name, or undefined to leave the name as it
    * is; `refocus` when it ended from the keyboard, so focus goes back to the
-   * row.
+   * row. Resolving to false, the name could not be taken after all (taken
+   * outside Kushi meanwhile): the box stays, for another name.
    */
-  readonly onEnd: (name: string | undefined, refocus: boolean) => void;
+  readonly onEnd: (name: string | undefined, refocus: boolean) => void | Promise<boolean>;
 };
 
 /**
@@ -33,16 +41,19 @@ type RenameBoxProps = {
  * the part before the extension selected (a folder's whole name). Enter renames, Esc leaves it as
  * it was, and leaving the box renames too. A name it cannot take is said
  * under the box as it is typed; Enter then does nothing, and leaving the
- * box leaves the name as it was.
+ * box leaves the name as it was. Naming something new (`naming`), it is the
+ * same box, but only Enter on a name it can take makes anything.
  */
 export const RenameBox = (props: RenameBoxProps) => {
-  const { name, wholeName = false, others, onEnd } = props;
+  const { name, wholeName = false, others, naming = "existing", onEnd } = props;
   const box = useRef<HTMLInputElement>(null);
   const messageId = useId();
   const [value, setValue] = useState(name);
   // Ending once only: Enter or Esc take the box away, which may blur it too.
   const ended = useRef(false);
-  const checked = value === name ? undefined : checkEntryName(value, others);
+  // A new name is checked unless blank (making nothing); a rename, once changed.
+  const unchecked = naming === "new" ? value.trim() === "" : value === name;
+  const checked = unchecked ? undefined : checkEntryName(value, others);
   const problem = checked?._tag === "Err" ? checked.error : undefined;
 
   useEffect(() => {
@@ -55,7 +66,15 @@ export const RenameBox = (props: RenameBoxProps) => {
   const end = (refocus: boolean, keep: boolean) => {
     if (ended.current) return;
     ended.current = true;
-    onEnd(keep || checked === undefined || checked._tag === "Err" ? undefined : value, refocus);
+    const kept = onEnd(
+      keep || checked === undefined || checked._tag === "Err" ? undefined : value,
+      refocus,
+    );
+    void kept?.then((done) => {
+      if (done) return;
+      ended.current = false;
+      box.current?.focus();
+    });
   };
 
   return (
@@ -81,7 +100,8 @@ export const RenameBox = (props: RenameBoxProps) => {
             end(true, true);
           }
         }}
-        onBlur={() => end(false, false)}
+        // Leaving a box naming something new makes nothing.
+        onBlur={() => end(false, naming === "new")}
       />
       {problem !== undefined && (
         <p id={messageId} className="file-tree-rename-problem">
