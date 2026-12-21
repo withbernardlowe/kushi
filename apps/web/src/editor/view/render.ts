@@ -51,6 +51,13 @@ export const TASK_MARK_CLASS = "kushi-task-mark";
  */
 export const SOURCE_ATTRIBUTE = "data-show-source";
 
+/**
+ * Set on the line element the selection's focus is on. A heading shows its
+ * level marker only there, and only while the editor has focus (see
+ * editor.css).
+ */
+export const CARET_LINE_ATTRIBUTE = "data-caret-line";
+
 /** Set on a checked task's line element, whose text steps back to ink-meta. */
 export const CHECKED_ATTRIBUTE = "data-checked";
 
@@ -489,8 +496,9 @@ const placeChildren = (parent: HTMLElement, children: readonly HTMLElement[]): v
 /**
  * Shows the raw `#`s of the headings, and the raw `- [ ]` of the tasks, the
  * selection reaches into (see `linesShowingSource`), so the selected marks
- * are drawn selected, and the level marker or box on every other one. Both
- * hang outside the text, so nothing moves.
+ * are drawn selected, and the box on every other task. Marks the line the
+ * selection's focus is on, whose heading, if it is one, shows its level
+ * marker. Both hang outside the text, so nothing moves.
  */
 export const showLineSource = (root: HTMLElement, note: NoteText, selection: Selection): void => {
   const lineElements = lineElementsOf(root);
@@ -503,6 +511,13 @@ export const showLineSource = (root: HTMLElement, note: NoteText, selection: Sel
     if (!elements.has(shown)) shown.removeAttribute(SOURCE_ATTRIBUTE);
   }
   for (const element of elements) element.setAttribute(SOURCE_ATTRIBUTE, "");
+  const caretLine =
+    lineElements[selection.focus.line] ?? panic(`the editor has no line ${selection.focus.line}`);
+  for (const marked of root.querySelectorAll(`.${LINE_CLASS}[${CARET_LINE_ATTRIBUTE}]`)) {
+    if (marked !== caretLine) marked.removeAttribute(CARET_LINE_ATTRIBUTE);
+  }
+  if (!caretLine.hasAttribute(CARET_LINE_ATTRIBUTE))
+    caretLine.setAttribute(CARET_LINE_ATTRIBUTE, "");
 };
 
 /**
