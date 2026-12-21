@@ -56,7 +56,7 @@ describe("links in list items", () => {
     const description = describeLine("  - 讀 [書](https://a.com) 和 https://b.com");
     expect(description.kind).toBe("list-item");
     expect(description.spans.slice(0, 2).map((span) => span.role)).toEqual([
-      "line-mark",
+      "bullet-mark",
       "hanging-space",
     ]);
     expect(urls("  - 讀 [書](https://a.com) 和 https://b.com")).toEqual([
