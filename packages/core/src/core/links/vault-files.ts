@@ -11,6 +11,7 @@ import {
 import { buildLinkIndex, type LinkIndex } from "./link-resolve.ts";
 import { countNames } from "./link-text.ts";
 import { buildMatchIndex, type MatchIndex } from "./match-index.ts";
+import { searchKey } from "./search-key.ts";
 
 /**
  * Where a name a file can be linked by comes from. Only its file name for
@@ -24,6 +25,8 @@ export type LinkName = {
   readonly source: LinkNameSource;
   /** `text` as matched, worked out once per listing rather than on each key. */
   readonly key: string;
+  /** `text` as searched (`searchKey`), worked out once per listing. */
+  readonly searchKey: string;
 };
 
 /** A file a link can point to, with every name it can be found by. */
@@ -32,6 +35,8 @@ export type LinkTarget = {
   readonly names: readonly LinkName[];
   /** `path` as matched (a note's without `.md`), worked out once per listing. */
   readonly pathKey: string;
+  /** `path` as searched (`searchKey`, a note's without `.md`), worked out once per listing. */
+  readonly pathSearchKey: string;
 };
 
 /**
@@ -52,13 +57,14 @@ export type VaultFiles = {
 
 const linkNameOfFile = (fileName: string): LinkName => {
   const text = withoutNoteExtension(fileName);
-  return { text, source: "fileName", key: matchKey(text) };
+  return { text, source: "fileName", key: matchKey(text), searchKey: searchKey(text) };
 };
 
 const targetAt = (path: NotePath): LinkTarget => ({
   path,
   names: [linkNameOfFile(nameOf(path))],
   pathKey: matchKey(withoutNoteExtension(path)),
+  pathSearchKey: searchKey(withoutNoteExtension(path)),
 });
 
 const filesIn = (entries: readonly VaultEntry[]): LinkTarget[] =>

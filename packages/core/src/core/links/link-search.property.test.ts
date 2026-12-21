@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { childPath, type VaultEntry } from "../vault/index.ts";
 import { createLinkSearch, SUGGESTION_LIMIT, vaultFilesOf } from "./index.ts";
 
-/** Pieces names and queries are made of: full-width and half-width, cases, Chinese, spaces. */
+/** Pieces names and queries are made of: full-width and half-width, cases, Chinese, spaces, punctuation. */
 const piece = fc.constantFrom(
   "a",
   "A",
@@ -16,6 +16,8 @@ const piece = fc.constantFrom(
   "記",
   "日記",
   " ",
+  "-",
+  "・",
   "é",
   "é",
 );
@@ -69,7 +71,21 @@ const typing = fc.array(fc.oneof(piece, fc.constant("⌫")), { maxLength: 12 }).
 const filesOf = (entries: readonly VaultEntry[]): string[] =>
   entries.flatMap((entry) => (entry.kind === "folder" ? filesOf(entry.children) : [entry.path]));
 
-const fold = (raw: string) => raw.normalize("NFKC").toLowerCase();
+/** A text as searched: NFKC, without case, punctuation or whitespace. */
+const fold = (raw: string) =>
+  raw
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\p{P}\s]/gu, "");
+
+/** What is typed, split into terms at whitespace, each folded. */
+const termsOf = (query: string): string[] =>
+  query
+    .normalize("NFKC")
+    .toLowerCase()
+    .split(/\s+/u)
+    .map(fold)
+    .filter((term) => term !== "");
 
 describe("link suggestions, for any vault and any typing", () => {
   test("searching after each key gives what searching afresh gives", () => {
@@ -88,9 +104,7 @@ describe("link suggestions, for any vault and any typing", () => {
     fc.assert(
       fc.property(tree, text(6), (entries, query) => {
         const suggestions = createLinkSearch(vaultFilesOf(entries)).search(query);
-        const terms = fold(query)
-          .split(/\s+/u)
-          .filter((term) => term !== "");
+        const terms = termsOf(query);
         const matching = filesOf(entries).filter((path) => {
           const where = fold(path.replace(/\.md$/u, ""));
           return terms.every((term) => where.includes(term));
@@ -112,9 +126,7 @@ describe("link suggestions, for any vault and any typing", () => {
         for (const query of queries) {
           const found = typed.search(query);
           expect(found).toEqual(createLinkSearch(files, { notesOnly: true }).search(query));
-          const terms = fold(query)
-            .split(/\s+/u)
-            .filter((term) => term !== "");
+          const terms = termsOf(query);
           const matching = filesOf(entries).filter(
             (path) =>
               path.endsWith(".md") &&
@@ -130,9 +142,7 @@ describe("link suggestions, for any vault and any typing", () => {
   test("what is marked holds the terms, in the name and the folder as shown, and only them", () => {
     fc.assert(
       fc.property(tree, text(6), (entries, query) => {
-        const terms = fold(query)
-          .split(/\s+/u)
-          .filter((term) => term !== "");
+        const terms = termsOf(query);
         for (const suggestion of createLinkSearch(vaultFilesOf(entries)).search(query)) {
           const { path } = suggestion.target;
           const fields = [

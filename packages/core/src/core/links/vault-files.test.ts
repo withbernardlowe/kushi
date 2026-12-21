@@ -40,6 +40,11 @@ describe("whether a note has the name typed", () => {
     expect(hasNoteNamed(files, "")).toBe(false);
   });
 
+  test("punctuation and spaces count, though a search does not match them", () => {
+    expect(hasNoteNamed(files, "會議記錄1210")).toBe(false);
+    expect(hasNoteNamed(files, "會議記錄 1210")).toBe(false);
+  });
+
   test("letters in another case or width are the same name", () => {
     expect(hasNoteNamed(files, "today")).toBe(true);
     expect(hasNoteNamed(files, "abc")).toBe(true);

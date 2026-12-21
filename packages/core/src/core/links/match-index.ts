@@ -1,14 +1,14 @@
 import type { LinkTarget } from "./vault-files.ts";
 
 /**
- * Every name and path key of a listing written one after another into a
+ * Every name and path search key of a listing written one after another into a
  * single string, each followed by a line break. Finding a term is then a
  * single string search over the whole listing rather than one per file,
  * which keeps a scan of 100,000 files within a frame.
  */
 export type MatchIndex = {
   readonly text: string;
-  /** Where each field (a name key or a path key) starts in `text`, in order. */
+  /** Where each field (a name or path search key) starts in `text`, in order. */
   readonly fieldStarts: Int32Array;
   /** Which target each field belongs to. */
   readonly fieldTargets: Int32Array;
@@ -52,11 +52,13 @@ export const buildMatchIndex = (targets: readonly LinkTarget[]): MatchIndex => {
   };
   targets.forEach((target, index) => {
     targetFields[index] = field;
-    target.names.forEach((name, nameIndex) => add(name.key, index, nameIndex, name.text.length));
-    add(target.pathKey, index, PATH_FIELD, 0);
+    target.names.forEach((name, nameIndex) =>
+      add(name.searchKey, index, nameIndex, name.text.length),
+    );
+    add(target.pathSearchKey, index, PATH_FIELD, 0);
   });
   targetFields[targets.length] = field;
-  // Terms never hold whitespace, so none can run from one field into the next.
+  // Neither terms nor fields hold whitespace, so no term can run from one field into the next.
   return {
     text: `${keys.join("\n")}\n`,
     fieldStarts,

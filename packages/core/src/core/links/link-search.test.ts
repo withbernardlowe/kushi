@@ -138,6 +138,42 @@ describe("link suggestions", () => {
     expect(shown.toSorted()).toEqual(["aaa.jpeg", "想法"].toSorted());
   });
 
+  test("punctuation is not matched: a date found by its digits alone", () => {
+    expect(search(["2026-12-12.md", "2026-12-21.md"], "20261212")).toEqual(["2026-12-12.md"]);
+    expect(search(["2026-12-12.md", "2026-11-11.md"], "1212")).toEqual(["2026-12-12.md"]);
+  });
+
+  test("Chinese and full-width punctuation is not matched either", () => {
+    expect(search(["讀書會・筆記.md", "讀書會.md"], "會筆")).toEqual(["讀書會・筆記.md"]);
+    expect(search(["會議（草稿）、定稿.md"], "草稿定稿")).toEqual(["會議（草稿）、定稿.md"]);
+    expect(search(["2026－12－12.md"], "2026-12-12")).toEqual(["2026－12－12.md"]);
+  });
+
+  test("a slash typed is not matched: a date typed with slashes, and a folder with its name", () => {
+    expect(search(["日記/2026-12-12.md", "2026-12-21.md"], "2026/12/12")).toEqual([
+      "日記/2026-12-12.md",
+    ]);
+    expect(search(["日記/2026-12-12.md", "2026-12-12.md"], "日記/2026")).toEqual([
+      "日記/2026-12-12.md",
+    ]);
+  });
+
+  test("spaces in a name are not matched, while spaces typed still split terms", () => {
+    expect(search(["my note.md", "my other note.md"], "mynote")).toEqual(["my note.md"]);
+    expect(search(["讀書會筆記.md", "讀書.md"], "讀 筆")).toEqual(["讀書會筆記.md"]);
+  });
+
+  test("letters are still matched in order, not skipped over", () => {
+    expect(search(["讀書會筆記.md"], "讀筆")).toEqual([]);
+  });
+
+  test("a name starting with the digits typed comes first", () => {
+    expect(search(["備忘 2026-12-12.md", "2026-12-12 會議.md"], "20261212")).toEqual([
+      "2026-12-12 會議.md",
+      "備忘 2026-12-12.md",
+    ]);
+  });
+
   test("dot files and what is in dot folders never show", () => {
     expect(search([".obsidian/app.json", ".DS_Store", "a/.hidden.md", "a/b.md"], "")).toEqual([
       "a/b.md",
@@ -237,6 +273,13 @@ describe("what matched in each suggestion", () => {
 
   test("a file other than a note is marked in its whole name", () => {
     expect(matched(["photo.jpeg"], "o.jp")).toEqual(["phot[o.jp]eg | "]);
+  });
+
+  test("punctuation and spaces between what matched are marked with it, not those around it", () => {
+    expect(matched(["2026-12-12.md"], "20261212")).toEqual(["[2026-12-12] | "]);
+    expect(matched(["(2026-12-12).md"], "1212")).toEqual(["(2026-[12-12]) | "]);
+    expect(matched(["my note.md"], "mynote")).toEqual(["[my note] | "]);
+    expect(matched(["日記/2026-12-12.md"], "2026/12/12")).toEqual(["[2026-12-12] | 日記"]);
   });
 
   test("nothing typed: nothing marked", () => {
