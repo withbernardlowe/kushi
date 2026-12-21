@@ -12,20 +12,19 @@ import {
 } from "@kushi/core/core/links/index.ts";
 import { recentToShow } from "@kushi/core/core/recent-notes/index.ts";
 import {
-  type CreateNoteError,
   folderOf,
   isNote,
   type NameProblem,
   newNotePath,
   type NotePath,
-  nameOf,
   notePathOf,
   type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent, MATCH_CLASS } from "../../editor/view/index.ts";
 import { match, type Result } from "@kushi/core/lib/result/index.ts";
-import { type Notices, useNotices } from "../notice/notices.ts";
+import { useNotices } from "../notice/notices.ts";
+import { showNotCreated } from "../vault/not-created.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVault } from "../vault/vault-context.ts";
@@ -62,22 +61,6 @@ const problemText = (problem: NameProblem): string =>
     DotName: () => "名稱不能以「.」開頭。",
     NameTaken: ({ taken }) => `已經有「${withoutNoteExtension(taken)}」。`,
   });
-
-/** Says the note at `path` was not created; it stays until closed. */
-const showNotCreated = (notices: Notices, path: NotePath, error: CreateNoteError) => {
-  const key = `not-created:${path}`;
-  const why = match(error, {
-    AlreadyExists: (): string => "那裡已經有同名的檔案，",
-    FileNotFound: () => "它的目錄位置上有一個檔案，",
-    VaultAccessFailed: () => "",
-  });
-  notices.show({
-    key,
-    tone: "warn",
-    text: `${why}「${withoutNoteExtension(nameOf(path))}」沒有建立。`,
-    actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
-  });
-};
 
 /** `text`, what matched in it bold. */
 const Marked = (props: { readonly text: string; readonly ranges: readonly MatchRange[] }) =>

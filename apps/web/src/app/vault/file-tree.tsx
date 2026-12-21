@@ -1,4 +1,4 @@
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -19,6 +19,7 @@ import {
   type NotePath,
   parseNotePath,
   splitExtension,
+  untitledNotePath,
   type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
@@ -45,6 +46,7 @@ import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts
 import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { useNotices } from "../notice/notices.ts";
+import { showNotCreated } from "./not-created.ts";
 import { OFFLINE_RENAME, useMovingWaits, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
@@ -343,6 +345,9 @@ type Opened = {
 /** How many files an import into a vault on a server sends at once. */
 const SERVER_IMPORT_CONCURRENCY = 4;
 
+/** How many 未命名 names 新增筆記 tries, each taken outside Kushi meanwhile, before it gives up. */
+const NEW_NOTE_ATTEMPTS = 5;
+
 export const FileTree = () => {
   const vault = useVault();
   const listing = useVaultListing();
@@ -403,7 +408,8 @@ export const FileTree = () => {
   useEffect(() => () => pendingMenu.current?.abort(), []);
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
-  const { clock } = useSaving();
+  const { clock, openNotes } = useSaving();
+  const navigate = useNavigate();
   const navRef = useRef<HTMLElement>(null);
   /**
    * Where files dragged in from the computer would go, while they are over
@@ -513,6 +519,52 @@ export const FileTree = () => {
       setOpened((state) => ({ ...state, folders: new Set([...state.folders, folder]) }));
     }
     setNewFolder({ in: folder });
+  };
+
+  /**
+   * Makes a note in `folder` (the root when undefined) under the first free
+   * 未命名 name and opens it, the folders above it open, its note name to be
+   * typed. A name taken outside Kushi since the vault was listed is listed
+   * again and the next one tried, a few times at most. Offline on a remote
+   * vault the note is made all the same (ADR 0011), but cannot be named:
+   * the caret goes to its text, and a notice says why.
+   */
+  const startNewNote = async (folder: NotePath | undefined) => {
+    setMenu(undefined);
+    const tried: NotePath[] = [];
+    for (let attempt = 0; attempt < NEW_NOTE_ATTEMPTS; attempt += 1) {
+      const path = untitledNotePath(folder, listing.tree() ?? [], tried);
+      const made = await vault.createNote(path, "");
+      if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
+        tried.push(path);
+        await listing.list();
+        continue;
+      }
+      if (made._tag === "Err") {
+        showNotCreated(notices, path, made.error);
+        return;
+      }
+      setOpened((state) => ({
+        ...state,
+        folders: new Set([...state.folders, ...foldersAbove(path)]),
+      }));
+      void listing.list();
+      if (movingWaits) {
+        openNotes.focusOnceOpen(path);
+        sayMovingWaits();
+      } else {
+        openNotes.editNameOnceOpen(path);
+      }
+      void navigate({ to: "/n/$", params: { _splat: path } });
+      return;
+    }
+    const key = "new-note-failed";
+    notices.show({
+      key,
+      tone: "warn",
+      text: "「未命名」的名稱都被佔用了，筆記沒有建立。",
+      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
+    });
   };
 
   /** Says the folder at `path` was not made, and why; it stays until closed. */
@@ -693,6 +745,7 @@ export const FileTree = () => {
 
   const menuGroupsFor = (target: MenuTarget) =>
     menuGroups(target, {
+      newNote: (folder) => void startNewNote(folder),
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
