@@ -24,10 +24,10 @@ import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
+import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { MoreMenu } from "./more-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
-import { QuickSwitcher } from "./quick-switcher.tsx";
-import { useGlobalShortcut } from "./shortcuts.ts";
+import { QuickSwitcher, type QuickSwitcherMode } from "./quick-switcher.tsx";
 import { useSidebarOpen } from "./sidebar-open.ts";
 import { StopSyncDialog } from "./stop-sync-dialog.tsx";
 import { SyncStatus } from "./sync-status.tsx";
@@ -51,10 +51,9 @@ export const VaultShell = (props: {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
-  useGlobalShortcut("toggleSidebar", toggleSidebar);
-  const [switching, setSwitching] = useState(false);
-  const openSwitcher = useCallback(() => setSwitching(true), []);
-  useGlobalShortcut("quickSwitcher", openSwitcher);
+  /** How the quick switcher is open: matching notes, or commands (the command palette). */
+  const [switching, setSwitching] = useState<QuickSwitcherMode | undefined>(undefined);
+  const openSwitcher = useCallback(() => setSwitching("notes"), []);
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   const navigate = useNavigate();
@@ -140,6 +139,14 @@ export const VaultShell = (props: {
   // The shell is made again for each vault, so an import belongs to the vault it runs in.
   const [importRun] = useState(createImportRun);
   useConfirmLeavingWhileImporting(importRun);
+  /** What each command does here; one left out cannot run now (commands.ts). */
+  const actions: CommandActions = {
+    toggleSidebar,
+    quickSwitcher: openSwitcher,
+    commandPalette: () => setSwitching("commands"),
+    print: () => window.print(),
+  };
+  useCommandShortcuts(actions);
   return (
     <VaultContext value={props.vault}>
       <ImportRunContext value={importRun}>
@@ -183,7 +190,11 @@ export const VaultShell = (props: {
           </main>
         </div>
         <NoticeArea notices={notices} immersed={immersed} />
-        <QuickSwitcher open={switching} onClose={() => setSwitching(false)} />
+        <QuickSwitcher
+          mode={switching}
+          commands={actions}
+          onClose={() => setSwitching(undefined)}
+        />
         {remote !== undefined && settingOfflineAccess && (
           <OfflineAccessDialog
             vaultName={props.vault.name}

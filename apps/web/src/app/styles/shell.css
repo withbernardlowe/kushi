@@ -441,6 +441,13 @@
   color: var(--ink-muted);
 }
 
+/* A command's shortcut, at the end of its row as in a menu (.menu-shortcut). */
+.quick-switcher-shortcut {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+}
+
 /* The row creating a note: last, a line between it and the notes above. */
 .quick-switcher-create {
   &:not(:first-child) {

@@ -7,4 +7,14 @@ export {
 } from "./matching.ts";
 export { shortcutLabel } from "./label.ts";
 export { problemsOf } from "./problems.ts";
-export { type CommandName, type Platform, type Shortcut, shortcuts } from "./shortcuts.ts";
+export { findCommands, type FoundCommand } from "./command-search.ts";
+export {
+  type Command,
+  commandNames,
+  type CommandName,
+  commands,
+  commandTitle,
+  shortcutOf,
+  shortcutsOf,
+} from "./commands.ts";
+export { type Platform, type Shortcut } from "./shortcuts.ts";

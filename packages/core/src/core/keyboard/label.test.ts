@@ -6,6 +6,7 @@ describe("how a shortcut is shown in a menu", () => {
     expect(shortcutLabel("quickSwitcher", "apple")).toBe("⌘O");
     expect(shortcutLabel("toggleSidebar", "apple")).toBe("⌘⇧\\");
     expect(shortcutLabel("showShortcuts", "apple")).toBe("⌘/");
+    expect(shortcutLabel("commandPalette", "apple")).toBe("⌘P");
   });
 
   test("elsewhere, in words joined by +", () => {
@@ -16,5 +17,10 @@ describe("how a shortcut is shown in a menu", () => {
 
   test("a shortcut with more than one binding is shown by its first", () => {
     expect(shortcutLabel("redo", "other")).toBe("Ctrl+Shift+Z");
+  });
+
+  test("a command with no shortcut shows none", () => {
+    expect(shortcutLabel("print", "apple")).toBe("");
+    expect(shortcutLabel("print", "other")).toBe("");
   });
 });
