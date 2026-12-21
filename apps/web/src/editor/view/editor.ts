@@ -313,7 +313,7 @@ export const mountEditor = (
 
   /**
    * Where a caret move ends when the editor makes it itself: into or inside
-   * the opening mark of a heading or task, where every column is one stop,
+   * the opening mark of a heading, task or list item, where every column is one stop,
    * and Home on its first visual row. Undefined leaves the move to the browser.
    */
   const motionTarget = (motion: Motion, selection: Selection): Position | undefined => {

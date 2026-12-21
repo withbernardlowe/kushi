@@ -45,9 +45,17 @@ export const HEADING_MARK_CLASS = "kushi-heading-mark";
 export const TASK_MARK_CLASS = "kushi-task-mark";
 
 /**
- * Set on a heading's or a task's line element while the caret is at its
- * start or the selection covers its opening mark: the raw `#`s or `- [ ]`
- * show instead of the level marker or the box.
+ * Holds an unordered list item's raw marker (`-`, `*`, `+`) with the indent
+ * before it. Drawn as a bullet hanging where the marker would (see
+ * editor.css).
+ */
+export const BULLET_MARK_CLASS = "kushi-bullet-mark";
+
+/**
+ * Set on the line element of a heading, a task or an unordered list item
+ * while the caret is at its start or the selection covers its opening mark:
+ * the raw `#`s, `- [ ]` or `-` show instead of the level marker, the box or
+ * the bullet.
  */
 export const SOURCE_ATTRIBUTE = "data-show-source";
 
@@ -218,6 +226,8 @@ const renderSpan = (text: string, span: Span, inCode: boolean): Node => {
       return hanging(raw, HEADING_MARK_CLASS);
     case "line-mark":
       return hangingAt(hanging(raw, LINE_MARK_CLASS), span);
+    case "bullet-mark":
+      return hanging(raw, BULLET_MARK_CLASS);
     case "task-mark":
       return hanging(raw, TASK_MARK_CLASS);
     case "hanging-space":

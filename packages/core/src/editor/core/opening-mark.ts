@@ -1,7 +1,7 @@
 /**
- * Opening marks: the hanging source a heading or a task line starts with
- * (see `textOpeningMarkEnd`), drawn as something else until the caret
- * reaches it. How the caret moves through them, and which lines show theirs.
+ * Opening marks: the hanging source a heading, a task or an unordered list
+ * item starts with (see `textOpeningMarkEnd`), drawn as something else
+ * until the caret reaches it. How the caret moves through them, and which lines show theirs.
  */
 import { textOpeningMarkEnd } from "./line-description.ts";
 import { describeNoteLine, noteContextOf } from "./note-context.ts";
@@ -10,8 +10,8 @@ import { comparePositions, orderedRange, type Position, type Selection } from ".
 
 /**
  * Where the opening mark of line `line` of `note` ends, or undefined when
- * the line is neither a heading nor a task. A `#` or `- [ ]` line inside a
- * block (a code block or the frontmatter) has none.
+ * the line is neither a heading, a task nor an unordered list item. A `#`
+ * or `- ` line inside a block (a code block or the frontmatter) has none.
  */
 export const openingMarkEnd = (note: NoteText, line: number): number | undefined => {
   const markEnd = textOpeningMarkEnd(lineText(note, line));
@@ -23,7 +23,7 @@ export const openingMarkEnd = (note: NoteText, line: number): number | undefined
  * Where ArrowLeft (backward) or ArrowRight (forward) moves the caret from
  * `position` when the move ends inside an opening mark (up to the start of
  * the line's text): every column of the mark is one stop, and forward from
- * the end of a line enters the heading or task after it at column 0.
+ * the end of a line enters the heading, task or list item after it at column 0.
  * Undefined for every other move, which the browser makes.
  */
 export const stepInOpeningMark = (
@@ -45,7 +45,7 @@ export const stepInOpeningMark = (
 
 /**
  * Where Home moves the caret from `position` on the first visual line of a
- * heading or task: from its text to the start of the text, and from there
+ * line with an opening mark: from its text to the start of the text, and from there
  * or from inside the mark to column 0. Undefined when the line has no
  * opening mark.
  */
@@ -65,8 +65,9 @@ const isEmbedOnlyLine = (note: NoteText, line: number): boolean =>
 
 /**
  * The lines that show their hidden source: a heading's `#`s instead of the
- * level marker, a task's `- [ ]` instead of the box, a line of embeds
- * only's source. A heading or task shows it when its mark has the caret
+ * level marker, a task's `- [ ]` instead of the box, an unordered item's
+ * `-` instead of the bullet, a line of embeds only's source. A line with an
+ * opening mark shows it when its mark has the caret
  * (the selection's focus) in or right after it, or is covered by the
  * selection, even in part; a line of embeds only when the selection
  * reaches onto it at all. In order.

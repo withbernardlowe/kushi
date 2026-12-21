@@ -36,7 +36,7 @@ describe("snapshotOf", () => {
       {
         kind: { kind: "list-item", level: 1 },
         spans: [
-          { from: 0, to: 1, role: "line-mark", styles: [] },
+          { from: 0, to: 1, role: "bullet-mark", styles: [] },
           { from: 1, to: 2, role: "hanging-space", styles: [] },
           plain(2, 3),
         ],

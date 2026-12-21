@@ -178,6 +178,7 @@
 }
 
 .kushi-line-mark,
+.kushi-bullet-mark,
 .kushi-hanging-space {
   --hang-start: var(--list-text-start);
 
@@ -191,10 +192,48 @@
   --hang-start: calc(var(--hang-level) * var(--indent));
 }
 
-.kushi-line-mark {
+.kushi-line-mark,
+.kushi-bullet-mark {
   inset-inline-end: calc(100% - var(--hang-start) + var(--marker-gap));
   color: var(--ink-faint);
+}
+
+.kushi-line-mark {
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Bullets: an unordered item's raw `-`, `*` or `+` hangs where the marker
+ * would, but stays hidden behind an ink-faint dot drawn by ::before, its
+ * right edge on the marker's and centred on the first line. It is a
+ * proportion of the font size (bullet-size), so it scales with the text.
+ * With the caret at the item's start, or a selection over the marker, the
+ * faint source shows instead (data-show-source, as for tasks); both hang
+ * outside the text, so switching moves nothing.
+ */
+.kushi-bullet-mark {
+  visibility: hidden;
+}
+
+.kushi-bullet-mark::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--bullet-size);
+  block-size: var(--bullet-size);
+  margin-block: auto;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  visibility: visible;
+  content: "";
+}
+
+.kushi-line[data-show-source] > .kushi-bullet-mark {
+  visibility: visible;
+}
+
+.kushi-line[data-show-source] > .kushi-bullet-mark::before {
+  display: none;
 }
 
 .kushi-hanging-space {

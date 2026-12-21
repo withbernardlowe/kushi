@@ -34,6 +34,7 @@ import {
 } from "./link-suggestions.ts";
 import {
   BOX_CLASSES,
+  BULLET_MARK_CLASS,
   CHECKED_ATTRIBUTE,
   EMBED_ONLY_ATTRIBUTE,
   EXPANDED_ATTRIBUTE,
@@ -259,6 +260,7 @@ const ROLE_CLASSES: readonly (readonly [string, SpanRole])[] = [
   [MARK_CLASS, "mark"],
   [HEADING_MARK_CLASS, "heading-mark"],
   [LINE_MARK_CLASS, "line-mark"],
+  [BULLET_MARK_CLASS, "bullet-mark"],
   [TASK_MARK_CLASS, "task-mark"],
   [HANGING_SPACE_CLASS, "hanging-space"],
 ];

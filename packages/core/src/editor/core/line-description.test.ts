@@ -350,7 +350,7 @@ describe("describing a line for rendering", () => {
         level: 1,
         marker: { from: 0, to: 1 },
         spans: [
-          { from: 0, to: 1, role: "line-mark", styles: [] },
+          { from: 0, to: 1, role: "bullet-mark", styles: [] },
           { from: 1, to: 2, role: "hanging-space", styles: [] },
           { from: 2, to: 4, role: "text", styles: [] },
         ],
@@ -404,9 +404,9 @@ describe("describing a line for rendering", () => {
       expect(listIndentUnit([])).toBe(2);
     });
 
-    test("an item's marker and the indent before it are one line mark", () => {
+    test("an unordered item's marker and the indent before it are one bullet mark", () => {
       expect(describeLine("  * 二").spans.slice(0, 2)).toEqual([
-        { from: 0, to: 3, role: "line-mark", styles: [] },
+        { from: 0, to: 3, role: "bullet-mark", styles: [] },
         { from: 3, to: 4, role: "hanging-space", styles: [] },
       ]);
     });

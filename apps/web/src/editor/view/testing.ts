@@ -35,6 +35,7 @@ const TOKENS: Readonly<Record<string, string>> = {
   "--marker-gap": "0.5em",
   "--task-box": "0.8em",
   "--task-check-stroke": "1.5px",
+  "--bullet-size": "0.3em",
   "--radius-xs": "2px",
   "--radius-sm": "3px",
   "--space-1": "4px",

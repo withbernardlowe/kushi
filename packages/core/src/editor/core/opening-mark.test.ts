@@ -133,7 +133,6 @@ describe("a task's opening mark", () => {
   test("is its indent, marker, box and the spaces after it", () => {
     expect(openingMarkEnd(note, 1)).toBe(6);
     expect(openingMarkEnd(note, 2)).toBe(8);
-    expect(openingMarkEnd(parseNoteText("- 清單"), 0)).toBeUndefined();
     expect(openingMarkEnd(note, 4)).toBeUndefined();
   });
 
@@ -159,6 +158,47 @@ describe("a task's opening mark", () => {
     expect(linesShowingSource(note, caret(1, 6))).toEqual([1]);
     expect(linesShowingSource(note, caret(1, 7))).toEqual([]);
     expect(linesShowingSource(note, range([0, 1], [2, 9]))).toEqual([1, 2]);
+    expect(linesShowingSource(note, caret(4, 0))).toEqual([]);
+  });
+});
+
+describe("an unordered list item's opening mark", () => {
+  const note = parseNoteText("正文\n- 一\n  * 二\n+\t三\n1. 有序\n   續行\n```\n- 程式碼\n```");
+
+  test("is its indent, marker and the spaces after it, for -, * and +", () => {
+    expect(openingMarkEnd(note, 1)).toBe(2);
+    expect(openingMarkEnd(note, 2)).toBe(4);
+    expect(openingMarkEnd(note, 3)).toBe(2);
+  });
+
+  test("an ordered item, a continuation line and a list line in a code block have none", () => {
+    expect(openingMarkEnd(note, 4)).toBeUndefined();
+    expect(openingMarkEnd(note, 5)).toBeUndefined();
+    expect(openingMarkEnd(note, 7)).toBeUndefined();
+  });
+
+  test("in a quote, it starts at the line start and ends after the marker's spaces", () => {
+    expect(openingMarkEnd(parseNoteText("> - 引用"), 0)).toBe(4);
+  });
+
+  test("the caret stops at every column of it, and Home goes to the text, then the line start", () => {
+    expect(stepInOpeningMark(note, { line: 2, column: 4 }, "backward")).toEqual({
+      line: 2,
+      column: 3,
+    });
+    expect(stepInOpeningMark(note, { line: 0, column: 2 }, "forward")).toEqual({
+      line: 1,
+      column: 0,
+    });
+    expect(lineStart("- 清單", 4)).toBe(2);
+    expect(lineStart("- 清單", 2)).toBe(0);
+  });
+
+  test("shows its source with the caret in it or a selection over it", () => {
+    expect(linesShowingSource(note, caret(1, 0))).toEqual([1]);
+    expect(linesShowingSource(note, caret(1, 2))).toEqual([1]);
+    expect(linesShowingSource(note, caret(1, 3))).toEqual([]);
+    expect(linesShowingSource(note, range([1, 3], [2, 5]))).toEqual([2]);
     expect(linesShowingSource(note, caret(4, 0))).toEqual([]);
   });
 });
