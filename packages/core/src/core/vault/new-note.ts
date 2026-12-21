@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "../../lib/result/index.ts";
 import { checkEntryName, NameTaken, type NameProblem } from "./entry-name.ts";
+import { entriesIn } from "./file-tree.ts";
 import { matchKey } from "./match-key.ts";
 import { childPath, folderOf, isNote, nameOf, type NotePath } from "./note-path.ts";
 import type { VaultEntry } from "./vault.ts";
@@ -25,7 +26,7 @@ export const newNotePath = (
   const segments = trimmed.split("/");
   const last = segments.pop() ?? "";
   let folder = trimmed.includes("/") || current === undefined ? undefined : folderOf(current);
-  let children = folder === undefined ? tree : childrenOf(tree, folder);
+  let children = entriesIn(tree, folder);
   for (const segment of segments) {
     const existing = children.find((child) => sameName(child.name, segment));
     if (existing?.kind === "folder") {
@@ -47,17 +48,6 @@ export const newNotePath = (
   return ok(childPath(folder, checked.value));
 };
 
-/** What is in the folder at `folder` of `tree`; nothing when it is not there. */
-const childrenOf = (tree: readonly VaultEntry[], folder: NotePath): readonly VaultEntry[] => {
-  let children = tree;
-  for (const segment of folder.split("/")) {
-    const found = children.find((child) => child.kind === "folder" && child.name === segment);
-    if (found?.kind !== "folder") return [];
-    children = found.children;
-  }
-  return children;
-};
-
 /** The name a note made from the file tree's 新增筆記 has until it is named. */
 const UNTITLED = "未命名";
 
@@ -72,7 +62,7 @@ export const untitledNotePath = (
   tree: readonly VaultEntry[],
   tried: readonly NotePath[] = [],
 ): NotePath => {
-  const inFolder = folder === undefined ? tree : childrenOf(tree, folder);
+  const inFolder = entriesIn(tree, folder);
   const taken = new Set(
     [...inFolder.map((entry) => entry.name), ...tried.map((path) => nameOf(path))].map(matchKey),
   );

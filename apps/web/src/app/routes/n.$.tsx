@@ -103,8 +103,8 @@ type VaultServices = {
   readonly openNotes: Pick<OpenNotes, "keepUnwritten" | "forgetUnwritten" | "takeUnwritten">;
   /** Adds the note's editor at `path` for edits from outside it; returns a function that removes it. */
   readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
-  /** Focuses the note name above the editor: ↑ on the note's first row. */
-  readonly focusNoteName: () => void;
+  /** Focuses the note name above the editor: ↑ on the note's first row. Returns whether it did. */
+  readonly focusNoteName: () => boolean;
 };
 
 const saveFailedKey = (path: NotePath) => `save-failed:${path}`;
@@ -497,7 +497,7 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         open: (at) => void router.navigate({ to: "/n/$", params: { _splat: at } }),
         openNotes,
         addOpenNote: openNotes.add,
-        focusNoteName: () => name.current?.focusAtEnd(),
+        focusNoteName: () => name.current?.focusAtEnd() ?? false,
       },
     );
   }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);

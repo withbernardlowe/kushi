@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { childPath, type VaultEntry, visibleTree } from "./index.ts";
+import { childPath, entriesIn, type VaultEntry, visibleTree } from "./index.ts";
 
 const file = (path: string): VaultEntry => ({
   kind: "file",
@@ -91,5 +91,25 @@ describe("the file tree as shown, for any tree", () => {
         expect(count(visibleTree(tree))).toBe(count(tree));
       }),
     );
+  });
+});
+
+describe("what is in a folder of the tree", () => {
+  const tree = [
+    folder("日記", [folder("日記/舊", [file("日記/舊/a.md")]), file("日記/b.md")]),
+    file("c.md"),
+  ];
+
+  test("is the tree itself at the top", () => {
+    expect(names(entriesIn(tree, undefined))).toEqual(["日記", "c.md"]);
+  });
+
+  test("is found at any level", () => {
+    expect(names(entriesIn(tree, childPath(undefined, "日記/舊")))).toEqual(["a.md"]);
+  });
+
+  test("is nothing where no folder is", () => {
+    expect(entriesIn(tree, childPath(undefined, "c.md"))).toEqual([]);
+    expect(entriesIn(tree, childPath(undefined, "日記/新"))).toEqual([]);
   });
 });

@@ -122,10 +122,11 @@ export type EditorOptions = {
   /**
    * Called when ↑ (no Shift) is pressed with the caret on the note's first
    * visual row, where the browser would only move it to the row's start:
-   * the way out of the editor above it (to the note name). Without it, the
+   * the way out of the editor above it (to the note name). It returns
+   * whether it took the caret away; when it did not, or without it, the
    * browser moves the caret as usual.
    */
-  readonly onUpFromTop?: () => void;
+  readonly onUpFromTop?: () => boolean;
 };
 
 /** Resolves after the next frame and the tasks queued before it, such as a selectionchange. */
@@ -352,8 +353,7 @@ export const mountEditor = (
     const { selection } = syncedState();
     if (motion === "up") {
       if (extend || options.onUpFromTop === undefined || !leavesUp(selection)) return false;
-      options.onUpFromTop();
-      return true;
+      return options.onUpFromTop();
     }
     // Without Shift, the browser collapses a selection to one of its ends.
     if (motion !== "lineStart" && !extend && !isCollapsed(selection)) return false;

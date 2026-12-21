@@ -45,9 +45,14 @@ import {
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
 import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
-import { useNotices } from "../notice/notices.ts";
+import { showClosableWarning, useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "./not-created.ts";
-import { OFFLINE_RENAME, useMovingWaits, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
+import {
+  showMovingWaits,
+  useMovingWaits,
+  useNewKeyPage,
+  useRemoteStatus,
+} from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
@@ -216,7 +221,7 @@ const Entries = (props: LevelProps) => (
         <RenameBox
           name={NEW_FOLDER_NAME}
           wholeName
-          fresh
+          naming="new"
           others={props.entries.map((entry) => entry.name)}
           style={indent(props.depth)}
           onEnd={props.endNewFolder}
@@ -477,14 +482,10 @@ export const FileTree = () => {
     focusRow(path);
   });
 
-  /** Says renaming waits for the connection, where F2 asked for it offline. */
-  const sayMovingWaits = () =>
-    notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
-
   const startRenaming = (path: NotePath) => {
     setMenu(undefined);
     if (movingWaits) {
-      sayMovingWaits();
+      showMovingWaits(notices);
       return;
     }
     setRenaming(path);
@@ -535,14 +536,21 @@ export const FileTree = () => {
     for (let attempt = 0; attempt < NEW_NOTE_ATTEMPTS; attempt += 1) {
       const path = untitledNotePath(folder, listing.tree() ?? [], tried);
       const made = await vault.createNote(path, "");
-      if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
+      if (made._tag === "Err") {
+        const { error } = made;
+        const tryNext = match(error, {
+          // Taken outside Kushi since the vault was listed: the next name is tried.
+          AlreadyExists: () => true,
+          FileNotFound: () => false,
+          VaultAccessFailed: () => false,
+        });
+        if (!tryNext) {
+          showNotCreated(notices, path, error);
+          return;
+        }
         tried.push(path);
         await listing.list();
         continue;
-      }
-      if (made._tag === "Err") {
-        showNotCreated(notices, path, made.error);
-        return;
       }
       setOpened((state) => ({
         ...state,
@@ -551,33 +559,21 @@ export const FileTree = () => {
       void listing.list();
       if (movingWaits) {
         openNotes.focusOnceOpen(path);
-        sayMovingWaits();
+        showMovingWaits(notices);
       } else {
         openNotes.editNameOnceOpen(path);
       }
       void navigate({ to: "/n/$", params: { _splat: path } });
       return;
     }
-    const key = "new-note-failed";
-    notices.show({
-      key,
-      tone: "warn",
-      text: "「未命名」的名稱都被佔用了，筆記沒有建立。",
-      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
-    });
+    showClosableWarning(notices, "new-note-failed", "「未命名」的名稱都被佔用了，筆記沒有建立。");
   };
 
   /** Says the folder at `path` was not made, and why; it stays until closed. */
   const sayNotMade = (path: NotePath, gone: boolean) => {
-    const key = `not-made:${path}`;
     const above = folderOf(path);
     const why = gone && above !== undefined ? `「${nameOf(above)}」已經不在原來的位置，` : "";
-    notices.show({
-      key,
-      tone: "warn",
-      text: `${why}「${nameOf(path)}」沒有建立。`,
-      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
-    });
+    showClosableWarning(notices, `not-made:${path}`, `${why}「${nameOf(path)}」沒有建立。`);
   };
 
   /**
@@ -595,29 +591,35 @@ export const FileTree = () => {
     }
     const path = childPath(folder, name);
     const made = await vault.createFolder(path);
-    if (made._tag === "Err" && made.error._tag === "AlreadyExists") {
-      await listing.list();
-      return false;
-    }
-    setNewFolder(undefined);
-    match(made, {
-      Ok: () => {
+    const notMade = (gone: boolean) => {
+      setNewFolder(undefined);
+      sayNotMade(path, gone);
+      if (refocus) focusRow(folder ?? tabStop);
+      return true;
+    };
+    const ended = match(made, {
+      Ok: (): boolean => {
+        setNewFolder(undefined);
         if (refocus) focusNext.current = path;
         setOpened((state) => ({ ...state, folders: new Set([...state.folders, path]) }));
+        return true;
       },
-      Err: ({ error }) => {
-        sayNotMade(path, error._tag === "FileNotFound");
-        if (refocus) focusRow(folder ?? tabStop);
-      },
+      Err: ({ error }) =>
+        match(error, {
+          // Taken outside Kushi meanwhile: the box stays, the name said taken once listed.
+          AlreadyExists: () => false,
+          FileNotFound: () => notMade(true),
+          VaultAccessFailed: () => notMade(false),
+        }),
     });
     await listing.list();
-    return true;
+    return ended;
   };
 
   const startMoving = (path: NotePath) => {
     setMenu(undefined);
     if (movingWaits) {
-      sayMovingWaits();
+      showMovingWaits(notices);
       return;
     }
     setMoving(path);

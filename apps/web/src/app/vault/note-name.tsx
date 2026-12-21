@@ -11,40 +11,30 @@ import {
 import {
   checkEntryName,
   childPath,
+  entriesIn,
   folderOf,
   nameOf,
   type NotePath,
-  type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useComingBack } from "./coming-back.ts";
-import { useMoveEntry } from "./moving.ts";
-import { OFFLINE_RENAME, useMovingWaits } from "./remote-status.ts";
+import { type NotMovedSaid, useMoveEntry } from "./moving.ts";
+import { showMovingWaits, useMovingWaits } from "./remote-status.ts";
 import { problemText } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** What the note's editor and the app can ask of the note name. */
 export type NoteNameHandle = {
-  /** Focuses the note name, the caret at its end: ↑ from the note's first row. */
-  readonly focusAtEnd: () => void;
-};
-
-/** The entries of `folder` (the root when undefined) in `tree`, as last listed. */
-const entriesIn = (
-  tree: readonly VaultEntry[],
-  folder: NotePath | undefined,
-): readonly VaultEntry[] => {
-  if (folder === undefined) return tree;
-  for (const entry of tree) {
-    if (entry.kind !== "folder") continue;
-    if (entry.path === folder) return entry.children;
-    if (folder.startsWith(`${entry.path}/`)) return entriesIn(entry.children, folder);
-  }
-  return [];
+  /**
+   * Focuses the note name, the caret at its end: ↑ from the note's first
+   * row. Returns whether it took the focus: offline on a remote vault it
+   * cannot be edited, and does not.
+   */
+  readonly focusAtEnd: () => boolean;
 };
 
 /** Puts the selection in `element`: all of its text, or a caret at its end. */
@@ -111,12 +101,13 @@ export const NoteName = (props: {
     props.ref,
     () => ({
       focusAtEnd: () => {
-        if (field.current === null) return;
+        if (field.current === null || movingWaits) return false;
         field.current.focus();
         selectIn(field.current, false);
+        return true;
       },
     }),
-    [],
+    [movingWaits],
   );
 
   // A note just created opens with its name to be typed (`OpenNotes.editNameOnceOpen`).
@@ -125,9 +116,6 @@ export const NoteName = (props: {
     field.current.focus();
     selectIn(field.current, true);
   }, [openNotes, path]);
-
-  const sayMovingWaits = () =>
-    notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
 
   /** Back to the name as it is. */
   const revert = () => {
@@ -142,7 +130,8 @@ export const NoteName = (props: {
     if (renaming.current) return;
     // What the name holds now: a blur right after a key may come before React has it.
     const now = field.current?.textContent ?? name;
-    if (now === name || now.trim() === "") {
+    // Emptied, it goes back to the name; only spaces is a name it cannot take.
+    if (now === name || now === "") {
       revert();
       if (by === "enter") toText();
       return;
@@ -155,27 +144,27 @@ export const NoteName = (props: {
     const to = childPath(folderOf(path), `${now}.md`);
     // The note opens again at its new path; the caret goes to its start there.
     if (by === "enter") openNotes.focusOnceOpen(to);
-    void moveEntry(path, to, undefined, (error) => {
+    void moveEntry(path, to, undefined, (error): NotMovedSaid => {
       renaming.current = false;
       return match(error, {
         // Taken outside Kushi: the listing has it now, so the name says so.
         AlreadyExists: () => {
           if (by === "leaving") revert();
-          return true;
+          return "said";
         },
         // Gone outside Kushi: said as coming back says it, with 存回原處.
         FileNotFound: () => {
           revert();
           void comingBack.run();
-          return true;
+          return "said";
         },
         ChangedOutside: () => {
           revert();
-          return false;
+          return "showNotice";
         },
         VaultAccessFailed: () => {
           revert();
-          return false;
+          return "showNotice";
         },
       });
     });
@@ -196,7 +185,7 @@ export const NoteName = (props: {
           spellCheck={false}
           translate="no"
           onClick={() => {
-            if (movingWaits) sayMovingWaits();
+            if (movingWaits) showMovingWaits(notices);
           }}
           onInput={(event) => setTyped(event.currentTarget.textContent)}
           onKeyDown={(event) => {

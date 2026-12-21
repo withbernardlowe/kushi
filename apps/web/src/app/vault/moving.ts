@@ -7,6 +7,7 @@
 import { useParams, useRouter } from "@tanstack/react-router";
 import { vaultFilesOf } from "@kushi/core/core/links/index.ts";
 import {
+  folderAt,
   folderOf,
   type CreateFolderError,
   type MoveError,
@@ -17,7 +18,6 @@ import {
   parseNotePath,
   type PartlyMoved,
   planFolderMove,
-  type VaultEntry,
   type Vault,
   type VaultFolder,
   withoutNoteExtension,
@@ -137,16 +137,6 @@ const notePathOf = (raw: string | undefined): NotePath | undefined =>
     Err: () => undefined,
   });
 
-/** The folder at `path` in `entries`, at any level, if there is one. */
-const folderAt = (entries: readonly VaultEntry[], path: NotePath): VaultFolder | undefined => {
-  for (const entry of entries) {
-    if (entry.kind !== "folder") continue;
-    if (entry.path === path) return entry;
-    if (path.startsWith(`${entry.path}/`)) return folderAt(entry.children, path);
-  }
-  return undefined;
-};
-
 /** Moving files in a folder: the steps, and every file's path before and after. */
 const folderMoveOf = (folder: VaultFolder, to: NotePath) => {
   const plan = planFolderMove(folder, to);
@@ -158,6 +148,9 @@ const fileMoveOf = (from: NotePath, to: NotePath) => ({
   moves: new Map([[from, to]]),
   move: (vault: Vault) => moveOneFile(vault, from, to),
 });
+
+/** Who says why a move failed: `onNotMoved` has said it, or the notice is to. */
+export type NotMovedSaid = "said" | "showNotice";
 
 /**
  * Moves a file or a folder of the open vault, for the file tree; a folder
@@ -172,15 +165,15 @@ const fileMoveOf = (from: NotePath, to: NotePath) => ({
  * move that fails says why in a notice and rewrites no link; a folder's
  * move that stops partway says which file stayed, and rewrites the links
  * the files that moved change. Either way the vault is listed again.
- * `onNotMoved`, when given, is told why a move failed first, and says it
- * itself when it returns true, in place of the notice. Resolves to whether
+ * `onNotMoved`, when given, is told why a move failed first, and may say
+ * it itself in place of the notice (`NotMovedSaid`). Resolves to whether
  * everything moved.
  */
 export const useMoveEntry = (): ((
   from: NotePath,
   to: NotePath,
   onMoved?: () => void,
-  onNotMoved?: (error: CreateFolderError | MoveError) => boolean,
+  onNotMoved?: (error: CreateFolderError | MoveError) => NotMovedSaid,
 ) => Promise<boolean>) => {
   const vault = useVault();
   const { renameWithLinks } = useCapabilities();
@@ -239,7 +232,7 @@ export const useMoveEntry = (): ((
         notices.dismiss(LINKS_NOTICE);
         // Some of it may have changed all the same (a folder created before a move failed).
         await listing.list();
-        if (onNotMoved?.(result.error) !== true) showNotMoved(notices, from, to, result.error);
+        if (onNotMoved?.(result.error) !== "said") showNotMoved(notices, from, to, result.error);
         return false;
       default:
         return unreachable(result);
