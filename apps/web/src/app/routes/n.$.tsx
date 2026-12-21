@@ -41,6 +41,7 @@ import {
 import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
+import { NoteName } from "../vault/note-name.tsx";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
@@ -494,7 +495,12 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
       },
     );
   }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);
-  return <div ref={host} />;
+  return (
+    <>
+      <NoteName path={path} />
+      <div ref={host} className="note-text-host" />
+    </>
+  );
 };
 
 class NotANote {

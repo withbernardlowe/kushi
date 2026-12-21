@@ -209,6 +209,31 @@
   scrollbar-color: var(--scrollbar) transparent;
 }
 
+/* The note name above the note's text, in the text column: the column is
+   sized like the editor's (in note-body em), and the editor's own top space
+   moves above the name. */
+.note-name-column {
+  box-sizing: content-box;
+  max-inline-size: var(--measure);
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-6) 0;
+  font: var(--note-body);
+}
+
+.note-name {
+  /* paragraph-gap is in em, so it grows with the name as it does in the mock-up. */
+  margin: 0 0 var(--paragraph-gap);
+  font: var(--note-name);
+  color: var(--ink);
+  overflow-wrap: break-word;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+}
+
+.note-text-host > .kushi-editor {
+  padding-block-start: 0;
+}
+
 /* "Pick a note" and "not found": one faint sentence where the note's text
    would start. The column is sized like the editor's (in note-body em). */
 .main-hint {
