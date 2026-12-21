@@ -25,17 +25,18 @@ CI 把每一次不穩（flaky test）記到標了 `flaky` 的 issue 上，累積
 
 ### 2. 挑一個 issue
 
-候選是同時標了 `flaky` 和 `ready-for-agent` 的 open issue。依 CI 紀錄的筆數排序：CI 紀錄是開頭第一行是 `<!-- kushi-flaky-record: flaky -->` 或 `<!-- kushi-flaky-record: failed -->` 的留言（格式見 `scripts/flaky/decide.ts` 的 `recordMarker`），人寫的留言不算。
+候選是同時標了 `flaky` 和 `ready-for-agent` 的 open issue。依最近 14 天內的 CI 紀錄筆數排序，跟 CI 改標用的門檻是同一個時間窗，所以排序反映的是最近有多常發生，不是累積了多久。CI 紀錄是開頭第一行是 `<!-- kushi-flaky-record: flaky -->` 或 `<!-- kushi-flaky-record: failed -->` 的留言（格式見 `scripts/flaky/decide.ts` 的 `recordMarker`），人寫的留言不算。
 
 ```bash
+since=$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)
 for n in $(gh issue list --label flaky --label ready-for-agent --state open --limit 100 --json number --jq '.[].number'); do
   records=$(gh api --paginate "repos/{owner}/{repo}/issues/$n/comments" \
-    --jq '.[] | select(.body | startswith("<!-- kushi-flaky-record: flaky -->") or startswith("<!-- kushi-flaky-record: failed -->")) | .id' | wc -l)
+    --jq ".[] | select(.created_at >= \"$since\") | select(.body | startswith(\"<!-- kushi-flaky-record: flaky -->\") or startswith(\"<!-- kushi-flaky-record: failed -->\")) | .id" | wc -l)
   echo "$records $n"
 done | sort -k1,1nr -k2,2n
 ```
 
-每一行是「紀錄筆數 issue 編號」，紀錄最多的排在最前面，筆數一樣時編號小（比較舊）的在前。
+每一行是「14 天內的紀錄筆數 issue 編號」，紀錄最多的排在最前面，筆數一樣時編號小（比較舊）的在前。
 
 從第一個開始，跳過已經有 open PR 在處理的 issue（例如上一輪開的 PR 還沒 merge），那些等維護者 review：
 

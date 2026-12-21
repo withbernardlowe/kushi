@@ -113,6 +113,7 @@ const issue = (overrides: Partial<FlakyIssue> = {}): FlakyIssue => ({
   state: "open",
   body: `<!-- kushi-flaky-test: ${localCopy} -->\n\nlocal-copy fails now and then.`,
   labels: ["flaky", "needs-triage"],
+  closedAt: null,
   comments: [],
   ...overrides,
 });
@@ -480,5 +481,72 @@ describe("queueing an issue for an agent once it is common", () => {
       issues: [issue({ state: "closed", comments: [ciRecord(6), ciRecord(2)] })],
     });
     expect(steps(actions)).toEqual(["reopen #254", "comment #254", "relabel #254"]);
+  });
+
+  test("a fixed issue that comes back goes back to triage", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({
+          state: "closed",
+          labels: ["flaky", "ready-for-agent"],
+          closedAt: commentAt(5, "").createdAt,
+          comments: [ciRecord(10), ciRecord(8), ciRecord(7)],
+        }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["reopen #254", "comment #254", "relabel #254"]);
+    expect(actions[2]).toEqual({
+      _tag: "Relabel",
+      issue: 254,
+      add: ["needs-triage"],
+      remove: ["ready-for-agent"],
+    });
+  });
+
+  test("a fixed issue that is common again since it was closed stays queued", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({
+          state: "closed",
+          labels: ["flaky", "ready-for-agent"],
+          closedAt: commentAt(5, "").createdAt,
+          comments: [ciRecord(8), ciRecord(4), ciRecord(2)],
+        }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["reopen #254", "comment #254"]);
+  });
+
+  test("records from before an issue was closed do not queue it again", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({
+          state: "closed",
+          closedAt: commentAt(5, "").createdAt,
+          comments: [ciRecord(8), ciRecord(7)],
+        }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["reopen #254", "comment #254"]);
+  });
+
+  test("a closed issue a person triaged some other way keeps its label when it comes back", () => {
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [
+        issue({
+          state: "closed",
+          labels: ["flaky", "ready-for-human"],
+        }),
+      ],
+    });
+    expect(steps(actions)).toEqual(["reopen #254", "comment #254"]);
   });
 });

@@ -67,13 +67,14 @@ const strings = (value: unknown, field: string): string[] =>
 /** An issue as `gh issue list --json` prints it, or undefined when it is not one. */
 const parseIssue = (value: unknown): FlakyIssue | undefined => {
   if (!isRecord(value)) return undefined;
-  const { number, state, body, labels, comments } = value;
+  const { number, state, body, labels, closedAt, comments } = value;
   if (typeof number !== "number" || typeof body !== "string") return undefined;
   return {
     number,
     state: state === "OPEN" ? "open" : "closed",
     body,
     labels: strings(labels, "name"),
+    closedAt: typeof closedAt === "string" && closedAt !== "" ? new Date(closedAt) : null,
     comments: Array.isArray(comments)
       ? comments.flatMap((comment: unknown) => {
           if (!isRecord(comment)) return [];
@@ -103,7 +104,7 @@ const fetchIssues = async (): Promise<FlakyIssue[]> => {
     "--limit",
     "500",
     "--json",
-    "number,state,body,labels,comments",
+    "number,state,body,labels,closedAt,comments",
   ]);
   const list: unknown = JSON.parse(json);
   if (!Array.isArray(list)) throw new Error("gh issue list printed no list");

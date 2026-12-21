@@ -40,6 +40,8 @@ export type FlakyIssue = {
   readonly state: "open" | "closed";
   readonly body: string;
   readonly labels: readonly string[];
+  /** When it was last closed; null when it never was, or is not known. */
+  readonly closedAt: Date | null;
   readonly comments: readonly IssueComment[];
 };
 
@@ -216,6 +218,11 @@ const RECORD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
  * still waiting for triage moves, so a label a person chose stays; and only
  * one open after this run, so a closed issue that got a failed record is not
  * queued.
+ *
+ * An issue this run reopens was fixed once and starts over: only records
+ * since it was closed count, and one still queued for an agent goes back to
+ * `needs-triage` until it is common again, so a single recurrence does not
+ * take the weekly agent's turn on the strength of its old records.
  */
 const relabels = (
   actions: readonly Action[],
@@ -231,14 +238,24 @@ const relabels = (
     if (tracked === undefined) return [];
     const reopened = actions.some((action) => action._tag === "Reopen" && action.issue === number);
     if (tracked.state === "closed" && !reopened) return [];
-    if (!tracked.labels.includes("needs-triage") || tracked.labels.includes("ready-for-agent"))
-      return [];
-    const since = now.getTime() - RECORD_WINDOW_MS;
+    const queued = tracked.labels.includes("ready-for-agent");
+    const triaging = tracked.labels.includes("needs-triage");
+    const requeue = reopened && queued;
+    if (!requeue && (!triaging || queued)) return [];
+    const windowStart = now.getTime() - RECORD_WINDOW_MS;
+    const since =
+      reopened && tracked.closedAt !== null
+        ? Math.max(windowStart, tracked.closedAt.getTime())
+        : windowStart;
     const earlier = tracked.comments.filter(
       (comment) => recordKind(comment.body) !== undefined && comment.createdAt.getTime() >= since,
     ).length;
-    return earlier + count >= RECORD_THRESHOLD
-      ? [{ _tag: "Relabel", issue: number, add: ["ready-for-agent"], remove: ["needs-triage"] }]
+    if (earlier + count >= RECORD_THRESHOLD)
+      return requeue && !triaging
+        ? []
+        : [{ _tag: "Relabel", issue: number, add: ["ready-for-agent"], remove: ["needs-triage"] }];
+    return requeue
+      ? [{ _tag: "Relabel", issue: number, add: ["needs-triage"], remove: ["ready-for-agent"] }]
       : [];
   });
 };
