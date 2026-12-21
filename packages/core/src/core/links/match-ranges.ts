@@ -1,4 +1,4 @@
-import { matchKey } from "../vault/index.ts";
+import { searchKey } from "./search-key.ts";
 
 /** Where some characters of a text are, from `from` up to but not including `to`, in UTF-16 code units. */
 export type MatchRange = { readonly from: number; readonly to: number };
@@ -23,7 +23,7 @@ export const matchRangesOf = (text: string, terms: readonly string[]): readonly 
   for (const { segment, index } of graphemes.segment(text)) {
     keyStarts.push(key.length);
     textStarts.push(index);
-    key += matchKey(segment);
+    key += searchKey(segment);
   }
   keyStarts.push(key.length);
   textStarts.push(text.length);

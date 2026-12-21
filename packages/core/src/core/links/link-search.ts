@@ -2,6 +2,7 @@ import { folderOf, isNote } from "../vault/index.ts";
 import { type MatchIndex, PATH_FIELD } from "./match-index.ts";
 import { type MatchRange, matchRangesOf, NO_RANGES } from "./match-ranges.ts";
 import { matchKey } from "../vault/index.ts";
+import { searchTermsOf } from "./search-key.ts";
 import { type LinkName, type LinkTarget, type VaultFiles } from "./vault-files.ts";
 
 /**
@@ -40,8 +41,6 @@ export type LinkSearch = {
 const Tier = { NameStart: 0, Name: 1, PathOnly: 2 } as const;
 type Tier = (typeof Tier)[keyof typeof Tier];
 
-const termsOf = (key: string): readonly string[] => key.split(/\s+/u).filter((term) => term !== "");
-
 /**
  * Where a match is listed, lowest first, as one number so the files that
  * match need no object each: its tier (from whether the matched name holds
@@ -78,22 +77,22 @@ const bestOf = (): Best => {
 };
 
 /**
- * The score of `name`, the name at `target` of a file at `pathKey`, when
+ * The score of `name`, the name at `target` of a file whose path searches as `pathSearchKey`, when
  * it or the path holds every one of `terms`; undefined when they do not.
  */
 const nameScoreOf = (
   name: LinkName,
-  pathKey: string,
+  pathSearchKey: string,
   terms: readonly string[],
   target: number,
 ): number | undefined => {
   let inName = true;
   let starts = false;
   for (const term of terms) {
-    const at = name.key.indexOf(term);
+    const at = name.searchKey.indexOf(term);
     if (at === 0) starts = true;
     if (at !== -1) continue;
-    if (!pathKey.includes(term)) return undefined;
+    if (!pathSearchKey.includes(term)) return undefined;
     inName = false;
   }
   return scoreOf(inName, starts, name.text.length, target);
@@ -117,7 +116,7 @@ const narrow = (
     let score = Number.POSITIVE_INFINITY;
     let chosen = 0;
     target.names.forEach((name, nameIndex) => {
-      const named = nameScoreOf(name, target.pathKey, terms, index);
+      const named = nameScoreOf(name, target.pathSearchKey, terms, index);
       if (named === undefined || named >= score) return;
       score = named;
       chosen = nameIndex;
@@ -252,7 +251,7 @@ export const createLinkSearch = (
     });
 
   const find = (key: string): Searched => {
-    const terms = termsOf(key);
+    const terms = searchTermsOf(key);
     if (terms.length === 0) {
       const first: { target: number; name: number }[] = [];
       for (let target = 0; target < targets.length && first.length < SUGGESTION_LIMIT; target++) {
