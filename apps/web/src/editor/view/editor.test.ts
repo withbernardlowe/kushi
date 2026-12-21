@@ -97,7 +97,7 @@ describe("line breaks and paragraphs", () => {
 
   test("a blank line is only paragraph-gap tall, and every blank line in a row is kept", () => {
     const view = mountForTest("para one\n\n\n\npara two");
-    const gap = Number.parseFloat(getComputedStyle(lineAt(view, 0)).fontSize) * 0.9;
+    const gap = Number.parseFloat(getComputedStyle(lineAt(view, 0)).fontSize);
     for (const index of [1, 2, 3]) {
       expect(lineAt(view, index).getBoundingClientRect().height).toBeCloseTo(gap, 0);
     }

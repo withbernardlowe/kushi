@@ -35,7 +35,10 @@
 }
 
 /*
- * Headings: H1 1.5x, H2 1.2x, the rest body size; all weight 700. The raw
+ * Headings: H1 1.6x, H2 1.3x, the rest body size; all weight 700, with
+ * space-2 above and below. H3 is muted and H4 to H6 fainter still, all four
+ * in spaced capitals; the capitals are only drawn, the file keeps its case,
+ * and copying takes the text from the note, not the screen. The raw
  * #s hang left of the margin so heading text lines up with body text. They
  * stay in the DOM (they are raw text, and the caret can sit in them) but are
  * hidden until the caret is at the heading's start: then the faint #s show
@@ -49,6 +52,7 @@
 }
 
 .kushi-line[data-kind="heading"] {
+  padding-block: var(--space-2);
   font-weight: 700;
 }
 
@@ -60,9 +64,25 @@
   font: var(--note-h2);
 }
 
+.kushi-line[data-kind="heading"]:is(
+    [data-level="3"],
+    [data-level="4"],
+    [data-level="5"],
+    [data-level="6"]
+  ) {
+  color: var(--ink-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.kushi-line[data-kind="heading"][data-level="3"] {
+  color: var(--ink-muted);
+}
+
+/* On the heading's first row: below its top padding. */
 .kushi-heading-mark {
   position: absolute;
-  inset-block-start: 0;
+  inset-block-start: var(--space-2);
   inset-inline-end: 100%;
   white-space: pre;
   color: var(--ink-faint);
@@ -82,6 +102,7 @@
   background: var(--label);
   color: var(--ink-muted);
   font: var(--note-level);
+  letter-spacing: normal;
   visibility: visible;
 }
 

@@ -95,8 +95,8 @@ describe("inline styles", () => {
     const view = mount("用 `git log` 看");
     const code = styleAt(view, 0, 3);
     expect(code.fontFamily).toContain("monospace");
-    // .88 of the 17px body; Firefox rounds font sizes to 1/60 px.
-    expect(Number.parseFloat(code.fontSize)).toBeCloseTo(17 * 0.88, 1);
+    // .88 of the 16px body; Firefox rounds font sizes to 1/60 px.
+    expect(Number.parseFloat(code.fontSize)).toBeCloseTo(16 * 0.88, 1);
     const box = lineAt(view, 0).querySelector(".kushi-code") ?? panic("no code element");
     expect(box.textContent).toBe("`git log`");
     expect(getComputedStyle(box).backgroundColor).toBe(CODE_BG);

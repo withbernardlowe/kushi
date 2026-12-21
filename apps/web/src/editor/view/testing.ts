@@ -25,11 +25,11 @@ import { checkConsistency, formatMismatches } from "./snapshot.ts";
  * set them on the host. Values follow src/app/styles/tokens.css.
  */
 const TOKENS: Readonly<Record<string, string>> = {
-  "--note-body": "350 17px/1.8 sans-serif",
-  "--note-h1": "700 25.5px/1.4 sans-serif",
-  "--note-h2": "700 20.4px/1.4 sans-serif",
+  "--note-body": "350 16px/1.7 sans-serif",
+  "--note-h1": "700 25.6px/1.3 sans-serif",
+  "--note-h2": "700 20.8px/1.3 sans-serif",
   "--note-level": "400 11px/15px sans-serif",
-  "--paragraph-gap": "0.9em",
+  "--paragraph-gap": "1em",
   "--level-gap": "0.6em",
   "--indent": "1.5em",
   "--marker-gap": "0.5em",
