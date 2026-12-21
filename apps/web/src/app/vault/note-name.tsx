@@ -29,8 +29,12 @@ import { useVaultListing } from "./vault-listing.ts";
 
 /** What the note's editor and the app can ask of the note name. */
 export type NoteNameHandle = {
-  /** Focuses the note name, the caret at its end: ↑ from the note's first row. */
-  readonly focusAtEnd: () => void;
+  /**
+   * Focuses the note name, the caret at its end: ↑ from the note's first
+   * row. Returns whether it took the focus: offline on a remote vault it
+   * cannot be edited, and does not.
+   */
+  readonly focusAtEnd: () => boolean;
 };
 
 /** The entries of `folder` (the root when undefined) in `tree`, as last listed. */
@@ -111,12 +115,13 @@ export const NoteName = (props: {
     props.ref,
     () => ({
       focusAtEnd: () => {
-        if (field.current === null) return;
+        if (field.current === null || movingWaits) return false;
         field.current.focus();
         selectIn(field.current, false);
+        return true;
       },
     }),
-    [],
+    [movingWaits],
   );
 
   // A note just created opens with its name to be typed (`OpenNotes.editNameOnceOpen`).

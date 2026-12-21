@@ -263,6 +263,20 @@ describe("offline on a Kushi server", () => {
     expect(name.element().textContent).toBe("a");
   });
 
+  test("offline, ↑ on the text's first line moves the caret as usual, the note name not taking it", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    await userEvent.click(editor());
+    await userEvent.keyboard("{Control>}{End}{/Control}{ArrowUp}{ArrowRight}");
+    await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard("乙");
+    // The browser puts the caret at the row's start, after the heading's mark.
+    await expect.poll(editorText).toBe("# 乙甲\n");
+    expect(page.getByRole("textbox", { name: "筆記名稱" }).element().textContent).toBe("a");
+  });
+
   test("back online, 改名 works again", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
