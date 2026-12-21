@@ -142,7 +142,8 @@ export const NoteName = (props: {
     if (renaming.current) return;
     // What the name holds now: a blur right after a key may come before React has it.
     const now = field.current?.textContent ?? name;
-    if (now === name || now.trim() === "") {
+    // Emptied, it goes back to the name; only spaces is a name it cannot take.
+    if (now === name || now === "") {
       revert();
       if (by === "enter") toText();
       return;

@@ -186,6 +186,8 @@ describe("renaming a note from its note name", () => {
     await expect.poll(problem).toBe(said);
     await expect.element(nameField()).toHaveAttribute("aria-invalid", "true");
     await userEvent.keyboard("{Enter}");
+    expect(nameHasFocus()).toBe(true);
+    expect(problem()).toBe(said);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(pathsIn(vault)).toEqual(["日記/散步.md", "日記/早餐.md", "日記/Walk.md", "想法.md"]);
   });
