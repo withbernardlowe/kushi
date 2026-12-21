@@ -40,7 +40,7 @@ describe("code blocks", () => {
     expect(blockOf(view, 0)).toBeNull();
     expect(blockOf(view, 5)).toBeNull();
     const style = getComputedStyle(block);
-    expect(style.backgroundColor).toBe("rgb(236, 235, 231)");
+    expect(style.backgroundColor).toBe("rgb(228, 226, 222)");
     expect(style.borderRadius).toBe("6px");
     for (const line of [1, 2, 3, 4]) {
       const lineStyle = getComputedStyle(lineAt(view, line));
@@ -52,7 +52,7 @@ describe("code blocks", () => {
 
   test("the ``` lines and the language name are faint; the content is shown as written", () => {
     const view = mount(NOTE);
-    const faint = "rgb(179, 176, 170)";
+    const faint = "rgb(170, 168, 165)";
     for (const line of [1, 4]) {
       const mark = lineAt(view, line).querySelector(".kushi-mark") ?? panic("no mark");
       expect(mark.textContent).toBe(line === 1 ? "```ts" : "```");

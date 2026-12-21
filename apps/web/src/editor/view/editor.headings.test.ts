@@ -113,9 +113,9 @@ describe("headings", () => {
   test("H3 is muted and H4 to H6 fainter, all four in spaced capitals; H1 and H2 keep ink and their case", () => {
     const view = mount("# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\nBody");
     const style = (line: number) => getComputedStyle(lineAt(view, line));
-    const INK = "rgb(42, 42, 42)";
-    const INK_MUTED = "rgb(125, 122, 117)";
-    const INK_META = "rgb(154, 151, 146)";
+    const INK = "rgb(54, 52, 49)";
+    const INK_MUTED = "rgb(117, 115, 112)";
+    const INK_META = "rgb(146, 144, 141)";
     expect([0, 1, 2, 3, 4, 5, 6].map((line) => style(line).color)).toEqual([
       INK,
       INK,
@@ -198,7 +198,7 @@ describe("headings", () => {
     }
     const source = markOf(view, 0).getBoundingClientRect();
     expect(source.right).toBeLessThanOrEqual(textLeft + 0.5);
-    expect(getComputedStyle(markOf(view, 0)).color).toBe("rgb(179, 176, 170)");
+    expect(getComputedStyle(markOf(view, 0)).color).toBe("rgb(170, 168, 165)");
 
     await placeCaret(view, 0, 4);
     expect(showsSource(view, 0)).toEqual({ source: false, marker: true });
@@ -550,7 +550,7 @@ describe("moving through a heading's mark", () => {
       expect(measureLayout(view.element), `at ${column}`).toEqual(before);
     }
     expect(getComputedStyle(markOf(view, 0), "::selection").backgroundColor).toBe(
-      "rgba(47, 111, 176, 0.22)",
+      "rgba(68, 99, 138, 0.22)",
     );
     await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
     await view.settled();

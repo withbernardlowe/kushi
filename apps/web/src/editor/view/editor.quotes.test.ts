@@ -16,8 +16,8 @@ import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
-const INK_FAINT = "rgb(179, 176, 170)";
-const INK_QUOTE = "rgb(92, 90, 86)";
+const INK_FAINT = "rgb(170, 168, 165)";
+const INK_QUOTE = "rgb(86, 84, 81)";
 /** `indent` is 1.5em and `marker-gap` 0.5em of the 16px body text. */
 const INDENT = 24;
 const MARKER_GAP = 8;

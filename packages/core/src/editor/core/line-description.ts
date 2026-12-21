@@ -212,9 +212,25 @@ const isListItem = (match: RegExpExecArray): boolean => (match[4] ?? "") !== "";
 /** A task's box at the start of an item's text, then the spaces or tabs before its text. */
 const TASK_BOX = /^\[([ xX-])\]([ \t]+|$)/;
 
-/** The state of a task, as the one character in its box says: ` `, `x` (or `X`), or `-`. */
+/**
+ * The characters a task's box holds for each state, the first being the one
+ * Kushi writes. TASK_BOX accepts exactly these.
+ */
+const BOX_CHARS: Readonly<Record<TaskState, readonly [string, ...string[]]>> = {
+  open: [" "],
+  done: ["x", "X"],
+  cancelled: ["-"],
+};
+
+const STATES: readonly TaskState[] = ["open", "done", "cancelled"];
+
+/** The state of a task, as the one character in its box says. */
 const taskStateOf = (inside: string | undefined): TaskState =>
-  inside === " " ? "open" : inside === "-" ? "cancelled" : "done";
+  STATES.find((state) => inside !== undefined && BOX_CHARS[state].includes(inside)) ??
+  panic(`a task box holds ${JSON.stringify(inside)}, which TASK_BOX should not accept`);
+
+/** The character Kushi writes in a task's box for `state`. */
+export const boxCharOf = (state: TaskState): string => BOX_CHARS[state][0];
 
 const LEADING_WHITESPACE = /^[ \t]*/;
 

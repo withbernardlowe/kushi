@@ -17,10 +17,10 @@ afterEach(async () => {
   await unmountAll();
 });
 
-const INK_FAINT = "rgb(179, 176, 170)";
-const LINE_STRONG = "rgb(201, 198, 192)";
-const INK_META = "rgb(154, 151, 146)";
-const LINK = "rgb(47, 111, 176)";
+const INK_FAINT = "rgb(170, 168, 165)";
+const LINE_STRONG = "rgb(197, 195, 191)";
+const INK_META = "rgb(146, 144, 141)";
+const LINK = "rgb(68, 99, 138)";
 
 const LINE = "前面[文字](https://example.com)後面";
 
@@ -271,11 +271,11 @@ describe("the link preview", () => {
     const edit = preview.querySelector("button") ?? panic("no 編輯");
     expect(url.textContent).toBe("https://example.com");
     expect(edit.textContent).toBe("編輯");
-    expect(getComputedStyle(url).color).toBe("rgb(92, 90, 86)");
+    expect(getComputedStyle(url).color).toBe("rgb(86, 84, 81)");
     expect(getComputedStyle(url).fontFamily).toBe("monospace");
-    expect(getComputedStyle(edit).color).toBe("rgb(47, 111, 176)");
+    expect(getComputedStyle(edit).color).toBe("rgb(68, 99, 138)");
     const style = getComputedStyle(preview);
-    expect(style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(style.backgroundColor).toBe("rgb(244, 243, 241)");
     expect(style.borderTopColor).toBe(LINE_STRONG);
     expect(style.borderTopLeftRadius).toBe("6px");
     expect(style.boxShadow).not.toBe("none");

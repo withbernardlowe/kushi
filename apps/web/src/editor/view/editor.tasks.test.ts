@@ -8,8 +8,8 @@ import { snapshotOf } from "./snapshot.ts";
 
 afterEach(unmountAll);
 
-const INK_FAINT = "rgb(179, 176, 170)";
-const INK_META = "rgb(154, 151, 146)";
+const INK_FAINT = "rgb(170, 168, 165)";
+const INK_META = "rgb(146, 144, 141)";
 /** `indent` is 1.5em and `marker-gap` 0.5em of the 16px body text. */
 const INDENT = 24;
 const MARKER_GAP = 8;
@@ -100,7 +100,11 @@ describe("task lines", () => {
     const view = mount("- [-] 取消\n- [ ] 還沒");
     await placeCaret(view, 1, 8);
     const style = getComputedStyle(lineAt(view, 0));
-    expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "task", level: 1, cancelled: true });
+    expect(snapshotOf(view).lines[0]?.kind).toEqual({
+      kind: "task",
+      level: 1,
+      taskState: "cancelled",
+    });
     expect(style.color).toBe(INK_FAINT);
     expect(style.textDecorationLine).toBe("line-through");
     expect(style.textDecorationColor).toBe(INK_FAINT);
@@ -182,7 +186,10 @@ describe("task lines", () => {
     const view = mount("- [ ] 一\n  - [-] 二\n> - [-] 三\n正文");
     await placeCaret(view, 3, 1);
     for (const line of [1, 2]) {
-      expect(snapshotOf(view).lines[line]?.kind).toMatchObject({ kind: "task", cancelled: true });
+      expect(snapshotOf(view).lines[line]?.kind).toMatchObject({
+        kind: "task",
+        taskState: "cancelled",
+      });
       expect(getComputedStyle(lineAt(view, line)).color).toBe(INK_FAINT);
       expect(getComputedStyle(markOf(view, line), "::after").backgroundColor).toBe(INK_META);
       expect(boxOf(view, line).right).toBeCloseTo(charBox(view, line, 8).left - MARKER_GAP, 0);
