@@ -8,7 +8,7 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { addressOf, openCommandPalette, paletteRows, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -34,17 +34,6 @@ const itemsOf = (menuItem: Element) =>
       '[role="menuitem"]',
     ),
   ].map((each) => each.textContent?.replace(/\s+/g, " ").trim() ?? "");
-
-/** The command palette's rows, by name. */
-const paletteRows = () =>
-  Array.from(
-    document.querySelectorAll("dialog[open] [role=option] .quick-switcher-name"),
-    (name) => name.textContent,
-  );
-const openPalette = async () => {
-  await userEvent.keyboard("{ControlOrMeta>}p{/ControlOrMeta}");
-  await expect.element(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
-};
 
 describe("the vault menu, for a folder on this computer", () => {
   test("is the vault's name at the top of the sidebar, a button for a menu", async () => {
@@ -103,7 +92,7 @@ describe("the vault menu, for a folder on this computer", () => {
   test("the command palette has 切換筆記庫… but not 離線存取… or 活動紀錄", async () => {
     await renderApp("/", onThisComputer());
     await expect.element(vaultName()).toBeVisible();
-    await openPalette();
+    await openCommandPalette();
     expect(paletteRows()).toContain("切換筆記庫…");
     expect(paletteRows()).not.toContain("離線存取…");
     expect(paletteRows()).not.toContain("活動紀錄");
@@ -149,7 +138,7 @@ describe("the vault menu, for a vault on a server", () => {
     await expect.element(vaultName()).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "側欄" }));
 
-    await openPalette();
+    await openCommandPalette();
     expect(paletteRows()).toEqual(expect.arrayContaining(["離線存取…", "活動紀錄", "切換筆記庫…"]));
     await userEvent.keyboard("離線存取{Enter}");
     const dialog = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
@@ -157,11 +146,11 @@ describe("the vault menu, for a vault on a server", () => {
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => dialog.query()).toBeNull();
 
-    await openPalette();
+    await openCommandPalette();
     await userEvent.keyboard("活動紀錄{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/activity");
 
-    await openPalette();
+    await openCommandPalette();
     await userEvent.keyboard("切換筆記庫{Enter}");
     await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
   });

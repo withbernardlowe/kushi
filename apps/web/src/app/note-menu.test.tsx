@@ -6,7 +6,7 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { addressOf, openCommandPalette, paletteRows, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -50,18 +50,6 @@ const shownOpacity = (element: Element) => () => {
 /** The note name at the top of the text column. */
 const noteName = () => page.getByRole("textbox", { name: "筆記名稱" });
 const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
-/** The command palette's rows, by name. */
-const paletteRows = () =>
-  Array.from(
-    document.querySelectorAll("dialog[open] [role=option] .quick-switcher-name"),
-    (name) => name.textContent,
-  );
-/** Opens the command palette on ⌘P or Ctrl+P. */
-const openPalette = async () => {
-  await userEvent.keyboard("{ControlOrMeta>}p{/ControlOrMeta}");
-  await expect.element(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
-};
-
 /** Opens `path` in an app on `vault`, its text on screen. */
 const openNote = async (vault: MemoryVault, path: string, shownText: string) => {
   const app = await renderApp(`/n/${path}`, ready(vault));
@@ -100,7 +88,7 @@ describe("the ⋯ menu of the note open", () => {
     await expect.element(page.getByRole("button", { name: "側欄" })).toBeVisible();
     expect(noteMenuButton().query()).toBeNull();
     expect(page.getByRole("button", { name: "更多" }).query()).toBeNull();
-    await openPalette();
+    await openCommandPalette();
     expect(paletteRows()).not.toContain("改名");
     expect(paletteRows()).not.toContain("搬移到…");
   });
@@ -110,7 +98,7 @@ describe("the ⋯ menu of the note open", () => {
     await renderApp("/activity", ready(vault));
     await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
     expect(noteMenuButton().query()).toBeNull();
-    await openPalette();
+    await openCommandPalette();
     expect(paletteRows()).not.toContain("改名");
     expect(paletteRows()).not.toContain("搬移到…");
   });
@@ -203,7 +191,7 @@ describe("列印… from ⋯", () => {
 describe("the note's commands in the command palette", () => {
   test("改名 does what it does from ⋯", async () => {
     await openNote(walk(), "日記/散步.md", "# 河堤\n");
-    await openPalette();
+    await openCommandPalette();
     await userEvent.keyboard("改名{Enter}");
     await expect.element(noteName()).toHaveFocus();
     expect(getSelection()?.toString()).toBe("散步");
@@ -212,7 +200,7 @@ describe("the note's commands in the command palette", () => {
   test("搬移到… does what it does from ⋯", async () => {
     const vault = walk();
     await openNote(vault, "想法.md", "# 想法\n");
-    await openPalette();
+    await openCommandPalette();
     await userEvent.keyboard("搬移{Enter}");
     await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveFocus();
     await userEvent.keyboard("封存{Enter}");

@@ -13,6 +13,8 @@ import {
   addressOf,
   loggingFetch,
   chooseInVaultMenu,
+  openCommandPalette,
+  paletteRows,
   renderApp,
   signInProgress,
   unmountApps,
@@ -254,12 +256,8 @@ describe("offline on a Kushi server", () => {
     expect(page.getByRole("dialog").query()).toBeNull();
 
     await userEvent.keyboard("{Escape}");
-    await userEvent.keyboard("{ControlOrMeta>}p{/ControlOrMeta}");
-    await expect.element(page.getByRole("dialog", { name: "命令面板" })).toBeVisible();
-    const rows = Array.from(
-      document.querySelectorAll("dialog[open] [role=option] .quick-switcher-name"),
-      (name) => name.textContent,
-    );
+    await openCommandPalette();
+    const rows = paletteRows();
     expect(rows).not.toContain("改名");
     expect(rows).not.toContain("搬移到…");
   });
