@@ -15,7 +15,6 @@ const run: RunInfo = {
   url: "https://github.com/yurenju/kushi/actions/runs/42",
   branch: "claude/issue-1",
   commit: "0123456789abcdef",
-  browser: "chromium",
   screenshots: "https://github.com/yurenju/kushi/actions/runs/42/artifacts/7",
   now: new Date("2026-12-21T10:00:00Z"),
 };
@@ -142,7 +141,7 @@ describe("recording each flaky test on its issue", () => {
   test("a flaky test with no issue opens one, labelled for triage, its first record in a comment", () => {
     const { actions } = decide({ tests: [flaky()], run, issues: [] });
     expect(steps(actions)).toEqual([
-      'open "測試：local-copy.test.ts > offline > renames a note 偶爾失敗" labelled needs-triage, flaky',
+      'open "測試：apps/web/src/adapters/local/local-copy.test.ts > offline > renames a note 偶爾失敗" labelled needs-triage, flaky',
     ]);
     const [opened] = actions;
     expect(opened?._tag === "OpenIssue" && opened.body).toContain(
@@ -160,7 +159,7 @@ describe("recording each flaky test on its issue", () => {
       [
         "<!-- kushi-flaky-record: flaky -->",
         "",
-        "CI 又遇到一次：第一次失敗，重試後才通過。",
+        "CI 遇到一次：第一次失敗，重試後才通過。",
         "",
         "- run：https://github.com/yurenju/kushi/actions/runs/42",
         "- branch：`claude/issue-1`",
@@ -201,13 +200,28 @@ describe("recording each flaky test on its issue", () => {
     const chromium = decide({ tests: [flaky()], run, issues: [issue()] }).actions;
     const firefox = decide({
       tests: [flaky({ project: "browser (firefox)", browser: "firefox" })],
-      run: { ...run, browser: "firefox" },
+      run,
       issues: [issue()],
     }).actions;
     expect(steps(chromium)).toEqual(["comment #254"]);
     expect(posted(chromium)).toContain("- 瀏覽器：chromium");
     expect(steps(firefox)).toEqual(["comment #254"]);
     expect(posted(firefox)).toContain("- 瀏覽器：firefox");
+  });
+
+  test("tests with the same name in different files open issues with different titles", () => {
+    const { actions } = decide({
+      tests: [
+        flaky({ fullName: "apps/web/src/a/index.test.ts > works" }),
+        flaky({ fullName: "apps/web/src/b/index.test.ts > works" }),
+      ],
+      run,
+      issues: [],
+    });
+    expect(steps(actions)).toEqual([
+      'open "測試：apps/web/src/a/index.test.ts > works 偶爾失敗" labelled needs-triage, flaky',
+      'open "測試：apps/web/src/b/index.test.ts > works 偶爾失敗" labelled needs-triage, flaky',
+    ]);
   });
 
   test("each flaky test of a run is recorded on its own issue", () => {
@@ -220,7 +234,7 @@ describe("recording each flaky test on its issue", () => {
     expect(steps(actions)).toEqual([
       "comment #254",
       "comment #174",
-      'open "測試：a.test.ts > b 偶爾失敗" labelled needs-triage, flaky',
+      'open "測試：scripts/a.test.ts > b 偶爾失敗" labelled needs-triage, flaky',
     ]);
   });
 
@@ -244,7 +258,7 @@ describe("recording each flaky test on its issue", () => {
       ],
     });
     expect(steps(actions)).toEqual([
-      'open "測試：local-copy.test.ts > offline > renames a note 偶爾失敗" labelled needs-triage, flaky',
+      'open "測試：apps/web/src/adapters/local/local-copy.test.ts > offline > renames a note 偶爾失敗" labelled needs-triage, flaky',
     ]);
   });
 });
@@ -260,7 +274,7 @@ describe("pointing out a known flaky issue when a test failed after its retry", 
       [
         "<!-- kushi-flaky-record: failed -->",
         "",
-        "CI 又遇到一次：重試後仍失敗。",
+        "CI 遇到一次：重試後仍失敗。",
         "",
         "- run：https://github.com/yurenju/kushi/actions/runs/42",
         "- branch：`claude/issue-1`",
@@ -344,8 +358,8 @@ describe("the markers CI reads back from GitHub", () => {
   });
 
   test("only a comment that opens with a record marker is a CI record", () => {
-    expect(recordKind(`${recordMarker("flaky")}\n\nCI 又遇到一次`)).toBe("flaky");
-    expect(recordKind(`${recordMarker("failed")}\n\nCI 又遇到一次`)).toBe("failed");
+    expect(recordKind(`${recordMarker("flaky")}\n\nCI 遇到一次`)).toBe("flaky");
+    expect(recordKind(`${recordMarker("failed")}\n\nCI 遇到一次`)).toBe("failed");
     expect(recordKind(`I think this is it:\n> ${recordMarker("flaky")}`)).toBeUndefined();
   });
 });
@@ -356,8 +370,7 @@ const commentAt = (daysAgo: number, body: string) => ({
   createdAt: new Date(run.now.getTime() - daysAgo * 24 * 60 * 60 * 1000),
 });
 
-const ciRecord = (daysAgo: number) =>
-  commentAt(daysAgo, `${recordMarker("flaky")}\n\nCI 又遇到一次`);
+const ciRecord = (daysAgo: number) => commentAt(daysAgo, `${recordMarker("flaky")}\n\nCI 遇到一次`);
 
 describe("queueing an issue for an agent once it is common", () => {
   test("the third record in 14 days swaps needs-triage for ready-for-agent", () => {
@@ -411,7 +424,7 @@ describe("queueing an issue for an agent once it is common", () => {
   });
 
   test("records of a test that failed after its retry count too", () => {
-    const failedRecord = commentAt(4, `${recordMarker("failed")}\n\nCI 又遇到一次`);
+    const failedRecord = commentAt(4, `${recordMarker("failed")}\n\nCI 遇到一次`);
     const { actions } = decide({
       tests: [flaky()],
       run,
@@ -447,6 +460,15 @@ describe("queueing an issue for an agent once it is common", () => {
       issues: [
         issue({ labels: ["flaky", "ready-for-human"], comments: [ciRecord(5), ciRecord(1)] }),
       ],
+    });
+    expect(steps(actions)).toEqual(["comment #254"]);
+  });
+
+  test("a closed issue that only gets a failed record is not queued, as it stays closed", () => {
+    const { actions } = decide({
+      tests: [flaky({ outcome: "failed" })],
+      run,
+      issues: [issue({ state: "closed", comments: [ciRecord(6), ciRecord(2)] })],
     });
     expect(steps(actions)).toEqual(["comment #254"]);
   });
