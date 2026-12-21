@@ -221,7 +221,7 @@ const Entries = (props: LevelProps) => (
         <RenameBox
           name={NEW_FOLDER_NAME}
           wholeName
-          fresh
+          naming="new"
           others={props.entries.map((entry) => entry.name)}
           style={indent(props.depth)}
           onEnd={props.endNewFolder}

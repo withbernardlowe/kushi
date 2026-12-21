@@ -21,7 +21,7 @@ import { isCompositionEvent } from "../../editor/view/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useComingBack } from "./coming-back.ts";
-import { useMoveEntry } from "./moving.ts";
+import { type NotMovedSaid, useMoveEntry } from "./moving.ts";
 import { showMovingWaits, useMovingWaits } from "./remote-status.ts";
 import { problemText } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
@@ -144,27 +144,27 @@ export const NoteName = (props: {
     const to = childPath(folderOf(path), `${now}.md`);
     // The note opens again at its new path; the caret goes to its start there.
     if (by === "enter") openNotes.focusOnceOpen(to);
-    void moveEntry(path, to, undefined, (error) => {
+    void moveEntry(path, to, undefined, (error): NotMovedSaid => {
       renaming.current = false;
       return match(error, {
         // Taken outside Kushi: the listing has it now, so the name says so.
         AlreadyExists: () => {
           if (by === "leaving") revert();
-          return true;
+          return "said";
         },
         // Gone outside Kushi: said as coming back says it, with 存回原處.
         FileNotFound: () => {
           revert();
           void comingBack.run();
-          return true;
+          return "said";
         },
         ChangedOutside: () => {
           revert();
-          return false;
+          return "showNotice";
         },
         VaultAccessFailed: () => {
           revert();
-          return false;
+          return "showNotice";
         },
       });
     });
