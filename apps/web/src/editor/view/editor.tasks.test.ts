@@ -96,6 +96,42 @@ describe("task lines", () => {
     expect(styleOf(1).textDecorationLine).toBe("none");
   });
 
+  test("a cancelled task's text is ink-faint, struck through in its own colour", async () => {
+    const view = mount("- [-] 取消\n- [ ] 還沒");
+    await placeCaret(view, 1, 8);
+    const style = getComputedStyle(lineAt(view, 0));
+    expect(snapshotOf(view).lines[0]?.kind).toEqual({ kind: "task", level: 1, cancelled: true });
+    expect(style.color).toBe(INK_FAINT);
+    expect(style.textDecorationLine).toBe("line-through");
+    expect(style.textDecorationColor).toBe(INK_FAINT);
+  });
+
+  test("a cancelled task's box holds an ink-meta dash, half the box long and task-check-stroke thick, at its middle", async () => {
+    const view = mount("- [-] 取消\n正文");
+    await placeCaret(view, 1, 1);
+    const box = boxOf(view, 0);
+    expect(box.style.borderTopColor).toBe(INK_FAINT);
+    const mark = markOf(view, 0);
+    const rect = mark.getBoundingClientRect();
+    const dash = getComputedStyle(mark, "::after");
+    expect(dash.backgroundColor).toBe(INK_META);
+    expect(parseFloat(dash.width)).toBeCloseTo(box.width / 2, 1);
+    expect(parseFloat(dash.height)).toBeCloseTo(1.5, 1);
+    const dashCenterX = rect.right - parseFloat(dash.right) - parseFloat(dash.width) / 2;
+    expect(dashCenterX).toBeCloseTo(box.right - box.width / 2, 0);
+    const centerY = (style: CSSStyleDeclaration) =>
+      parseFloat(style.marginTop) + parseFloat(style.height) / 2;
+    expect(centerY(dash)).toBeCloseTo(centerY(box.style), 0);
+  });
+
+  test("a cancelled task's dash grows with the text", async () => {
+    const view = mount("- [-] 取消\n正文");
+    await placeCaret(view, 1, 1);
+    lineAt(view, 0).style.fontSize = "32px";
+    expect(boxOf(view, 0).width).toBeCloseTo(25.6, 1);
+    expect(parseFloat(getComputedStyle(markOf(view, 0), "::after").width)).toBeCloseTo(12.8, 1);
+  });
+
   test("the line through a checked task misses its box and its subtasks", async () => {
     const view = mount("- [x] 完成\n  - [ ] 子任務\n正文");
     await placeCaret(view, 2, 1);
@@ -126,6 +162,44 @@ describe("task lines", () => {
     expect(view.text()).toBe("正文\n- [ ] 一\n- [ ] 二");
     expect(view.state().selection).toEqual(caret(0, 1));
     expect(document.activeElement).toBe(view.element);
+  });
+
+  test("clicking a cancelled task's box opens it again, the caret staying put", async () => {
+    const view = mount("正文\n- [-] 一\n  - [-] 二\n> - [-] 三");
+    await placeCaret(view, 0, 1);
+    await clickBox(view, 1);
+    await view.settled();
+    expect(view.text()).toBe("正文\n- [ ] 一\n  - [-] 二\n> - [-] 三");
+    await clickBox(view, 2);
+    await clickBox(view, 3);
+    await view.settled();
+    expect(view.text()).toBe("正文\n- [ ] 一\n  - [ ] 二\n> - [ ] 三");
+    expect(view.state().selection).toEqual(caret(0, 1));
+    expect(document.activeElement).toBe(view.element);
+  });
+
+  test("a cancelled task nested or in a quote is drawn like one at the top level", async () => {
+    const view = mount("- [ ] 一\n  - [-] 二\n> - [-] 三\n正文");
+    await placeCaret(view, 3, 1);
+    for (const line of [1, 2]) {
+      expect(snapshotOf(view).lines[line]?.kind).toMatchObject({ kind: "task", cancelled: true });
+      expect(getComputedStyle(lineAt(view, line)).color).toBe(INK_FAINT);
+      expect(getComputedStyle(markOf(view, line), "::after").backgroundColor).toBe(INK_META);
+      expect(boxOf(view, line).right).toBeCloseTo(charBox(view, line, 8).left - MARKER_GAP, 0);
+    }
+  });
+
+  test("with the caret at the start of a cancelled task, its source - [-] shows, growing left", async () => {
+    const view = mount("- [-] 取消\n正文");
+    await placeCaret(view, 1, 1);
+    const textLeft = charBox(view, 0, 6).left;
+    const boxRight = boxOf(view, 0).right;
+    await placeCaret(view, 0, 0);
+    expect(showsSource(view, 0)).toEqual({ source: true, box: false });
+    expect(markOf(view, 0).textContent).toBe("- [-]");
+    expect(getComputedStyle(markOf(view, 0), "::after").display).toBe("none");
+    expect(charBox(view, 0, 6).left).toBe(textLeft);
+    expect(markOf(view, 0).getBoundingClientRect().right).toBeCloseTo(boxRight, 0);
   });
 
   test("with the caret at the start of a task, its faint source shows instead of the box, growing left", async () => {
@@ -185,6 +259,14 @@ describe("task lines", () => {
     expect(snapshotOf(view).lines[2]?.kind.kind).toBe("body");
   });
 
+  test("Enter on a cancelled task starts an open one", async () => {
+    const view = mount("- [-] 一");
+    await placeCaret(view, 0, 7);
+    await userEvent.keyboard("{Enter}二");
+    await view.settled();
+    expect(view.text()).toBe("- [-] 一\n- [ ] 二");
+  });
+
   test("Tab nests a task a level in, its text moving one indent right", async () => {
     const view = mount("- [ ] 一\n- [ ] 二");
     await placeCaret(view, 1, 7);
@@ -200,6 +282,7 @@ describe("the layout does not jump", () => {
     "任務之前的正文。",
     "- [ ] 第一個任務，寫得長一點讓它可以自動換行，看看游標經過的時候版面會不會動。English too.",
     "- [x] 已經完成的任務",
+    "- [-] 取消的任務",
     "  - [ ] 第二層的 **粗體** 任務",
     "1. [X] 有序的任務",
     "- [ ] ",
@@ -216,7 +299,7 @@ describe("the layout does not jump", () => {
       await view.settled();
       expect(measureLayout(view.element), `after ${key}`).toEqual(before);
     }
-    for (let line = 0; line < 8; line++) {
+    for (let line = 0; line < 9; line++) {
       for (const column of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
         if (column > (view.state().note.lines[line]?.text.length ?? 0)) continue;
         await placeCaret(view, line, column);

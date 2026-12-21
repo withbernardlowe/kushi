@@ -247,7 +247,7 @@
  * the faint source shows instead and grows leftwards; both hang outside the
  * text, so switching moves nothing. Clicking the box toggles the task (see
  * onMarkerPress in editor.ts); the hidden source under it takes no clicks. A done task's text
- * steps back to ink-meta, struck through.
+ * steps back to ink-meta, a cancelled one's (`[-]`) to ink-faint, both struck through.
  */
 .kushi-task-mark {
   position: absolute;
@@ -287,8 +287,13 @@
  * lines below; and a text decoration skips out-of-flow descendants, so the
  * hanging box and source stay unstruck.
  */
-.kushi-line[data-checked] {
+.kushi-line[data-checked],
+.kushi-line[data-cancelled] {
   text-decoration: line-through currentColor;
+}
+
+.kushi-line[data-cancelled] {
+  color: var(--ink-faint);
 }
 
 /*
@@ -304,6 +309,18 @@
   border-width: 0 var(--task-check-stroke) var(--task-check-stroke) 0;
   pointer-events: none;
   transform: translateY(calc(var(--task-box) * -0.0625)) rotate(45deg);
+}
+
+/*
+ * A cancelled task's box holds a dash, half the box long, at its middle,
+ * so it scales with the box like the check; its stroke is task-check-stroke.
+ */
+.kushi-line[data-cancelled] > .kushi-task-mark::after {
+  inset-inline-end: calc(var(--task-box) * 0.25);
+  inline-size: calc(var(--task-box) * 0.5);
+  block-size: var(--task-check-stroke);
+  background: var(--ink-meta);
+  pointer-events: none;
 }
 
 .kushi-line[data-show-source] > .kushi-task-mark {
@@ -407,7 +424,8 @@
   color: var(--link);
 }
 
-.kushi-line[data-checked] .kushi-link-text {
+.kushi-line[data-checked] .kushi-link-text,
+.kushi-line[data-cancelled] .kushi-link-text {
   color: inherit;
 }
 

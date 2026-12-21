@@ -4,6 +4,7 @@ import {
   isListLine,
   type ItemLine,
   type LineDescription,
+  type TaskState,
   type TextRange,
 } from "./line-description.ts";
 import { describeNoteLine, type NoteContext, noteContextOf } from "./note-context.ts";
@@ -91,7 +92,7 @@ export const itemMarksOf = (note: NoteText, index: number, text: string): ItemMa
 
 /**
  * What the item after `text` starts with: its indent, the next marker and
- * the same spaces. After a task, an unchecked one.
+ * the same spaces. After a task, an open one.
  */
 const nextItemAfter = (text: string, item: ItemLine): string => {
   const { marker } = item;
@@ -103,16 +104,16 @@ const nextItemAfter = (text: string, item: ItemLine): string => {
 };
 
 /**
- * The box of the task on line `index` of `note`, and whether it is checked,
+ * The box of the task on line `index` of `note`, and the state it holds,
  * or undefined when the line is not a task (or is inside a code block).
  */
 export const taskBoxOf = (
   note: NoteText,
   index: number,
-): { readonly box: TextRange; readonly checked: boolean } | undefined => {
+): { readonly box: TextRange; readonly state: TaskState } | undefined => {
   const description = describeNoteLine(note, index);
   return description.kind === "task"
-    ? { box: description.box, checked: description.checked }
+    ? { box: description.box, state: description.state }
     : undefined;
 };
 

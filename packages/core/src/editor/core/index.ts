@@ -39,6 +39,7 @@ export {
   type LineDescription,
   type Span,
   type SpanRole,
+  type TaskState,
   type TextRange,
 } from "./line-description.ts";
 export { type LinkQuery, linkQueryAt } from "./link-completion.ts";

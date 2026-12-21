@@ -243,6 +243,14 @@ describe("links in task lines", () => {
     }
     expect(getComputedStyle(linkTextAt(view, 1)).color).toBe(LINK);
   });
+
+  test("a link in a cancelled task fades with the line to ink-faint", async () => {
+    const view = mount("- [-] 買[[牛奶]]和[麵包](https://example.com)\n下一行");
+    await placeCaret(view, 1, 0);
+    const texts = lineAt(view, 0).querySelectorAll(".kushi-link-text");
+    expect(texts).toHaveLength(2);
+    for (const text of texts) expect(getComputedStyle(text).color).toBe(INK_FAINT);
+  });
 });
 
 describe("the link preview", () => {

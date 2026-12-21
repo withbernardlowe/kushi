@@ -217,12 +217,15 @@ describe("task lines", () => {
 
   /**
    * Like `run`, for text with boxes, whose `[` and `]` `stateOf` would read
-   * as a selection: `|` marks the caret, and each `☐` (`☒`) in the text and
-   * the result stands for `[ ]` (`[x]`).
+   * as a selection: `|` marks the caret, and each `☐` (`☒`, `⊟`) in the text
+   * and the result stands for `[ ]` (`[x]`, `[-]`).
    */
   const runTasks = (before: string, ...intents: EditIntent[]): string => {
-    const state = stateOf(before.replaceAll("☐", "\0").replaceAll("☒", "\u0001"));
-    const unboxed = (text: string) => text.replaceAll("\0", "[ ]").replaceAll("\u0001", "[x]");
+    const state = stateOf(
+      before.replaceAll("☐", "\0").replaceAll("☒", "\u0001").replaceAll("⊟", "\u0002"),
+    );
+    const unboxed = (text: string) =>
+      text.replaceAll("\0", "[ ]").replaceAll("\u0001", "[x]").replaceAll("\u0002", "[-]");
     // Each box is one character in the marked text and three in the note, so shift columns past it.
     const boxedColumn = (line: number, column: number) => {
       const text = state.note.lines[line]?.text ?? "";
@@ -245,7 +248,8 @@ describe("task lines", () => {
       .map((l, i) => l + (after.note.lines[i]?.ending ?? ""))
       .join("")
       .replaceAll("[ ]", "☐")
-      .replaceAll("[x]", "☒");
+      .replaceAll("[x]", "☒")
+      .replaceAll("[-]", "⊟");
   };
 
   test("toggling a task swaps the one character in its box, leaving the caret where it was", () => {
@@ -255,6 +259,13 @@ describe("task lines", () => {
     const upper = applyEditIntent(createState("  1. [X] 一", caret(0, 3)), toggle(0)).state;
     expect(serializeNoteText(upper.note)).toBe("  1. [ ] 一");
     expect(upper.selection).toEqual(caret(0, 3));
+  });
+
+  test("toggling a cancelled task opens it again, leaving the caret where it was", () => {
+    expect(runTasks("- ⊟ 一\n正|文", toggle(0))).toBe("- ☐ 一\n正|文");
+    expect(runTasks("- ⊟ 一|", toggle(0))).toBe("- ☐ 一|");
+    expect(runTasks("> - ⊟ 一|", toggle(0))).toBe("> - ☐ 一|");
+    expect(runTasks("- ☐ 一\n  - ⊟ 二|", toggle(1))).toBe("- ☐ 一\n  - ☐ 二|");
   });
 
   test("toggling keeps a selection as it is", () => {
@@ -282,6 +293,11 @@ describe("task lines", () => {
     expect(runTasks("  * ☐ 二|", enter)).toBe("  * ☐ 二\n  * ☐ |");
     expect(runTasks("1. ☐ 一|", enter)).toBe("1. ☐ 一\n2. ☐ |");
     expect(runTasks("- ☐ 前|後", enter)).toBe("- ☐ 前\n- ☐ |後");
+  });
+
+  test("Enter on a cancelled task starts an open task", () => {
+    expect(runTasks("- ⊟ 一|", enter)).toBe("- ⊟ 一\n- ☐ |");
+    expect(runTasks("> - ⊟ 一|", enter)).toBe("> - ⊟ 一\n> - ☐ |");
   });
 
   test("Enter on an empty task removes its marks, leaving the list", () => {
