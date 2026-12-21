@@ -65,8 +65,8 @@ describe("a note page", () => {
   });
 
   test.each([
-    ["light", "rgb(43, 42, 39)", "rgb(246, 245, 242)"],
-    ["dark", "rgb(222, 220, 215)", "rgb(23, 24, 27)"],
+    ["light", "rgb(54, 52, 49)", "rgb(237, 235, 231)"],
+    ["dark", "rgb(209, 209, 209)", "rgb(38, 38, 38)"],
   ])("uses the %s ink and paper colours", async (theme, ink, paper) => {
     document.documentElement.dataset["theme"] = theme;
     const editor = await editorIn(await renderAt(SAMPLE));
@@ -111,8 +111,8 @@ describe("a note page", () => {
 });
 
 describe("the theme toggle", () => {
-  const LIGHT_PAPER = "rgb(246, 245, 242)";
-  const DARK_PAPER = "rgb(23, 24, 27)";
+  const LIGHT_PAPER = "rgb(237, 235, 231)";
+  const DARK_PAPER = "rgb(38, 38, 38)";
 
   // Headless Chromium reports a light system theme; these tests start from it.
   const expectSystemLight = () =>
