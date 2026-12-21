@@ -130,6 +130,18 @@ export type QuickSwitcherMode = "notes" | "commands";
 /** What starts the box's text in the command palette. */
 const COMMAND_PREFIX = ">";
 
+/** How the box opens: each a new value, so the same key pressed again opens it afresh. */
+export type QuickSwitcherOpening = { readonly mode: QuickSwitcherMode };
+
+/** What each mode starts the box with, and what it calls the dialog, the box and the list. */
+const MODES = {
+  notes: { start: "", dialog: "快速切換", box: "筆記名稱", list: "筆記" },
+  commands: { start: COMMAND_PREFIX, dialog: "命令面板", box: "命令名稱", list: "命令" },
+} as const satisfies Record<
+  QuickSwitcherMode,
+  { start: string; dialog: string; box: string; list: string }
+>;
+
 /** What the box matches when it holds `query`. */
 const modeOf = (query: string): QuickSwitcherMode =>
   query.startsWith(COMMAND_PREFIX) ? "commands" : "notes";
@@ -139,8 +151,12 @@ const listedCommands = (actions: CommandActions): readonly CommandName[] =>
   availableCommands(actions).filter((command) => command !== "commandPalette");
 
 type QuickSwitcherProps = {
-  /** How it opens: matching notes, or commands with `>` typed; undefined while it is closed. */
-  readonly mode: QuickSwitcherMode | undefined;
+  /**
+   * How it opens: matching notes, or commands with `>` typed; undefined
+   * while it is closed. A new opening while it is open starts it over in
+   * that mode (⌘P after deleting the `>`).
+   */
+  readonly opening: QuickSwitcherOpening | undefined;
   /** What the commands do now, those the command palette lists and runs. */
   readonly commands: CommandActions;
   /** It closed, a note or a command chosen or not. */
@@ -167,7 +183,7 @@ type QuickSwitcherProps = {
  * Deleting the `>` goes back to notes, typing one goes to commands.
  */
 export const QuickSwitcher = (props: QuickSwitcherProps) => {
-  const { mode: opening, commands, onClose } = props;
+  const { opening, commands, onClose } = props;
   const open = opening !== undefined;
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLInputElement>(null);
@@ -198,7 +214,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   useEffect(() => {
     const element = dialog.current;
     if (opening === undefined || element === null) return;
-    const start = opening === "commands" ? COMMAND_PREFIX : "";
+    const { start } = MODES[opening.mode];
     setTyped(start);
     setQuery(start);
     setActive(0);
@@ -289,7 +305,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     <dialog
       ref={dialog}
       className="dialog quick-switcher"
-      aria-label={mode === "commands" ? "命令面板" : "快速切換"}
+      aria-label={MODES[mode].dialog}
       closedby="any"
       // Esc, a click outside: `close` again, to give the focus back. The event
       // comes later: after a command that opened it again (快速切換…), it is not for now.
@@ -302,7 +318,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
         ref={box}
         className="text-field quick-switcher-box"
         role="combobox"
-        aria-label={mode === "commands" ? "命令名稱" : "筆記名稱"}
+        aria-label={MODES[mode].box}
         aria-expanded
         aria-controls={`${ids}-list`}
         aria-autocomplete="list"
@@ -343,7 +359,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       <ul
         id={`${ids}-list`}
         role="listbox"
-        aria-label={mode === "commands" ? "命令" : "筆記"}
+        aria-label={MODES[mode].list}
         className="quick-switcher-list"
       >
         {foundCommands.map(({ command, titleMatches }, index) => {

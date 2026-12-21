@@ -100,6 +100,26 @@ describe("opening the command palette", () => {
       .poll(listedNames)
       .toEqual(["開合側欄", "快速切換…", "切換筆記庫…", "改名", "搬移到…", "列印…"]);
   });
+
+  test("⌘P or Ctrl+P while the box is open matches commands again, only > in it", async () => {
+    await renderApp("/", ready());
+    await openPalette();
+    await userEvent.keyboard("{Backspace}想法");
+    await expect.element(switcher()).toBeVisible();
+    await openPalette();
+    await expect.element(box()).toHaveValue(">");
+  });
+
+  test("⌘O or Ctrl+O while the box is open matches notes again, nothing in it", async () => {
+    await renderApp("/", ready());
+    await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+    await expect.element(box()).toHaveFocus();
+    await userEvent.keyboard(">列印");
+    await expect.element(palette()).toBeVisible();
+    await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+    await expect.element(switcher()).toBeVisible();
+    await expect.element(box()).toHaveValue("");
+  });
 });
 
 describe("finding a command", () => {

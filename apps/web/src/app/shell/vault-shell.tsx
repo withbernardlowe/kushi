@@ -47,7 +47,7 @@ import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { NoteMenu } from "./note-menu.tsx";
 import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
-import { QuickSwitcher, type QuickSwitcherMode } from "./quick-switcher.tsx";
+import { QuickSwitcher, type QuickSwitcherOpening } from "./quick-switcher.tsx";
 import { useSidebarOpen } from "./sidebar-open.ts";
 import { StopSyncDialog } from "./stop-sync-dialog.tsx";
 import { SyncStatus } from "./sync-status.tsx";
@@ -72,8 +72,8 @@ export const VaultShell = (props: {
   const notices = useNotices();
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   /** How the quick switcher is open: matching notes, or commands (the command palette). */
-  const [switching, setSwitching] = useState<QuickSwitcherMode | undefined>(undefined);
-  const openSwitcher = useCallback(() => setSwitching("notes"), []);
+  const [switching, setSwitching] = useState<QuickSwitcherOpening | undefined>(undefined);
+  const openSwitcher = useCallback(() => setSwitching({ mode: "notes" }), []);
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   const navigate = useNavigate();
@@ -170,7 +170,7 @@ export const VaultShell = (props: {
   const actions: CommandActions = {
     toggleSidebar,
     quickSwitcher: openSwitcher,
-    commandPalette: () => setSwitching("commands"),
+    commandPalette: () => setSwitching({ mode: "commands" }),
     print: () => window.print(),
     ...(remote === undefined ? {} : { offlineAccess: () => setSettingOfflineAccess(true) }),
     ...(readActivity === undefined
@@ -227,7 +227,7 @@ export const VaultShell = (props: {
         </div>
         <NoticeArea notices={notices} immersed={immersed} />
         <QuickSwitcher
-          mode={switching}
+          opening={switching}
           commands={actions}
           onClose={() => setSwitching(undefined)}
         />
