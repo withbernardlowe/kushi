@@ -48,7 +48,6 @@ export const commands = {
       keys: { apple: [{ command: true, key: "p" }], other: [{ command: true, key: "p" }] },
     },
   },
-  print: { title: "列印…" },
   // The vault menu's (筆記庫選單), in its order.
   offlineAccess: { title: "離線存取…" },
   activityLog: { title: "活動紀錄" },
@@ -56,6 +55,8 @@ export const commands = {
   // The note open's, in the top bar's ⋯ (這篇筆記的選單).
   renameNote: { title: "改名" },
   moveNote: { title: "搬移到…" },
+  // After the note's commands, last of what the palette lists (#291 story 23).
+  print: { title: "列印…" },
   // Kept for the shortcut list, which is not made yet.
   showShortcuts: {
     title: "快速鍵清單",

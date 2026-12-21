@@ -87,10 +87,18 @@ describe("opening the command palette", () => {
       .toEqual([
         ["開合側欄", label("⌘⇧\\", "Ctrl+Shift+\\")],
         ["快速切換…", label("⌘O", "Ctrl+O")],
-        ["列印…"],
         ["切換筆記庫…"],
+        ["列印…"],
       ]);
     expect(chosen()).toBe("開合側欄");
+  });
+
+  test("with a note open, lists the note's commands and then 列印…, last", async () => {
+    await inNote();
+    await openPalette();
+    await expect
+      .poll(listedNames)
+      .toEqual(["開合側欄", "快速切換…", "切換筆記庫…", "改名", "搬移到…", "列印…"]);
   });
 });
 
