@@ -22,7 +22,7 @@ import { match } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useComingBack } from "./coming-back.ts";
 import { useMoveEntry } from "./moving.ts";
-import { OFFLINE_RENAME, useMovingWaits } from "./remote-status.ts";
+import { showMovingWaits, useMovingWaits } from "./remote-status.ts";
 import { problemText } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -117,9 +117,6 @@ export const NoteName = (props: {
     selectIn(field.current, true);
   }, [openNotes, path]);
 
-  const sayMovingWaits = () =>
-    notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
-
   /** Back to the name as it is. */
   const revert = () => {
     if (field.current !== null) field.current.textContent = name;
@@ -188,7 +185,7 @@ export const NoteName = (props: {
           spellCheck={false}
           translate="no"
           onClick={() => {
-            if (movingWaits) sayMovingWaits();
+            if (movingWaits) showMovingWaits(notices);
           }}
           onInput={(event) => setTyped(event.currentTarget.textContent)}
           onKeyDown={(event) => {

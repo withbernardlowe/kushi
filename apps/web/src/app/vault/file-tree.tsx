@@ -45,9 +45,14 @@ import {
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
 import { MoveDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
-import { useNotices } from "../notice/notices.ts";
+import { showClosableWarning, useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "./not-created.ts";
-import { OFFLINE_RENAME, useMovingWaits, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
+import {
+  showMovingWaits,
+  useMovingWaits,
+  useNewKeyPage,
+  useRemoteStatus,
+} from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
@@ -477,14 +482,10 @@ export const FileTree = () => {
     focusRow(path);
   });
 
-  /** Says renaming waits for the connection, where F2 asked for it offline. */
-  const sayMovingWaits = () =>
-    notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
-
   const startRenaming = (path: NotePath) => {
     setMenu(undefined);
     if (movingWaits) {
-      sayMovingWaits();
+      showMovingWaits(notices);
       return;
     }
     setRenaming(path);
@@ -558,33 +559,21 @@ export const FileTree = () => {
       void listing.list();
       if (movingWaits) {
         openNotes.focusOnceOpen(path);
-        sayMovingWaits();
+        showMovingWaits(notices);
       } else {
         openNotes.editNameOnceOpen(path);
       }
       void navigate({ to: "/n/$", params: { _splat: path } });
       return;
     }
-    const key = "new-note-failed";
-    notices.show({
-      key,
-      tone: "warn",
-      text: "「未命名」的名稱都被佔用了，筆記沒有建立。",
-      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
-    });
+    showClosableWarning(notices, "new-note-failed", "「未命名」的名稱都被佔用了，筆記沒有建立。");
   };
 
   /** Says the folder at `path` was not made, and why; it stays until closed. */
   const sayNotMade = (path: NotePath, gone: boolean) => {
-    const key = `not-made:${path}`;
     const above = folderOf(path);
     const why = gone && above !== undefined ? `「${nameOf(above)}」已經不在原來的位置，` : "";
-    notices.show({
-      key,
-      tone: "warn",
-      text: `${why}「${nameOf(path)}」沒有建立。`,
-      actions: [{ label: "關閉", run: () => notices.dismiss(key) }],
-    });
+    showClosableWarning(notices, `not-made:${path}`, `${why}「${nameOf(path)}」沒有建立。`);
   };
 
   /**
@@ -630,7 +619,7 @@ export const FileTree = () => {
   const startMoving = (path: NotePath) => {
     setMenu(undefined);
     if (movingWaits) {
-      sayMovingWaits();
+      showMovingWaits(notices);
       return;
     }
     setMoving(path);
