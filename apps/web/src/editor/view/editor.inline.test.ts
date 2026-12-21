@@ -21,12 +21,12 @@ afterEach(unmountAll);
 const lineOf = (view: EditorView, index: number) =>
   snapshotOf(view).lines[index] ?? panic(`no line ${index}`);
 
-const INK = "rgb(42, 42, 42)";
-const INK_FAINT = "rgb(179, 176, 170)";
-const CODE_BG = "rgb(236, 235, 231)";
-const INK_META = "rgb(154, 151, 146)";
-const HIGHLIGHT = "rgba(47, 111, 176, 0.16)";
-const LINE_STRONG = "rgb(201, 198, 192)";
+const INK = "rgb(54, 52, 49)";
+const INK_FAINT = "rgb(170, 168, 165)";
+const CODE_BG = "rgb(228, 226, 222)";
+const INK_META = "rgb(146, 144, 141)";
+const HIGHLIGHT = "rgba(68, 99, 138, 0.16)";
+const LINE_STRONG = "rgb(197, 195, 191)";
 
 /** The computed style of the character at `line`, `column`. */
 const styleAt = (view: EditorView, line: number, column: number): CSSStyleDeclaration => {

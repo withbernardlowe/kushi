@@ -98,4 +98,37 @@ describe("copies of the design tokens", () => {
       "the custom properties in apps/server/src/auth/pages.ts must match tokens.css",
     ).toEqual(declared.map(expected));
   });
+
+  test("the editor's browser tests (apps/web/src/editor/view/testing.ts) copy the light tokens", () => {
+    const testing = readFileSync("apps/web/src/editor/view/testing.ts", "utf8");
+    const tokens = readTokensCss();
+    const declared = [...testing.matchAll(/^\s*"--([\w-]+)":\s*"([^"]+)",/gm)].map(
+      ([, name = "", value = ""]) => [name, value] as const,
+    );
+    const light = tokens.slice(
+      tokens.indexOf('[data-theme="light"] {'),
+      tokens.indexOf("}", tokens.indexOf('[data-theme="light"] {')),
+    );
+    /**
+     * What tokens.css says the copy should be: the light colour, or the
+     * value as declared, a font stack standing for its generic family alone.
+     */
+    const expected = ([name]: readonly [string, string]) => {
+      const pattern = new RegExp(`--${name}:\\s*([^;]+);`);
+      const value = (pattern.exec(light) ?? pattern.exec(tokens))?.[1]?.trim() ?? "";
+      const simplified = value
+        .replaceAll("var(--font-sans)", "sans-serif")
+        .replaceAll("var(--font-mono)", "monospace");
+      return [
+        name,
+        simplified.includes('"') ? simplified.split(",").at(-1)?.trim() : simplified,
+      ] as const;
+    };
+
+    expect(declared.length).toBeGreaterThan(0);
+    expect(
+      declared,
+      "the tokens in apps/web/src/editor/view/testing.ts must match the light tokens in tokens.css",
+    ).toEqual(declared.map(expected));
+  });
 });
