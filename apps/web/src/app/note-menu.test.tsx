@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
+import type { Vault } from "@kushi/core/core/vault/index.ts";
+import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
@@ -11,7 +14,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const ready = (vault: MemoryVault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
+const ready = (vault: Vault) => fakeVaultSource({ start: { _tag: "Ready", vault } });
 
 const walk = () =>
   createMemoryVault({
@@ -100,6 +103,22 @@ describe("the ⋯ menu of the note open", () => {
     await openPalette();
     expect(paletteRows()).not.toContain("改名");
     expect(paletteRows()).not.toContain("搬移到…");
+  });
+
+  test("is not there on 活動紀錄, nor are the note's commands", async () => {
+    const vault = kushiServerVault("日記本", createMemoryServerVault({ files: { "想法.md": "" } }));
+    await renderApp("/activity", ready(vault));
+    await expect.element(page.getByRole("heading", { name: "活動紀錄", level: 1 })).toBeVisible();
+    expect(noteMenuButton().query()).toBeNull();
+    await openPalette();
+    expect(paletteRows()).not.toContain("改名");
+    expect(paletteRows()).not.toContain("搬移到…");
+  });
+
+  test("is not there on the vault list", async () => {
+    await renderApp("/", fakeVaultSource({}));
+    await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
+    expect(noteMenuButton().query()).toBeNull();
   });
 });
 

@@ -56,6 +56,27 @@ describe("the vault menu, for a folder on this computer", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 
+  test("cuts a long name short with …, the sidebar as wide as for a short one", async () => {
+    await renderApp("/", onThisComputer());
+    await expect.element(vaultName()).toBeVisible();
+    const sidebar = () => document.querySelector(".sidebar") ?? panic("no sidebar");
+    const width = sidebar().getBoundingClientRect().width;
+    unmountApps();
+
+    const long = "一個名字很長很長很長很長很長很長很長很長很長很長很長的筆記庫";
+    await renderApp(
+      "/",
+      fakeVaultSource({
+        start: { _tag: "Ready", vault: createMemoryVault({ name: long, files }) },
+      }),
+    );
+    await expect.element(page.getByRole("button", { name: long })).toBeVisible();
+    expect(sidebar().getBoundingClientRect().width).toBe(width);
+    const name = document.querySelector(".vault-menu-name") ?? panic("no vault name");
+    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
+    expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
+  });
+
   test("has only 切換筆記庫…, which shows the vault list", async () => {
     const { router } = await renderApp("/n/a.md", onThisComputer());
     await userEvent.click(vaultName());
