@@ -60,6 +60,19 @@ const pathsIn = (vault: MemoryVault) =>
   );
 const selectAll = "{ControlOrMeta>}a{/ControlOrMeta}";
 
+/** `vault`, and every move it is asked to make, as `from → to`. */
+const loggingMoves = (vault: MemoryVault) => {
+  const moves: string[] = [];
+  const logged: MemoryVault = {
+    ...vault,
+    moveFile: (from, to, expected) => {
+      moves.push(`${from} → ${to}`);
+      return vault.moveFile(from, to, expected);
+    },
+  };
+  return { vault: logged, moves };
+};
+
 /** Opens `path` in an app on `vault`, with time that moves only when the test says. */
 const openNote = async (vault: MemoryVault, path: string, shownText: string) => {
   const clock = createManualClock();
@@ -75,6 +88,16 @@ const openWalk = (vault: MemoryVault) =>
 const typeName = async (name: string) => {
   await userEvent.click(nameField());
   await userEvent.keyboard(`${selectAll}${name}`);
+};
+
+/**
+ * Renames the note 散步 to 河邊 with Enter and waits for it: a rename the
+ * keys before it started would have asked the vault for its move first.
+ */
+const renameToRiverside = async (router: Awaited<ReturnType<typeof openWalk>>["router"]) => {
+  await typeName("河邊");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => addressOf(router)).toBe("/n/日記/河邊.md");
 };
 
 describe("renaming a note from its note name", () => {
@@ -163,16 +186,15 @@ describe("renaming a note from its note name", () => {
     // Safari sends the composition's last keydown as keyCode 229 after compositionend.
     ["keyCode 229", { keyCode: 229 }],
   ])("an IME's Enter (%s) picks a candidate and does not rename", async (_, composing) => {
-    const vault = walk();
-    await openWalk(vault);
+    const { vault, moves } = loggingMoves(walk());
+    const { router } = await openWalk(vault);
     await typeName("散步到河");
     nameField()
       .element()
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composing }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(nameHasFocus()).toBe(true);
-    expect(pathsIn(vault)).toContain("日記/散步.md");
-    expect(pathsIn(vault)).not.toContain("日記/散步到河.md");
+    await renameToRiverside(router);
+    expect(moves).toEqual(["日記/散步.md → 日記/河邊.md"]);
   });
 
   test.each([
@@ -180,29 +202,29 @@ describe("renaming a note from its note name", () => {
     ["a leading dot", ".散步", "名稱不能以「.」開頭。"],
     ["only spaces", "  ", "名稱不能是空白。"],
   ])("a name with %s is said under the name, and Enter does not rename", async (_, name, said) => {
-    const vault = walk();
-    await openWalk(vault);
+    const { vault, moves } = loggingMoves(walk());
+    const { router } = await openWalk(vault);
     await typeName(name);
     await expect.poll(problem).toBe(said);
     await expect.element(nameField()).toHaveAttribute("aria-invalid", "true");
     await userEvent.keyboard("{Enter}");
     expect(nameHasFocus()).toBe(true);
     expect(problem()).toBe(said);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(pathsIn(vault)).toEqual(["日記/散步.md", "日記/早餐.md", "日記/Walk.md", "想法.md"]);
+    await renameToRiverside(router);
+    expect(moves).toEqual(["日記/散步.md → 日記/河邊.md"]);
   });
 
   test("a name taken in the folder is said as it is typed, Enter staying in the name", async () => {
-    const vault = walk();
-    await openWalk(vault);
+    const { vault, moves } = loggingMoves(walk());
+    const { router } = await openWalk(vault);
     await typeName("早餐");
     await expect.poll(problem).toBe("這個目錄裡已經有「早餐.md」。");
     await userEvent.keyboard("{Enter}");
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(nameHasFocus()).toBe(true);
     expect(shownName()).toBe("早餐");
+    await renameToRiverside(router);
+    expect(moves).toEqual(["日記/散步.md → 日記/河邊.md"]);
     expect(vault.textOf("日記/早餐.md")).toBe("");
-    expect(vault.textOf("日記/散步.md")).toBe("# 河堤\n傍晚沿著河堤走到第二座橋。\n");
   });
 
   test("a name taken in another case or width is taken too, and leaving puts the name back", async () => {
