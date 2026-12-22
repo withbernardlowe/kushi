@@ -7,6 +7,7 @@
 // implements one may refine its signature; what stays is that each is
 // optional and looked up by name.
 import type { AsyncResult } from "../lib/result/index.ts";
+import type { NoThumbnail, Thumbnail } from "./protocol.ts";
 import type { SearchHit } from "./search.ts";
 import type {
   AlreadyExists,
@@ -29,6 +30,16 @@ export type BatchNote = {
   readonly path: NotePath;
   readonly text: string;
   readonly version: FileVersion;
+};
+
+/**
+ * What a batch read gave: the notes read, and those this device does not
+ * hold while the server cannot be reached. A path in neither has no text to
+ * give: no file is there, or it is not UTF-8.
+ */
+export type BatchRead = {
+  readonly notes: readonly BatchNote[];
+  readonly notDownloaded: readonly NotePath[];
 };
 
 /** A note's past version, kept by the server. */
@@ -67,10 +78,22 @@ export type ExtendedCapabilities = {
     path: NotePath,
     expected: FileVersion,
   ) => AsyncResult<void, ChangedOutside | FileNotFound | VaultAccessFailed>;
-  /** Reads many notes in one request (批次讀取). */
-  readonly readMany: (
-    paths: readonly NotePath[],
-  ) => AsyncResult<readonly BatchNote[], VaultAccessFailed>;
+  /**
+   * Reads many notes in one request (批次讀取). A note this device holds at
+   * the version last listed is given without asking for it, and one asked
+   * for is kept on this device. While the server cannot be reached, a note
+   * held at an older version is given as it is.
+   */
+  readonly readMany: (paths: readonly NotePath[]) => AsyncResult<BatchRead, VaultAccessFailed>;
+  /**
+   * The thumbnail (縮圖) of the image at `path`, made by the server (see
+   * `ServerVault.thumbnail`). NoThumbnail: that content never has one, or,
+   * without a `hash`, the server is too old to make any. VaultAccessFailed:
+   * it cannot be had now; the same request later may work.
+   */
+  readonly thumbnail: (
+    path: NotePath,
+  ) => AsyncResult<Thumbnail, NoThumbnail | FileNotFound | VaultAccessFailed>;
   /** Calls `onChange` with each path another device changed, as it happens (即時推送). */
   readonly watch: (onChange: (path: NotePath) => void) => Unsubscribe;
   /** The past versions of a note, newest first, and putting one of them back (歷史和還原). */

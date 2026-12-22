@@ -8,11 +8,7 @@ import "../styles/notice.css";
 import "../styles/shell.css";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
-import {
-  type AutosaveGroup,
-  type Clock,
-  createAutosaveGroup,
-} from "@kushi/core/core/saving/index.ts";
+import { type AutosaveGroup, createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
@@ -26,6 +22,11 @@ import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { CapabilitiesContext } from "../vault/vault-context.ts";
+import {
+  createNotePreviews,
+  type NotePreviews,
+  NotePreviewsContext,
+} from "../vault/note-previews.ts";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
   createRecentNotes,
@@ -59,6 +60,7 @@ type OpenVault = {
   readonly autosaves: AutosaveGroup;
   readonly notices: Notices;
   readonly listing: VaultListing;
+  readonly previews: NotePreviews;
   readonly comingBack: ComingBack;
   readonly openNotes: OpenNotes;
   readonly recentNotes: RecentNotesStore;
@@ -76,27 +78,34 @@ type ListShown = {
 /** Until the source has answered, nothing is shown. */
 type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
+/** What an open vault takes from the router's context. */
+type VaultContext = Pick<AppRouterContext, "clock" | "thumbnailCache">;
+
 const openVault = (
   vault: Vault,
-  clock: Clock,
+  { clock, thumbnailCache }: VaultContext,
   capabilities: Capabilities = {},
   applying?: OfflineAccess,
-): OpenVault => ({
-  _tag: "Ready",
-  ...(applying === undefined ? {} : { applying }),
-  vault,
-  capabilities,
-  autosaves: createAutosaveGroup(),
-  notices: createNotices(clock),
-  listing: createVaultListing(vault),
-  comingBack: createComingBack(),
-  openNotes: createOpenNotes(),
-  recentNotes: createRecentNotes(vault.name),
-});
+): OpenVault => {
+  const listing = createVaultListing(vault);
+  return {
+    _tag: "Ready",
+    ...(applying === undefined ? {} : { applying }),
+    vault,
+    capabilities,
+    autosaves: createAutosaveGroup(),
+    notices: createNotices(clock),
+    listing,
+    previews: createNotePreviews(vault, listing, capabilities, { clock, thumbnailCache }),
+    comingBack: createComingBack(),
+    openNotes: createOpenNotes(),
+    recentNotes: createRecentNotes(vault.name),
+  };
+};
 
 /** Where the source starts: the vault opened last time, or the list. */
-const shown = (start: VaultStart, clock: Clock): VaultState =>
-  start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start;
+const shown = (start: VaultStart, context: VaultContext): VaultState =>
+  start._tag === "Ready" ? openVault(start.vault, context, start.capabilities) : start;
 
 /**
  * Writes the open vault's notes at once when the page is hidden, and has
@@ -197,7 +206,8 @@ const useRecentListed = (
 
 /** The writing screen once a vault is open, or the vault list until then. */
 const Workspace = () => {
-  const { vaultSource, clock } = Route.useRouteContext();
+  // Taken apart: the context is a new object after each navigation, what is in it is not.
+  const { vaultSource, clock, thumbnailCache } = Route.useRouteContext();
   const navigate = useNavigate();
   const [state, setState] = useState<VaultState>({ _tag: "Starting" });
   // Bumped on each switch, so nothing shown for the last vault carries over.
@@ -213,12 +223,12 @@ const Workspace = () => {
   useEffect(() => {
     let live = true;
     void vaultSource.start().then((start) => {
-      if (live) setState(shown(start, clock));
+      if (live) setState(shown(start, { clock, thumbnailCache }));
     });
     return () => {
       live = false;
     };
-  }, [vaultSource, clock]);
+  }, [vaultSource, clock, thumbnailCache]);
   const server = vaultSource.server;
 
   /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
@@ -243,7 +253,7 @@ const Workspace = () => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
     await beforeSwitch?.();
-    setState(openVault(vault, clock, capabilities, applying));
+    setState(openVault(vault, { clock, thumbnailCache }, capabilities, applying));
     setGeneration((count) => count + 1);
   };
 
@@ -337,19 +347,21 @@ const Workspace = () => {
         <SavingContext value={{ autosaves: state.autosaves, clock, openNotes: state.openNotes }}>
           <NoticesContext value={state.notices}>
             <VaultListingContext value={state.listing}>
-              <ComingBackContext value={state.comingBack}>
-                <RecentNotesContext value={state.recentNotes}>
-                  <CapabilitiesContext value={state.capabilities}>
-                    <VaultShell
-                      key={generation}
-                      vault={state.vault}
-                      onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
-                      onSwitchVault={() => void switchVault()}
-                      {...(state.applying === undefined ? {} : { applying: state.applying })}
-                    />
-                  </CapabilitiesContext>
-                </RecentNotesContext>
-              </ComingBackContext>
+              <NotePreviewsContext value={state.previews}>
+                <ComingBackContext value={state.comingBack}>
+                  <RecentNotesContext value={state.recentNotes}>
+                    <CapabilitiesContext value={state.capabilities}>
+                      <VaultShell
+                        key={generation}
+                        vault={state.vault}
+                        onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
+                        onSwitchVault={() => void switchVault()}
+                        {...(state.applying === undefined ? {} : { applying: state.applying })}
+                      />
+                    </CapabilitiesContext>
+                  </RecentNotesContext>
+                </ComingBackContext>
+              </NotePreviewsContext>
             </VaultListingContext>
           </NoticesContext>
         </SavingContext>

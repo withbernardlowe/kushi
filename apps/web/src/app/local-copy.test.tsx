@@ -34,13 +34,17 @@ import {
   TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
+import { solidPng } from "../editor/view/solid-png.ts";
 import {
   chooseInVaultMenu,
+  previewsShown,
   renderApp,
   showFileTreeIn,
   signInProgress,
   unmountApps,
 } from "./testing.tsx";
+import { thumbnailsShown } from "./thumbnail-testing.ts";
+import { storeSidebarView } from "./vault/sidebar-view.ts";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const SCRATCH = "local-copy-tests";
@@ -230,6 +234,12 @@ const syncToFolder = async () => {
  * alone lets the next click land on the shell about to go.
  */
 const switchAndSettle = async (act: () => Promise<void>) => {
+  await switchFrom(act);
+  await expect.poll(statusText, SYNCED).toBe("已同步");
+};
+
+/** Runs `act`, which has the app open the vault from somewhere else, then waits until it is open from there. */
+const switchFrom = async (act: () => Promise<void>) => {
   const before = document.querySelector(".app-shell");
   await act();
   await expect
@@ -238,7 +248,6 @@ const switchAndSettle = async (act: () => Promise<void>) => {
       return shell !== null && shell !== before;
     }, SYNCED)
     .toBe(true);
-  await expect.poll(statusText, SYNCED).toBe("已同步");
 };
 
 /** `syncToFolder`, then waits until the vault is open from the folder and synced. */
@@ -531,6 +540,40 @@ describe("同步到電腦上的目錄", () => {
     await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 
+  test("while the download goes on, no image is downloaded for its thumbnail, which comes once it is in the folder", async () => {
+    storeSidebarView("日記本", "notes");
+    const server = newServer({
+      日記本: {
+        files: { "a.md": "走道。\n![[p.png]]\n", "圖/p.png": solidPng(9, 9, [200, 0, 0]) },
+      },
+    });
+    const device = await newDevice();
+    const read: string[] = [];
+    // The picture comes down only once the test lets it.
+    const held = Promise.withResolvers<void>();
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        read: async (path) => {
+          read.push(path);
+          if (path === "圖/p.png") await held.promise;
+          return inner.read(path);
+        },
+      };
+    };
+    await signIn(server, device, { openVault: holding });
+    await switchFrom(syncToFolder);
+    await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
+    await expect.poll(() => previewsShown()["a"], SYNCED).toBe("走道。");
+    expect(thumbnailsShown()["a"]).toBeUndefined();
+
+    held.resolve();
+
+    await expect.poll(() => thumbnailsShown()["a"], SYNCED).toBeDefined();
+    expect(read.filter((path) => path === "圖/p.png")).toHaveLength(1);
+  });
+
   test("while the download goes on, a note from the server written over the limit says so", async () => {
     // A note of 30 bytes at most, so a few characters go over.
     const server = newServer(diary(), {
@@ -770,7 +813,7 @@ describe("同步到電腦上的目錄", () => {
 
     await openOfflineAccess();
 
-    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeVisible();
+    await expect.element(page.getByRole("radio", { name: /^只存看過的筆記/ })).toBeVisible();
     expect(document.body.textContent).not.toContain(SYNC_TO_FOLDER);
   });
 });
@@ -847,11 +890,11 @@ describe("停止同步電腦上的目錄", () => {
     await syncToFolderAndSettle();
 
     await openOfflineAccess();
-    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("radio", { name: /^只存看過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
     expect(stopSyncText()).toContain(
-      "目錄裡的檔案留在這台電腦上，不再跟伺服器連動。伺服器上的「日記本」不受影響，這台裝置之後改成「只存打開過的筆記」。",
+      "目錄裡的檔案留在這台電腦上，不再跟伺服器連動。伺服器上的「日記本」不受影響，這台裝置之後改成「只存看過的筆記」。",
     );
     await stopSyncAndSettle();
 
@@ -862,7 +905,7 @@ describe("停止同步電腦上的目錄", () => {
     expect(detailsText()).not.toContain("電腦上的目錄");
     await userEvent.keyboard("{Escape}");
     await openOfflineAccess();
-    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /^只存看過的筆記/ })).toBeChecked();
   });
 
   test("offline with changes not sent yet, the confirmation warns they stay only in the folder", async () => {
@@ -943,7 +986,7 @@ describe("離線存取… from the vault list", () => {
     await syncToFolderAndSettle();
 
     await offlineAccessFromList();
-    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("radio", { name: /^只存看過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
 
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
@@ -952,7 +995,7 @@ describe("離線存取… from the vault list", () => {
     expect(await hasLocalState(device.folder)).toBe(false);
     expect(await filesIn(device.folder)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
     await openOfflineAccess();
-    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /^只存看過的筆記/ })).toBeChecked();
   });
 
   test("leaving a folder and cancelling the confirmation keeps it syncing", async () => {
@@ -962,7 +1005,7 @@ describe("離線存取… from the vault list", () => {
     await syncToFolderAndSettle();
 
     await offlineAccessFromList();
-    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("radio", { name: /^只存看過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
     await userEvent.click(page.getByRole("button", { name: "取消" }));

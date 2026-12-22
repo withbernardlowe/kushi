@@ -113,6 +113,41 @@ export const describeCapabilitiesContract = (open: (seed: VaultSeed) => Promise<
       });
     });
 
+    describe("reading many notes at once (批次讀取)", () => {
+      const readMany = async (adapter: VaultAdapter, ...paths: string[]) =>
+        unwrap(await (adapter.capabilities.readMany ?? panic("no readMany"))(paths.map(notePath)));
+
+      test("gives each note's text at the version it is listed and read at", async (context) => {
+        const adapter = await openWith("readMany", context, {
+          name: "v",
+          files: { "a.md": "一", "日記/b.md": "二" },
+        });
+        const { vault } = adapter;
+        unwrap(await vault.listTree());
+        const { notes, notDownloaded } = await readMany(adapter, "日記/b.md", "a.md");
+        const a = unwrap(await vault.readNote(notePath("a.md")));
+        expect(notes).toHaveLength(2);
+        expect(notes).toContainEqual({ path: "a.md", text: "一", version: a.version });
+        expect(notDownloaded).toEqual([]);
+      });
+
+      test("gives what was written last, and leaves out what has no text to give", async (context) => {
+        const adapter = await openWith("readMany", context, {
+          name: "v",
+          files: { "a.md": "一", "壞的.md": new Uint8Array([0xff]) },
+        });
+        const { vault } = adapter;
+        unwrap(await vault.listTree());
+        const { version } = unwrap(await vault.readNote(notePath("a.md")));
+        const written = unwrap(await vault.writeNote(notePath("a.md"), "一改", version));
+        const read = await readMany(adapter, "a.md", "壞的.md", "沒有.md");
+        expect(read).toEqual({
+          notes: [{ path: "a.md", text: "一改", version: { token: written.token } }],
+          notDownloaded: [],
+        });
+      });
+    });
+
     describe("handing a file to the vault's trash (垃圾桶)", () => {
       const trash = async (adapter: VaultAdapter, raw: string, expected: FileVersion) =>
         (adapter.capabilities.trashFile ?? panic("no trashFile"))(notePath(raw), expected);

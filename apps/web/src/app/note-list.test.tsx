@@ -1,11 +1,20 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { fileSystemVault } from "../adapters/file-system-vault.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock, type ManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { type Vault, VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, comeBack, renderApp, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  comeBack,
+  previewsShown,
+  renderApp,
+  subfolderChip,
+  unmountApps,
+  withHeldReads,
+} from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -47,23 +56,21 @@ const list = () => page.getByRole("navigation", { name: "筆記清單" });
 const row = (name: string) => list().getByRole("link", { name: new RegExp(`^${name} `) });
 const rows = (): HTMLElement[] =>
   Array.from(document.querySelectorAll<HTMLElement>('nav[aria-label="筆記清單"] a'));
-const names = () => rows().map((link) => link.firstChild?.textContent);
+const partOf = (link: Element, part: "name" | "preview" | "where" | "folder" | "time") =>
+  link.querySelector<HTMLElement>(`.note-list-${part}`);
+const names = () => rows().map((link) => partOf(link, "name")?.textContent);
+/** The third line of each row, 「目錄 · 時間」. */
+const places = () => rows().map((link) => partOf(link, "where")?.textContent);
 /** Each group on screen: its title, then its rows as `name|time`. */
 const groups = () =>
   Array.from(document.querySelectorAll('nav[aria-label="筆記清單"] section'), (section) => [
     section.querySelector("h2")?.textContent,
     ...Array.from(section.querySelectorAll("a"), (link) =>
-      Array.from(link.children, (part) => part.textContent).join("|"),
+      [partOf(link, "name"), partOf(link, "time")].map((part) => part?.textContent).join("|"),
     ),
   ]);
 /** 搜尋, above the list: hovered, it takes the pointer off the list. */
 const search = () => page.getByRole("button", { name: /^搜尋/ });
-/** The times that can be seen: one only a screen reader gets is drawn a pixel wide. */
-const timesSeen = () =>
-  rows().flatMap((link) => {
-    const time = link.lastElementChild;
-    return time !== null && time.getBoundingClientRect().width > 1 ? [time.textContent] : [];
-  });
 const editor = () =>
   document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 
@@ -80,43 +87,43 @@ describe("the note list in the sidebar", () => {
     ]);
   });
 
-  test("a row says the note's name and time to a screen reader, and its whole path on hover", async () => {
+  test("a row says the note's name, first line, folder and time to a screen reader, and its whole path on hover", async () => {
     await open("/", vaultWith(EVERY_GROUP));
-    await expect.element(list().getByRole("link", { name: "導航模式 10 分鐘" })).toBeVisible();
+    await expect
+      .element(
+        list().getByRole("link", {
+          name: "導航模式 原本的 10-projects / kushi 10 分鐘",
+          exact: true,
+        }),
+      )
+      .toBeVisible();
     await expect.element(row("導航模式")).toHaveAttribute("title", "10-projects/kushi/導航模式");
     await expect.element(row("年中")).toHaveAttribute("title", "年中");
   });
 
-  test("a row shows its time only while the pointer is on it", async () => {
-    await open("/n/年中.md", vaultWith(EVERY_GROUP));
-    await expect.element(row("年中")).toHaveAttribute("aria-current", "page");
-    await userEvent.hover(search());
-    await expect.poll(timesSeen).toEqual([]);
-    await userEvent.hover(row("這週"));
-    await expect.poll(timesSeen).toEqual(["12/8"]);
-    await userEvent.hover(search());
-    await expect.poll(timesSeen).toEqual([]);
+  test("a row always shows the note's folder and time, the folder as seen from the filter folder", async () => {
+    await open("/", vaultWith(EVERY_GROUP));
+    await expect
+      .poll(places)
+      .toEqual(["10-projects / kushi · 10 分鐘", "昨天", "12/8", "12/1", "6/1", "舊 · 2024/3"]);
+    await userEvent.click(subfolderChip("10-projects"));
+    await expect.poll(places).toEqual(["kushi · 10 分鐘"]);
+    await userEvent.click(subfolderChip("kushi"));
+    await expect.poll(places).toEqual(["10 分鐘"]);
   });
 
-  test("a note opened with a click hides its time again once the pointer leaves", async () => {
-    await open("/", vaultWith(EVERY_GROUP));
-    await userEvent.click(row("這週"));
-    await expect.element(row("這週")).toHaveAttribute("aria-current", "page");
-    await expect.poll(timesSeen).toEqual(["12/8"]);
-    await userEvent.hover(search());
-    await expect.poll(timesSeen).toEqual([]);
-  });
-
-  test("a row moved to from the keyboard shows its time", async () => {
-    await open("/", vaultWith(EVERY_GROUP));
-    await expect.poll(names).toHaveLength(6);
-    await userEvent.hover(search());
-    search().element().focus();
-    // Past the two rows of filter chips.
-    await userEvent.keyboard("{Tab>3/}");
-    await expect.poll(timesSeen).toEqual(["10 分鐘"]);
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
-    await expect.poll(timesSeen).toEqual(["12/8"]);
+  test("a folder too long for the row is cut short, never the time", async () => {
+    const folder = "很長很長的目錄名稱很長很長的目錄名稱";
+    await open("/", vaultWith({ [`${folder}/${folder}/a.md`]: new Date(2026, 11, 10, 8, 55) }));
+    await expect.poll(names).toEqual(["a"]);
+    const link = rows()[0] ?? panic("no row");
+    const cut = partOf(link, "folder") ?? panic("no folder");
+    const time = partOf(link, "time") ?? panic("no time");
+    expect(cut.scrollWidth).toBeGreaterThan(cut.clientWidth);
+    expect(time.scrollWidth).toBeLessThanOrEqual(Math.ceil(time.getBoundingClientRect().width));
+    expect(time.getBoundingClientRect().right).toBeLessThanOrEqual(
+      link.getBoundingClientRect().right,
+    );
   });
 
   test("a click opens the note, which is then marked as the one open", async () => {
@@ -158,6 +165,124 @@ describe("the note list in the sidebar", () => {
     comeBack();
     await expect.poll(names).toEqual(["a"]);
     await expect.element(list()).not.toHaveTextContent("沒辦法列出筆記。");
+  });
+});
+
+describe("the preview of a note", () => {
+  const TODAY = new Date(2026, 11, 10, 8, 55);
+  /** A vault of these notes, by name, each with its text. */
+  const vaultOf = (texts: Readonly<Record<string, string>>) => {
+    const { vault, clock } = vaultWith({});
+    for (const [name, text] of Object.entries(texts)) vault.writeOutside(`${name}.md`, text, TODAY);
+    return { vault, clock };
+  };
+
+  test("the names come first, the first line of each body once read, the rows as high as before", async () => {
+    const { vault, clock } = vaultOf({
+      打包清單: "---\ntags: x\n---\n# 打包清單\n\n- [ ] 廚房的東西**先收**\n",
+      明年想做的事: "# 明年想做的事\n",
+    });
+    const held = withHeldReads(vault);
+    held.hold();
+    await open("/", { vault: held.vault, clock });
+    await expect.poll(held.heldReads).toBe(2);
+    expect(previewsShown()).toEqual({ 打包清單: "", 明年想做的事: "" });
+    const heights = () => rows().map((link) => link.getBoundingClientRect().height);
+    const before = heights();
+    held.releaseReads();
+    await expect
+      .poll(previewsShown)
+      .toEqual({ 打包清單: "廚房的東西先收", 明年想做的事: "沒有內文" });
+    expect(heights()).toEqual(before);
+  });
+
+  test("a note saved in Kushi has its new first line, the old one shown until then", async () => {
+    const { vault, clock } = vaultOf({ a: "舊的第一行\n", b: "乙\n" });
+    const held = withHeldReads(vault);
+    await open("/n/a.md", { vault: held.vault, clock });
+    await expect.poll(previewsShown).toEqual({ a: "舊的第一行", b: "乙" });
+    await expect.poll(() => document.querySelector(".kushi-editor-text")).not.toBeNull();
+    held.hold();
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}改了");
+    clock.advance(1000);
+    // Only the note written is read again.
+    await expect.poll(held.heldReads).toBe(1);
+    expect(previewsShown()).toEqual({ a: "舊的第一行", b: "乙" });
+    held.releaseReads();
+    await expect.poll(previewsShown).toEqual({ a: "改了舊的第一行", b: "乙" });
+  });
+
+  test("a note changed outside Kushi has its new first line on coming back, the others not read again", async () => {
+    const { vault, clock } = vaultOf({ a: "甲\n", b: "乙\n" });
+    const held = withHeldReads(vault);
+    await open("/", { vault: held.vault, clock });
+    await expect.poll(previewsShown).toEqual({ a: "甲", b: "乙" });
+    held.hold();
+    vault.writeOutside("b.md", "Obsidian 改的\n", TODAY);
+    comeBack();
+    await expect.poll(held.heldReads).toBe(1);
+    held.releaseReads();
+    await expect.poll(previewsShown).toEqual({ a: "甲", b: "Obsidian 改的" });
+  });
+
+  test("a note that could not be read stays blank, and is read again on coming back", async () => {
+    const { vault, clock } = vaultOf({ a: "甲\n" });
+    let readable = false;
+    const failing: Vault = {
+      ...vault,
+      readNote: async (path) =>
+        readable ? vault.readNote(path) : err(new VaultAccessFailed("no")),
+    };
+    await open("/", { vault: failing, clock });
+    await expect.poll(previewsShown).toEqual({ a: "" });
+    readable = true;
+    comeBack();
+    await expect.poll(previewsShown).toEqual({ a: "甲" });
+  });
+
+  test("only the notes in view or about to be are read, the others once scrolled to", async () => {
+    const { vault, clock } = many(200);
+    const read = new Set<string>();
+    const counting: Vault = {
+      ...vault,
+      readNote: async (path) => {
+        read.add(path);
+        return vault.readNote(path);
+      },
+    };
+    await open("/", { vault: counting, clock });
+    await expect.poll(() => previewsShown()["1"]).toBe("原本的");
+    // As high as the list is, and as much again above and below it.
+    const height = document.querySelector(".sidebar-body")?.clientHeight ?? 0;
+    const most = Math.ceil((2 * height) / (rows()[0]?.getBoundingClientRect().height ?? 1)) + 1;
+    await expect.poll(() => previewsShown()["8"]).toBe("原本的");
+    expect(read.size).toBeLessThanOrEqual(most);
+    expect(most).toBeLessThan(60);
+    expect(previewsShown()["60"]).toBe("");
+    scrollToEnd();
+    await expect
+      .poll(() => {
+        // Rows that come near soon after others wait a moment to be read.
+        clock.advance(100);
+        return previewsShown()["60"];
+      })
+      .toBe("原本的");
+    expect(read.size).toBeLessThan(200);
+  });
+
+  test("a folder on the computer has them too (本機模式)", async () => {
+    const name = `預覽-${crypto.randomUUID()}`;
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle(name, { create: true });
+    const file = await folder.getFileHandle("打包清單.md", { create: true });
+    const writable = await file.createWritable();
+    await writable.write("# 打包清單\n\n書分三箱裝。\n");
+    await writable.close();
+    await open("/", { vault: fileSystemVault(folder), clock: createManualClock() });
+    await expect.poll(previewsShown).toEqual({ 打包清單: "書分三箱裝。" });
+    unmountApps();
+    await root.removeEntry(name, { recursive: true });
   });
 });
 

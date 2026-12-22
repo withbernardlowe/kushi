@@ -13,7 +13,8 @@ export type Unsubscribe = () => void;
 
 /**
  * Offline Access (離線存取): how much of a remote vault this device keeps.
- * `opened`, the notes opened (the local cache, 本機快取), is the default;
+ * `opened`, the notes seen, opened or shown with a preview (預覽) in the note
+ * list (the local cache, 本機快取), is the default;
  * `browser` keeps every note's text in this browser; `folder` syncs the
  * vault to a folder on this computer (the Local Copy, 本機副本).
  */
@@ -127,6 +128,13 @@ export interface RemoteStatus {
    * then renaming and moving wait. Absent when the vault syncs to none.
    */
   readonly firstSyncDone?: () => boolean;
+  /**
+   * Reads the file at `path` from the folder on this computer alone, never
+   * from the server as `readBytes` does until the first sync is done: for
+   * what can wait until the sync brings the file down. Absent when the vault
+   * syncs to none.
+   */
+  readonly readInFolder?: Vault["readBytes"];
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
   /** How far a sync into the folder after the first has gone; undefined when none is going on. */

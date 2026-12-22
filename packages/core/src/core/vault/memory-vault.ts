@@ -136,10 +136,10 @@ export const createMemoryVault = (
       const path = childPath(parent, nameOf(parsePath(raw)));
       return { kind: "folder", name: nameOf(path), path, children: entriesIn(path, allFolders) };
     });
-    const fileEntries = [...files].flatMap(([raw, { modifiedAt }]): VaultEntry[] => {
+    const fileEntries = [...files].flatMap(([raw, { modifiedAt, version }]): VaultEntry[] => {
       if (!isChild(raw)) return [];
       const path = parsePath(raw);
-      return [{ kind: "file", name: nameOf(path), path, modifiedAt }];
+      return [{ kind: "file", name: nameOf(path), path, modifiedAt, version }];
     });
     return [...folderEntries, ...fileEntries];
   };

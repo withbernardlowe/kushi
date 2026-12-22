@@ -49,7 +49,6 @@ import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { linkNamesIn, type MovePlan } from "@kushi/core/editor/core/index.ts";
 import {
   followChanges,
-  type ListEntry,
   type LocalEntry,
   type ContentHash,
   type LocalFolder,
@@ -78,7 +77,7 @@ import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/lo
 import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
 import { fileSystemVault, unchangedSince } from "./file-system-vault.ts";
-import { type DeviceSetting, Offline, treeOf } from "./kushi-server-vault.ts";
+import { type DeviceSetting, type EntryInTree, Offline, treeOf } from "./kushi-server-vault.ts";
 import { reportQueue } from "./report-queue.ts";
 import { readHashCache, readSyncState, writeSyncState } from "./local-copy-folder.ts";
 import {
@@ -219,16 +218,15 @@ export class NotOnServer {
 }
 
 /** Every path in `entries`, nested, as a flat list. */
-const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
-  entries.flatMap((entry): ListEntry[] =>
+const flatten = (entries: readonly VaultEntry[]): EntryInTree[] =>
+  entries.flatMap((entry): EntryInTree[] =>
     entry.kind === "folder"
       ? [{ kind: "folder", path: entry.path }, ...flatten(entry.children)]
       : [
           {
             kind: "file",
             path: entry.path,
-            version: "",
-            hash: "",
+            ...(entry.version === undefined ? {} : { version: entry.version.token }),
             ...withModifiedAt(entry.modifiedAt),
           },
         ],
@@ -1030,6 +1028,7 @@ export const localCopyAdapter = (
       vaultId: options.vaultId,
       localFolder: folder.name,
       firstSyncDone: () => !downloading,
+      readInFolder: files.readBytes,
       download: () => progress,
       transfer: () => transfer,
       unsynced: () => unsynced,

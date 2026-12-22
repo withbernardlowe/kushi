@@ -11,6 +11,7 @@ import {
   sameVersion,
   type Vault,
   withoutNoteExtension,
+  type FileVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AutosaveGroup,
@@ -91,8 +92,12 @@ type VaultServices = {
   readonly notices: Notices;
   /** Lists the vault again, for the note list, the file tree and the link suggestions alike. */
   readonly relistVault: () => void;
-  /** The note at `path` was written, at `modifiedAt` when the vault said, or now: the note list has it first. */
-  readonly noteWritten: (path: NotePath, modifiedAt: number | undefined) => void;
+  /** The note at `path` was written as `version`, at `modifiedAt` when the vault said, or now: the note list has it first. */
+  readonly noteWritten: (
+    path: NotePath,
+    version: FileVersion,
+    modifiedAt: number | undefined,
+  ) => void;
   /** The vault's files as last listed, for the editor's link suggestions. */
   readonly linkFiles: LinkFiles;
   /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
@@ -403,7 +408,7 @@ const editAndSave = (
             if (now !== saved) {
               // Whether rewritten links alone change the modification time is the vault's to say.
               if (now.text === relinked) relistVault();
-              else noteWritten(path, modifiedAt);
+              else noteWritten(path, now.version, modifiedAt);
               relinked = undefined;
             }
             saved = now;
@@ -527,7 +532,8 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         clock,
         notices,
         relistVault: () => void listing.list(),
-        noteWritten: (at, modifiedAt = clock.now().getTime()) => listing.written(at, modifiedAt),
+        noteWritten: (at, version, modifiedAt = clock.now().getTime()) =>
+          listing.written(at, modifiedAt, version),
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),

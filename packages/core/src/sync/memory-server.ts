@@ -35,6 +35,7 @@ import {
   type RewrittenNote,
   type ServerVault,
   type ServerVersion,
+  NoThumbnail,
   NotInTrash,
   REPORTS_MAX,
   TooLarge,
@@ -43,6 +44,7 @@ import {
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { changesKeptSince, HISTORY_STEP_MS, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
+import { canHaveThumbnail, THUMBNAIL_SIZE } from "./thumbnails.ts";
 import { searchNotes } from "./search.ts";
 import {
   activityEventOf,
@@ -131,6 +133,48 @@ export type MemoryServerVault = ServerVault & {
 /** Whether two changes were made by the same device or key, as the activity log merges them. */
 const sameActor = (one: ActivityActor, other: ActivityActor): boolean =>
   one.kind === other.kind && one.name === other.name;
+
+/**
+ * The thumbnail this server gives of the image whose hash is `hash`: a WebP of the
+ * right size and one colour, the first three bytes of the hash, so images
+ * that differ have thumbnails that do.
+ */
+const plainThumbnail = (hash: ContentHash): Uint8Array<ArrayBuffer> => {
+  // A lossless WebP (VP8L), its bits lowest first. Each prefix code has one
+  // symbol, which takes no bits, so the pixels themselves take none.
+  const bits: number[] = [];
+  const put = (value: number, count: number) => {
+    for (let bit = 0; bit < count; bit += 1) bits.push((value >> bit) & 1);
+  };
+  put(THUMBNAIL_SIZE - 1, 14);
+  put(THUMBNAIL_SIZE - 1, 14);
+  // No alpha, version 0; no transform, no colour cache, one group of codes.
+  put(0, 1 + 3 + 3);
+  const colour = (at: number) => Number.parseInt(hash.slice(at * 2, at * 2 + 2), 16);
+  for (const symbol of [colour(1), colour(0), colour(2), 255]) {
+    // A simple code, of one symbol, of 8 bits.
+    put(0b101, 3);
+    put(symbol, 8);
+  }
+  // The distances' code: simple, of one symbol, 0, of 1 bit.
+  put(0b0001, 4);
+  const data = new Uint8Array(Math.ceil(bits.length / 8));
+  bits.forEach((bit, at) => {
+    data[at >> 3] = (data[at >> 3] ?? 0) | (bit << (at & 7));
+  });
+
+  const ascii = (text: string) => Array.from(text, (letter) => letter.charCodeAt(0));
+  const uint32 = (value: number) => [0, 8, 16, 24].map((shift) => (value >> shift) & 0xff);
+  const chunk = [0x2f, ...data];
+  const padded = chunk.length % 2 === 0 ? chunk : [...chunk, 0];
+  return Uint8Array.from([
+    ...ascii("RIFF"),
+    ...uint32(12 + padded.length),
+    ...ascii("WEBPVP8L"),
+    ...uint32(chunk.length),
+    ...padded,
+  ]);
+};
 
 /**
  * A vault on a Kushi server, kept in memory: the sync protocol without a
@@ -392,6 +436,14 @@ export const createMemoryServerVault = (
         const file = files.get(path);
         if (file === undefined) return err(new FileNotFound(path));
         return ok({ content: file.content.slice(), version: file.version, hash: file.hash });
+      },
+      thumbnail: async (path) => {
+        if (actor.kind === "integrationKey") return err(new Forbidden());
+        const file = files.get(path);
+        if (file === undefined) return err(new FileNotFound(path));
+        return canHaveThumbnail(file.content, file.content.byteLength)
+          ? ok({ content: plainThumbnail(file.hash), hash: file.hash })
+          : err(new NoThumbnail(path, file.hash));
       },
       readMany: async (paths) =>
         ok(

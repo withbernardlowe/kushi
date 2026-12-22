@@ -1,5 +1,6 @@
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { type AsyncResult, fromPromise, gen, ok } from "@kushi/core/lib/result/index.ts";
+import { done, settled } from "./indexed-db.ts";
 
 /** The browser's storage would not keep or give back the folder. */
 export class MemoryFailed {
@@ -74,19 +75,6 @@ const FOLDERS = "folders";
  * only, its handle under this key; it is recalled as a folder of that id.
  */
 const LAST = "last";
-
-const settled = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    request.addEventListener("success", () => resolve(request.result));
-    request.addEventListener("error", () => reject(request.error));
-  });
-
-const done = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((resolve, reject) => {
-    transaction.addEventListener("complete", () => resolve());
-    transaction.addEventListener("error", () => reject(transaction.error));
-    transaction.addEventListener("abort", () => reject(transaction.error));
-  });
 
 const openDatabase = (name: string): AsyncResult<IDBDatabase, MemoryFailed> =>
   fromPromise(

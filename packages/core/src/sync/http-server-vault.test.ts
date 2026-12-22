@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { notePath } from "../core/vault/vault-contract.ts";
 import { encodeUtf8 } from "../lib/utf8/index.ts";
 import { createHttpServerVault, type HttpInit, HASH_HEADER } from "./http-server-vault.ts";
+import { NoThumbnail, ServerFailed } from "./protocol.ts";
 
 /** A client whose server answers every request as a successful write, and the requests it got. */
 const recording = (hash?: (content: Uint8Array<ArrayBuffer>) => Promise<string>) => {
@@ -65,5 +66,36 @@ describe("the file list", () => {
     });
 
     expect(await server.list()).toEqual({ _tag: "Ok", value: { entries: [entry], cursor: "0" } });
+  });
+});
+
+describe("a thumbnail", () => {
+  /** What a client gets when its server answers every request with `status` and `body`. */
+  const answered = (status: number, body: unknown) =>
+    createHttpServerVault({
+      server: "https://kushi.test",
+      vault: "v",
+      accessToken: async () => "token",
+      fetch: async () => ({
+        status,
+        headers: { get: () => null },
+        arrayBuffer: async () => new ArrayBuffer(0),
+        json: async () => body,
+      }),
+    }).thumbnail(notePath("a.png"));
+
+  test("asked of a server from before thumbnails is NoThumbnail, saying nothing of the content", async () => {
+    // What such a server answers to any path under /api/ it does not know.
+    const result = await answered(404, { error: "no_such_route" });
+
+    expect(result).toEqual({ _tag: "Err", error: new NoThumbnail(notePath("a.png")) });
+    expect(result._tag === "Err" && "hash" in result.error && result.error.hash).toBe(undefined);
+  });
+
+  test("a server cannot make now is ServerFailed, not NoThumbnail", async () => {
+    expect(await answered(503, { error: "thumbnail_unavailable" })).toEqual({
+      _tag: "Err",
+      error: new ServerFailed(503),
+    });
   });
 });

@@ -17,17 +17,24 @@ import {
 } from "@kushi/core/sync/http-server-vault.ts";
 import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
-import { describeProtocolContract, type ProtocolSeed } from "@kushi/core/sync/protocol-contract.ts";
+import {
+  BLUE_PNG,
+  describeProtocolContract,
+  type ProtocolSeed,
+  RED_PNG,
+} from "@kushi/core/sync/protocol-contract.ts";
 import {
   API_VERSION,
   CursorExpired,
   Forbidden,
   IncompatibleApiVersion,
+  NoThumbnail,
   ServerFailed,
   type Report,
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
+import type { Credential } from "../access/access.ts";
 import { createIntegrationKey } from "../access/testing.ts";
 import type { GrantMetadata } from "../oauth/grants.ts";
 import {
@@ -44,6 +51,7 @@ import {
 } from "../oauth/testing.ts";
 import { workerSockets } from "../vault/testing.ts";
 import handler from "../index.ts";
+import { answerApi } from "./routes.ts";
 import { sha256Hex as webCryptoSha256 } from "../sha256.ts";
 
 let owner: Browser;
@@ -641,4 +649,175 @@ describe("large attachments", () => {
     // Compared by hash: toEqual takes seconds over 40 MB.
     expect(await webCryptoSha256(read.content)).toBe(await webCryptoSha256(content));
   }, 60_000);
+});
+
+describe("thumbnails (縮圖)", () => {
+  const path = notePath("附件/a.png");
+
+  /** An error as the Images binding throws it. */
+  const imagesError = (code: number, message: string) =>
+    Object.assign(new Error(message), { code });
+
+  /**
+   * A client of the Worker with `images` in place of Cloudflare Images, and a
+   * vault of its own holding `content` at `path`.
+   */
+  const withImages = async (images: ImagesBinding, content: Uint8Array<ArrayBuffer>) => {
+    const vault = await createVault(token, crypto.randomUUID());
+    // Past the API, whose limits here are too small for a large image.
+    const stub = env.VAULT.get(env.VAULT.idFromName(vault));
+    const { hash } = await runInDurableObject(stub, async (object) =>
+      must(await object.create(path, content)),
+    );
+    const server = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: async () => token,
+      fetch: async (url, { cf: _cf, ...init }: RequestInit) =>
+        handler.fetch(new Request(url, init), { ...env, IMAGES: images }, createExecutionContext()),
+    });
+    return { server, hash, vault };
+  };
+
+  /**
+   * Images failing with each of `errors` in turn, then working as the local
+   * simulator does; `asked` says what each transformation was asked to be.
+   */
+  const imagesFailing = (...errors: readonly Error[]) => {
+    const asked: { transform: ImageTransform; output: ImageOutputOptions }[] = [];
+    const left = [...errors];
+    const unused = () => panic("The Worker does not use this of Images.");
+    const images: ImagesBinding = {
+      info: unused,
+      text: unused,
+      hosted: env.IMAGES.hosted,
+      input: (stream) => ({
+        draw: unused,
+        output: unused,
+        transform: (transform) => ({
+          draw: unused,
+          transform: unused,
+          output: async (output) => {
+            asked.push({ transform, output });
+            const error = left.shift();
+            if (error !== undefined) return Promise.reject(error);
+            return env.IMAGES.input(stream).transform(transform).output(output);
+          },
+        }),
+      }),
+    };
+    return { images, asked };
+  };
+
+  /** A PNG no other test has, so R2 holds no thumbnail of it: bytes after its end are ignored. */
+  const freshPng = (png = RED_PNG) =>
+    Uint8Array.from([...png, ...crypto.getRandomValues(new Uint8Array(16))]);
+
+  test("are made once: the second read, of any file with that content, comes from R2", async () => {
+    const { images, asked } = imagesFailing();
+    const content = freshPng();
+    const { server, vault } = await withImages(images, content);
+
+    const first = must(await server.thumbnail(path));
+    must(await client(vault).create(notePath("同一張.png"), content));
+    const second = must(await server.thumbnail(notePath("同一張.png")));
+
+    expect(second).toEqual(first);
+    expect(asked).toEqual([
+      {
+        transform: { width: 160, height: 160, fit: "cover" },
+        output: { format: "image/webp", anim: false },
+      },
+    ]);
+  });
+
+  test.each([
+    ["the quota is used up (9422)", imagesError(9422, "IMAGES_TRANSFORM_ERROR 9422: limit")],
+    ["Images times out (9529)", imagesError(9529, "IMAGES_TRANSFORM_ERROR 9529: timeout")],
+    // How the binding tells an error response that names no code.
+    ["Images is down", imagesError(9523, "Unexpected error response 500: oops")],
+    ["the binding fails without a code", new Error("Network connection lost.")],
+  ])("when %s, fail for now, and the next read makes it", async (_, error) => {
+    const { server, hash } = await withImages(imagesFailing(error).images, freshPng());
+
+    const first = await server.thumbnail(path);
+    const second = must(await server.thumbnail(path));
+
+    expect(first).toEqual({ _tag: "Err", error: new ServerFailed(503) });
+    expect(second.hash).toBe(hash);
+  });
+
+  test.each([
+    ["not an image (9412)", imagesError(9412, "IMAGES_TRANSFORM_ERROR 9412: not an image")],
+    ["over 100 megapixels (9413)", imagesError(9413, "IMAGES_TRANSFORM_ERROR 9413: too large")],
+    ["of a format it does not take (9520)", imagesError(9520, "IMAGES_TRANSFORM_ERROR 9520: no")],
+    ["broken (9523)", imagesError(9523, "IMAGES_TRANSFORM_ERROR 9523: could not decode")],
+  ])("an image Images finds %s has none", async (_, error) => {
+    const { server, hash } = await withImages(imagesFailing(error).images, freshPng());
+
+    expect(await server.thumbnail(path)).toEqual({
+      _tag: "Err",
+      error: new NoThumbnail(path, hash),
+    });
+  });
+
+  test("an image over 20 MB has none, and Images is not asked", async () => {
+    const { images, asked } = imagesFailing();
+    const content = new Uint8Array(20_000_001);
+    content.set(RED_PNG);
+    const { server, hash } = await withImages(images, content);
+
+    expect(await server.thumbnail(path)).toEqual({
+      _tag: "Err",
+      error: new NoThumbnail(path, hash),
+    });
+    expect(asked).toEqual([]);
+  });
+
+  test("a vault the token was not given is forbidden (403)", async () => {
+    const given = await createVault(token, crypto.randomUUID());
+    const other = await createVault(token, crypto.randomUUID());
+    must(await client(other).create(path, BLUE_PNG));
+    const { access_token: one } = await authorize(owner, { access: "write", vaults: [given] });
+
+    const read = await client(other, undefined, async () => one).thumbnail(path);
+
+    expect(read).toEqual({ _tag: "Err", error: new Forbidden() });
+  });
+
+  test("outside the folder a credential reaches, one is forbidden (403), and inside it is not", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const outside = notePath("別的/a.png");
+    must(await client(vault).create(path, BLUE_PNG));
+    must(await client(vault).create(outside, BLUE_PNG));
+    // No way to sign in gives a grant a folder yet, and an integration key, which has one, is refused before.
+    const credential: Credential = {
+      _tag: "Grant",
+      accountId,
+      grantId: "a grant",
+      reach: { _tag: "Folder", vault, path: notePath("附件") },
+      scope: ["read"],
+      auth: { token, audience: ORIGIN, scope: ["read"] },
+    };
+    const asks = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: async () => token,
+      fetch: (url, { cf: _cf, ...init }: RequestInit) =>
+        answerApi(new Request(url, init), env, credential),
+    });
+
+    expect(await asks.thumbnail(outside)).toEqual({ _tag: "Err", error: new Forbidden() });
+    expect((await asks.thumbnail(path))._tag).toBe("Ok");
+  });
+
+  test("a device that only reads gets them", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const { hash } = must(await client(vault).create(path, BLUE_PNG));
+    const { access_token: reader } = await authorize(owner, { access: "read", vaults: [vault] });
+
+    const read = must(await client(vault, undefined, async () => reader).thumbnail(path));
+
+    expect(read.hash).toBe(hash);
+  });
 });
