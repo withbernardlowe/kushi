@@ -36,6 +36,26 @@ const LinkedFrom = (props: { readonly says: string; readonly notes: readonly Not
   </DialogWarning>
 );
 
+/** What the link check found: a warning, how many notes it could not read, or, with neither, that no note links there. */
+const CheckResult = (props: {
+  readonly question: DeleteQuestion;
+  readonly notes: readonly NotePath[];
+  readonly unread: number;
+}) => {
+  const { question, notes, unread } = props;
+  return (
+    <>
+      {notes.length > 0 && <LinkedFrom says={question.linkedFrom(notes.length)} notes={notes} />}
+      {unread > 0 && (
+        <p className="delete-dialog-unread">{`有 ${unread} 篇筆記讀不到，沒有檢查。`}</p>
+      )}
+      {notes.length === 0 && unread === 0 && (
+        <span className="visually-hidden">{question.notLinked}</span>
+      )}
+    </>
+  );
+};
+
 /**
  * 刪除「〈名稱〉」？: the confirmation (Dialog in docs/design-system.md)
  * before anything is deleted. It opens as it mounts, focus on 取消, and
@@ -66,10 +86,8 @@ export const DeleteDialog = (props: DeleteDialogProps) => {
       <div role="status" id={`${ids}-links`} className="delete-dialog-links">
         {checking ? (
           <p className="delete-dialog-checking">正在檢查連結…</p>
-        ) : check.notes.length === 0 ? (
-          <span className="visually-hidden">{props.question.notLinked}</span>
         ) : (
-          <LinkedFrom says={props.question.linkedFrom(check.notes.length)} notes={check.notes} />
+          <CheckResult question={props.question} notes={check.notes} unread={check.unread} />
         )}
       </div>
       <div className="dialog-actions">

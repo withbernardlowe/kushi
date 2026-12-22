@@ -8,7 +8,7 @@ export type DeleteQuestion = {
   readonly title: string;
   /** What the warning says before listing the `count` notes that link to `targets`. */
   readonly linkedFrom: (count: number) => string;
-  /** What a screen reader is told when no note does; the screen shows nothing. */
+  /** What a screen reader is told when every note was read and none does; the screen shows nothing. */
   readonly notLinked: string;
 };
 

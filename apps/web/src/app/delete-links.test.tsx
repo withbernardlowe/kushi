@@ -123,26 +123,33 @@ describe("checking the links to a file before deleting it", () => {
     expect(listed()).toEqual(["日記/7"]);
   });
 
-  test("notes that cannot be read are not counted nor mentioned, and 刪除 still works", async () => {
-    const vault = vaultOf({
-      "想法.md": "",
-      "日記/週一.md": "[[想法]]",
-      "日記/週二.md": "[[想法]]",
-    });
-    const unreadable = (paths: readonly string[]): MemoryVault => ({
+  describe("notes that cannot be read", () => {
+    const vaultWithTwo = () =>
+      vaultOf({ "想法.md": "", "日記/週一.md": "[[想法]]", "日記/週二.md": "[[想法]]" });
+
+    /** `vault`, refusing to read the notes at `paths`. */
+    const unreadable = (vault: MemoryVault, paths: readonly string[]): MemoryVault => ({
       ...vault,
       readNote: async (path) =>
         paths.includes(path)
           ? err(new VaultAccessFailed(`cannot read ${path}`))
           : vault.readNote(path),
     });
-    await openAsking(unreadable(["日記/週一.md"]), "想法.md");
-    await expect.poll(statusText).toContain("有 1 篇筆記連到它");
-    expect(listed()).toEqual(["日記/週二"]);
-    unmountApps();
-    showFileTreeIn("筆記庫");
-    await openAsking(unreadable(["日記/週一.md", "日記/週二.md"]), "想法.md");
-    await userEvent.click(dialogButton("刪除"));
-    await expect.poll(() => vault.textOf(".trash/想法.md")).toBe("");
+
+    test("are counted beside the notes linking there", async () => {
+      await openAsking(unreadable(vaultWithTwo(), ["日記/週一.md"]), "想法.md");
+      await expect.poll(statusText).toContain("有 1 篇筆記連到它");
+      expect(listed()).toEqual(["日記/週二"]);
+      expect(statusText()).toContain("有 1 篇筆記讀不到，沒有檢查。");
+    });
+
+    test("with no link in the rest, it does not say no note links there, and 刪除 still works", async () => {
+      const vault = vaultWithTwo();
+      await openAsking(unreadable(vault, ["日記/週一.md", "日記/週二.md"]), "想法.md");
+      await expect.poll(statusText).toBe("有 2 篇筆記讀不到，沒有檢查。");
+      await expect.element(status().getByText("有 2 篇筆記讀不到，沒有檢查。")).toBeVisible();
+      await userEvent.click(dialogButton("刪除"));
+      await expect.poll(() => vault.textOf(".trash/想法.md")).toBe("");
+    });
   });
 });
