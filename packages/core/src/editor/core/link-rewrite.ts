@@ -7,9 +7,8 @@ import {
 } from "../../core/links/index.ts";
 import { folderOf, isNote, type NotePath, withoutNoteExtension } from "../../core/vault/index.ts";
 import { unreachable } from "../../lib/result/index.ts";
-import { SCHEME, type TextRange } from "./inline.ts";
-import type { LineDescription } from "./line-description.ts";
-import { describeNoteLine } from "./note-context.ts";
+import type { TextRange } from "./inline.ts";
+import { BOM, linksIn, type NoteToCheck, withoutBom, type WrittenLink } from "./link-sources.ts";
 import { type NoteText, parseNoteText, serializeNoteText } from "./note-text.ts";
 
 /**
@@ -31,9 +30,6 @@ export type MovePlan = {
   readonly moves: Moves;
 };
 
-/** A note whose links to check: its path before the move and its text as read. */
-export type NoteToCheck = { readonly path: NotePath; readonly text: string };
-
 /**
  * A range of one line of a note's text to replace: in the lines of the
  * text as it was given (a leading BOM counts as a column of line 0).
@@ -51,64 +47,6 @@ export type NoteRewrite = {
 
 /** Where the note writing a link is before and after the move. */
 type Writer = { readonly before: NotePath; readonly after: NotePath };
-
-/**
- * Where a link names its file: the range of its line holding that part of
- * it alone (no heading, alias, size, title or `<` `>`), and how the link is
- * written: `[[ ]]` and `![[ ]]`, or a standard Markdown link or image,
- * whose destination may be wrapped in `<` `>`.
- */
-type LinkSource =
-  | { readonly range: TextRange; readonly syntax: "wiki" }
-  | { readonly range: TextRange; readonly syntax: "markdown"; readonly wrapped: boolean };
-
-/** The part of `text[from, to)` before its first `#`: a link's path without its heading. */
-const beforeHeading = (text: string, from: number, to: number): TextRange => {
-  const heading = text.indexOf("#", from);
-  return { from, to: heading === -1 || heading > to ? to : heading };
-};
-
-/**
- * The source of a standard Markdown link or image whose destination is
- * `destination`: the path before any `#heading`, inside any `<` `>`.
- * Undefined for a URL with a scheme, which points to no file of the vault.
- */
-const markdownSource = (text: string, destination: TextRange): LinkSource | undefined => {
-  const wrapped = text[destination.from] === "<";
-  const from = wrapped ? destination.from + 1 : destination.from;
-  const end = wrapped ? destination.to - 1 : destination.to;
-  const range = beforeHeading(text, from, end);
-  if (SCHEME.test(text.slice(range.from, range.to))) return undefined;
-  return { range, syntax: "markdown", wrapped };
-};
-
-/** The link sources of a line, in the order they are written. */
-const linkSourcesOf = (text: string, description: LineDescription): LinkSource[] => {
-  const sources: LinkSource[] = [];
-  const wiki = (range: TextRange) => sources.push({ range, syntax: "wiki" });
-  const markdown = (destination: TextRange) => {
-    const source = markdownSource(text, destination);
-    if (source !== undefined) sources.push(source);
-  };
-  const links = new Set(description.spans.flatMap((span) => (span.link ? [span.link] : [])));
-  for (const link of links) {
-    if (link.kind === "external") {
-      // A bare URL is its own destination; it is never a path.
-      if (link.destination.from !== link.from) markdown(link.destination);
-      continue;
-    }
-    // An internal link's destination holds its headings too: `想法#第一節`.
-    wiki(beforeHeading(text, link.destination.from, link.destination.to));
-  }
-  for (const span of description.spans) {
-    if (span.embed?.syntax === "wiki") wiki(span.embed.destination);
-    if (span.embed?.syntax === "markdown") markdown(span.embed.destination);
-  }
-  for (const embed of description.fileEmbeds ?? []) wiki(embed.destination);
-  return sources
-    .filter((source) => source.range.to > source.range.from)
-    .toSorted((a, b) => a.range.from - b.range.from);
-};
 
 /** Whether a path is written from the note's folder rather than from the vault's root. */
 const isRelative = (written: string): boolean =>
@@ -235,14 +173,12 @@ const rewriteMarkdown = (
     .find((text) => resolveMarkdownDestination(plan.after, writer.after, text) === moved);
 };
 
-/** What to write in place of `source`, written in `line`; undefined to leave it as it is. */
+/** What to write in place of what a link names its file by; undefined to leave it as it is. */
 const rewriteSource = (
   plan: MovePlan,
   writer: Writer,
-  line: string,
-  source: LinkSource,
+  { source, written }: WrittenLink,
 ): string | undefined => {
-  const written = line.slice(source.range.from, source.range.to);
   switch (source.syntax) {
     case "wiki":
       return rewriteWiki(plan, writer, written);
@@ -255,14 +191,10 @@ const rewriteSource = (
 
 /** The replacements for the links of `note`, which `writer` wrote. */
 const replacementsIn = (plan: MovePlan, writer: Writer, note: NoteText): Replacement[] =>
-  note.lines.flatMap((line, index) =>
-    linkSourcesOf(line.text, describeNoteLine(note, index)).flatMap((source) => {
-      const text = rewriteSource(plan, writer, line.text, source);
-      return text === undefined ? [] : [{ line: index, ...source.range, text }];
-    }),
-  );
-
-const BOM = "﻿";
+  linksIn(note).flatMap((link) => {
+    const text = rewriteSource(plan, writer, link);
+    return text === undefined ? [] : [{ line: link.line, ...link.source.range, text }];
+  });
 
 /**
  * `note` with `replacements` made, each within its line; those on a line
@@ -291,7 +223,7 @@ export const withReplacements = (
 export const linkReplacements = (plan: MovePlan, path: NotePath, text: string): Replacement[] => {
   const bom = text.startsWith(BOM) ? BOM.length : 0;
   const writer = { before: path, after: plan.moves.get(path) ?? path };
-  return replacementsIn(plan, writer, parseNoteText(text.slice(bom))).map((replacement) =>
+  return replacementsIn(plan, writer, parseNoteText(withoutBom(text))).map((replacement) =>
     replacement.line === 0 && bom > 0
       ? { ...replacement, from: replacement.from + bom, to: replacement.to + bom }
       : replacement,
@@ -321,19 +253,12 @@ export const linkNameOf = (path: string): string => {
  * text, are written to point to: the links drawn as links, as
  * `rewriteLinks` reads them, whether or not a file is there.
  */
-export const linkNamesIn = (text: string): Set<string> => {
-  const note = parseNoteText(text.startsWith(BOM) ? text.slice(BOM.length) : text);
-  const names = new Set<string>();
-  note.lines.forEach((line, index) => {
-    for (const source of linkSourcesOf(line.text, describeNoteLine(note, index))) {
-      const written = line.text.slice(source.range.from, source.range.to);
-      names.add(
-        linkNameOf(source.syntax === "markdown" ? markdownDestinationPath(written) : written),
-      );
-    }
-  });
-  return names;
-};
+export const linkNamesIn = (text: string): Set<string> =>
+  new Set(
+    linksIn(parseNoteText(withoutBom(text))).map(({ source, written }) =>
+      linkNameOf(source.syntax === "markdown" ? markdownDestinationPath(written) : written),
+    ),
+  );
 
 /**
  * The notes of `notes` whose links a move changes, rewritten so every link
