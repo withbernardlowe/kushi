@@ -96,7 +96,7 @@ const openVault = (
     autosaves: createAutosaveGroup(),
     notices: createNotices(clock),
     listing,
-    previews: createNotePreviews(vault, listing, capabilities, thumbnailCache),
+    previews: createNotePreviews(vault, listing, capabilities, { clock, thumbnailCache }),
     comingBack: createComingBack(),
     openNotes: createOpenNotes(),
     recentNotes: createRecentNotes(vault.name),

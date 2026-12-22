@@ -1,6 +1,7 @@
 /** The previews (預覽) of the notes in the note list, read as their rows come into view. */
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { type VaultFiles, vaultFilesOf } from "@kushi/core/core/links/index.ts";
+import type { Clock } from "@kushi/core/core/saving/index.ts";
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import { previewOf } from "@kushi/core/editor/core/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
@@ -72,7 +73,7 @@ export const createNotePreviews = (
   vault: Vault,
   listing: VaultListing,
   capabilities: Capabilities,
-  thumbnailCache: ThumbnailCache,
+  { clock, thumbnailCache }: { readonly clock: Clock; readonly thumbnailCache: ThumbnailCache },
 ): NotePreviews => {
   const { readMany } = capabilities;
   const remote = remoteOf(vault);
@@ -226,7 +227,7 @@ export const createNotePreviews = (
     for (const path of arrived) near.add(path);
     arrived.clear();
     readNear();
-    setTimeout(takeArrived, SETTLE_MS);
+    clock.after(SETTLE_MS, takeArrived);
   };
 
   listing.subscribe(tryAgain);

@@ -642,13 +642,19 @@ describe("the previews of the note list (預覽)", () => {
     expect(previewAt(-1)).toBe("");
 
     server.setOffline(true);
-    await comeBack(server, device);
+    const { clock } = await comeBack(server, device);
     await expect.poll(() => previewAt(0)).toBe("走道留 1.5 公尺。");
     const rows = page.getByRole("navigation", { name: "筆記清單" }).getByRole("link");
     await userEvent.click(rows.first());
     await expect.poll(editorText).toBe("走道留 1.5 公尺。\n");
     rows.last().element().scrollIntoView();
-    await expect.poll(() => previewAt(-1)).toBe("還沒下載");
+    await expect
+      .poll(() => {
+        // Rows that come near soon after others wait a moment to be read.
+        clock.advance(100);
+        return previewAt(-1);
+      })
+      .toBe("還沒下載");
     goOnline(server);
     await expect.poll(() => previewAt(-1)).toBe("走道留 1.5 公尺。");
   });
