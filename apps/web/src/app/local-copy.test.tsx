@@ -1247,7 +1247,7 @@ describe("同步到電腦上已經有檔案的目錄", () => {
       .element(page.getByRole("dialog", { name: "不能把「Obsidian 筆記」和「日記本」同步" }))
       .toBeVisible();
     expect(dialogText()).toContain(
-      "「Obsidian 筆記」和「日記本」都已經有檔案。請選一個空目錄；要把「Obsidian 筆記」裡的檔案放進「日記本」，請把它拖到目錄樹上匯入。",
+      "「Obsidian 筆記」和「日記本」都已經有檔案。請選一個空目錄；要把「Obsidian 筆記」裡的檔案放進「日記本」，請把它拖到側欄上匯入。",
     );
     expect(await filesIn(device.folder)).toEqual(["筆記.md"]);
     expect(await filesOnServer(server)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);

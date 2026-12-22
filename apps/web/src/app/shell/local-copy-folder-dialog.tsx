@@ -31,7 +31,7 @@ const uploadText = (survey: FolderToUpload, vaultName: string): string =>
 /** Why a folder cannot sync with the vault, and what to do instead. */
 const refusalText = (folder: string, vaultName: string): string =>
   `「${folder}」和「${vaultName}」都已經有檔案。請選一個空目錄；` +
-  `要把「${folder}」裡的檔案放進「${vaultName}」，請把它拖到目錄樹上匯入。`;
+  `要把「${folder}」裡的檔案放進「${vaultName}」，請把它拖到側欄上匯入。`;
 
 /** What is not uploaded, and where the rules are, under the confirmation. */
 const leftOutText = (survey: FolderToUpload): string => {
