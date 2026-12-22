@@ -255,6 +255,11 @@ const editAndSave = (
   let view = mountEditor(host, handed?.text ?? opened.text, editorOptions);
   let hideInDev = showInDev(view);
   let saved = handed?.saved ?? opened.saved;
+  /**
+   * The text a move's link rewrites made of the note with nothing else not
+   * yet written: saving it is no modification (修改) for the app to note.
+   */
+  let relinked: string | undefined;
   /** Whether the changes are over the size limit, as far as is known: the last write said so. */
   let overLimit = handed !== undefined;
   /** The changes kept for the next editor on the note, once closed over the limit. */
@@ -385,7 +390,12 @@ const editAndSave = (
         return match(value, {
           Saved: ({ saved: now }) => {
             // The same when there was nothing to write.
-            if (now !== saved) noteWritten(path);
+            if (now !== saved) {
+              // Whether rewritten links alone change the modification time is the vault's to say.
+              if (now.text === relinked) relistVault();
+              else noteWritten(path);
+              relinked = undefined;
+            }
             saved = now;
             return true;
           },
@@ -436,7 +446,11 @@ const editAndSave = (
   // Through the editor, an edit from outside is saved like typing, with what is not yet written.
   const thisNote: OpenNote = {
     text: () => view.text(),
-    replace: (replacementsFor) => view.replace(replacementsFor),
+    replace: (replacementsFor) => {
+      const onlyRelinks = view.text() === (relinked ?? saved.text);
+      view.replace(replacementsFor);
+      if (onlyRelinks) relinked = view.text();
+    },
     hold: async () => {
       holding = true;
       await tracked.flush();

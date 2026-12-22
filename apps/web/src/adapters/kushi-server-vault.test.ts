@@ -73,6 +73,25 @@ describe("watching a vault while this device moves", () => {
   });
 });
 
+describe("a note whose links the server rewrote", () => {
+  test("listed twice at once, then changed on another device, is still a change outside", async () => {
+    const server = createMemoryServerVault({ files: { "想法.md": "", "a.md": "見 [[想法]]" } });
+    const { vault, capabilities } = kushiServerAdapter("筆記", server);
+    await vault.listTree();
+    const rename = capabilities.renameWithLinks ?? panic("no rename");
+    await rename(notePath("想法.md"), notePath("靈感.md"));
+    await Promise.all([vault.listTree(), vault.listTree()]);
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    await server.write(notePath("a.md"), encodeUtf8("在手機寫的"), read.value.version.token);
+
+    const written = await vault.writeNote(notePath("a.md"), "這台寫的", read.value.version);
+
+    expect(written._tag === "Err" && written.error._tag).toBe("ChangedOutside");
+    return undefined;
+  });
+});
+
 describe("a vault whose server no longer knows the cursor", () => {
   test("is listed again from scratch", async () => {
     const server = createMemoryServerVault({ files: { "a.md": "一" } });

@@ -4,9 +4,12 @@
 // rewrites are made on the text being sent, which is then sent again: no
 // conflict copy for a change nobody typed. The client knows each rewrite
 // from the change log it follows: a move, then the notes written for
-// `renameLinks`, planned as the server planned them (`planServerMove`).
+// `renameLinks`, planned as the server planned them (`planServerMove`). A
+// text with nothing but the rewrites is what the server holds already: it is
+// not sent, so a rename is no modification (修改) of the notes it rewrites.
 import type { AsyncResult } from "../lib/result/index.ts";
-import { err } from "../lib/result/index.ts";
+import { err, ok } from "../lib/result/index.ts";
+import { sha256Hex } from "../lib/sha256/index.ts";
 import { encodeUtf8 } from "../lib/utf8/index.ts";
 import type { FileNotFound, NotePath } from "../core/vault/index.ts";
 import { isWithin, movedAlong } from "../core/vault/index.ts";
@@ -51,6 +54,8 @@ export type RelinkLog = {
    * or when they came before what this log remembers.
    */
   readonly between: (base: ServerVersion, current: ServerVersion) => readonly Relink[] | undefined;
+  /** What the server's rewrite that made `version` wrote, when it is one this log remembers. */
+  readonly rewrittenAs: (version: ServerVersion) => Written | undefined;
   /** The rewrites redone on the text that was written as `version`, which its writer's text still lacks. */
   readonly carried: (version: ServerVersion) => readonly Relink[];
   /** Remembers that `version` was written with `relinks` redone; forgets what `replaced` carried. */
@@ -61,7 +66,7 @@ export type RelinkLog = {
   ) => void;
 };
 
-type Rewrite = { readonly after: ServerVersion; readonly relink: Relink };
+type Rewrite = { readonly after: Written; readonly relink: Relink };
 
 export const createRelinkLog = (): RelinkLog => {
   /** Each rewrite by the version it was made on. */
@@ -100,12 +105,18 @@ export const createRelinkLog = (): RelinkLog => {
         } else if (change.type === "write" && change.reason === "renameLinks" && move) {
           const before = byPath.get(change.path);
           if (before?.kind === "file") {
+            const modifiedAt = change.modifiedAt ?? before.modifiedAt;
             move.plan ??= planServerMove(move.files, move.from, move.to);
             const path = isWithin(change.path, move.to)
               ? movedAlong(change.path, move.to, move.from)
               : change.path;
             rewrites.set(before.version, {
-              after: change.version,
+              // An older server's change has no time: the note keeps the one it had.
+              after: {
+                version: change.version,
+                hash: change.hash,
+                ...(modifiedAt === undefined ? {} : { modifiedAt }),
+              },
               relink: { plan: move.plan, path },
             });
             move.made.push(before.version);
@@ -124,10 +135,12 @@ export const createRelinkLog = (): RelinkLog => {
         const rewrite = rewrites.get(version);
         if (rewrite === undefined) return undefined;
         relinks.push(rewrite.relink);
-        version = rewrite.after;
+        version = rewrite.after.version;
       }
       return relinks;
     },
+    rewrittenAs: (version) =>
+      [...rewrites.values()].find(({ after }) => after.version === version)?.after,
     carried: (version) => carried.get(version) ?? [],
     carry: (version, replaced, relinks) => {
       carried.delete(replaced);
@@ -141,7 +154,9 @@ export const createRelinkLog = (): RelinkLog => {
  * on it first the rewrites redone on what was written as `expected`. On a
  * version conflict it brings `log` up to date (`catchUp`); if only the
  * server's rewrites for moves came between, it makes them on the text and
- * writes again on the version the note is at, else the conflict stands.
+ * writes again on the version the note is at, else the conflict stands. A
+ * text that is then what the server's rewrite wrote is not written again:
+ * the note stays at the rewrite's version, its modification time kept.
  * A text the redone rewrites change keeps carrying them into later writes,
  * as its writer will not have them until it reads the note again.
  */
@@ -164,7 +179,12 @@ export const writeRedoingRelinks = async (
   const relinks = log.between(write.expected, conflict.current);
   if (relinks === undefined) return err(conflict);
   const redone = redoRelinks(relinks, sent);
-  const again = await server.write(write.path, encodeUtf8(redone), conflict.current);
+  const content = encodeUtf8(redone);
+  const rewritten = log.rewrittenAs(conflict.current);
+  const again =
+    rewritten !== undefined && rewritten.hash === sha256Hex(content)
+      ? ok(rewritten)
+      : await server.write(write.path, content, conflict.current);
   if (again._tag === "Ok") {
     log.carry(
       again.value.version,

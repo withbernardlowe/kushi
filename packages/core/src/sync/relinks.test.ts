@@ -13,8 +13,8 @@ const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unkn
  * A client following `server`'s change log, as the app's adapter does,
  * and a second device writing to the same server.
  */
-const clientOf = async (seed: MemoryServerSeed) => {
-  const server = createMemoryServerVault(seed);
+const clientOf = async (seed: MemoryServerSeed, now: () => number = Date.now) => {
+  const server = createMemoryServerVault(seed, { now });
   const log = createRelinkLog();
   const listed = unwrap(await server.list());
   let entries: ListEntry[] = log.follow(listed.entries, []);
@@ -93,5 +93,28 @@ describe("writing a note the server rewrote links in meanwhile", () => {
     unwrap(await write("a.md", "見 [[想法]] 是新寫的連結", first.version));
 
     expect(await textOn(server, "a.md")).toBe("見 [[想法]] 是新寫的連結");
+  });
+
+  test("a text with nothing but the rewrite is not written: the note keeps its version and time", async () => {
+    let now = 1000;
+    const { server, write, versionOf } = await clientOf(
+      { files: { "想法.md": "", "a.md": "見 [[想法]]" } },
+      () => now,
+    );
+    const base = versionOf("a.md");
+    now = 2000;
+    const { rewritten } = await rename(server, "想法.md", "靈感.md");
+    now = 3000;
+
+    const written = unwrap(await write("a.md", "見 [[靈感]]", base));
+
+    expect(written).toEqual({
+      version: rewritten[0]?.version,
+      hash: rewritten[0]?.hash,
+      modifiedAt: 1000,
+    });
+    const typed = unwrap(await write("a.md", "見 [[靈感]]，新寫的", written.version));
+    expect(typed.modifiedAt).toBe(3000);
+    expect(await textOn(server, "a.md")).toBe("見 [[靈感]]，新寫的");
   });
 });
