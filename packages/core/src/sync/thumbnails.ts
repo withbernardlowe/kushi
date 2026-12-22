@@ -2,7 +2,6 @@
 // Worker makes them with Cloudflare Images; the in-memory server, which
 // cannot scale an image, makes a square of one colour instead. Both ask
 // `canHaveThumbnail` first, so they agree on which files have none.
-import type { ContentHash } from "./protocol.ts";
 
 /** A thumbnail's width and height, in pixels. The image is cropped to fill it. */
 export const THUMBNAIL_SIZE = 160;
@@ -37,45 +36,3 @@ const isScalable = (head: Uint8Array): boolean => {
  */
 export const canHaveThumbnail = (head: Uint8Array, size: number): boolean =>
   size <= MAX_THUMBNAIL_SOURCE_BYTES && isScalable(head);
-
-/**
- * A thumbnail for tests, of the image whose hash is `hash`: a WebP of the
- * right size and one colour, the first three bytes of the hash, so images
- * that differ have thumbnails that do.
- */
-export const plainThumbnail = (hash: ContentHash): Uint8Array<ArrayBuffer> => {
-  // A lossless WebP (VP8L), its bits lowest first. Each prefix code has one
-  // symbol, which takes no bits, so the pixels themselves take none.
-  const bits: number[] = [];
-  const put = (value: number, count: number) => {
-    for (let bit = 0; bit < count; bit += 1) bits.push((value >> bit) & 1);
-  };
-  put(THUMBNAIL_SIZE - 1, 14);
-  put(THUMBNAIL_SIZE - 1, 14);
-  // No alpha, version 0; no transform, no colour cache, one group of codes.
-  put(0, 1 + 3 + 3);
-  const colour = (at: number) => Number.parseInt(hash.slice(at * 2, at * 2 + 2), 16);
-  for (const symbol of [colour(1), colour(0), colour(2), 255]) {
-    // A simple code, of one symbol, of 8 bits.
-    put(0b101, 3);
-    put(symbol, 8);
-  }
-  // The distances' code: simple, of one symbol, 0, of 1 bit.
-  put(0b0001, 4);
-  const data = new Uint8Array(Math.ceil(bits.length / 8));
-  bits.forEach((bit, at) => {
-    data[at >> 3] = (data[at >> 3] ?? 0) | (bit << (at & 7));
-  });
-
-  const ascii = (text: string) => Array.from(text, (letter) => letter.charCodeAt(0));
-  const uint32 = (value: number) => [0, 8, 16, 24].map((shift) => (value >> shift) & 0xff);
-  const chunk = [0x2f, ...data];
-  const padded = chunk.length % 2 === 0 ? chunk : [...chunk, 0];
-  return Uint8Array.from([
-    ...ascii("RIFF"),
-    ...uint32(12 + padded.length),
-    ...ascii("WEBPVP8L"),
-    ...uint32(chunk.length),
-    ...padded,
-  ]);
-};

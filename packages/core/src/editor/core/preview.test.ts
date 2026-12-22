@@ -55,6 +55,10 @@ describe("a preview's first body line", () => {
     ["見 [[讀書筆記]]", "見 讀書筆記"],
     ["見 [[讀書筆記#第一章|第一章]]", "見 第一章"],
     ["見 [[讀書筆記#第一章]]", "見 讀書筆記 › 第一章"],
+    ["![[讀書筆記]]", "讀書筆記"],
+    ["- 見 ![[讀書筆記#第一章]]", "見 讀書筆記 › 第一章"],
+    ["![[讀書筆記|書]]和![[a.png]]![[影片.mp4]]", "書和影片.mp4"],
+    ["`![[讀書筆記]]`", "![[讀書筆記]]"],
     ["| 項目 | 狀態 |", "項目 狀態"],
     ["  2*3*4 = 24  ", "2*3*4 = 24"],
   ])("%s reads %s", (line, text) => {
@@ -74,6 +78,18 @@ describe("a preview's first body line", () => {
       "內文",
     );
     expect(firstLine(["看這張 ![[a.png]] 很美"])).toBe("看這張 很美");
+  });
+
+  test("takes an image that is a link's text for an image, the link going with it", () => {
+    expect(
+      firstLine([
+        "[![圖](a.png)](https://example.com)",
+        '- **[![](https://example.com/c)](https://example.com "標題")**',
+        "[![[a.png]]](https://example.com) ![[b.png]]",
+        "內文",
+      ]),
+    ).toBe("內文");
+    expect(firstLine(["[![圖](a.png) 看**大圖**](https://example.com)。"])).toBe("看大圖。");
   });
 
   test("reads a note with CRLF line endings", () => {

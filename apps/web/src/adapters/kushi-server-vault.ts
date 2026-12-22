@@ -64,6 +64,7 @@ import {
   type Unsubscribe,
   type VaultAdapter,
   type ListedFile,
+  type ListedFolder,
   type ListEntry,
   type RequestError,
   serverCapabilities,
@@ -99,8 +100,13 @@ export class Offline {
 
 type MutableFolder = { readonly entry: VaultFolder; readonly children: VaultEntry[] };
 
+/** What `treeOf` takes of a file list's entry; a file the local copy could not look at has no version. */
+export type EntryInTree =
+  | ListedFolder
+  | (Pick<ListedFile, "kind" | "path" | "modifiedAt"> & { readonly version?: ServerVersion });
+
 /** The file list as the nested tree `listTree` gives, dot entries and what is inside them left out. */
-export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
+export const treeOf = (entries: readonly EntryInTree[]): VaultEntry[] => {
   const top: VaultEntry[] = [];
   const folders = new Map<NotePath, MutableFolder>();
   const childrenOf = (path: NotePath): VaultEntry[] => {
@@ -129,8 +135,7 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
         name: nameOf(path),
         path,
         ...withModifiedAt(modifiedAt),
-        // The local copy lists a file it could not look at without one.
-        ...(version === "" ? {} : { version: versionOf(version) }),
+        ...(version === undefined ? {} : { version: versionOf(version) }),
       });
     }
   }

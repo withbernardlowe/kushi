@@ -7,7 +7,6 @@
 // reports not sent yet.
 import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { parseListEntry } from "@kushi/core/sync/http-server-vault.ts";
-import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import {
   type ContentHash,
   type Cursor,
@@ -18,7 +17,7 @@ import {
 } from "@kushi/core/sync/index.ts";
 import { parseReportState } from "@kushi/core/sync/reports.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
-import { done, settled } from "./indexed-db.ts";
+import { inDatabase, settled } from "./indexed-db.ts";
 
 /** A note as last downloaded or sent: its text, and the server's version of it. */
 export type CachedNote = {
@@ -121,26 +120,6 @@ const REPORTS = "reports";
 /** The note store's index of its vault, to list one vault's notes. */
 const BY_VAULT = "byVault";
 
-/** The browser refused the cache: it is used as if empty. */
-class CacheUnavailable {
-  readonly _tag = "CacheUnavailable";
-  constructor(readonly cause: unknown) {}
-}
-
-const openDatabase = (name: string): Promise<IDBDatabase> => {
-  const request = indexedDB.open(name, 2);
-  request.addEventListener("upgradeneeded", (event) => {
-    const db = request.result;
-    if (event.oldVersion < 1) {
-      db.createObjectStore(LISTINGS);
-      db.createObjectStore(PENDING);
-      db.createObjectStore(NOTES, { keyPath: ["vault", "path"] }).createIndex(BY_VAULT, "vault");
-    }
-    if (event.oldVersion < 2) db.createObjectStore(REPORTS);
-  });
-  return settled(request);
-};
-
 const pathOf = (value: unknown): NotePath | undefined => {
   if (typeof value !== "string") return undefined;
   const parsed = parseNotePath(value);
@@ -201,43 +180,14 @@ const parsePendingChange = (value: unknown): PendingChange | undefined => {
  * which holds the caches of every vault this browser opened on a server.
  */
 export const indexedDbCache = (database: string, vault: string): LocalCache => {
-  let opened: Promise<IDBDatabase> | undefined;
-  const db = () => {
-    opened ??= openDatabase(database).then((value) => {
-      // Another tab deleting or upgrading the database: let it, and open again next time.
-      value.addEventListener("versionchange", () => {
-        value.close();
-        opened = undefined;
-      });
-      return value;
-    });
-    return opened;
-  };
-
-  /** Runs `use` on the stores; `fallback` when the browser refuses. */
-  const run = async <T>(
-    stores: readonly string[],
-    mode: IDBTransactionMode,
-    use: (transaction: IDBTransaction) => Promise<T>,
-    fallback: T,
-  ): Promise<T> =>
-    match(
-      await fromPromise(
-        async () => {
-          const transaction = (await db()).transaction(stores, mode);
-          const [value] = await Promise.all([use(transaction), done(transaction)]);
-          return value;
-        },
-        (cause) => new CacheUnavailable(cause),
-      ),
-      {
-        Ok: ({ value }) => value,
-        Err: () => {
-          opened = undefined;
-          return fallback;
-        },
-      },
-    );
+  const run = inDatabase(database, 2, (db, oldVersion) => {
+    if (oldVersion < 1) {
+      db.createObjectStore(LISTINGS);
+      db.createObjectStore(PENDING);
+      db.createObjectStore(NOTES, { keyPath: ["vault", "path"] }).createIndex(BY_VAULT, "vault");
+    }
+    if (oldVersion < 2) db.createObjectStore(REPORTS);
+  });
 
   return {
     readListing: () =>

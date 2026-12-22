@@ -261,7 +261,13 @@ describe("the preview of a note", () => {
     expect(most).toBeLessThan(60);
     expect(previewsShown()["60"]).toBe("");
     scrollToEnd();
-    await expect.poll(() => previewsShown()["60"]).toBe("原本的");
+    await expect
+      .poll(() => {
+        // Rows that come near soon after others wait a moment to be read.
+        clock.advance(100);
+        return previewsShown()["60"];
+      })
+      .toBe("原本的");
     expect(read.size).toBeLessThan(200);
   });
 

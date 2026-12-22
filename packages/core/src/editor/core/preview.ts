@@ -10,7 +10,7 @@ import {
   type NotePath,
   withoutNoteExtension,
 } from "../../core/vault/index.ts";
-import { scanBlocks } from "./blocks.ts";
+import { type BlockLine, scanBlocks } from "./blocks.ts";
 import { describeLine, embedsOf, type LineDescription } from "./line-description.ts";
 import { type NoteToCheck, withoutBom } from "./link-sources.ts";
 import { parseNoteText } from "./note-text.ts";
@@ -23,16 +23,44 @@ export type Preview = {
   readonly image: NotePath | undefined;
 };
 
-/** What `text` reads as with the marks `description` finds in it, and its images, left out. */
-const readingOf = (text: string, description: LineDescription): string =>
-  description.spans
+/** Stands for an image while its line is read, so what is around it reads as around a character: a link's text, say. */
+const IMAGE = "\uFFFC";
+
+/**
+ * `text` with each image `description` finds as one `IMAGE`, and each other
+ * embed (`![[note]]`) as the link it is without its `!`; undefined when it
+ * has neither.
+ */
+const withoutEmbeds = (text: string, description: LineDescription): string | undefined => {
+  const cuts = [
+    ...embedsOf(description).map(({ from, to }) => ({ from, to, by: IMAGE })),
+    ...(description.fileEmbeds ?? []).map(({ from }) => ({ from, to: from + 1, by: "" })),
+  ].toSorted((one, other) => other.from - one.from);
+  return cuts.length === 0
+    ? undefined
+    : cuts.reduce((left, { from, to, by }) => left.slice(0, from) + by + left.slice(to), text);
+};
+
+/** What the line `text`, `block` of its note, reads as with its marks and images left out, and whether it is a heading. */
+const readingOf = (
+  text: string,
+  description: LineDescription,
+  block: BlockLine | undefined,
+): { readonly reading: string; readonly isHeading: boolean } => {
+  const plain = withoutEmbeds(text, description);
+  const read = plain ?? text;
+  const { kind, spans } = plain === undefined ? description : describeLine(plain, undefined, block);
+  const reading = spans
     .map((span) => {
-      if (span.role === "text") return text.slice(span.from, span.to);
+      if (span.role === "text") return read.slice(span.from, span.to);
       return span.role === "link-separator" ? " › " : "";
     })
     .join("")
+    .replaceAll(IMAGE, "")
     .replaceAll(/\s+/g, " ")
     .trim();
+  return { reading, isHeading: kind === "heading" };
+};
 
 /** The first image of the vault among the embeds of a line of the note at `writer`. */
 const imageIn = (
@@ -56,7 +84,7 @@ const imageIn = (
  * does, `firstLine` only with the note.
  *
  * A heading that says the note's name is not its first line, and neither is
- * a line of images or marks alone.
+ * a line of images, linked or not, or marks alone.
  *
  * Cheap enough to run for each row of a note list: the note is split into
  * lines and its blocks are found once, but a line's inline Markdown is
@@ -81,8 +109,8 @@ export const previewOf = (files: VaultFiles, { path, text }: NoteToCheck): Previ
     const description = describeLine(line.text, undefined, blocks[index]);
     if (mayHoldImage) image = imageIn(files, path, description);
     if (firstLine !== undefined) continue;
-    const reading = readingOf(line.text, description);
-    const saysName = description.kind === "heading" && matchKey(reading) === nameKey;
+    const { reading, isHeading } = readingOf(line.text, description, blocks[index]);
+    const saysName = isHeading && matchKey(reading) === nameKey;
     if (reading !== "" && !saysName) firstLine = reading;
   }
   return { firstLine, image };

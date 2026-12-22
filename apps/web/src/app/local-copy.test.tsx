@@ -34,13 +34,17 @@ import {
   TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
+import { solidPng } from "../editor/view/solid-png.ts";
 import {
   chooseInVaultMenu,
+  previewsShown,
   renderApp,
   showFileTreeIn,
   signInProgress,
   unmountApps,
 } from "./testing.tsx";
+import { thumbnailsShown } from "./thumbnail-testing.ts";
+import { storeSidebarView } from "./vault/sidebar-view.ts";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const SCRATCH = "local-copy-tests";
@@ -230,6 +234,12 @@ const syncToFolder = async () => {
  * alone lets the next click land on the shell about to go.
  */
 const switchAndSettle = async (act: () => Promise<void>) => {
+  await switchFrom(act);
+  await expect.poll(statusText, SYNCED).toBe("已同步");
+};
+
+/** Runs `act`, which has the app open the vault from somewhere else, then waits until it is open from there. */
+const switchFrom = async (act: () => Promise<void>) => {
   const before = document.querySelector(".app-shell");
   await act();
   await expect
@@ -238,7 +248,6 @@ const switchAndSettle = async (act: () => Promise<void>) => {
       return shell !== null && shell !== before;
     }, SYNCED)
     .toBe(true);
-  await expect.poll(statusText, SYNCED).toBe("已同步");
 };
 
 /** `syncToFolder`, then waits until the vault is open from the folder and synced. */
@@ -529,6 +538,40 @@ describe("同步到電腦上的目錄", () => {
     letThrough();
     await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
     await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("while the download goes on, no image is downloaded for its thumbnail, which comes once it is in the folder", async () => {
+    storeSidebarView("日記本", "notes");
+    const server = newServer({
+      日記本: {
+        files: { "a.md": "走道。\n![[p.png]]\n", "圖/p.png": solidPng(9, 9, [200, 0, 0]) },
+      },
+    });
+    const device = await newDevice();
+    const read: string[] = [];
+    // The picture comes down only once the test lets it.
+    const held = Promise.withResolvers<void>();
+    const holding: OpenServerVault = (vault) => {
+      const inner = server.openVault(vault);
+      return {
+        ...inner,
+        read: async (path) => {
+          read.push(path);
+          if (path === "圖/p.png") await held.promise;
+          return inner.read(path);
+        },
+      };
+    };
+    await signIn(server, device, { openVault: holding });
+    await switchFrom(syncToFolder);
+    await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
+    await expect.poll(() => previewsShown()["a"], SYNCED).toBe("走道。");
+    expect(thumbnailsShown()["a"]).toBeUndefined();
+
+    held.resolve();
+
+    await expect.poll(() => thumbnailsShown()["a"], SYNCED).toBeDefined();
+    expect(read.filter((path) => path === "圖/p.png")).toHaveLength(1);
   });
 
   test("while the download goes on, a note from the server written over the limit says so", async () => {

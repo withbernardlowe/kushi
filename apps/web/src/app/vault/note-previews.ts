@@ -1,6 +1,7 @@
 /** The previews (預覽) of the notes in the note list, read as their rows come into view. */
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { type VaultFiles, vaultFilesOf } from "@kushi/core/core/links/index.ts";
+import type { Clock } from "@kushi/core/core/saving/index.ts";
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import { previewOf } from "@kushi/core/editor/core/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
@@ -8,12 +9,7 @@ import type { Capabilities, ExtendedCapabilities } from "@kushi/core/sync/capabi
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import type { ThumbnailCache } from "../../adapters/thumbnail-cache.ts";
 import { thumbnailSource } from "../../adapters/thumbnail-source.ts";
-import {
-  createReadsByVersion,
-  type ListedVersions,
-  type ReadAt,
-  UNKNOWN_VERSION,
-} from "./reads-by-version.ts";
+import { createReadsByVersion, type ListedVersions, type ReadAt } from "./reads-by-version.ts";
 import type { VaultListing } from "./vault-listing.ts";
 
 /** What a note's row shows of its text. */
@@ -34,7 +30,8 @@ export type NotePreviews = {
   readonly of: (path: NotePath) => ShownPreview | undefined;
   /**
    * The thumbnail (縮圖) of the first image of the note at `path`, as a URL;
-   * undefined when it has none, and until it is read.
+   * undefined when it has none, until it is read, and while it cannot be.
+   * The older image's stays only while the changed one's is being read.
    */
   readonly thumbnailOf: (path: NotePath) => string | undefined;
   /** Calls `listener` each time the preview or the thumbnail of `path` changes. Returns a function that unsubscribes. */
@@ -77,7 +74,7 @@ export const createNotePreviews = (
   vault: Vault,
   listing: VaultListing,
   capabilities: Capabilities,
-  thumbnailCache: ThumbnailCache,
+  { clock, thumbnailCache }: { readonly clock: Clock; readonly thumbnailCache: ThumbnailCache },
 ): NotePreviews => {
   const { readMany } = capabilities;
   const remote = remoteOf(vault);
@@ -100,9 +97,7 @@ export const createNotePreviews = (
     if (versions.of !== files) {
       versions = {
         of: files,
-        byPath: new Map(
-          files?.map(({ path, version }) => [path, version?.token ?? UNKNOWN_VERSION]),
-        ),
+        byPath: new Map(files?.map(({ path, version }) => [path, version?.token])),
       };
     }
     return versions.byPath;
@@ -202,9 +197,15 @@ export const createNotePreviews = (
       new Map(
         await Promise.all(
           paths.map(async (path) => {
-            const version = listed.get(path) ?? UNKNOWN_VERSION;
+            const version = listed.get(path);
             const found = await source.read(path, listed);
-            return [path, found && { value: found.url, version }] as const;
+            // Not to be had now: none until it is, as the one kept may be of an older image.
+            return [
+              path,
+              found === undefined
+                ? { value: undefined, version: undefined }
+                : { value: found.url, version },
+            ] as const;
           }),
         ),
       ),
@@ -233,7 +234,7 @@ export const createNotePreviews = (
     for (const path of arrived) near.add(path);
     arrived.clear();
     readNear();
-    setTimeout(takeArrived, SETTLE_MS);
+    clock.after(SETTLE_MS, takeArrived);
   };
 
   listing.subscribe(tryAgain);
