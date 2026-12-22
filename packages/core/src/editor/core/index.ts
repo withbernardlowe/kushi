@@ -81,10 +81,11 @@ export {
   type Moves,
   type MovePlan,
   type NoteRewrite,
-  type NoteToCheck,
   type Replacement,
   rewriteLinks,
 } from "./link-rewrite.ts";
+export type { NoteToCheck } from "./link-sources.ts";
+export { notesLinkingTo } from "./linking-notes.ts";
 export { replaceRanges } from "./replacing.ts";
 export {
   type Appended,
