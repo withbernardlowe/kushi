@@ -224,14 +224,14 @@ const syncToFolder = async () => {
 };
 
 /**
- * `syncToFolder`, then waits until the vault is open from the folder and
- * synced. The vault on the server already says 已同步 before the switch, and
- * the switch makes the shell again, so waiting for 已同步 alone lets the next
- * click land on the shell about to go.
+ * Runs `act`, which has the app open the vault from somewhere else, then
+ * waits until it is open from there and synced. The vault open before already
+ * says 已同步, and the switch makes the shell again, so waiting for 已同步
+ * alone lets the next click land on the shell about to go.
  */
-const syncToFolderAndSettle = async () => {
+const switchAndSettle = async (act: () => Promise<void>) => {
   const before = document.querySelector(".app-shell");
-  await syncToFolder();
+  await act();
   await expect
     .poll(() => {
       const shell = document.querySelector(".app-shell");
@@ -240,6 +240,15 @@ const syncToFolderAndSettle = async () => {
     .toBe(true);
   await expect.poll(statusText, SYNCED).toBe("已同步");
 };
+
+/** `syncToFolder`, then waits until the vault is open from the folder and synced. */
+const syncToFolderAndSettle = () => switchAndSettle(syncToFolder);
+
+/** Confirms 停止同步, then waits until the vault is open from the server and synced. */
+const stopSyncAndSettle = () =>
+  switchAndSettle(() =>
+    userEvent.click(page.getByRole("button", { name: "停止同步", exact: true })),
+  );
 
 // The folder on the computer -------------------------------------------------
 
@@ -744,12 +753,6 @@ describe("同步到電腦上的目錄", () => {
   });
 });
 
-/** Waits until the vault is down in the device's folder and in sync, read and written there. */
-const syncedToFolder = async (device: Device) => {
-  await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
-  await expect.poll(statusText, SYNCED).toBe("已同步");
-};
-
 /** What the dialog open now says. */
 const stopSyncText = () => document.querySelector("dialog[open]")?.textContent ?? "";
 
@@ -762,8 +765,7 @@ describe("同步到電腦上的目錄，需要重新許可", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await syncedToFolder(device);
+    await syncToFolderAndSettle();
     // Chrome restarted: the folder needs permission again.
     device.permission.state = "prompt";
 
@@ -792,8 +794,7 @@ describe("停止同步電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await syncedToFolder(device);
+    await syncToFolderAndSettle();
 
     await openOfflineAccess();
     await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
@@ -802,11 +803,12 @@ describe("停止同步電腦上的目錄", () => {
     expect(stopSyncText()).toContain(
       "目錄裡的檔案留在這台電腦上，不再跟伺服器連動。伺服器上的「日記本」不受影響，這台裝置之後改成「只存打開過的筆記」。",
     );
-    await userEvent.click(page.getByRole("button", { name: "停止同步", exact: true }));
+    await stopSyncAndSettle();
 
-    await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
+    expect(await hasLocalState(device.folder)).toBe(false);
     expect(await filesIn(device.folder)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
     await userEvent.click(page.getByRole("button", { name: "已同步" }));
+    await expect.poll(detailsText).toContain("伺服器");
     expect(detailsText()).not.toContain("電腦上的目錄");
     await userEvent.keyboard("{Escape}");
     await openOfflineAccess();
@@ -817,8 +819,7 @@ describe("停止同步電腦上的目錄", () => {
     const server = newServer();
     const device = await newDevice();
     const { clock } = await signIn(server, device);
-    await syncToFolder();
-    await syncedToFolder(device);
+    await syncToFolderAndSettle();
     server.setOffline(true);
     await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
     await typeAtStart("新");
@@ -862,15 +863,15 @@ describe("離線存取… from the vault list", () => {
     await userEvent.click(page.getByRole("radio", { name: new RegExp(`^${SYNC_TO_FOLDER}`) }));
     await userEvent.click(page.getByRole("button", { name: "選擇目錄…" }));
 
-    await syncedToFolder(device);
+    await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
   });
 
   test("a vault synced to a folder has that choice checked, and 套用 on it changes nothing", async () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await syncedToFolder(device);
+    await syncToFolderAndSettle();
 
     await offlineAccessFromList();
 
@@ -889,16 +890,16 @@ describe("離線存取… from the vault list", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await syncedToFolder(device);
+    await syncToFolderAndSettle();
 
     await offlineAccessFromList();
     await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
 
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
-    await userEvent.click(page.getByRole("button", { name: "停止同步", exact: true }));
-    await expect.poll(() => hasLocalState(device.folder), SYNCED).toBe(false);
+    await stopSyncAndSettle();
+
+    expect(await hasLocalState(device.folder)).toBe(false);
     expect(await filesIn(device.folder)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
     await openOfflineAccess();
     await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
@@ -908,8 +909,7 @@ describe("離線存取… from the vault list", () => {
     const server = newServer();
     const device = await newDevice();
     await signIn(server, device);
-    await syncToFolder();
-    await syncedToFolder(device);
+    await syncToFolderAndSettle();
 
     await offlineAccessFromList();
     await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));

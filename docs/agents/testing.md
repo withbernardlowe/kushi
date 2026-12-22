@@ -132,14 +132,31 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 - **修好後復發，重新累積。** 被重新打開的 issue 只算關掉之後的紀錄。還標著 `ready-for-agent` 的，換回 `needs-triage`，等它再累積到門檻才回到待辦；這次就到了門檻的，維持 `ready-for-agent`。這樣復發一次不會靠修好之前的舊紀錄，佔掉每週排程那一輪。
 - 記錄這一步出錯（例如 GitHub API 失敗）只印警告，不讓 job 紅。
 
-比對靠兩個寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
+比對靠寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
 
 - issue 內文裡的 `<!-- kushi-flaky-test: <測試全名> -->`，標出這個 issue 追的是哪個測試。測試全名是從 repo 根目錄算起的測試檔路徑，接著 describe 與測試名稱，用 `>` 連起來，不含瀏覽器，例如 `apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in`。同一個原因造成好幾個測試不穩時，一個 issue 可以放好幾行標記，每個測試一行；但一個測試只放在一個 issue。手動開的不穩 issue 也要加上標記和 `flaky` label，CI 才不會再開一個重複的。測試改名或搬檔時，也要更新標記。
-- CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。
+- CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。本機觀察的開頭是 `<!-- kushi-flaky-record: local -->`，也不算在內。
 
 所以 CI 紅了，先看是哪個測試：重試後還紅，job summary 又沒指出不穩 issue，是真的壞了，照一般的 bug 處理；summary 指出了 issue，先讀 issue 裡以前的紀錄，判斷是又不穩了還是這次的改動弄壞的；只是重試後才過，不用另外做什麼，紀錄已經在 issue 上。修不穩的測試時，issue 的留言就是每次發生的時間、branch 與錯誤訊息。
 
+### 本機遇到時：留一筆觀察就好
+
+正在做別的事，`pnpm check` 卻紅了一個看起來和改動無關的測試時，不要停下來修它，也不用找出原因。最多花幾分鐘看錯誤訊息，然後在再跑一次測試之前執行：
+
+```bash
+pnpm flaky:observe --note "只改了編輯器的游標，和匯入無關。像是第三個請求晚到。" "dropped again after Kushi closed halfway"
+```
+
+- `--note` 必填，一兩句就好：為什麼看起來無關，加上順手看到的線索（可能的原因、當時機器在忙什麼）。猜測就寫明是猜測。內容會公開，不要寫進真的筆記或個人資料。
+- 後面的參數是測試名稱的一部分，可以給好幾個；不給就是上一次 `pnpm check` 失敗的每一個測試。改動弄壞的測試不要一起記，所以有好幾個失敗時要指名。
+- 指令（`scripts/flaky/observe.ts`）先單獨重跑那個測試檔。又失敗就不記，它比較可能是真的壞了，回頭看是不是自己的改動造成的；通過才用測試全名找 `flaky` issue 留言，沒有就開一個標上 `needs-triage` 和 `flaky` 的新 issue。留言附上錯誤訊息、branch、commit、改動的檔案、瀏覽器與失敗那次的 load average，錯誤訊息裡的本機路徑會去掉。
+- 單獨重跑通過不代表一定和改動無關，所以由 agent 判斷要不要執行，`pnpm check` 不會自己記。
+- 本機觀察**不算進門檻**，也不會改 label 或重新打開已關閉的 issue：同一台忙碌的機器可能短時間內記下很多筆，也可能誤判。它是給之後修的人看的線索；要排進待辦，靠 CI 的紀錄或維護者改標。
+- 記完就回到原本的工作，在回報裡附上 issue 連結。只有 `pnpm check` 和 `pnpm check:fast` 會留下失敗清單，直接跑 `vitest` 不會。
+
 ### 先用 15 分鐘重現
+
+接手修一個不穩的測試時，才照這一節與後面幾節做。
 
 從開始處理 issue 就起算，用實際經過的時間，讀 CI log、跑測試的時間都算在內。這 15 分鐘的目標是在本機看到 issue 描述的那個症狀：同一個斷言、同一行、同樣的錯誤訊息，至少一次。途中冒出別的失敗不算重現，另外開一個 issue 記下來。
 

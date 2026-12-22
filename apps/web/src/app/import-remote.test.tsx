@@ -198,6 +198,9 @@ describe("importing into a vault on a Kushi server", () => {
     await expect
       .poll(async () => (await serverPaths(server)).filter((path) => imported.includes(path)))
       .toHaveLength(imported.length - 1);
+    // The last file is on its way: closed any sooner, its create could come after
+    // dropHeldCreates and go through.
+    await expect.poll(server.heldCreates).toBe(1);
 
     // Kushi closes; what it was sending never arrives.
     unmountApps();

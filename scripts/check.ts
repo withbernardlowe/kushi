@@ -20,6 +20,18 @@ export type Step = {
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
+/**
+ * Writes the tests that failed to a file, for the CI step that records flaky
+ * tests and for `pnpm flaky:observe` (docs/agents/testing.md, 測試偶爾失敗).
+ */
+const FAILED_TESTS_REPORTER = ["--reporter", "./scripts/flaky/reporter.ts"];
+
+/** Shown when tests fail locally; CI records flaky tests itself. */
+const OBSERVE_HINT =
+  "A failing test your change has nothing to do with? Do not chase it: before you run the tests again, run\n" +
+  '  pnpm flaky:observe --note "<一兩句：為什麼看起來無關、順手看到的線索>" "<part of the test name>"\n' +
+  "It runs the test alone and, if it passes, records it on the test's flaky issue (docs/agents/testing.md, 本機遇到時).";
+
 export const STEPS: readonly Step[] = [
   // Route files under apps/web/src/app/routes/ define the typed route tree;
   // regenerate it first so the type check never sees a stale routeTree.gen.ts.
@@ -49,6 +61,7 @@ export const STEPS: readonly Step[] = [
       "browser",
       "--reporter",
       "agent",
+      ...FAILED_TESTS_REPORTER,
     ],
   },
 ];
@@ -66,22 +79,11 @@ export const FAST_STEPS: readonly Step[] = STEPS.map((step) =>
           "server",
           "--reporter",
           "agent",
+          ...FAILED_TESTS_REPORTER,
         ],
       }
     : step,
 );
-
-/**
- * The steps as CI runs them: the test step also gets the retried-tests
- * reporter (scripts/flaky/reporter.ts), which writes the tests that needed a
- * retry to a file for the workflow's next step. The agent report stays.
- */
-export const withRetriedTestsReporter = (steps: readonly Step[]): readonly Step[] =>
-  steps.map((step) =>
-    step.name === "test"
-      ? { ...step, command: [...step.command, "--reporter", "./scripts/flaky/reporter.ts"] }
-      : step,
-  );
 
 export type StepResult = { readonly step: Step; readonly ok: boolean; readonly output: string };
 
@@ -111,7 +113,7 @@ const truncate = (text: string): string => {
 };
 
 /** The report `pnpm check` prints: one line when everything passes, otherwise each failure's output. */
-export const report = (results: readonly StepResult[], name = "pnpm check"): string => {
+export const report = (results: readonly StepResult[], name = "pnpm check", ci = false): string => {
   const failed = results.filter((result) => !result.ok);
   if (failed.length === 0) {
     return `${name} passed (${results.map((result) => result.step.name).join(", ")})`;
@@ -122,19 +124,20 @@ export const report = (results: readonly StepResult[], name = "pnpm check"): str
       truncate(result.output),
   );
   const names = failed.map((result) => result.step.name).join(", ");
-  return [...sections, `${name} failed: ${names}`].join("\n\n");
+  const hints = !ci && failed.some((result) => result.step.name === "test") ? [OBSERVE_HINT] : [];
+  return [...sections, ...hints, `${name} failed: ${names}`].join("\n\n");
 };
 
 const main = async (): Promise<void> => {
   const fast = process.argv.includes("--fast");
   const results: StepResult[] = [];
   const steps = fast ? FAST_STEPS : STEPS;
-  for (const step of runsInCi(process.env["CI"]) ? withRetriedTestsReporter(steps) : steps) {
-    results.push(await run(step));
-  }
+  for (const step of steps) results.push(await run(step));
   const ok = results.every((result) => result.ok);
   const name = fast ? "pnpm check:fast" : "pnpm check";
-  (ok ? process.stdout : process.stderr).write(`${report(results, name)}\n`);
+  (ok ? process.stdout : process.stderr).write(
+    `${report(results, name, runsInCi(process.env["CI"]))}\n`,
+  );
   process.exitCode = ok ? 0 : 1;
 };
 
