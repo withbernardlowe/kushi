@@ -680,7 +680,7 @@ describe("離線存取", () => {
     return app;
   };
 
-  test("asks how much of the vault this device keeps, keeping only the notes opened at first", async () => {
+  test("asks how much of the vault this device keeps, keeping only the notes seen at first", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
     await openOfflineAccess();
@@ -704,7 +704,7 @@ describe("離線存取", () => {
     expect(server.batchReads()).toEqual([]);
   });
 
-  test("keeping every note in vault A opens a note of A never opened offline; vault B still keeps only the notes opened", async () => {
+  test("keeping every note in vault A opens a note of A never opened offline; vault B still keeps only the notes seen", async () => {
     const server = fakeKushiServer({ vaults: twoVaults });
     const device = newDevice();
     await signInTo(server, device, "工作");

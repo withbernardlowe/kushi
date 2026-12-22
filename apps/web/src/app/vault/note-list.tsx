@@ -1,6 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
+  memo,
   type RefObject,
   useCallback,
   useEffect,
@@ -141,15 +142,19 @@ const PreviewLine = (props: { readonly path: NotePath }) => {
   );
 };
 
-const NoteRow = (props: {
-  readonly note: ListedNote;
+/**
+ * A note's row. Drawn again only when what it is given changes: a batch
+ * added, or the focus moved, leaves the thousands already listed alone.
+ */
+const NoteRow = memo(function NoteRow(props: {
+  readonly path: NotePath;
+  readonly time: ListedNote["time"];
   readonly filterFolder: NotePath | undefined;
   readonly current: boolean;
   readonly tabStop: boolean;
   readonly follow: FollowRow;
-}) => {
-  const { path, time } = props.note;
-  const { follow } = props;
+}) {
+  const { path, time, follow } = props;
   const row = useRef<HTMLAnchorElement>(null);
   useEffect(() => (row.current === null ? undefined : follow(row.current, path)), [follow, path]);
   const folder = folderFrom(path, props.filterFolder);
@@ -173,7 +178,7 @@ const NoteRow = (props: {
       </span>
     </Link>
   );
-};
+});
 
 /** At the end of the rows listed: calls `onReached` as it scrolls into view. */
 const ListEnd = (props: { readonly onReached: () => void }) => {
@@ -295,7 +300,8 @@ const Notes = (props: {
             {group.notes.map((note) => (
               <li key={note.path}>
                 <NoteRow
-                  note={note}
+                  path={note.path}
+                  time={note.time}
                   filterFolder={props.filterFolder}
                   current={note.path === current}
                   tabStop={note.path === (tabStop ?? listed[0])}

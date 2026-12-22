@@ -629,6 +629,7 @@
 .note-list-preview {
   min-block-size: 1lh;
   font: var(--ui-section);
+  color: var(--ink-muted);
 
   /* 沒有內文, 還沒下載: not the note's own words. */
   &[data-missing] {

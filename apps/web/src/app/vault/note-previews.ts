@@ -50,6 +50,13 @@ const BATCH = 50;
 /** How many notes are read at once where there is no batch read (a folder on this computer). */
 const READS_AT_ONCE = 8;
 
+/**
+ * How long, after some rows came near the view, the next ones wait to be
+ * read (ms): those scrolled past meanwhile never are. Reading every note a
+ * fast scroll passes made it drop frames, and would download the vault.
+ */
+const SETTLE_MS = 100;
+
 /** The first line needs none of the vault's files; an image would (`previewOf`). */
 const NO_FILES = vaultFilesOf([]);
 
@@ -69,6 +76,10 @@ export const createNotePreviews = (
   const remote = remoteOf(vault);
   const kept = new Map<NotePath, Kept>();
   const near = new Set<NotePath>();
+  /** Those that came near since the last were read. */
+  const arrived = new Set<NotePath>();
+  /** Whether `takeArrived` is to run. */
+  let settling = false;
   const reading = new Set<NotePath>();
   const listeners = new Map<NotePath, Set<() => void>>();
   /** Counts the listings and the times the server came back: what could not be read is tried again after each. */
@@ -103,12 +114,12 @@ export const createNotePreviews = (
 
   const readBatch = async (
     paths: readonly NotePath[],
+    listed: ReadonlyMap<NotePath, string>,
     read: ExtendedCapabilities["readMany"],
   ): Promise<ReadonlyMap<NotePath, Outcome>> => {
     const batch = await read(paths);
     if (batch._tag === "Err") return new Map();
     const { notes, notDownloaded } = batch.value;
-    const listed = listedVersions();
     return new Map<NotePath, Outcome>([
       // Neither read nor to be downloaded: there is no text to show at the version listed.
       ...paths.map((path) => [path, { shown: undefined, version: listed.get(path) }] as const),
@@ -122,7 +133,7 @@ export const createNotePreviews = (
     ]);
   };
 
-  const readOne = async (path: NotePath): Promise<Outcome> => {
+  const readOne = async (path: NotePath, listed: string | undefined): Promise<Outcome> => {
     const note = await vault.readNote(path);
     if (note._tag === "Ok") {
       const { text, version } = note.value;
@@ -130,7 +141,7 @@ export const createNotePreviews = (
     }
     // Not text at the version listed, whenever it is read.
     if (note.error._tag === "NotUtf8") {
-      return { shown: undefined, version: listedVersions().get(path) };
+      return { shown: undefined, version: listed };
     }
     // A local copy still downloading reads what is not in its folder yet from the server.
     return note.error._tag === "VaultAccessFailed" && remote?.online() === false
@@ -138,10 +149,18 @@ export const createNotePreviews = (
       : undefined;
   };
 
-  const readAll = async (paths: readonly NotePath[]): Promise<ReadonlyMap<NotePath, Outcome>> =>
+  /** Reads `paths`, whose versions `listed` has as they are asked for. */
+  const readAll = async (
+    paths: readonly NotePath[],
+    listed: ReadonlyMap<NotePath, string>,
+  ): Promise<ReadonlyMap<NotePath, Outcome>> =>
     readMany === undefined
-      ? new Map(await Promise.all(paths.map(async (path) => [path, await readOne(path)] as const)))
-      : readBatch(paths, readMany);
+      ? new Map(
+          await Promise.all(
+            paths.map(async (path) => [path, await readOne(path, listed.get(path))] as const),
+          ),
+        )
+      : readBatch(paths, listed, readMany);
 
   /** Reads what is near and not read yet, as much at once as the vault takes; the rest follows. */
   const readNear = () => {
@@ -152,7 +171,7 @@ export const createNotePreviews = (
       const asked = { listed: listedVersions(), round };
       requests += 1;
       for (const path of paths) reading.add(path);
-      void readAll(paths)
+      void readAll(paths, asked.listed)
         .then((outcomes) => {
           for (const path of paths) {
             const outcome = outcomes.get(path);
@@ -172,6 +191,15 @@ export const createNotePreviews = (
           readNear();
         });
     }
+  };
+
+  const takeArrived = () => {
+    settling = arrived.size > 0;
+    if (!settling) return;
+    for (const path of arrived) near.add(path);
+    arrived.clear();
+    readNear();
+    setTimeout(takeArrived, SETTLE_MS);
   };
 
   listing.subscribe(() => {
@@ -202,11 +230,14 @@ export const createNotePreviews = (
     setNear: (path, isNear) => {
       if (!isNear) {
         near.delete(path);
+        arrived.delete(path);
         return;
       }
-      near.add(path);
+      arrived.add(path);
+      if (settling) return;
+      settling = true;
       // Every row that came near together is asked for together.
-      queueMicrotask(readNear);
+      queueMicrotask(takeArrived);
     },
   };
 };

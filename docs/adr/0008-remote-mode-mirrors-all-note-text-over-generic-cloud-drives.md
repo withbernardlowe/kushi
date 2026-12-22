@@ -1,6 +1,6 @@
 # 遠端模式在本機鏡像全部筆記的文字，以通用雲端硬碟當轉接器
 
-> 這份 ADR 只適用於**通用雲端硬碟**。接上 Kushi 伺服器（Kushi Server）時，本機只快取打開過的筆記，需要全部文字的操作交給伺服器，見 [ADR 0011](0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)。
+> 這份 ADR 只適用於**通用雲端硬碟**。接上 Kushi 伺服器（Kushi Server）時，本機只快取看過的筆記，需要全部文字的操作交給伺服器，見 [ADR 0011](0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)。
 
 以通用雲端硬碟當轉接器時，遠端模式（Remote Mode，見 [GLOSSARY](../../GLOSSARY.md)）在本機鏡像（mirror）筆記庫裡**全部筆記的文字**，圖片、PDF 等其他檔案只記在檔案清單裡，用到才下載；筆記庫本身放在使用者既有的**通用雲端硬碟**上，由轉接器（Adapter）讀寫。依據是[遠端筆記庫的研究](../research/2026-12-remote-vault-storage.md)。
 

@@ -15,7 +15,7 @@ const OLD_OFFLINE_ALL_KEY = "kushi-server-offline-all";
 
 const STORED: Readonly<Record<string, OfflineAccess>> = { browser: "browser", folder: "folder" };
 
-/** How much of `vault` on `server` this device keeps; the notes opened unless set otherwise. */
+/** How much of `vault` on `server` this device keeps; the notes seen unless set otherwise. */
 export const readOfflineAccess = (
   settings: SettingStore,
   server: string,

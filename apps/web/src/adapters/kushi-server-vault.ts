@@ -248,7 +248,7 @@ export type KushiServerAdapterOptions = {
   readonly reconnectWait?: (attempt: number) => Promise<void>;
   /** Where the file list, the notes and the pending list are kept; in memory by default. */
   readonly cache?: LocalCache;
-  /** Offline Access (離線存取) on this device; the notes opened, and not remembered, by default. */
+  /** Offline Access (離線存取) on this device; the notes seen, and not remembered, by default. */
   readonly offlineAccess?: DeviceSetting<OfflineAccess>;
   /** The time now, which names conflict copies. */
   readonly now?: () => Date;
