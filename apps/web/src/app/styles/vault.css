@@ -407,7 +407,7 @@
    count. In line with the text of the rows below. */
 .note-list-head {
   flex: none;
-  padding: var(--space-1) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 /* FilterChips: the path to the filter folder, then the folders right in it. */
@@ -417,7 +417,7 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   margin: 0;
-  padding: 0;
+  padding: 0 var(--space-2);
   list-style: none;
   font: var(--ui-section);
 
@@ -432,6 +432,7 @@
 .filter-chips-path > li:not(:last-child) {
   display: flex;
   align-items: center;
+  gap: var(--space-1);
 
   &::after {
     content: "›" / "";
@@ -439,18 +440,70 @@
   }
 }
 
-/* Two rows of chips at most; the others are scrolled to. */
+/* Two rows of chips and, when there are more, two thirds of the third: it
+   fades out from under the second, so that the cut reads as "scroll for
+   more" and its names can still be made out. */
 .filter-chips-subfolders {
   /* allow-px: the chips' borders. */
-  max-block-size: calc(2 * (1lh + 2 * var(--space-1) + 2px) + var(--space-1));
+  --chip-size: calc(1lh + 2 * var(--chip-padding-block) + 2px);
+  --peek: calc(var(--chip-gap) + var(--chip-size) * 2 / 3);
+
+  gap: var(--chip-gap);
+  max-block-size: calc(2 * var(--chip-size) + var(--chip-gap) + var(--peek));
   overflow-y: auto;
-  /* It comes to rest on whole rows, from the keyboard too. */
+  /* It comes to rest with two whole rows at the top or, at its end, at the
+     bottom; a chip moved to from the keyboard is never left in the cut row. */
   scroll-snap-type: y mandatory;
+  scroll-padding-block-end: var(--peek);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
+  /* All of it but a band at each end; the bands leave the scrollbar alone. */
+  mask:
+    linear-gradient(black, black) subtract,
+    linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-start) no-repeat
+      content-box,
+    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat
+      content-box;
+  /* The cut row is at the bottom until the end, then at the top: the last
+     of the scrolling is what that row lacks of a whole one. With nothing to scroll the timeline is inactive, and nothing fades. */
+  animation: filter-chips-fade linear both;
+  animation-timeline: scroll(self block);
+  animation-range: calc(100% - var(--chip-size) / 3) 100%;
 
   & > li {
     scroll-snap-align: start;
+  }
+}
+
+/* Registered: a chip's height is worked out once, where its line height is
+   known, and the fades are animated by length. */
+@property --chip-size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes filter-chips-fade {
+  from {
+    --fade-start: 0px;
+    --fade-end: var(--peek);
+  }
+
+  to {
+    --fade-start: var(--peek);
+    --fade-end: 0px;
   }
 }
 
@@ -464,9 +517,9 @@
 .filter-chip {
   display: block;
   max-inline-size: 100%;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--chip-padding-block) var(--chip-padding-inline);
   border: 1px solid transparent;
-  border-radius: var(--radius-item);
+  border-radius: var(--radius-chip);
   background: none;
   font: inherit;
   color: var(--ink-muted);
@@ -486,6 +539,7 @@
   /* A folder to go down to: outlined, on one line. */
   .filter-chips-subfolders & {
     border-color: var(--line-strong);
+    color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

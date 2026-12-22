@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
@@ -143,22 +144,77 @@ describe("the filter chips' layout", () => {
   const height = (element: Element | null | undefined) =>
     element?.getBoundingClientRect().height ?? Number.NaN;
 
-  test("many subfolders take two rows, the others scrolled to", async () => {
-    await open(Array.from({ length: 40 }, (_, index) => `目錄 ${index + 1}/筆記.md`));
-    await expect.element(subfolder("目錄 1")).toBeInViewport();
-    const row = subfolders().element();
-    const chips = Array.from(row.querySelectorAll("button"));
-    const tops = chips.map((chip) => chip.getBoundingClientRect().top);
-    const bottom = row.getBoundingClientRect().bottom;
-    expect(new Set(tops.filter((top) => top < bottom)).size).toBe(2);
-    expect(row.scrollHeight).toBeGreaterThan(row.clientHeight);
-    expect(row.scrollWidth).toBe(row.clientWidth);
+  test("both rows start where the text of the caption, the count and the group titles does", async () => {
+    await open(FILES);
+    await expect.element(subfolder("圖片")).toBeVisible();
+    const textLeft = (selector: string) => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(selector) ?? panic(`no ${selector}`));
+      return range.getBoundingClientRect().left;
+    };
+    const left = textLeft(".filter-chips-caption");
+    expect(textLeft(".note-list-count")).toBeCloseTo(left, 0);
+    expect(textLeft(".note-list-heading")).toBeCloseTo(left, 0);
+    expect(segment("全部").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+    expect(subfolder("圖片").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+  });
 
-    // Moved to from the keyboard, the last one is scrolled to.
-    subfolder("目錄 1").element().focus();
-    await userEvent.keyboard("{End}");
-    await expect.element(subfolder("目錄 40")).toHaveFocus();
-    expect(chips.at(-1)?.getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom + 1);
+  /** Where the subfolders' row is, and each chip in it. */
+  const subfolderBoxes = () => {
+    const row = subfolders().element();
+    return {
+      row: row.getBoundingClientRect(),
+      chips: Array.from(row.querySelectorAll("button"), (chip) => chip.getBoundingClientRect()),
+      scrolls: row.scrollHeight > row.clientHeight,
+    };
+  };
+  /** Folders whose names take a row each. */
+  const wide = (count: number) =>
+    Array.from({ length: count }, (_, index) => `名稱長到自己佔一整行的目錄 ${index + 1}/筆記.md`);
+
+  test("one or two rows of subfolders are all there is, with no room left below", async () => {
+    for (const count of [1, 2]) {
+      await open(wide(count));
+      await expect.element(subfolders()).toBeVisible();
+      const { row, chips, scrolls } = subfolderBoxes();
+      expect(scrolls).toBe(false);
+      expect(row.bottom).toBeCloseTo(chips.at(-1)?.bottom ?? 0, 0);
+      unmountApps();
+    }
+  });
+
+  test("with more, part of the third row shows, the others scrolled to", async () => {
+    await open(wide(3));
+    await expect.element(subfolders()).toBeVisible();
+    const { row, chips, scrolls } = subfolderBoxes();
+    expect(scrolls).toBe(true);
+    expect(chips[1]?.bottom).toBeLessThan(row.bottom);
+    const third = chips[2] ?? panic("no third row");
+    const seen = (row.bottom - third.top) / third.height;
+    expect(seen).toBeGreaterThan(0.5);
+    expect(seen).toBeLessThan(0.8);
+    expect(subfolders().element().scrollWidth).toBe(subfolders().element().clientWidth);
+  });
+
+  test("a chip moved to from the keyboard is whole, there and back", async () => {
+    await open(wide(6));
+    await expect.element(subfolders()).toBeVisible();
+    const buttons = Array.from(subfolders().element().querySelectorAll("button"));
+    buttons[0]?.focus();
+    const there = buttons.slice(1).map((button) => ["{ArrowRight}", button] as const);
+    const back = buttons.slice(0, -1).toReversed();
+    const steps = [...there, ...back.map((button) => ["{ArrowLeft}", button] as const)];
+    for (const [key, button] of steps) {
+      await userEvent.keyboard(key);
+      expect(document.activeElement).toBe(button);
+      await expect
+        .poll(() => {
+          const { row } = subfolderBoxes();
+          const chip = button.getBoundingClientRect();
+          return chip.top >= row.top - 1 && chip.bottom <= row.bottom + 1;
+        })
+        .toBe(true);
+    }
   });
 
   test("a deep path wraps, its last segment whole however long its name", async () => {
