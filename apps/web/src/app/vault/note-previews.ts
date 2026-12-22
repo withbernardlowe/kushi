@@ -8,12 +8,7 @@ import type { Capabilities, ExtendedCapabilities } from "@kushi/core/sync/capabi
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import type { ThumbnailCache } from "../../adapters/thumbnail-cache.ts";
 import { thumbnailSource } from "../../adapters/thumbnail-source.ts";
-import {
-  createReadsByVersion,
-  type ListedVersions,
-  type ReadAt,
-  UNKNOWN_VERSION,
-} from "./reads-by-version.ts";
+import { createReadsByVersion, type ListedVersions, type ReadAt } from "./reads-by-version.ts";
 import type { VaultListing } from "./vault-listing.ts";
 
 /** What a note's row shows of its text. */
@@ -100,9 +95,7 @@ export const createNotePreviews = (
     if (versions.of !== files) {
       versions = {
         of: files,
-        byPath: new Map(
-          files?.map(({ path, version }) => [path, version?.token ?? UNKNOWN_VERSION]),
-        ),
+        byPath: new Map(files?.map(({ path, version }) => [path, version?.token])),
       };
     }
     return versions.byPath;
@@ -202,7 +195,7 @@ export const createNotePreviews = (
       new Map(
         await Promise.all(
           paths.map(async (path) => {
-            const version = listed.get(path) ?? UNKNOWN_VERSION;
+            const version = listed.get(path);
             const found = await source.read(path, listed);
             return [path, found && { value: found.url, version }] as const;
           }),

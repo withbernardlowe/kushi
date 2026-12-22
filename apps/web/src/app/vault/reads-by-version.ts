@@ -6,11 +6,11 @@ export type ReadAt<T> =
   /** `version` is the one `value` is of; undefined when it is of none, to be read again. */
   { readonly value: T | undefined; readonly version: string | undefined } | undefined;
 
-/** The version of each file as last listed or written. */
-export type ListedVersions = ReadonlyMap<NotePath, string>;
-
-/** Not listed with a version: no version read is the same, so it is read again at each listing. */
-export const UNKNOWN_VERSION = "";
+/**
+ * The version of each file as last listed or written; undefined for one
+ * listed without, which is read again at each listing.
+ */
+export type ListedVersions = ReadonlyMap<NotePath, string | undefined>;
 
 export type ReadsByVersion<T> = {
   /** What was read of the file at `path`; its older version's until the newer one is read. */
@@ -27,7 +27,7 @@ type Kept<T> = {
   /** The version `value` is of; undefined when it is of none. */
   readonly version: string | undefined;
   /** The version listed, and the round, when the file was last asked for. */
-  readonly askedAt: string;
+  readonly askedAt: string | undefined;
   readonly round: number;
 };
 
@@ -56,12 +56,13 @@ export const createReadsByVersion = <T>(options: {
     const listed = options.listed();
     const paths: NotePath[] = [];
     for (const path of options.wanted()) {
+      if (!listed.has(path) || reading.has(path) || paths.includes(path)) continue;
       const version = listed.get(path);
-      if (version === undefined || reading.has(path) || paths.includes(path)) continue;
       const last = kept.get(path);
       const isRead =
         last !== undefined &&
-        (last.version === version || (last.askedAt === version && last.round === round));
+        ((version !== undefined && last.version === version) ||
+          (last.askedAt === version && last.round === round));
       if (!isRead) paths.push(path);
       if (paths.length === options.size) break;
     }
@@ -84,7 +85,7 @@ export const createReadsByVersion = <T>(options: {
               // What could not be read again stays as it was.
               value: outcome === undefined ? kept.get(path)?.value : outcome.value,
               version: outcome?.version,
-              askedAt: asked.listed.get(path) ?? UNKNOWN_VERSION,
+              askedAt: asked.listed.get(path),
               round: asked.round,
             });
           }

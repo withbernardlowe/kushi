@@ -18,12 +18,12 @@ export type ThumbnailSource = {
   /** How many thumbnails to ask for at once. */
   readonly atOnce: number;
   /**
-   * The thumbnail of the image at `path`, at the version `listed` has;
-   * undefined when it cannot be had now, only later.
+   * The thumbnail of the image at `path`, at the version `listed` has, if
+   * it has one; undefined when it cannot be had now, only later.
    */
   readonly read: (
     path: NotePath,
-    listed: ReadonlyMap<NotePath, string>,
+    listed: ReadonlyMap<NotePath, string | undefined>,
   ) => Promise<ThumbnailFound | undefined>;
 };
 
@@ -86,13 +86,20 @@ const fromServer = (
   thumbnail: ExtendedCapabilities["thumbnail"],
   cache: ThumbnailCache,
 ): ThumbnailSource => {
-  let known: { readonly at: unknown; readonly hashes: ReadonlyMap<NotePath, ContentHash> } = {
-    at: undefined,
+  let known: {
+    readonly listingKey: unknown;
+    readonly hashes: ReadonlyMap<NotePath, ContentHash>;
+  } = {
+    listingKey: undefined,
     hashes: new Map(),
   };
-  /** The hash of the image at `path`; every file's are taken together, once a listing. */
-  const hashAt = (path: NotePath, listed: unknown): ContentHash | undefined => {
-    if (known.at !== listed) known = { at: listed, hashes: hashes() };
+  /**
+   * The hash of the image at `path`; every file's are taken together, once a
+   * listing. `listingKey` is the listing, looked at only for being the same
+   * object as the last time.
+   */
+  const hashAt = (path: NotePath, listingKey: unknown): ContentHash | undefined => {
+    if (known.listingKey !== listingKey) known = { listingKey, hashes: hashes() };
     return known.hashes.get(path);
   };
   /** Whether the server is from before thumbnails: it is not asked again until the vault is opened anew. */
@@ -129,16 +136,17 @@ const fromServer = (
 const fromImage = (vault: Vault, cache: ThumbnailCache): ThumbnailSource => ({
   atOnce: SHRINK_AT_ONCE,
   read: async (path, listed) => {
-    const file = { vault: vault.name, path, version: listed.get(path) ?? "" };
-    const hashBefore = await cache.readHash(file);
+    const version = listed.get(path);
+    // Without a version, nothing would tell that it changed: its hash is not kept.
+    const file = version === undefined ? undefined : { vault: vault.name, path, version };
+    const hashBefore = file && (await cache.readHash(file));
     const before = hashBefore === undefined ? undefined : await cache.read(hashBefore);
     if (before !== undefined) return found(before);
     const read = await vault.readBytes(path);
     if (read._tag === "Err") return undefined;
     const content = read.value;
     const hash = await sha256Hex(content);
-    // Without a version, nothing would tell that it changed.
-    if (file.version !== "") await cache.writeHash(file, hash);
+    if (file !== undefined) await cache.writeHash(file, hash);
     const same = await cache.read(hash);
     if (same !== undefined) return found(same);
     if (!canHaveThumbnail(content, content.byteLength)) {
