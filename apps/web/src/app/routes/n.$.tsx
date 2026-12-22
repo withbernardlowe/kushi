@@ -291,9 +291,19 @@ const editAndSave = (
     return false;
   };
 
+  /** Closed over the limit, the changes wait for the note to open again, to be cut down there. */
+  const keepForNextEditor = () => {
+    if (closedWith === undefined || kept !== undefined || !overLimit) return;
+    if (whereabouts !== "there") return;
+    kept = { text: closedWith, saved, release: () => tracked.drop() };
+    openNotes.keepUnwritten(path, kept);
+  };
+
   /** Over the vault's size limit: tried again with the next change. */
   const tooLarge = ({ limit }: NoteTooLarge) => {
     overLimit = true;
+    // Closed before a write was tried, the last one says so.
+    keepForNextEditor();
     showTooLarge(notices, path, limit, () => open(path));
     return false;
   };
@@ -470,6 +480,10 @@ const editAndSave = (
     deleted: () => {
       whereabouts = "dropped";
       tracked.drop();
+      // Until another page takes its place, it takes no more text: that would be lost.
+      host.inert = true;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && host.contains(focused)) focused.blur();
       notices.dismiss(goneKey(path));
       notices.dismiss(saveFailedKey(path));
     },
@@ -487,11 +501,7 @@ const editAndSave = (
     hideInDev();
     closedWith = view.text();
     view.destroy();
-    // Over the limit, the changes wait for the note to open again, to be cut down there.
-    if (overLimit && whereabouts === "there") {
-      kept = { text: closedWith, saved, release: () => tracked.drop() };
-      openNotes.keepUnwritten(path, kept);
-    }
+    keepForNextEditor();
     void tracked.close();
   };
 };

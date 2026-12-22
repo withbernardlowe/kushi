@@ -19,8 +19,8 @@ export type OpenNote = {
   /** Whether it has changes not yet written, or being written. */
   readonly pending: () => boolean;
   /**
-   * The note's file went to the trash: nothing more is written, no change
-   * is left to write, and no notice about it stays.
+   * The note's file went to the trash, every change with it: nothing more
+   * is typed or written, and no notice about it stays.
    */
   readonly deleted: () => void;
   /** Focuses the editor, the caret at the note's start. */
@@ -72,6 +72,8 @@ export type OpenNotes = {
   readonly keepUnwritten: (path: NotePath, changes: Unwritten) => void;
   /** Forgets `changes`, written after all, unless others were kept for `path` since. */
   readonly forgetUnwritten: (path: NotePath, changes: Unwritten) => void;
+  /** Whether changes are kept for the note at `path`. */
+  readonly hasUnwritten: (path: NotePath) => boolean;
   /** The changes kept for the note at `path`, if any, no longer kept. */
   readonly takeUnwritten: (path: NotePath) => Unwritten | undefined;
 };
@@ -124,6 +126,7 @@ export const createOpenNotes = (): OpenNotes => {
     forgetUnwritten: (path, changes) => {
       if (unwritten.get(path) === changes) unwritten.delete(path);
     },
+    hasUnwritten: (path) => unwritten.has(path),
     takeUnwritten: (path) => {
       const changes = unwritten.get(path);
       unwritten.delete(path);

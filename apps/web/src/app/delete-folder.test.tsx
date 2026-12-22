@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { VaultAccessFailed, type VaultEntry } from "@kushi/core/core/vault/index.ts";
+import { NoteTooLarge, VaultAccessFailed, type VaultEntry } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
@@ -328,6 +328,46 @@ describe("deleting the folder the open note is in", () => {
     expect(await paths(vault)).toEqual(before);
     expect(addressOf(router)).toBe("/n/專案/計畫.md");
     expect(editorText()).toContain("# 新計畫");
+  });
+
+  test("text typed in it while the folder goes is not lost: it stays open, and can be put back", async () => {
+    const vault = notes();
+    let type = async () => {};
+    const typing: MemoryVault = {
+      ...vault,
+      moveFile: async (from, to, expected) => {
+        if (from === "專案/計畫.md") await type();
+        return vault.moveFile(from, to, expected);
+      },
+    };
+    const { router } = await typeInOpenNote(typing);
+    type = async () => {
+      await userEvent.click(document.querySelector(".kushi-editor-text") ?? panic("no editor"));
+      await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}更");
+      await expect.poll(editorText).toContain("更");
+    };
+    await deleteEntry("專案");
+    await expect.poll(noticeText).toContain("「計畫」已經不在原來的位置");
+    await expect.poll(() => paths(vault)).toEqual(WITHOUT_PROJECT);
+    expect(vault.textOf(".trash/專案/計畫.md")).toBe("# 新計畫\r\n沒有結尾換行");
+    expect(addressOf(router)).toBe("/n/專案/計畫.md");
+    await userEvent.click(page.getByRole("button", { name: "存回原處" }));
+    await expect.poll(() => vault.textOf("專案/計畫.md")).toContain("更");
+  });
+
+  test("a note in it closed with changes over the size limit: nothing in it is deleted", async () => {
+    const vault = notes();
+    const limited: MemoryVault = {
+      ...vault,
+      writeNote: async (path) => err(new NoteTooLarge(path, 30)),
+    };
+    const { router } = await typeInOpenNote(limited);
+    const before = await paths(vault);
+    await userEvent.click(row("想法.md"));
+    await expect.poll(() => addressOf(router)).toBe("/n/想法.md");
+    await deleteEntry("專案");
+    await expect.poll(noticeText).toContain("「專案」沒有刪除：「計畫」還有沒存進去的修改。");
+    expect(await paths(vault)).toEqual(before);
   });
 
   test("the note itself moved away outside, the main area is empty all the same", async () => {
