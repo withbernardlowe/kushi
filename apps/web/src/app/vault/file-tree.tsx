@@ -18,7 +18,6 @@ import {
   nameOf,
   type NotePath,
   parseNotePath,
-  splitExtension,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isShortcut } from "../../editor/view/index.ts";
@@ -31,6 +30,7 @@ import { DeleteDialog } from "./delete-dialog.tsx";
 import { aboutFile, aboutFolder, type DeleteQuestion } from "./delete-question.ts";
 import { type DeleteTarget, type Trash, useDeleteEntry, useTrash } from "./deleting.ts";
 import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
+import { FileName } from "./file-name.tsx";
 import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
@@ -66,16 +66,6 @@ const visibleRows = (
  * reached with the arrow keys only.
  */
 const canTabTo = (entry: VaultEntry): boolean => entry.kind === "folder" || isNote(entry.path);
-
-const FileName = (props: { readonly name: string }) => {
-  const [base, extension] = splitExtension(props.name);
-  return (
-    <>
-      {base}
-      {extension !== "" && <span className="file-tree-ext">{extension}</span>}
-    </>
-  );
-};
 
 /**
  * A file the last sync to the folder on this computer left unsynced: a warn

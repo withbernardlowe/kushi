@@ -404,6 +404,7 @@ describe("the activity log", () => {
   test("the top bar names the screen", async () => {
     await openActivity();
     await expect.poll(() => document.querySelector(".breadcrumb")?.textContent).toBe("活動紀錄");
+    expect(document.querySelectorAll(".breadcrumb button")).toHaveLength(0);
   });
 });
 
