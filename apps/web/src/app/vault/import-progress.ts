@@ -3,8 +3,8 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import type { ImportProgress } from "../shell/sync-state.ts";
 
 /**
- * The import running in the open vault, if any: the file tree starts it
- * and tells how far it has come, the top bar's sync status shows it.
+ * The import running in the open vault, if any: a drop on the sidebar
+ * starts it and tells how far it has come, the top bar's sync status shows it.
  */
 export type ImportRun = {
   readonly current: () => ImportProgress | undefined;
@@ -29,7 +29,7 @@ export const createImportRun = (): ImportRun => {
   };
 };
 
-/** The vault shell provides it, for the file tree and the top bar. */
+/** The vault shell provides it, for the sidebar and the top bar. */
 export const ImportRunContext = createContext<ImportRun | undefined>(undefined);
 
 export const useImportRun = (): ImportRun =>

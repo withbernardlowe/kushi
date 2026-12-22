@@ -227,7 +227,8 @@
 }
 
 /* What is done from the bottom of the sidebar, a line above it: ＋ 新增筆記
-   on the left. It stays there while the tree above it scrolls. */
+   on the left, 瀏覽目錄… on the right while the note list shows. It stays
+   there while what is above it scrolls. */
 .sidebar-foot {
   flex: none;
   display: flex;
@@ -236,7 +237,7 @@
   border-block-start: 1px solid var(--line);
 }
 
-/* 搜尋 and ＋ 新增筆記: an icon and a word, a sidebar item like the tree's rows. */
+/* 搜尋, ‹ 最近修改, ＋ 新增筆記, 瀏覽目錄…: a sidebar item like the tree's rows. */
 .sidebar-entry {
   display: flex;
   align-items: center;
@@ -402,6 +403,9 @@
 /* NoteList: the notes by when they were last modified, in groups; a row is
    a note's name and, at its end, the time. */
 .note-list {
+  position: relative;
+  /* The whole sidebar takes a drop: below the last note too. */
+  min-block-size: 100%;
   font: var(--ui-body);
   color: var(--ink-muted);
 }
@@ -480,9 +484,10 @@
 }
 
 /* Files dragged in from the computer: the folder that would take them, its
-   row and everything shown inside it, or the whole tree for the root. */
+   row and everything shown inside it, or the whole tree or list for the root. */
 .file-tree-drop-target,
-.file-tree[data-drop-target] {
+.file-tree[data-drop-target],
+.note-list[data-drop-target] {
   border-radius: var(--radius-item);
   background: var(--label);
   outline: 2px solid var(--focus-ring);
@@ -490,12 +495,13 @@
 }
 
 .file-tree-drop-target .file-tree-row,
-.file-tree[data-drop-target] .file-tree-row {
+.file-tree[data-drop-target] .file-tree-row,
+.note-list[data-drop-target] .note-list-name {
   color: var(--ink);
 }
 
 /* 匯入到「〈目錄〉」, at the end of the folder's row. */
-.file-tree-drop-label {
+.drop-label {
   position: absolute;
   inset-inline-end: var(--space-1);
   margin-block-start: var(--space-1);
@@ -506,6 +512,14 @@
   color: var(--paper);
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* For the root, at the top of what is scrolled to; it takes no room itself. */
+.drop-label-root {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  block-size: 0;
 }
 
 .file-tree-level {

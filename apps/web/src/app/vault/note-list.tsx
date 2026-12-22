@@ -22,6 +22,7 @@ import {
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
+import { DropLabel, useDropTarget } from "./drop-import.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -106,7 +107,8 @@ const ListEnd = (props: { readonly onReached: () => void }) => {
  * The note list (筆記清單) in the sidebar: the vault's notes, last modified
  * first, in groups by when that was. A click or Enter opens a note. It is
  * one Tab stop, moved in with ↑ ↓ Home End. Only a first batch of rows is
- * drawn; the next is added as the list is scrolled to its end.
+ * drawn; the next is added as the list is scrolled to its end. Files
+ * dragged in from the computer are imported into the root.
  */
 export const NoteList = () => {
   const listing = useVaultListing();
@@ -126,6 +128,9 @@ export const NoteList = () => {
   const navRef = useRef<HTMLElement>(null);
   /** The row that has the focus, or is to have it once it is listed. */
   const focused = useRef<NotePath | undefined>(undefined);
+
+  // It lists no folders: files dropped anywhere on it go to the root.
+  const { dropAt, handlers } = useDropTarget();
 
   const focusRow = (path: NotePath | undefined) => {
     const row = Array.from(
@@ -176,6 +181,8 @@ export const NoteList = () => {
       ref={navRef}
       className="note-list"
       aria-label="筆記清單"
+      data-drop-target={dropAt === undefined ? undefined : ""}
+      {...handlers}
       onKeyDown={onKeyDown}
       onFocus={(event) => {
         const path = paths.find((each) => each === event.target.dataset["notePath"]);
@@ -187,6 +194,7 @@ export const NoteList = () => {
         if (document.activeElement !== event.target) focused.current = undefined;
       }}
     >
+      {dropAt !== undefined && <DropLabel at={dropAt} />}
       {files === undefined && <p className="note-list-status">正在列出筆記…</p>}
       {files !== undefined && paths.length === 0 && (
         <p className="note-list-status">還沒有筆記。</p>

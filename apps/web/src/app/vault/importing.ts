@@ -1,5 +1,5 @@
 /**
- * Importing (匯入) into the open vault what was dropped on the file tree:
+ * Importing (匯入) into the open vault what was dropped on the sidebar:
  * read the drop, show what it would do, then copy it in, once. The plan and
  * the writing come from @kushi/core, so a Kushi server's vault can run the
  * same flow with its own writer (several files at a time, with progress).
