@@ -113,7 +113,15 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
   for (const entry of entries) {
     if (isHidden(entry.path)) continue;
     if (entry.kind === "folder") folderAt(entry.path);
-    else childrenOf(entry.path).push({ kind: "file", name: nameOf(entry.path), path: entry.path });
+    else {
+      const { path, modifiedAt } = entry;
+      childrenOf(path).push({
+        kind: "file",
+        name: nameOf(path),
+        path,
+        ...(modifiedAt === undefined ? {} : { modifiedAt }),
+      });
+    }
   }
   return top;
 };
@@ -419,6 +427,7 @@ export const kushiServerAdapter = (
     if (listed === undefined) {
       const listing = reached(await server.list());
       if (listing._tag === "Err") return listing;
+      askedForTimes = true;
       listed = { entries: listing.value.entries, cursor: listing.value.cursor };
     } else {
       const changes = reached(await server.changesSince(listed.cursor));
@@ -433,10 +442,41 @@ export const kushiServerAdapter = (
         entries: relinks.follow(listed.entries, changes.value.changes),
         cursor: changes.value.cursor,
       };
+      await fillInTimes();
     }
     await cache.writeListing(listed);
     if (offlineAccess === "browser") void fetchAll();
     return ok(undefined);
+  };
+
+  /** Whether the server was asked for the whole file list since the page loaded. */
+  let askedForTimes = false;
+  /**
+   * A file list kept before the server gave modification times (修改時間)
+   * has none, and following changes gives them only to files that change:
+   * the rest are asked for, once, as an older server gives none. Only the
+   * times are taken, so the changes are still followed in order.
+   */
+  const fillInTimes = async (): Promise<void> => {
+    const lacksTime = (entry: ListEntry) => entry.kind === "file" && entry.modifiedAt === undefined;
+    if (askedForTimes || listed === undefined || !listed.entries.some(lacksTime)) return;
+    const listing = reached(await server.list());
+    // The list held is still good; the times are asked for next time.
+    if (listing._tag === "Err") return;
+    askedForTimes = true;
+    const given = new Map(listing.value.entries.map((entry) => [entry.path, entry]));
+    listed = {
+      ...listed,
+      entries: listed.entries.map((entry) => {
+        const fresh = given.get(entry.path);
+        return entry.kind === "file" &&
+          fresh?.kind === "file" &&
+          fresh.version === entry.version &&
+          fresh.modifiedAt !== undefined
+          ? { ...entry, modifiedAt: fresh.modifiedAt }
+          : entry;
+      }),
+    };
   };
 
   /** Puts what a request to the server did into the file list, before the next refresh. */
@@ -457,15 +497,20 @@ export const kushiServerAdapter = (
     for (const change of pending) {
       switch (change.type) {
         case "write":
-        case "create":
+        case "create": {
           addFolders(change.path);
+          const before = entries.get(change.path);
+          const modifiedAt =
+            change.modifiedAt ?? (before?.kind === "file" ? before.modifiedAt : undefined);
           entries.set(change.path, {
             kind: "file",
             path: change.path,
             version: change.token,
             hash: "",
+            ...(modifiedAt === undefined ? {} : { modifiedAt }),
           });
           break;
+        }
         case "createFolder":
           addFolders(change.path);
           entries.set(change.path, { kind: "folder", path: change.path });
@@ -581,7 +626,7 @@ export const kushiServerAdapter = (
     );
     if (created._tag === "Ok") {
       const { version, hash } = created.value;
-      listedNow({ kind: "file", path, version, hash });
+      listedNow({ kind: "file", path, ...created.value });
       sentAs.set(path, { token, server: version });
       await keepNote({ path, text, version, hash });
       return sent(version);
@@ -600,7 +645,7 @@ export const kushiServerAdapter = (
         const written = reached(await ownWrite(path, text, base));
         if (written._tag === "Ok") {
           const { version, hash } = written.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...written.value });
           sentAs.set(path, { token, server: version });
           await keepNote({ path, text, version, hash });
           return sent(version);
@@ -643,6 +688,7 @@ export const kushiServerAdapter = (
     );
     const replaced = pending[later];
     if (replaced === undefined || !("text" in replaced)) return;
+    const modified = replaced.modifiedAt === undefined ? {} : { modifiedAt: replaced.modifiedAt };
     pending[later] =
       version === undefined
         ? {
@@ -650,6 +696,7 @@ export const kushiServerAdapter = (
             path: replaced.path,
             text: replaced.text,
             token: replaced.token,
+            ...modified,
             ...(replaced.type === "create" && replaced.conflictOf !== undefined
               ? { conflictOf: replaced.conflictOf }
               : {}),
@@ -660,6 +707,7 @@ export const kushiServerAdapter = (
             text: replaced.text,
             base: version,
             token: replaced.token,
+            ...modified,
           };
   };
 
@@ -942,7 +990,7 @@ export const kushiServerAdapter = (
         const written = reached(await ownWrite(path, text, serverVersion(path, expected.token)));
         if (written._tag === "Ok") {
           const { version, hash } = written.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...written.value });
           sentAs.delete(path);
           await keepNote({ path, text, version, hash });
           return ok(versionOf(version));
@@ -953,9 +1001,10 @@ export const kushiServerAdapter = (
       if (current === undefined) return err(new FileNotFound(path));
       if (current !== expected.token) return err(new ChangedOutside(path));
       const token = `offline-${crypto.randomUUID()}`;
+      const modifiedAt = now().getTime();
       const waiting = waitingAt(path);
       if (waiting !== undefined && "text" in waiting) {
-        pending[pending.indexOf(waiting)] = { ...waiting, text, token };
+        pending[pending.indexOf(waiting)] = { ...waiting, text, token, modifiedAt };
         await savePending();
         if (online) void sendPending();
       } else {
@@ -965,6 +1014,7 @@ export const kushiServerAdapter = (
           text,
           base: serverVersion(path, expected.token),
           token,
+          modifiedAt,
         });
       }
       return ok(versionOf(token));
@@ -977,7 +1027,7 @@ export const kushiServerAdapter = (
         );
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...created.value });
           await keepNote({ path, text, version, hash });
           return ok(versionOf(version));
         }
@@ -989,10 +1039,11 @@ export const kushiServerAdapter = (
         return err(new FileNotFound(path));
       }
       const token = `offline-${crypto.randomUUID()}`;
+      const modifiedAt = now().getTime();
       await enqueue(
         conflictOf === undefined
-          ? { type: "create", path, text, token }
-          : { type: "create", path, text, token, conflictOf },
+          ? { type: "create", path, text, token, modifiedAt }
+          : { type: "create", path, text, token, modifiedAt, conflictOf },
       );
       return ok(versionOf(token));
     },
@@ -1007,7 +1058,7 @@ export const kushiServerAdapter = (
         const created = reached(await ownCreate(path, bytes), "file");
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...created.value });
           if (text._tag === "Ok") await keepNote({ path, text: text.value, version, hash });
           return ok(versionOf(version));
         }

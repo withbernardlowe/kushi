@@ -92,4 +92,21 @@ describe("the report queue", () => {
 
     expect(await logged(server)).toHaveLength(3);
   });
+
+  test("a send asked for at any moment while a failed one ends sends what is kept", async () => {
+    const lost: number[] = [];
+    for (let steps = 0; steps < 30; steps += 1) {
+      const server = createMemoryServerVault({ files: {} });
+      const { remote, offline } = sometimesOffline(server);
+      const queue = reportQueue(remote, () => AT, memoryReportStore());
+      const reported = queue.report(imported);
+      for (let step = 0; step < steps; step += 1) await Promise.resolve();
+
+      offline.now = false;
+      await Promise.all([reported, queue.send()]);
+
+      if ((await logged(server)).length !== 1) lost.push(steps);
+    }
+    expect(lost).toEqual([]);
+  });
 });

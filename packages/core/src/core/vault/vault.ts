@@ -6,6 +6,13 @@ export type VaultFile = {
   readonly kind: "file";
   readonly name: string;
   readonly path: NotePath;
+  /**
+   * When the file's content was last modified (修改時間), in milliseconds
+   * since the epoch; moving or renaming it keeps the time. Not for telling
+   * versions apart, which `FileVersion` does. Absent when the vault does not
+   * know it (a Kushi server from before it kept the time).
+   */
+  readonly modifiedAt?: number;
 };
 
 /** A folder in the vault, with everything inside it. */

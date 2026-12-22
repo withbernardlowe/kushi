@@ -406,6 +406,7 @@ const syncFolder = (
           skipped: done.skipped,
           reports: done.reports,
           unsentConflictCopies: done.unsentConflictCopies,
+          modifiedAt: done.modifiedAt,
         };
         yield* await deps.store.saveState(folder, state);
         report(deps, done);

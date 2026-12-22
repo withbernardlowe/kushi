@@ -88,13 +88,17 @@ export const reportQueue = (
       return sending;
     }
     sending = (async () => {
-      do {
-        again = false;
-        await sendKept();
-      } while (again);
-    })().finally(() => {
-      sending = undefined;
-    });
+      try {
+        do {
+          again = false;
+          await sendKept();
+        } while (again);
+      } finally {
+        // Cleared here, not once the promise settles: a send asked for in
+        // between would set `again` with nobody left to look at it.
+        sending = undefined;
+      }
+    })();
     return sending;
   };
   const update = async (change: (reported: readonly ReportedUnsynced[]) => ReportChange) => {

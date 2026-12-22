@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { match, panic } from "../../lib/result/index.ts";
 import { encodeUtf8 } from "../../lib/utf8/index.ts";
 import { parseNotePath, type NotePath } from "./note-path.ts";
@@ -28,6 +28,25 @@ const flatten = (entries: readonly VaultEntry[]): string[] =>
       ...(entry.kind === "folder" ? flatten(entry.children) : []),
     ])
     .toSorted();
+
+/** The modification time of the file at `raw`, as the vault lists it. */
+const modifiedAt = async (vault: Vault, raw: string): Promise<number> => {
+  const find = (entries: readonly VaultEntry[]): VaultEntry | undefined => {
+    for (const entry of entries) {
+      if (entry.path === raw) return entry;
+      const inside = entry.kind === "folder" ? find(entry.children) : undefined;
+      if (inside !== undefined) return inside;
+    }
+    return undefined;
+  };
+  const entry = find(unwrap(await vault.listTree()));
+  if (entry?.kind !== "file") return panic(`${raw} is not listed as a file`);
+  return entry.modifiedAt ?? panic(`${raw} is listed without a modification time`);
+};
+
+/** Waits until the clock has moved on from `time`, so what is written next is newer. */
+const pastTime = (time: number): Promise<void> =>
+  vi.waitFor(() => expect(Date.now()).toBeGreaterThan(time), { interval: 5 });
 
 const unwrap = <T>(result: { _tag: "Ok"; value: T } | { _tag: "Err"; error: unknown }): T =>
   result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
@@ -89,6 +108,49 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       expect(flatten(unwrap(await vault.listTree()))).toEqual(
         ["folder 空的 空的", "folder 外 外", "folder 外/裡 裡"].toSorted(),
       );
+    });
+
+    test("lists each file with its modification time, and folders without one", async () => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "一" } });
+      // A real file system rounds its times; a minute either way is not another clock.
+      const time = await modifiedAt(vault, "日記/a.md");
+      expect(Math.abs(Date.now() - time)).toBeLessThan(60_000);
+      const [folder] = unwrap(await vault.listTree());
+      expect(folder).toMatchObject({ kind: "folder", path: "日記" });
+      expect(folder).not.toHaveProperty("modifiedAt");
+    });
+
+    test("writing a note makes its modification time newer, and no other file's", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "一", "b.md": "二" } });
+      const before = await modifiedAt(vault, "a.md");
+      const other = await modifiedAt(vault, "b.md");
+      const { version } = unwrap(await vault.readNote(notePath("a.md")));
+      await pastTime(before);
+      unwrap(await vault.writeNote(notePath("a.md"), "一改", version));
+      expect(await modifiedAt(vault, "a.md")).toBeGreaterThan(before);
+      expect(await modifiedAt(vault, "b.md")).toBe(other);
+    });
+
+    test("a file created is newer than those already there", async () => {
+      const vault = await open({ name: "v", files: { "a.md": "一" } });
+      const before = await modifiedAt(vault, "a.md");
+      await pastTime(before);
+      unwrap(await vault.createNote(notePath("新的.md"), ""));
+      unwrap(await vault.createFile(notePath("圖.png"), new Uint8Array([1])));
+      expect(await modifiedAt(vault, "新的.md")).toBeGreaterThan(before);
+      expect(await modifiedAt(vault, "圖.png")).toBeGreaterThan(before);
+    });
+
+    test.each([
+      ["renaming", "日記/b.md"],
+      ["moving to another folder", "專案/2026/a.md"],
+    ])("%s a file keeps its modification time", async (_, to) => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "一" } });
+      const before = await modifiedAt(vault, "日記/a.md");
+      const version = unwrap(await vault.readVersion(notePath("日記/a.md")));
+      await pastTime(before);
+      unwrap(await vault.moveFile(notePath("日記/a.md"), notePath(to), version));
+      expect(await modifiedAt(vault, to)).toBe(before);
     });
 
     test.each([
