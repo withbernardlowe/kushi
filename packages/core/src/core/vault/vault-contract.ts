@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import { match, panic } from "../../lib/result/index.ts";
 import { encodeUtf8 } from "../../lib/utf8/index.ts";
 import { parseNotePath, type NotePath } from "./note-path.ts";
-import type { Vault, VaultEntry } from "./vault.ts";
+import type { Vault, VaultEntry, VaultFile } from "./vault.ts";
 
 /** What a vault holds before a contract test: its folder name, files and empty folders. */
 export type VaultSeed = {
@@ -29,8 +29,8 @@ const flatten = (entries: readonly VaultEntry[]): string[] =>
     ])
     .toSorted();
 
-/** The modification time of the file at `raw`, as the vault lists it. */
-const modifiedAt = async (vault: Vault, raw: string): Promise<number> => {
+/** The file at `raw`, as the vault lists it. */
+const listedFile = async (vault: Vault, raw: string): Promise<VaultFile> => {
   const find = (entries: readonly VaultEntry[]): VaultEntry | undefined => {
     for (const entry of entries) {
       if (entry.path === raw) return entry;
@@ -40,7 +40,12 @@ const modifiedAt = async (vault: Vault, raw: string): Promise<number> => {
     return undefined;
   };
   const entry = find(unwrap(await vault.listTree()));
-  if (entry?.kind !== "file") return panic(`${raw} is not listed as a file`);
+  return entry?.kind === "file" ? entry : panic(`${raw} is not listed as a file`);
+};
+
+/** The modification time of the file at `raw`, as the vault lists it. */
+const modifiedAt = async (vault: Vault, raw: string): Promise<number> => {
+  const entry = await listedFile(vault, raw);
   return entry.modifiedAt ?? panic(`${raw} is listed without a modification time`);
 };
 
@@ -118,6 +123,20 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       const [folder] = unwrap(await vault.listTree());
       expect(folder).toMatchObject({ kind: "folder", path: "日記" });
       expect(folder).not.toHaveProperty("modifiedAt");
+    });
+
+    test("lists each file with the version reading it gives, before and after a write", async () => {
+      const vault = await open({ name: "v", files: { "日記/a.md": "一", "圖.png": "" } });
+      const path = notePath("日記/a.md");
+      const listedVersion = async () => (await listedFile(vault, path)).version;
+      const read = unwrap(await vault.readNote(path));
+      expect(await listedVersion()).toEqual(read.version);
+      const image = unwrap(await vault.readVersion(notePath("圖.png")));
+      expect((await listedFile(vault, "圖.png")).version).toEqual(image);
+
+      const written = unwrap(await vault.writeNote(path, "一改了", read.version));
+      expect((await listedVersion())?.token).toBe(written.token);
+      expect(written.token).not.toBe(read.version.token);
     });
 
     test("writing a note makes its modification time newer, and no other file's", async () => {

@@ -46,7 +46,9 @@ const listFile = async (
     name: handle.name,
     path,
     // A file that cannot be read now (locked by another program) is listed all the same.
-    ...(file._tag === "Ok" ? { modifiedAt: file.value.lastModified } : {}),
+    ...(file._tag === "Ok"
+      ? { modifiedAt: file.value.lastModified, version: versionOf(file.value) }
+      : {}),
   };
 };
 

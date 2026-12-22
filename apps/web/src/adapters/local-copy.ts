@@ -227,7 +227,7 @@ const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
           {
             kind: "file",
             path: entry.path,
-            version: "",
+            version: entry.version?.token ?? "",
             hash: "",
             ...withModifiedAt(entry.modifiedAt),
           },

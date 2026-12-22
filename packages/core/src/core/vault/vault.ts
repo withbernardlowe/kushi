@@ -13,6 +13,12 @@ export type VaultFile = {
    * know it (a Kushi server from before it kept the time).
    */
   readonly modifiedAt?: number;
+  /**
+   * The version `readNote` and `readVersion` would give now, so what was
+   * read before can be told from what is there. Absent when it could not be
+   * found out (a file another program has locked).
+   */
+  readonly version?: FileVersion;
 };
 
 /** A folder in the vault, with everything inside it. */

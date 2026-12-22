@@ -1,7 +1,7 @@
 // The Kushi server adapter (Kushi 伺服器轉接器): a vault on a Kushi server, read
 // and written through the sync protocol. The file list is kept on the
 // device, in the local cache (本機快取) with the notes downloaded so far; a
-// note's text is downloaded when it is opened, or every note's at once when
+// note's text is downloaded when it is opened or its preview shown, or every note's at once when
 // the device's Offline Access (離線存取) keeps them all in the browser, and an
 // attachment's bytes when they are used.
 // Offline, notes are still written and created, files deleted, and folders
@@ -12,7 +12,8 @@
 // reported (回報) to the activity log when it starts and once it goes, as
 // the sync engine reports a file it leaves unsynced.
 // Beyond the `Vault` minimum it has the `watch` capability: the server
-// pushes what other devices change (即時推送); moving a folder in one step
+// pushes what other devices change (即時推送); `readMany`, which keeps what it
+// reads in the local cache as opening a note does; moving a folder in one step
 // and renaming with links, done by the server; and `trashFile`: deleted
 // files go to the server's trash (垃圾桶), offline too, once it is reached.
 import {
@@ -46,11 +47,13 @@ import {
 } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
+  type BatchNote,
   type ChangeEvent,
   type ContentHash,
   conflictCopyPath,
   createRelinkLog,
   type Cursor,
+  type ExtendedCapabilities,
   followChanges,
   type ReportState,
   type MoveOptions,
@@ -119,12 +122,14 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
     if (isInDotEntry(entry.path)) continue;
     if (entry.kind === "folder") folderAt(entry.path);
     else {
-      const { path, modifiedAt } = entry;
+      const { path, modifiedAt, version } = entry;
       childrenOf(path).push({
         kind: "file",
         name: nameOf(path),
         path,
         ...withModifiedAt(modifiedAt),
+        // The local copy lists a file it could not look at without one.
+        ...(version === "" ? {} : { version: versionOf(version) }),
       });
     }
   }
@@ -1178,7 +1183,15 @@ export const kushiServerAdapter = (
         const offlineWithList = unreachableServer(refreshed.error) && listed !== undefined;
         if (!offlineWithList) return err(accessFailed(refreshed.error));
       }
-      return ok(treeOf([...localEntries().values()]));
+      return ok(
+        treeOf(
+          [...localEntries().values()].map((entry) =>
+            entry.kind === "file"
+              ? { ...entry, version: shownVersion(entry.path, entry.version) }
+              : entry,
+          ),
+        ),
+      );
     },
     readNote: async (path) => {
       await loaded();
@@ -1350,6 +1363,62 @@ export const kushiServerAdapter = (
     },
   };
 
+  /** Whether `version` of the note at `path` is the one the file list has. */
+  const isListedAt = (
+    entries: ReadonlyMap<NotePath, ListEntry>,
+    path: NotePath,
+    version: ServerVersion,
+  ): boolean => {
+    const entry = entries.get(path);
+    return entry?.kind === "file" && entry.version === version;
+  };
+
+  const readMany: ExtendedCapabilities["readMany"] = async (paths) => {
+    await loaded();
+    const asRead = ({ path, text, version }: Omit<CachedNote, "hash">): BatchNote => ({
+      path,
+      text,
+      version: versionOf(shownVersion(path, version)),
+    });
+    const notes: BatchNote[] = [];
+    const wanted: NotePath[] = [];
+    /** The notes held at another version than the one listed, by path. */
+    const older = new Map<NotePath, CachedNote>();
+    const entries = listedByPath();
+    await Promise.all(
+      paths.map(async (path) => {
+        const waiting = lastWaitingAt(path);
+        if (waiting?.type === "delete") return;
+        if (waiting !== undefined && "text" in waiting) {
+          notes.push({ path, text: waiting.text, version: versionOf(waiting.token) });
+          return;
+        }
+        const held = await cache.readNote(path);
+        if (held !== undefined && isListedAt(entries, path, held.version)) {
+          notes.push(asRead(held));
+          return;
+        }
+        if (held !== undefined) older.set(path, held);
+        wanted.push(path);
+      }),
+    );
+    if (wanted.length === 0) return ok({ notes, notDownloaded: [] });
+    if (online) {
+      const read = reached(await server.readMany(wanted));
+      if (read._tag === "Ok") {
+        // One written or changed since the answer was made is kept as it is now, not put back.
+        const now = listedByPath();
+        await keepNotes(read.value.filter((note) => isListedAt(now, note.path, note.version)));
+        return ok({ notes: [...notes, ...read.value.map(asRead)], notDownloaded: [] });
+      }
+      if (!unreachableServer(read.error)) return err(accessFailed(read.error));
+    }
+    return ok({
+      notes: [...notes, ...[...older.values()].map(asRead)],
+      notDownloaded: wanted.filter((path) => !older.has(path)),
+    });
+  };
+
   const trashFile = async (
     path: NotePath,
     expected: FileVersion,
@@ -1412,6 +1481,7 @@ export const kushiServerAdapter = (
       // Search and history go to the server as they are; no UI uses them yet (M3).
       ...serverCapabilities(server),
       watch,
+      readMany,
       trashFile,
       moveFolder: async (from, to) => {
         if (!online) return offlineMove();
