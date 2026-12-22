@@ -15,7 +15,7 @@ export const SearchEntry = (props: { readonly onOpen: () => void }) => (
   </button>
 );
 
-/** ＋ 新增筆記 at the bottom of the sidebar: makes a note at the root of the vault. */
+/** ＋ 新增筆記 at the bottom of the sidebar: makes a note where `newNote` in vault-shell.tsx says. */
 export const NewNoteEntry = (props: { readonly onNewNote: () => void }) => (
   <button
     type="button"

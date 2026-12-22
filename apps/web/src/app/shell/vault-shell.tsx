@@ -188,8 +188,12 @@ export const VaultShell = (props: {
     };
   };
   const makeNote = useNewNote(props.vault);
-  /** 新增筆記, always at the root of the vault, whichever note is open. */
-  const newNote = () => void makeNote(undefined);
+  /**
+   * 新增筆記, whichever note is open: in the filter folder while the sidebar
+   * is on the note list, closed or not; at the root while it is on the file
+   * tree, where the filter folder cannot be seen.
+   */
+  const newNote = () => void makeNote(sidebarView === "notes" ? filterFolder : undefined);
   /** What each command does here; one left out cannot run now (commands.ts). */
   const actions: CommandActions = {
     toggleSidebar,
