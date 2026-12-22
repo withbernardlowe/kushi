@@ -35,6 +35,7 @@ import {
   type RewrittenNote,
   type ServerVault,
   type ServerVersion,
+  NoThumbnail,
   NotInTrash,
   REPORTS_MAX,
   TooLarge,
@@ -43,6 +44,7 @@ import {
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { changesKeptSince, HISTORY_STEP_MS, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
+import { canHaveThumbnail, plainThumbnail } from "./thumbnails.ts";
 import { searchNotes } from "./search.ts";
 import {
   activityEventOf,
@@ -392,6 +394,14 @@ export const createMemoryServerVault = (
         const file = files.get(path);
         if (file === undefined) return err(new FileNotFound(path));
         return ok({ content: file.content.slice(), version: file.version, hash: file.hash });
+      },
+      thumbnail: async (path) => {
+        if (actor.kind === "integrationKey") return err(new Forbidden());
+        const file = files.get(path);
+        if (file === undefined) return err(new FileNotFound(path));
+        return canHaveThumbnail(file.content, file.content.byteLength)
+          ? ok({ content: plainThumbnail(file.hash), hash: file.hash })
+          : err(new NoThumbnail(path, file.hash));
       },
       readMany: async (paths) =>
         ok(

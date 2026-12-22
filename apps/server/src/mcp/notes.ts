@@ -26,6 +26,9 @@ export const refusal = (error: ErrorBody, path: string): CallToolResult => {
     version_conflict:
       `"${path}" changed since you read it; it is at version ${error.current ?? "?"} now. ` +
       "Read it again and redo your change.",
+    // Only the sync API's thumbnails and its unknown routes answer these.
+    no_such_route: "The vault refused.",
+    no_thumbnail: `"${path}" has no thumbnail.`,
     folder_not_empty: `The folder "${path}" is not empty.`,
     forbidden: "The vault refused.",
     incompatible_api_version: "The vault refused.",

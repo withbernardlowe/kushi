@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { parseJsonc } from "../jsonc.ts";
 import {
   accountsOf,
   codeAfterDeploy,
@@ -258,6 +260,27 @@ describe("deployConfig", () => {
     const result = deployConfig(base, { ...state, resources: { OAUTH_KV: "kv-id-1" } });
     expect(result.ok).toBe(false);
     expect(!result.ok && result.problem).toContain("ATTACHMENTS");
+  });
+});
+
+describe("the Images binding of the repo's wrangler.jsonc", () => {
+  const repo = parseJsonc(readFileSync("wrangler.jsonc", "utf8"));
+  const images = { binding: "IMAGES" };
+
+  test("is in production and in previews, which inherit none", () => {
+    expect(repo).toMatchObject({ images, previews: { images } });
+  });
+
+  test("reaches a server deployed before it, with nothing new to create or save", () => {
+    const result = deployConfig(repo, {
+      accountId: "acc123",
+      workerName: "my-kushi",
+      domain: { kind: "workers.dev" },
+      withApp: true,
+      resources: { OAUTH_KV: "kv-id-1", ATTACHMENTS: "my-kushi-attachments" },
+    });
+
+    expect(result).toMatchObject({ ok: true, config: { images } });
   });
 });
 

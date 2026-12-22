@@ -14,6 +14,8 @@ export const badRequest = (message: string): Response =>
 const STATUS_OF: Record<ErrorBody["error"], number> = {
   not_found: 404,
   not_in_trash: 404,
+  no_such_route: 404,
+  no_thumbnail: 404,
   already_exists: 409,
   folder_not_empty: 409,
   version_conflict: 412,
