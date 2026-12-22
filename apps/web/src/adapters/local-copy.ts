@@ -1028,6 +1028,7 @@ export const localCopyAdapter = (
       vaultId: options.vaultId,
       localFolder: folder.name,
       firstSyncDone: () => !downloading,
+      readInFolder: files.readBytes,
       download: () => progress,
       transfer: () => transfer,
       unsynced: () => unsynced,

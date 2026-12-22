@@ -142,7 +142,8 @@ const fromImage = (vault: Vault, cache: ThumbnailCache): ThumbnailSource => ({
     const hashBefore = file && (await cache.readHash(file));
     const before = hashBefore === undefined ? undefined : await cache.read(hashBefore);
     if (before !== undefined) return found(before);
-    const read = await vault.readBytes(path);
+    // One the first sync has not brought down yet is not downloaded for this too: it has its thumbnail after.
+    const read = await (remoteOf(vault)?.readInFolder ?? vault.readBytes)(path);
     if (read._tag === "Err") return undefined;
     const content = read.value;
     const hash = await sha256Hex(content);
