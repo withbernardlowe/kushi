@@ -1,3 +1,4 @@
+export { type FolderContents, folderContents } from "./folder-contents.ts";
 export {
   type FilterPathSegment,
   type ListedNote,
