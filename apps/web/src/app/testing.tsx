@@ -9,6 +9,7 @@ import type { VaultSource } from "../adapters/vault-source.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { createAppRouter } from "./router.tsx";
 import { storeSidebarView } from "./vault/sidebar-view.ts";
@@ -98,6 +99,41 @@ export const showOnPhone = (width = 390, height = 844): Promise<void> =>
 
 /** Makes the window as wide as a computer's again, within a test. */
 export const showOnComputer = (): Promise<void> => page.viewport(1280, 800);
+
+/**
+ * Has a phone's keyboard cover the window but its top `visibleHeight`, for
+ * the rest of the test, as iPhone and Android's Chrome do: the window keeps
+ * its size and only the visual viewport shrinks, moved down by `top` where
+ * the browser scrolled it to what is typed in. A browser that makes the
+ * window itself smaller is `showOnPhone(390, visibleHeight)`.
+ */
+export const showKeyboard = async (visibleHeight: number, top = 0): Promise<void> => {
+  const viewport = window.visualViewport ?? panic("no visual viewport");
+  const tell = () => act(() => void viewport.dispatchEvent(new Event("resize")));
+  Object.defineProperties(viewport, {
+    height: { configurable: true, value: visibleHeight },
+    offsetTop: { configurable: true, value: top },
+  });
+  onTestFinished(() => {
+    // The browser's own again, from the prototype.
+    Reflect.deleteProperty(viewport, "height");
+    Reflect.deleteProperty(viewport, "offsetTop");
+    tell();
+  });
+  tell();
+};
+
+/**
+ * Whether `element` is all in the part of the window a phone's keyboard
+ * leaves (`showKeyboard`), and a tap in its middle would reach it.
+ */
+export const canBeTapped = (element: Element): boolean => {
+  const { top, bottom, left, right } = element.getBoundingClientRect();
+  const visible = window.visualViewport ?? panic("no visual viewport");
+  const inSight = top >= visible.offsetTop && bottom <= visible.offsetTop + visible.height;
+  const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+  return inSight && element.contains(hit);
+};
 
 /**
  * Makes the pointer a finger (`pointer: coarse`) for the rest of the test,

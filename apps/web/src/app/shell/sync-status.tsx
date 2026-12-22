@@ -53,6 +53,7 @@ export const SyncStatus = (props: {
     details.current = element;
     if (element === null) setOpen(false);
   }, []);
+  const closePopover = useCallback(() => details.current?.hidePopover(), []);
   const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
   // Read when the details open, so 上次同步 is current each time.
   const [openedAt, setOpenedAt] = useState(() => new Date());
@@ -135,7 +136,7 @@ export const SyncStatus = (props: {
           aria-label="同步狀態"
           onToggle={onToggle}
         >
-          {open && contents(() => details.current?.hidePopover())}
+          {open && contents(closePopover)}
         </div>
       )}
     </>

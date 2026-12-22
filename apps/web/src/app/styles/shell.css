@@ -572,6 +572,117 @@ p.breadcrumb,
   color: var(--danger);
 }
 
+/* In the phone layout it is the whole window above the keyboard: the box and
+   取消 stay at the top, the rows scroll under them, each with its folder
+   under the name and a line below it. */
+@media (width < 720px) {
+  .quick-switcher:modal {
+    inset-block: var(--visible-top) auto;
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: var(--visible-height);
+    max-block-size: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: var(--paper);
+    box-shadow: none;
+    overflow: hidden;
+
+    & .quick-switcher-head {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: var(--space-1);
+      padding: var(--space-2) var(--space-1) var(--space-2) var(--space-4);
+    }
+
+    & .quick-switcher-box {
+      flex: 1;
+      min-inline-size: 0;
+      min-block-size: var(--touch-target);
+      padding-inline: var(--space-3);
+      font: var(--ui-touch);
+    }
+
+    & .quick-switcher-list {
+      min-block-size: 0;
+      margin: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar) transparent;
+    }
+
+    & .quick-switcher-option {
+      box-sizing: border-box;
+      min-block-size: var(--touch-target);
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0 var(--space-3);
+      padding: var(--space-2) var(--space-4);
+      border-block-end: 1px solid var(--line);
+      border-radius: 0;
+      font: var(--ui-touch);
+
+      /* Enter opens the row on the tint; a finger opens the one it taps. */
+      @media (pointer: coarse) {
+        background: none;
+      }
+    }
+
+    & .quick-switcher-folder {
+      flex-basis: 100%;
+      font: var(--ui-body);
+    }
+
+    & .quick-switcher-create {
+      margin-block-start: 0;
+
+      &::before {
+        content: none;
+      }
+    }
+
+    & .quick-switcher-status,
+    & .quick-switcher-problem {
+      padding-inline: var(--space-4);
+      white-space: normal;
+    }
+  }
+}
+
+/* The page behind keeps still under a finger, as behind a Bottom Sheet. */
+@media (width < 720px) and (pointer: coarse) {
+  :root:has(.quick-switcher:modal) {
+    overflow: hidden;
+  }
+}
+
+/* Quiet, as the top bar's buttons: no outline of its own. */
+.quick-switcher-cancel {
+  flex: none;
+  min-inline-size: var(--touch-target);
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-3);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  font: var(--ui-touch);
+  color: var(--ink-muted);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
 /* 離線存取… (Dialog in docs/design-system.md): wider than a confirmation,
    one bordered choice per kind of keeping, the chosen one on paper. */
 .offline-access-dialog:modal {
