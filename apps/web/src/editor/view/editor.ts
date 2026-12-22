@@ -1,5 +1,5 @@
 import "./editor.css";
-import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
+import { fromPromise, match, unreachable } from "@kushi/core/lib/result/index.ts";
 import {
   applyEditIntent,
   caret as caretAt,
@@ -130,6 +130,30 @@ const afterFrame = () =>
     requestAnimationFrame(() => setTimeout(() => resolve("frame"), 0)),
   );
 
+/**
+ * Whether an intent types or deletes text at the caret, rather than breaking
+ * a line, changing a list item or picking a link suggestion.
+ */
+const typesText = (intent: EditIntent): boolean => {
+  switch (intent._tag) {
+    case "InsertText":
+    case "Paste":
+    case "DeleteBackward":
+    case "DeleteForward":
+    case "DeleteSelection":
+      return true;
+    case "InsertLineBreak":
+    case "InsertBreakInItem":
+    case "IndentItem":
+    case "OutdentItem":
+    case "ToggleTask":
+    case "CompleteLink":
+      return false;
+    default:
+      return unreachable(intent);
+  }
+};
+
 /** The browser refused to write the clipboard, for example without permission. */
 class ClipboardWriteFailed {
   readonly _tag = "ClipboardWriteFailed";
@@ -198,14 +222,17 @@ export const mountEditor = (
 
   /**
    * Shows the model's selection. Links expand before the DOM selection is
-   * written, so it is never put in a collapsed link's hidden source.
+   * written, so it is never put in a collapsed link's hidden source. With
+   * `typed`, it is where typing or deleting text left it, which is what
+   * opens the link suggestions.
    */
-  const showSelection = () => {
+  const showSelection = (typed = false) => {
     showSource();
     writeDomSelection(element, state.selection);
     revealFocusInCodeBlock(element);
     caret.update();
-    suggestions.update();
+    if (typed) suggestions.typed();
+    else suggestions.update();
   };
 
   // The undo steps of this editor, kept in memory for as long as it is mounted.
@@ -221,7 +248,7 @@ export const mountEditor = (
    * selection with `show`, then runs the dev check on the lines drawn.
    * Every edit is drawn through here, so none goes unchecked.
    */
-  const drawChange = (change: LineChange, show: () => void = showSelection) => {
+  const drawChange = (change: LineChange, show: () => void = () => showSelection()) => {
     const drawn = renderChange(element, state.note, change);
     images.sync();
     show();
@@ -233,8 +260,9 @@ export const mountEditor = (
     const edit = applyEditIntent(target, intent);
     history = recordEdit(history, target, edit, editKindOf(intent), performance.now());
     state = edit.state;
-    drawChange(edit.change);
-    if (changesText(target, edit)) textChanged();
+    const changed = changesText(target, edit);
+    drawChange(edit.change, () => showSelection(changed && typesText(intent)));
+    if (changed) textChanged();
   };
 
   /** Edits from outside waiting for a composition to end. */
@@ -363,7 +391,7 @@ export const mountEditor = (
   // Attached before the input layer, so while the list is open its keys reach it first.
   const suggestions =
     options.linkFiles === undefined
-      ? { update: () => {}, destroy: () => {} }
+      ? { typed: () => {}, update: () => {}, destroy: () => {} }
       : attachLinkSuggestions(element, container, {
           files: options.linkFiles,
           state: () => state,
@@ -417,8 +445,10 @@ export const mountEditor = (
       history = recordEdit(history, state, ended.edit, "typing", performance.now());
       const before = state;
       state = ended.edit.state;
-      drawChange(ended.redraw);
-      if (changesText(before, ended.edit)) textChanged();
+      // A cancelled composition typed nothing.
+      const changed = changesText(before, ended.edit);
+      drawChange(ended.redraw, () => showSelection(changed));
+      if (changed) textChanged();
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
       handled();
     },
