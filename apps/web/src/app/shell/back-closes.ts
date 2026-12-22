@@ -1,4 +1,4 @@
-import { type RouterHistory, useRouteContext } from "@tanstack/react-router";
+import { type HistoryLocation, type RouterHistory, useRouteContext } from "@tanstack/react-router";
 import { useEffectEvent, useLayoutEffect } from "react";
 
 /**
@@ -27,6 +27,11 @@ const depthOf = (state: object): number => {
   const depth: unknown = Reflect.get(state, DEPTH);
   return typeof depth === "number" ? depth : 0;
 };
+
+/** The index of the page `location` is at: of its own entry, whatever is open over it. */
+export const pageIndexOf = ({ state }: HistoryLocation): number =>
+  // oxlint-disable-next-line eslint/no-underscore-dangle -- the name is the router's.
+  state.__TSR_index - depthOf(state);
 
 /**
  * Gives `history` a `BackCloses`. From then on, a `push` or `replace` while
@@ -84,7 +89,8 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
       }
       // The router puts entries made at once together into one: write the page's first.
       history.flush();
-      push(history.location.href, { [DEPTH]: depth + 1 });
+      // What the page's entry says of the page is as true of this one.
+      push(history.location.href, { ...history.location.state, [DEPTH]: depth + 1 });
       settle();
       return;
     }
@@ -93,11 +99,10 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
   };
 
   /** The page of the entry the history is at: its own entry's index, and its address. */
-  const pageNow = () => {
-    const { href, state } = history.location;
-    // oxlint-disable-next-line eslint/no-underscore-dangle -- the name is the router's.
-    return { index: state.__TSR_index - depthOf(state), href };
-  };
+  const pageNow = () => ({
+    index: pageIndexOf(history.location),
+    href: history.location.href,
+  });
   let shown = pageNow();
   /** Whether what is heard now is only an entry of what is open. */
   let quiet = false;
