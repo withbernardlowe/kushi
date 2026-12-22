@@ -84,6 +84,8 @@ export const fakeKushiServer = (options: {
   const failingCreates = new Set<string>();
   /** The creates held, each going through when let go. */
   let held: (() => void)[] = [];
+  /** What happens once the next deletion of a file is asked for, before it is done. */
+  let actBeforeDelete: (() => Promise<unknown>) | undefined;
   let issued = 0;
 
   const newTokens = () => {
@@ -205,7 +207,12 @@ export const fakeKushiServer = (options: {
         return inner.create(...args);
       }),
       createFolder: guarded(inner.createFolder),
-      deleteFile: guarded(inner.deleteFile),
+      deleteFile: guarded(async (...args: Parameters<typeof inner.deleteFile>) => {
+        const act = actBeforeDelete;
+        actBeforeDelete = undefined;
+        await act?.();
+        return inner.deleteFile(...args);
+      }),
       deleteFolder: guarded(inner.deleteFolder),
       move: guarded(inner.move),
       search: guarded(inner.search),
@@ -254,6 +261,13 @@ export const fakeKushiServer = (options: {
     dropHeldCreates: () => {
       createsLeft = undefined;
       held = [];
+    },
+    /**
+     * Has `act` done once the app next asks to delete a file, before the
+     * server looks at it: another device getting there first.
+     */
+    beforeNextDelete: (act: () => Promise<unknown>) => {
+      actBeforeDelete = act;
     },
     /**
      * The person approves the sign-in the app sent the browser to at

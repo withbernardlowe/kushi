@@ -8,7 +8,7 @@ import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { platform } from "../editor/view/index.ts";
 import {
   addressOf,
@@ -265,23 +265,6 @@ describe("offline on a Kushi server", () => {
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
   });
 
-  test("a file cannot be deleted yet, online or offline: no 刪除 in its menu, and the key does nothing", async () => {
-    const server = fakeKushiServer({ vaults: diary });
-    await signIn(server, newDevice());
-    const remove = platform() === "apple" ? "{Meta>}{Backspace}{/Meta}" : "{Delete}";
-    for (const online of [true, false]) {
-      if (!online) goOffline(server);
-      await userEvent.click(row("a.md"), { button: "right" });
-      await expect.element(page.getByRole("menuitem", { name: /改名/ })).toBeVisible();
-      expect(page.getByRole("menuitem", { name: /刪除/ }).query()).toBeNull();
-      await userEvent.keyboard("{Escape}");
-      row("a.md").element().focus();
-      await userEvent.keyboard(remove);
-      expect(page.getByRole("dialog").query()).toBeNull();
-    }
-    expect(await textOn(server, "a.md")).toBe("# 甲\n");
-  });
-
   test("offline, the note's ⋯ lists 改名 and 搬移到… off, saying why, and the command palette leaves them out", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice(), "/n/a.md");
@@ -404,6 +387,178 @@ describe("offline on a Kushi server", () => {
     await comeBack(server, device, "/n/a.md");
     await expect.element(row("日記")).toBeVisible();
     await expect.poll(editorText).toBe("# 甲\n");
+  });
+});
+
+describe("deleting a file of a vault on a Kushi server", () => {
+  const dialog = () => page.getByRole("dialog");
+  const confirmButton = () => dialog().getByRole("button", { name: "刪除", exact: true });
+
+  const askToDelete = async (name: string) => {
+    await userEvent.click(row(name), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /^刪除/u }));
+    await expect.element(dialog()).toBeVisible();
+  };
+
+  const deleteFile = async (name: string) => {
+    await askToDelete(name);
+    await userEvent.click(confirmButton());
+  };
+
+  /** The files in the server's trash, by the path each was at. */
+  const trashOn = async (server: FakeKushiServer) => {
+    const trash = await server.vault("日記本").trash();
+    return trash._tag === "Ok" ? trash.value : panic("the trash does not read", trash.error);
+  };
+  const trashedOn = async (server: FakeKushiServer) =>
+    (await trashOn(server)).map((file) => file.path);
+
+  /** The text of the only file in the server's trash, put back to read it. */
+  const trashedText = async (server: FakeKushiServer) => {
+    const [file, ...more] = await trashOn(server);
+    if (file === undefined || more.length > 0) return panic("not one file in the trash");
+    await server.vault("日記本").restoreTrashed(file.id);
+    return textOn(server, file.path);
+  };
+
+  /** What the server's activity log says happened, newest first. */
+  const eventsOn = async (server: FakeKushiServer) => {
+    const log = await server.vault("日記本").activity();
+    return log._tag === "Ok" ? log.value.entries.map((entry) => entry.event) : [];
+  };
+
+  /** Another device writes `text` over `a.md`. */
+  const writeElsewhere = async (server: FakeKushiServer, text: string) => {
+    const phone = server.vault("日記本").asDevice("手機");
+    const read = await phone.read(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable", read.error);
+    return phone.write(notePath("a.md"), encodeUtf8(text), read.value.version);
+  };
+
+  /** Types 新 in the open a.md, not written yet. */
+  const typeInOpenNote = async () => {
+    await expect.poll(editorText).toBe("# 甲\n");
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}新");
+    await expect.poll(editorText).toBe("# 新甲\n");
+  };
+
+  test("puts it in the server's trash, logged as deleted, and says so in the remote words", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await askToDelete("a.md");
+    await expect.element(page.getByRole("dialog", { name: "刪除「a」？" })).toBeVisible();
+    await expect.element(dialog()).toHaveAccessibleDescription("會移到垃圾桶，30 天內可以還原。");
+
+    await userEvent.click(confirmButton());
+
+    await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
+    expect(await trashedOn(server)).toEqual(["a.md"]);
+    expect(await foldersOn(server)).toEqual(["日記"]);
+    expect(await eventsOn(server)).toEqual([{ type: "delete", path: "a.md", kind: "file" }]);
+    expect(row("a.md").query()).toBeNull();
+  });
+
+  test("changed on another device just before the server takes the deletion, it is read and deleted again", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await askToDelete("a.md");
+    server.beforeNextDelete(() => writeElsewhere(server, "手機寫的"));
+    await userEvent.click(confirmButton());
+    await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
+    expect(await trashedText(server)).toBe("手機寫的");
+  });
+
+  test("renamed on another device while the dialog is open: nothing is deleted, and it says so", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await askToDelete("a.md");
+    const phone = server.vault("日記本").asDevice("手機");
+    await phone.move(notePath("a.md"), notePath("甲.md"), { links: "keep" });
+    await userEvent.click(confirmButton());
+    await expect.poll(noticeText).toContain("「a」已經不在原來的位置，沒有刪除。");
+    expect(await trashedOn(server)).toEqual([]);
+    expect(await textOn(server, "甲.md")).toBe("# 甲\n");
+  });
+
+  test("the open note is saved first, then the main area is empty, the note not in the recent notes", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { router } = await signIn(server, newDevice(), "/n/a.md");
+    await typeInOpenNote();
+    await deleteFile("a.md");
+    await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
+    await expect.poll(() => addressOf(router)).toBe("/");
+    await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
+    await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+    await expect.element(page.getByRole("dialog", { name: "快速切換" })).toBeVisible();
+    expect(paletteRows()).not.toContain("a");
+    expect(await trashedText(server)).toBe("# 新甲\n");
+  });
+
+  test("offline, it goes off the tree at once, still after the page loads again, and into the trash once back", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const device = newDevice();
+    await signIn(server, device);
+    await expect.element(row("a.md")).toBeVisible();
+    goOffline(server);
+    // The key asks as the menu does.
+    row("a.md").element().focus();
+    await userEvent.keyboard(platform() === "apple" ? "{Meta>}{Backspace}{/Meta}" : "{Delete}");
+    await userEvent.click(confirmButton());
+    await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
+    expect(row("a.md").query()).toBeNull();
+    expect(await textOn(server, "a.md")).toBe("# 甲\n");
+
+    await comeBack(server, device);
+    await expect.element(row("日記")).toBeVisible();
+    expect(row("a.md").query()).toBeNull();
+    await expect
+      .poll(() => document.querySelector(".sync-status")?.textContent)
+      .toBe("離線 · 1 筆待送");
+
+    goOnline(server);
+    await expect.poll(() => trashedOn(server)).toEqual(["a.md"]);
+    expect(await textOn(server, "a.md")).toBeUndefined();
+  });
+
+  test("offline, the open note is saved first: the trash holds what was typed last", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { router } = await signIn(server, newDevice(), "/n/a.md");
+    await expect.poll(editorText).toBe("# 甲\n");
+    goOffline(server);
+    await typeInOpenNote();
+    await deleteFile("a.md");
+    await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
+    await expect.poll(() => addressOf(router)).toBe("/");
+    await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
+
+    goOnline(server);
+    await expect.poll(() => trashedOn(server)).toEqual(["a.md"]);
+    expect(await trashedText(server)).toBe("# 新甲\n");
+    expect(row("a.md").query()).toBeNull();
+  });
+
+  test("deleted offline but changed on another device meanwhile, it stays, is on the tree again, and is reported", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    await expect.element(row("a.md")).toBeVisible();
+    goOffline(server);
+    await deleteFile("a.md");
+    await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
+    await writeElsewhere(server, "手機寫的");
+
+    goOnline(server);
+
+    await expect.element(row("a.md")).toBeVisible();
+    await expect
+      .poll(() => eventsOn(server))
+      .toContainEqual({
+        type: "unsynced",
+        path: "a.md",
+        reason: { _tag: "ChangedElsewhere" },
+      });
+    expect(await textOn(server, "a.md")).toBe("手機寫的");
+    expect(await trashedOn(server)).toEqual([]);
   });
 });
 

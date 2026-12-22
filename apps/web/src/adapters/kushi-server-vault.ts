@@ -735,6 +735,7 @@ export const kushiServerAdapter = (
           return sendOne({ ...change, base: error.current });
         }
         reportChangedElsewhere(path);
+        stayed.push(path);
         return sent();
       }
       case "createFolder": {
@@ -875,6 +876,15 @@ export const kushiServerAdapter = (
       ],
     }));
 
+  /** Who watches the vault (`watch`). */
+  const watchers = new Set<(path: NotePath) => void>();
+  /**
+   * The files whose deletion was dropped, to tell the watchers of once the
+   * list has them again: the change that kept them may have been pushed
+   * while the deletion still hid them.
+   */
+  const stayed: NotePath[] = [];
+
   /** Reports the change at `path`, reported as not synced, as no longer waiting: sent, or deleted. */
   const reportResolved = (path: NotePath, how: "synced" | "deleted") =>
     void reportsKept.update((reported) =>
@@ -922,6 +932,7 @@ export const kushiServerAdapter = (
     })().finally(() => {
       sending = undefined;
       notify();
+      for (const path of stayed.splice(0)) for (const tell of watchers) tell(path);
     });
     notify();
     return sending;
@@ -1006,6 +1017,7 @@ export const kushiServerAdapter = (
 
   const watch = (onChange: (path: NotePath) => void): Unsubscribe => {
     let stopped = false;
+    watchers.add(onChange);
     let unfollow: Unsubscribe | undefined;
     /**
      * The server no longer knows the cursor: list the vault from scratch,
@@ -1061,6 +1073,7 @@ export const kushiServerAdapter = (
     void followFrom().then(follow);
     return () => {
       stopped = true;
+      watchers.delete(onChange);
       unfollow?.();
     };
   };

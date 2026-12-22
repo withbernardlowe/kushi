@@ -470,7 +470,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
   /** The file the dialog asks about before deleting it. */
   const [deleting, setDeleting] = useState<NotePath | undefined>(undefined);
 
-  const canDelete = (entry: VaultEntry) => trash !== undefined && entry.kind === "file";
+  const canDelete = (entry: VaultEntry) => entry.kind === "file";
 
   const startDeleting = (path: NotePath) => {
     setMenu(undefined);
@@ -520,7 +520,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
-      deleteFile: trash === undefined ? undefined : startDeleting,
+      deleteFile: startDeleting,
       renamingOff: renamingOff(remoteView),
       newKey,
     });
@@ -664,7 +664,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
         onNotMoved={focusRow}
         onClose={focusRow}
       />
-      {deleting !== undefined && trash !== undefined && (
+      {deleting !== undefined && (
         <DeleteDialog
           path={deleting}
           explanation={trash.explanation}
