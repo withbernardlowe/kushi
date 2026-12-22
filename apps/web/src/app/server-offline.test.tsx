@@ -214,6 +214,35 @@ describe("offline on a Kushi server", () => {
     await expect.poll(() => textOn(server, "日記/未命名.md")).toBe("");
   });
 
+  test.each([
+    [
+      "the sidebar's ＋ 新增筆記",
+      () => userEvent.click(page.getByRole("button", { name: "新增筆記", exact: true })),
+    ],
+    [
+      "the command palette's 新增筆記",
+      async () => {
+        await openCommandPalette();
+        await userEvent.keyboard("新增筆記{Enter}");
+      },
+    ],
+  ])(
+    "%s works offline as the menu's: the caret in the text, a notice saying why",
+    async (_, makeNote) => {
+      const server = fakeKushiServer({ vaults: diary });
+      const { router } = await signIn(server, newDevice());
+      await expect.element(row("日記")).toBeVisible();
+      goOffline(server);
+      await expect.poll(() => document.querySelector(".sync-status")?.textContent).toBe("離線");
+      await makeNote();
+      await expect.poll(() => addressOf(router)).toBe("/n/未命名.md");
+      await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
+      await expect.poll(noticeText).toBe("離線時無法改名。");
+      goOnline(server);
+      await expect.poll(() => textOn(server, "未命名.md")).toBe("");
+    },
+  );
+
   test("offline, 改名 and 搬移到… are off, saying why", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());

@@ -106,6 +106,7 @@ describe("opening the command palette", () => {
       .toEqual([
         ["開合側欄", label("⌘⇧\\", "Ctrl+Shift+\\")],
         ["快速切換…", label("⌘O", "Ctrl+O")],
+        ["新增筆記"],
         ["切換筆記庫…"],
         ["列印…"],
       ]);
@@ -117,7 +118,7 @@ describe("opening the command palette", () => {
     await openCommandPalette();
     await expect
       .poll(listedNames)
-      .toEqual(["開合側欄", "快速切換…", "切換筆記庫…", "改名", "搬移到…", "列印…"]);
+      .toEqual(["開合側欄", "快速切換…", "新增筆記", "切換筆記庫…", "改名", "搬移到…", "列印…"]);
   });
 
   test("⌘P or Ctrl+P while the box is open matches commands again, only > in it", async () => {

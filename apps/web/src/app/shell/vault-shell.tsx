@@ -20,6 +20,7 @@ import {
   useConfirmLeavingWhileImporting,
 } from "../vault/import-progress.ts";
 import { MoveEntryDialog } from "../vault/move-dialog.tsx";
+import { useNewNote } from "../vault/new-note.ts";
 import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { VaultContext } from "../vault/vault-context.ts";
@@ -28,6 +29,7 @@ import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { NoteMenu } from "./note-menu.tsx";
+import { NewNoteEntry, SearchEntry } from "./sidebar-entries.tsx";
 import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher, type QuickSwitcherOpening } from "./quick-switcher.tsx";
@@ -161,10 +163,14 @@ export const VaultShell = (props: {
       moveNote: () => setMovingNote(note),
     };
   };
+  const makeNote = useNewNote(props.vault);
+  /** 新增筆記, always at the root of the vault, whichever note is open. */
+  const newNote = () => void makeNote(undefined);
   /** What each command does here; one left out cannot run now (commands.ts). */
   const actions: CommandActions = {
     toggleSidebar,
     quickSwitcher: openSwitcher,
+    newNote,
     commandPalette: () => setSwitching({ mode: "commands" }),
     print: () => window.print(),
     ...(remote === undefined ? {} : { offlineAccess: () => setSettingOfflineAccess(true) }),
@@ -204,9 +210,13 @@ export const VaultShell = (props: {
           <aside className="sidebar" hidden={!sidebarOpen}>
             <div className="sidebar-head">
               <VaultMenu vaultName={props.vault.name} actions={actions} />
+              <SearchEntry onOpen={openSwitcher} />
             </div>
             <div className="sidebar-body">
               <FileTree />
+            </div>
+            <div className="sidebar-foot">
+              <NewNoteEntry onNewNote={newNote} />
             </div>
           </aside>
           <main ref={main} className="app-main">
