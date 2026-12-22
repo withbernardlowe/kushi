@@ -32,6 +32,12 @@ export const SyncStatus = (props: {
   readonly onOpenFile?: (path: string) => void;
   /** The vault's activity log, which the details link to; absent where there is none. */
   readonly activity?: ActivityOf;
+  /**
+   * How a state with nothing wrong shows in the phone layout: only its dot,
+   * the words for a screen reader (`dot`), or not at all (`hidden`). With
+   * its words when left out, as anything wrong always is.
+   */
+  readonly quiet?: "dot" | "hidden";
 }) => {
   const importing = useImportProgress();
   const detailsId = useId();
@@ -54,6 +60,9 @@ export const SyncStatus = (props: {
         : { _tag: "Importing", ...importing };
   if (state === undefined) return null;
   const tone = syncTone(state);
+  const quiet = tone === "quiet" ? props.quiet : undefined;
+  // Well again while its details are open: they stay until closed.
+  if (quiet === "hidden" && !open) return null;
   return (
     <>
       <button
@@ -72,7 +81,7 @@ export const SyncStatus = (props: {
         ) : (
           <span className="sync-status-dot" aria-hidden="true" />
         )}
-        {syncLabel(state)}
+        <span className={quiet === "dot" ? "visually-hidden" : undefined}>{syncLabel(state)}</span>
       </button>
       <div
         id={detailsId}

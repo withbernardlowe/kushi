@@ -1,4 +1,4 @@
-import { Outlet, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
+import { Outlet, useMatch, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -36,13 +36,17 @@ import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { loadSidebarView, type SidebarView, storeSidebarView } from "../vault/sidebar-view.ts";
 import { VaultContext } from "../vault/vault-context.ts";
-import { Breadcrumb } from "./breadcrumb.tsx";
+import { BackIcon, SearchIcon } from "../icons.tsx";
+import { Breadcrumb, NotePlace } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { NoteMenu } from "./note-menu.tsx";
+import { useListFocus } from "./page-focus.ts";
+import { usePhoneLayout } from "./phone-layout.ts";
 import {
   BrowseFoldersEntry,
+  NewNoteButton,
   NewNoteEntry,
   RecentlyModifiedEntry,
   SearchEntry,
@@ -56,7 +60,12 @@ import { SyncStatus } from "./sync-status.tsx";
 
 /**
  * The writing screen with a vault open (AppShell in docs/design-system.md):
- * the top bar, the sidebar that opens and closes, and the main area.
+ * the top bar, the sidebar that opens and closes, and the main area. The
+ * phone layout (MobileShell there) shows one page at a time instead: at `/`
+ * the list page, which is the sidebar's note list over the whole screen,
+ * and elsewhere the main area. Both are the same elements in both layouts,
+ * so the editor and the list stay as they are when the width crosses 720px,
+ * and the list page only hides behind a note.
  */
 export const VaultShell = (props: {
   readonly vault: Vault;
@@ -103,13 +112,28 @@ export const VaultShell = (props: {
   const main = useRef<HTMLElement>(null);
   const [immersed, reveal] = useImmersion(main);
   const navigate = useNavigate();
-  const { clock } = useRouteContext({ from: "__root__" });
+  const { clock, listEntry } = useRouteContext({ from: "__root__" });
   const readActivity = remoteOf(props.vault)?.activity;
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
   const { openNotes } = useSaving();
   const { _splat: address } = useParams({ strict: false });
   const note = openNoteOf(address);
+  const phone = usePhoneLayout();
+  const atRoot = useMatch({ from: "/", shouldThrow: false }) !== undefined;
+  /** The phone layout's list page shows now. */
+  const onListPage = phone && atRoot;
+  const listPage = useRef<HTMLDivElement>(null);
+  useListFocus(listPage, onListPage, note);
+  // Typing is over once the note is put away: the next one starts with its top bar.
+  useEffect(() => {
+    if (onListPage) reveal();
+  }, [onListPage, reveal]);
+  /** Shows the list page narrowed to `folder`: the rest of what is in it, in the phone layout. */
+  const narrowListTo = (folder: NotePath) => {
+    choose(folder);
+    listEntry.goToList();
+  };
   /** The note 搬移到… is open for, from ⋯ or the command palette. */
   const [movingNote, setMovingNote] = useState<NotePath | undefined>(undefined);
   /** Why renaming and moving the note are off now; undefined while they are not. */
@@ -207,13 +231,15 @@ export const VaultShell = (props: {
   const makeNote = useNewNote(props.vault);
   /**
    * 新增筆記, whichever note is open: in the filter folder while the sidebar
-   * is on the note list, closed or not; at the root while it is on the file
-   * tree, where the filter folder cannot be seen.
+   * is on the note list, closed or not, as the phone layout always is; at the
+   * root while it is on the file tree, where the filter folder cannot be seen.
    */
-  const newNote = () => void makeNote(sidebarView === "notes" ? filterFolder : undefined);
+  const showsList = phone || sidebarView === "notes";
+  const newNote = () => void makeNote(showsList ? filterFolder : undefined);
   /** What each command does here; one left out cannot run now (commands.ts). */
   const actions: CommandActions = {
-    toggleSidebar,
+    // The phone layout has no sidebar.
+    ...(phone ? {} : { toggleSidebar }),
     quickSwitcher: openSwitcher,
     newNote,
     commandPalette: () => setSwitching({ mode: "commands" }),
@@ -229,18 +255,42 @@ export const VaultShell = (props: {
   return (
     <VaultContext value={props.vault}>
       <ImportRunContext value={importRun}>
-        <div className="app-shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
+        <div
+          className="app-shell"
+          data-sidebar={sidebarOpen ? "open" : "closed"}
+          data-page={phone ? (onListPage ? "list" : "note") : undefined}
+        >
+          {/* ⋯ and the sync status keep their places in both layouts, and so their open menus' focus. */}
           <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
-            <button
-              type="button"
-              className="top-bar-button"
-              aria-label="側欄"
-              aria-expanded={sidebarOpen}
-              onClick={toggleSidebar}
-            >
-              <SidebarIcon />
-            </button>
-            <Breadcrumb onBrowse={browse} />
+            {phone ? (
+              onListPage ? (
+                <VaultMenu vaultName={props.vault.name} actions={actions} />
+              ) : (
+                <button
+                  type="button"
+                  className="top-bar-button"
+                  aria-label="回到清單"
+                  onClick={listEntry.goToList}
+                >
+                  <BackIcon />
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                className="top-bar-button"
+                aria-label="側欄"
+                aria-expanded={sidebarOpen}
+                onClick={toggleSidebar}
+              >
+                <SidebarIcon />
+              </button>
+            )}
+            {phone ? (
+              !onListPage && <NotePlace onBrowse={narrowListTo} />
+            ) : (
+              <Breadcrumb onBrowse={browse} />
+            )}
             <SyncStatus
               vaultName={props.vault.name}
               remote={remote}
@@ -249,34 +299,62 @@ export const VaultShell = (props: {
               {...(readActivity === undefined
                 ? {}
                 : { activity: { read: readActivity, now: clock.now } })}
+              {...(phone ? { quiet: onListPage ? "dot" : "hidden" } : {})}
             />
+            {onListPage && (
+              <button
+                type="button"
+                className="top-bar-button"
+                aria-label="搜尋"
+                aria-haspopup="dialog"
+                onClick={openSwitcher}
+              >
+                <SearchIcon />
+              </button>
+            )}
             {note !== undefined && <NoteMenu note={note} actions={actions} />}
           </header>
           <DropImport>
-            <aside className="sidebar" hidden={!sidebarOpen}>
-              <div className="sidebar-head">
-                <VaultMenu vaultName={props.vault.name} actions={actions} />
-                <SearchEntry onOpen={openSwitcher} />
-                {sidebarView === "folders" && (
-                  <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />
-                )}
-              </div>
-              {sidebarView === "folders" ? (
+            {/* Not an <aside>: in the phone layout it is the page itself. */}
+            <div
+              ref={listPage}
+              role={phone ? "main" : "complementary"}
+              className={phone ? "list-page" : "sidebar"}
+              hidden={!phone && !sidebarOpen}
+            >
+              {phone && <h1 className="visually-hidden">筆記清單</h1>}
+              {!phone && (
+                <div className="sidebar-head">
+                  <VaultMenu vaultName={props.vault.name} actions={actions} />
+                  <SearchEntry onOpen={openSwitcher} />
+                  {sidebarView === "folders" && (
+                    <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />
+                  )}
+                </div>
+              )}
+              {!showsList ? (
                 <div className="sidebar-body">
                   <FileTree ref={fileTree} folders={expandedFolders} onMoved={followMove} />
                 </div>
               ) : (
                 <NoteList filterFolder={filterFolder} onFilter={choose} />
               )}
-              <div className="sidebar-foot">
-                <NewNoteEntry onNewNote={newNote} />
-                {sidebarView === "notes" && (
-                  <BrowseFoldersEntry ref={switchView} onBrowse={() => showInSidebar("folders")} />
-                )}
-              </div>
-            </aside>
+              {phone ? (
+                <NewNoteButton onNewNote={newNote} />
+              ) : (
+                <div className="sidebar-foot">
+                  <NewNoteEntry onNewNote={newNote} />
+                  {sidebarView === "notes" && (
+                    <BrowseFoldersEntry
+                      ref={switchView}
+                      onBrowse={() => showInSidebar("folders")}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
           </DropImport>
-          <main ref={main} className="app-main">
+          <main ref={main} className="app-main" hidden={onListPage}>
             <Outlet />
           </main>
         </div>

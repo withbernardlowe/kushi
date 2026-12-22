@@ -1,0 +1,74 @@
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { inPhoneLayout } from "./phone-layout.ts";
+
+/**
+ * Puts the focus on `target`, its page's heading, say, unless the focus is
+ * on something still on screen: a name to be typed, an open dialog. Without
+ * it, a page put away would take the focus with it, and a screen reader
+ * would say nothing of the new one.
+ */
+const focusOnPage = (target: HTMLElement | null | undefined): void => {
+  const { activeElement } = document;
+  const onScreen =
+    activeElement !== null &&
+    activeElement !== document.body &&
+    activeElement.checkVisibility({ visibilityProperty: true });
+  if (onScreen || target === null || target === undefined) return;
+  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+};
+
+/**
+ * For the heading of a page: in the phone layout, where a page takes the
+ * whole screen, the focus goes to it as the page opens.
+ */
+export const useHeadingFocus = <Heading extends HTMLElement>(): RefObject<Heading | null> => {
+  const heading = useRef<Heading>(null);
+  useEffect(() => {
+    if (inPhoneLayout()) focusOnPage(heading.current);
+  }, []);
+  return heading;
+};
+
+/** Whether `element` is wholly in view in what it scrolls in. */
+const inView = (element: Element, scroller: Element): boolean => {
+  const { top, bottom } = element.getBoundingClientRect();
+  const view = scroller.getBoundingClientRect();
+  return top >= view.top && bottom <= view.bottom;
+};
+
+/**
+ * The focus as the phone layout's list page (`page`) comes and goes: back
+ * from a note it goes to that note's row, or to the page's heading when the
+ * row is not in view. The list stays where it was scrolled to.
+ */
+export const useListFocus = (
+  page: RefObject<HTMLElement | null>,
+  /** Whether the list page shows now. */
+  shown: boolean,
+  /** The note open now. */
+  note: NotePath | undefined,
+): void => {
+  const lastNote = useRef<NotePath | undefined>(undefined);
+  useEffect(() => {
+    if (note !== undefined) lastNote.current = note;
+  }, [note]);
+  useLayoutEffect(() => {
+    const element = page.current;
+    if (!shown || element === null) return undefined;
+    const row = Array.from(element.querySelectorAll<HTMLElement>("[data-note-path]")).find(
+      ({ dataset }) => dataset["notePath"] === lastNote.current,
+    );
+    const scroller = row?.closest(".sidebar-body");
+    const rowShown = row !== undefined && scroller instanceof Element && inView(row, scroller);
+    focusOnPage(rowShown ? row : element.querySelector("h1"));
+    return () => {
+      // Told now: a row that goes with the focus on it would take it back, and scroll to itself.
+      const { activeElement } = document;
+      if (activeElement instanceof HTMLElement && element.contains(activeElement)) {
+        activeElement.blur();
+      }
+    };
+  }, [page, shown]);
+};

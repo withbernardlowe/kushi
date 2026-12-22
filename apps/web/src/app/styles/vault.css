@@ -380,7 +380,8 @@
   padding: var(--space-6) var(--space-6) 0;
   font: var(--note-body);
 
-  & p {
+  & p,
+  & h1 {
     margin: 0;
     font: var(--ui-body);
     color: var(--ink-meta);

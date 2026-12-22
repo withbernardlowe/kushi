@@ -1,0 +1,284 @@
+/* MobileShell (docs/design-system.md): the phone layout, one page at a time.
+   The shell says with data-page which one shows: the list page, or a note's
+   (any other page is laid out as one). Each rule is over the computer's. */
+
+.app-shell[data-page] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "bar"
+    "main";
+}
+
+.app-shell[data-page] > .top-bar {
+  /* With an icon button's own space around its icon, in line with the text below. */
+  padding-inline: var(--space-1);
+
+  & > .sync-status {
+    justify-content: center;
+    min-inline-size: var(--control-height);
+  }
+
+  & > .top-bar-button svg {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+}
+
+/* The list page's top bar: the vault's name, which gives way, then the
+   sync status and 搜尋 at the end. */
+.app-shell[data-page="list"] > .top-bar {
+  gap: 0;
+  padding-inline: var(--space-2) var(--space-1);
+  border-block-end-color: transparent;
+
+  & > .vault-menu-button {
+    inline-size: auto;
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--control-height);
+    margin-inline-end: auto;
+    padding-block: var(--space-1);
+    font: var(--ui-title);
+
+    & svg {
+      inline-size: 16px;
+      block-size: 16px;
+    }
+  }
+
+  & .sync-status-dot {
+    inline-size: 8px;
+    block-size: 8px;
+  }
+}
+
+/* The list page: the sidebar's note list over the whole screen. */
+.list-page {
+  grid-area: main;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: calc(100dvh - var(--topbar-height));
+  display: flex;
+  flex-direction: column;
+
+  /* Behind another page it keeps its box, so everything in it stays where
+     it was scrolled to, but is neither seen, tapped nor read out. */
+  .app-shell:not([data-page="list"]) > & {
+    position: fixed;
+    inset-block-start: var(--topbar-height);
+    contain: strict;
+    visibility: hidden;
+  }
+
+  & > .sidebar-body {
+    padding-inline: 0;
+    /* The last note can be scrolled clear of ＋. */
+    padding-block-end: calc(var(--new-note-size) + 2 * var(--space-5));
+    overscroll-behavior: contain;
+  }
+
+  & .note-list-head {
+    padding: 0;
+  }
+
+  /* Each row of chips on one line, which scrolls sideways from edge to edge. */
+  & .filter-chips-path,
+  & .filter-chips-subfolders {
+    flex-wrap: nowrap;
+    max-block-size: none;
+    padding-inline: var(--space-4);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: var(--space-4);
+    scroll-snap-type: none;
+    scrollbar-width: none;
+    font: var(--ui-touch-small);
+    animation: none;
+    mask: none;
+
+    & > li {
+      flex: none;
+      max-inline-size: none;
+    }
+  }
+
+  & .filter-chip {
+    min-inline-size: var(--control-height);
+    min-block-size: var(--control-height);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-full);
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  /* The segments that lead back up have no outline to keep clear of. */
+  & .filter-chips-path .filter-chip:not([aria-current]) {
+    padding-inline: var(--space-1);
+  }
+
+  & .filter-chips-caption,
+  & .note-list-count,
+  & .note-list-heading,
+  & .note-list-status {
+    padding-inline: var(--space-4);
+  }
+
+  /* A row from edge to edge, a line under it. */
+  & .note-list-row {
+    padding: var(--space-2) var(--space-4);
+    border-block-end: 1px solid var(--line);
+    border-radius: 0;
+  }
+
+  & .note-list-name {
+    font: var(--ui-touch);
+    font-weight: 500;
+  }
+
+  & .note-list-preview {
+    font: var(--ui-touch-small);
+  }
+
+  & .note-list-where {
+    font: var(--ui-body);
+  }
+
+  & .note-list-thumbnail {
+    inline-size: 52px;
+    block-size: 52px;
+    margin-inline-start: var(--space-3);
+  }
+}
+
+/* ＋: round, solid ink, over the end of the list. */
+.new-note-button {
+  position: absolute;
+  inset-block-end: var(--space-5);
+  inset-inline-end: var(--space-4);
+  display: grid;
+  place-items: center;
+  inline-size: var(--new-note-size);
+  block-size: var(--new-note-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--ink);
+  box-shadow: var(--shadow-popover);
+  color: var(--paper);
+  cursor: pointer;
+
+  .list-page > & {
+    position: fixed;
+  }
+
+  &:hover {
+    background: var(--ink-quote);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  & svg {
+    inline-size: 24px;
+    block-size: 24px;
+  }
+}
+
+/* The folder the open note is in, in the middle of the top bar. */
+.note-place {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  & > .breadcrumb-folder {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-2);
+    font: var(--ui-touch-small);
+    color: var(--ink-muted);
+
+    & svg {
+      flex: none;
+      inline-size: 14px;
+      block-size: 14px;
+      margin-inline-start: var(--space-1);
+    }
+  }
+}
+
+/* Too long, the folders above give way before the note's own. */
+.note-place-above {
+  flex: 0 1000 auto;
+  min-inline-size: 0;
+}
+
+.note-place-separator {
+  flex: none;
+  white-space: pre;
+}
+
+.note-place-folder {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+.note-place-above,
+.note-place-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The text takes the width of the screen. */
+.app-shell[data-page] {
+  & .note-name-column,
+  & .main-hint {
+    padding-block-start: var(--space-5);
+    padding-inline: var(--space-5);
+  }
+
+  & .kushi-editor {
+    padding-inline: var(--space-5);
+  }
+
+  /* The heading a page opens with the focus on is not something to press. */
+  & h1:focus {
+    outline: none;
+  }
+}
+
+.version-sheet {
+  padding: var(--space-2) var(--space-5) 0;
+
+  & p {
+    margin: 0 0 var(--space-2);
+  }
+}
+
+/* The corner's theme toggle and version are in the vault menu, once a vault is open. */
+:root:has(.app-shell[data-page]) {
+  --above-corner: var(--space-4);
+
+  & .page-corner {
+    display: none;
+  }
+}
+
+/* Clear of ＋. */
+:root:has(.app-shell[data-page="list"]) {
+  --above-corner: calc(var(--space-5) + var(--new-note-size) + var(--space-2));
+}
+
+/* The window is too narrow for both side by side: notices go above the update bar. */
+:root:has(.app-shell[data-page]):has(.update-bar:not(:empty)) .notice-area {
+  /* allow-px: the bar's 1px borders. */
+  inset-block-end: calc(
+    var(--above-corner) + var(--control-height) + 2 * var(--space-2) + 2px + var(--space-2)
+  );
+}

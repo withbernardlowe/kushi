@@ -7,6 +7,7 @@ import "../styles/vault.css";
 import "../styles/notice.css";
 import "../styles/shell.css";
 import "../styles/bottom-sheet.css";
+import "../styles/phone.css";
 import "../styles/touch.css";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
@@ -17,7 +18,7 @@ import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
 import type { AppRouterContext } from "../router.tsx";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
-import { resetApp } from "../update/reset.ts";
+import { runningBuild } from "../update/running-build.ts";
 import { UpdateBar } from "../update/update-bar.tsx";
 import { UpdaterContext } from "../update/update-context.ts";
 import { VersionPanel } from "../update/version-panel.tsx";
@@ -51,8 +52,6 @@ const NotFound = () => (
     </p>
   </>
 );
-
-const reloadPage = (): void => location.reload();
 
 /** An open vault, with the autosaves of its open notes and the notices about them. */
 type OpenVault = {
@@ -381,11 +380,7 @@ const AppShell = () => {
       {updater !== undefined && <UpdateBar updater={updater} />}
       <footer className="page-corner">
         <ThemeToggle />
-        <VersionPanel
-          commit={import.meta.env.VITE_COMMIT_SHORT}
-          updater={updater}
-          reset={() => resetApp(reloadPage)}
-        />
+        <VersionPanel {...runningBuild} updater={updater} />
       </footer>
     </>
   );

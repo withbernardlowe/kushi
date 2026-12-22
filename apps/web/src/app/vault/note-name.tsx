@@ -18,6 +18,7 @@ import {
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
+import { useHeadingFocus } from "../shell/page-focus.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useComingBack } from "./coming-back.ts";
@@ -69,6 +70,7 @@ export const NoteName = (props: {
   const { path } = props;
   const name = withoutNoteExtension(nameOf(path));
   const field = useRef<HTMLSpanElement>(null);
+  const heading = useHeadingFocus<HTMLHeadingElement>();
   const messageId = useId();
   const listing = useVaultListing();
   const tree = useSyncExternalStore(listing.subscribe, listing.tree);
@@ -181,7 +183,7 @@ export const NoteName = (props: {
 
   return (
     <header className="note-name-column">
-      <h1 className="note-name">
+      <h1 ref={heading} className="note-name">
         <span
           ref={field}
           className="note-name-field"

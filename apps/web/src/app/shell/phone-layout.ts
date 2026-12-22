@@ -13,5 +13,8 @@ const subscribe = (onChange: () => void) => {
   return () => query.removeEventListener("change", onChange);
 };
 
+/** Whether the app is in the phone layout at this moment, for what is done once. */
+export const inPhoneLayout = (): boolean => query.matches;
+
 /** Whether the app is in the phone layout now; renders again as the width crosses it. */
-export const usePhoneLayout = (): boolean => useSyncExternalStore(subscribe, () => query.matches);
+export const usePhoneLayout = (): boolean => useSyncExternalStore(subscribe, inPhoneLayout);
