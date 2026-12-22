@@ -53,6 +53,10 @@ export const childPath = (parent: NotePath | undefined, name: string): NotePath 
 export const isWithin = (path: string, folder: NotePath): boolean =>
   path === folder || path.startsWith(`${folder}/`);
 
+/** `path` as seen from inside `folder`: `a/b/c.md` in `a` → `b/c.md`; as it was when not inside it. */
+export const pathInside = (path: NotePath, folder: NotePath): string =>
+  path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path;
+
 /**
  * `path` as it is once the file or folder `from` is at `to`: moved along
  * when it is `from` or inside it, as it was otherwise.
@@ -71,6 +75,9 @@ export const foldersAbove = (path: NotePath): NotePath[] => {
   }
   return folders;
 };
+
+/** The way down to `folder`: every folder above it, outermost first, then itself: `a/b` → `a`, `a/b`. */
+export const foldersTo = (folder: NotePath): NotePath[] => [...foldersAbove(folder), folder];
 
 const NOTE_EXTENSION = ".md";
 

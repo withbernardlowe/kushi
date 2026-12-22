@@ -19,6 +19,7 @@ import {
   nameOf,
   type NotePath,
   notePathOf,
+  pathInside,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
@@ -70,7 +71,7 @@ const firstNotes = (groups: readonly NoteGroup[], count: number): readonly NoteG
 
 /** Where the note at `path` is, as seen from the filter folder it is under. */
 const placeIn = (path: NotePath, filterFolder: NotePath | undefined): string =>
-  withoutNoteExtension(filterFolder === undefined ? path : path.slice(filterFolder.length + 1));
+  withoutNoteExtension(filterFolder === undefined ? path : pathInside(path, filterFolder));
 
 const NoteRow = (props: {
   readonly note: ListedNote;

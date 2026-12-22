@@ -464,11 +464,17 @@
       content-box,
     linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat
       content-box;
+
   /* The cut row is at the bottom until the end, then at the top: the last
-     of the scrolling is what that row lacks of a whole one. With nothing to scroll the timeline is inactive, and nothing fades. */
-  animation: filter-chips-fade linear both;
-  animation-timeline: scroll(self block);
-  animation-range: calc(100% - var(--chip-size) / 3) 100%;
+     of the scrolling is what that row lacks of a whole one. With nothing to
+     scroll the timeline is inactive, and nothing fades. Nor does anything
+     without support, where the animation would be over at once and leave
+     the first row faded. */
+  @supports (animation-timeline: scroll()) {
+    animation: filter-chips-fade linear both;
+    animation-timeline: scroll(self block);
+    animation-range: calc(100% - var(--chip-size) / 3) 100%;
+  }
 
   & > li {
     scroll-snap-align: start;

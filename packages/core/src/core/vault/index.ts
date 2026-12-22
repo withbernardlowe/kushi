@@ -15,6 +15,7 @@ export {
   childPath,
   folderOf,
   foldersAbove,
+  foldersTo,
   InvalidNotePath,
   isNote,
   isWithin,
@@ -23,6 +24,7 @@ export {
   type NotePath,
   notePathOf,
   parseNotePath,
+  pathInside,
   splitExtension,
   withoutNoteExtension,
 } from "./note-path.ts";

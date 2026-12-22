@@ -1,10 +1,14 @@
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { FilterPathSegment, NoteListing } from "@kushi/core/core/note-list/index.ts";
+import type {
+  FilterPathSegment,
+  NoteListing,
+  Subfolder,
+} from "@kushi/core/core/note-list/index.ts";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 
-/** A folder to choose, by its name; undefined for the whole vault (全部). */
-type Chip = FilterPathSegment;
+/** What a chip stands for: a step of the path, 全部 included, or a folder to go down to. */
+type Chip = FilterPathSegment | Subfolder;
 
 /** ← → Home End between the chips of a row. */
 const moveInRow = (event: KeyboardEvent<HTMLElement>): void => {
@@ -77,7 +81,8 @@ const ChipRow = (props: {
 /**
  * The filter chips (篩選鈕) above the note list: the path to the filter
  * folder, whose earlier segments go back up, and the folders right in it,
- * to go down to. Once one is chosen, the focus is on the path's last segment.
+ * to go down to. Once one is chosen, or the one with the focus is gone
+ * because its folder is, the focus is on the path's last segment.
  */
 export const FilterChips = (props: {
   readonly path: NoteListing["path"];
@@ -88,12 +93,30 @@ export const FilterChips = (props: {
   const current = path.at(-1);
   const captionId = useId();
   const pathRef = useRef<HTMLElement>(null);
+  /** The chip that has the focus, or had it when it was taken away. */
+  const focused = useRef<Element | undefined>(undefined);
+  const focusCurrent = () => pathRef.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
   const choose = (folder: NotePath | undefined) => {
     flushSync(() => props.onFilter(folder));
-    pathRef.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
+    focusCurrent();
   };
+  // A chip taken away leaves the focus on the page's body.
+  useLayoutEffect(() => {
+    if (focused.current === undefined || focused.current.isConnected) return;
+    focused.current = undefined;
+    if (document.activeElement === null || document.activeElement === document.body) focusCurrent();
+  });
   return (
-    <div className="filter-chips">
+    <div
+      className="filter-chips"
+      onFocus={(event) => {
+        focused.current = event.target;
+      }}
+      onBlur={(event) => {
+        // The window losing the focus leaves it on the chip.
+        if (document.activeElement !== event.target) focused.current = undefined;
+      }}
+    >
       <nav ref={pathRef} aria-label="目前所在">
         <ChipRow
           as="ol"

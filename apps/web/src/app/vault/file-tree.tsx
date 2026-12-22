@@ -363,7 +363,10 @@ export const FileTree = (props: {
     setRenaming(path);
   };
 
-  /** Once `from` has moved to `to`: a folder open there stays open, with the folders in it. */
+  /**
+   * Once `from` has moved to `to`: a folder open there stays open, with the
+   * folders in it, and the shell is told, for what it keeps by path.
+   */
   const followMove = (from: NotePath, to: NotePath) => {
     foldersMoved(from, to);
     props.onMoved(from, to);

@@ -1,12 +1,14 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { type Vault, VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { err } from "@kushi/core/lib/result/index.ts";
 import { deleteEntry } from "./delete-testing.ts";
-import { renderApp, unmountApps } from "./testing.tsx";
+import { filterPathShown, renderApp, subfolderChip, textsOf, unmountApps } from "./testing.tsx";
 
+// Other test files leave theirs behind.
+beforeEach(() => localStorage.clear());
 afterEach(() => {
   vi.restoreAllMocks();
   unmountApps();
@@ -27,22 +29,14 @@ const vaultNamed = (name: string) =>
 const open = (vault: Vault = vaultNamed("筆記庫")) =>
   renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault } }));
 
-const texts = (selector: string) =>
-  Array.from(document.querySelectorAll(selector), (element) => element.textContent);
 /** The path to the filter folder, once the vault is listed. */
 const filterPath = () =>
-  texts(".note-list-count").length === 0
-    ? "not listed"
-    : texts('nav[aria-label="目前所在"] button').join(" › ");
+  textsOf(".note-list-count").length === 0 ? "not listed" : filterPathShown().join(" › ");
 
 /** Goes down from the whole vault through the folders of these names. */
 const filterBy = async (...names: readonly string[]) => {
   for (const name of names) {
-    await userEvent.click(
-      page
-        .getByRole("list", { name: /^(第一層|往下一層)$/ })
-        .getByRole("button", { name, exact: true }),
-    );
+    await userEvent.click(subfolderChip(name));
   }
   await expect.poll(filterPath).toBe(["全部", ...names].join(" › "));
 };
@@ -85,7 +79,7 @@ describe("the filter folder (篩選目錄), the vault opened again", () => {
 
     await open();
     await expect.poll(filterPath).toBe("全部 › projects › 搬家");
-    expect(texts(".note-list-name")).toHaveLength(2);
+    expect(textsOf(".note-list-name")).toHaveLength(2);
     await userEvent.click(page.getByRole("button", { name: "全部", exact: true }));
     unmountApps();
 
@@ -103,9 +97,21 @@ describe("the filter folder (篩選目錄), the vault opened again", () => {
     await expect.poll(filterPath).toBe("全部 › projects");
     unmountApps();
 
-    // What it fell back to is what is remembered.
-    await open();
+    // Still gone the next time.
+    await open(vault);
     await expect.poll(filterPath).toBe("全部 › projects");
+  });
+
+  test("is kept through a listing that lacks it for now, as of a vault not wholly downloaded", async () => {
+    await open();
+    await filterBy("projects", "搬家", "箱子");
+    unmountApps();
+    await open(createMemoryVault({ name: "筆記庫", files: { "閱讀/小說.md": "" } }));
+    await expect.poll(filterPath).toBe("全部");
+    unmountApps();
+
+    await open();
+    await expect.poll(filterPath).toBe("全部 › projects › 搬家 › 箱子");
   });
 
   test("is kept while the vault cannot be listed", async () => {
@@ -161,7 +167,7 @@ describe("the filter folder, folders renamed, moved and deleted in Kushi", () =>
     await expect.element(row("專案")).toBeVisible();
     await userEvent.click(sidebarButton("最近修改"));
     await expect.poll(filterPath).toBe("全部 › 專案 › 新家");
-    expect(texts(".note-list-name")).toHaveLength(2);
+    expect(textsOf(".note-list-name")).toHaveLength(2);
     unmountApps();
 
     const renamed = createMemoryVault({ name: "筆記庫", files: { "專案/新家/清單.md": "" } });
@@ -222,7 +228,21 @@ describe("the filter folder, folders renamed, moved and deleted in Kushi", () =>
     await expect.element(row("projects")).not.toBeInTheDocument();
     await userEvent.click(sidebarButton("最近修改"));
     await expect.poll(filterPath).toBe("全部");
-    expect(texts(".note-list-name")).toEqual(["小說"]);
+    expect(textsOf(".note-list-name")).toEqual(["小說"]);
+  });
+
+  test("shows the folder above, opened again after it was deleted", async () => {
+    const vault = vaultNamed("筆記庫");
+    await open(vault);
+    await filterBy("projects", "搬家");
+    await browseProjects();
+    await deleteEntry("搬家");
+    await expect.element(row("搬家")).not.toBeInTheDocument();
+    unmountApps();
+    localStorage.removeItem("kushi-sidebar-view:筆記庫");
+
+    await open(vault);
+    await expect.poll(filterPath).toBe("全部 › projects");
   });
 });
 
@@ -259,7 +279,7 @@ describe("the filter folder, coming back to Kushi", () => {
     await userEvent.click(sidebarButton("projects"));
     vault.writeOutside("projects/搬家/清單.md", "");
     comeBack();
-    await expect.poll(() => texts(".filter-chips-subfolders button")).toEqual(["搬家"]);
+    await expect.poll(() => textsOf(".filter-chips-subfolders button")).toEqual(["搬家"]);
     expect(filterPath()).toBe("全部 › projects");
   });
 
@@ -284,7 +304,7 @@ describe("the filter folder, coming back to Kushi", () => {
     fails = false;
     vault.writeOutside("projects/搬家/新的.md", "");
     comeBack();
-    await expect.poll(() => texts(".note-list-name")).toContain("新的");
+    await expect.poll(() => textsOf(".note-list-name")).toContain("新的");
     expect(filterPath()).toBe("全部 › projects › 搬家");
   });
 });
