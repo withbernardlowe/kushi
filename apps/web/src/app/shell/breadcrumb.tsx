@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   foldersAbove,
+  isInDotEntry,
   nameOf,
   type NotePath,
   parseNotePath,
@@ -111,19 +112,85 @@ const BreadcrumbFolder = (props: {
   );
 };
 
-/** Tabbing to a folder cut off scrolls it into view; once the focus leaves, the path starts at its start again. */
-const backToStart = (event: FocusEvent<HTMLElement>) => {
-  const { currentTarget: path, relatedTarget, target } = event;
-  // The window losing the focus leaves it on the folder; a menu opened from one is in the path too.
-  if (document.activeElement === target || path.contains(relatedTarget)) return;
-  path.scrollLeft = 0;
+/**
+ * The folder above `to` in the place `folder` had above `from`, counted from
+ * the note up, as a folder moved takes along what is below it; the outermost
+ * when `to` has no folder that far up. Undefined for a note at the root.
+ */
+const inPlaceOf = (folder: NotePath, from: NotePath, to: NotePath): NotePath | undefined => {
+  const before = foldersAbove(from);
+  const after = foldersAbove(to);
+  return after.at(before.indexOf(folder) - before.length) ?? after[0];
+};
+
+/** The folders above the note at `path`, each a button unless in a dot folder, then its name. */
+const PathToNote = (props: {
+  readonly path: NotePath;
+  readonly onBrowse: (folder: NotePath) => void;
+}) => {
+  const { path } = props;
+  const list = useRef<HTMLOListElement>(null);
+  /** The folder with the focus on it or in its menu, or that had it when it was taken away. */
+  const focused = useRef<NotePath | undefined>(undefined);
+  const drawn = useRef(path);
+  // A folder above the note renamed or moved in Kushi: its button and menu
+  // are made again for the new path, which leaves the focus on the page's body.
+  useLayoutEffect(() => {
+    const from = drawn.current;
+    drawn.current = path;
+    const had = focused.current;
+    const folders = foldersAbove(path);
+    if (had === undefined || from === path || folders.includes(had)) return;
+    focused.current = undefined;
+    // Moving a folder leaves the note's name as it was; with another, another note was opened.
+    if (nameOf(from) !== nameOf(path) || document.activeElement !== document.body) return;
+    const next = inPlaceOf(had, from, path);
+    if (next === undefined) return;
+    list.current?.children[folders.indexOf(next)]?.querySelector("button")?.focus();
+  }, [path]);
+  const onBlur = (event: FocusEvent<HTMLElement>) => {
+    const { currentTarget, relatedTarget, target } = event;
+    // The window losing the focus leaves it on the folder; a menu opened from one is in the path too.
+    if (document.activeElement === target || currentTarget.contains(relatedTarget)) return;
+    focused.current = undefined;
+    // Tabbing to a folder cut off scrolls it into view; now the path starts at its start again.
+    currentTarget.scrollLeft = 0;
+  };
+  const [stem, extension] = splitExtension(nameOf(path));
+  return (
+    // The role is said again for Safari, which drops it from a list drawn without bullets.
+    <ol ref={list} role="list" className="breadcrumb-path" title={path} onBlur={onBlur}>
+      {foldersAbove(path).map((folder) => (
+        <li
+          key={folder}
+          onFocus={() => {
+            focused.current = folder;
+          }}
+        >
+          {isInDotEntry(folder) ? (
+            // Never listed, so a menu would have nothing to show.
+            <span className="breadcrumb-dot-folder">{nameOf(folder)}</span>
+          ) : (
+            <BreadcrumbFolder folder={folder} current={path} onBrowse={props.onBrowse} />
+          )}
+          <span className="breadcrumb-separator" aria-hidden="true">
+            {" / "}
+          </span>
+        </li>
+      ))}
+      <li aria-current="page">
+        <span className="breadcrumb-name">{stem}</span>
+        <span className="breadcrumb-extension">{extension}</span>
+      </li>
+    </ol>
+  );
 };
 
 /**
  * Where the open note is (AppShell in docs/design-system.md): its folders,
- * each a button for a menu of what is in it, then its name, which is only
- * text. Before a note is picked, the vault's name; on the activity log,
- * 活動紀錄.
+ * each a button for a menu of what is in it (only text in a dot folder, which
+ * is never listed), then its name, which is only text. Before a note is
+ * picked, the vault's name; on the activity log, 活動紀錄.
  */
 export const Breadcrumb = (props: {
   /** The rest of what is in a folder is wanted: shows it in the file tree. */
@@ -138,24 +205,9 @@ export const Breadcrumb = (props: {
     Err: () => undefined,
   });
   if (path === undefined) return <p className="breadcrumb">{vault.name}</p>;
-  const [stem, extension] = splitExtension(nameOf(path));
   return (
     <nav className="breadcrumb" aria-label="麵包屑">
-      {/* The role is said again for Safari, which drops it from a list drawn without bullets. */}
-      <ol role="list" className="breadcrumb-path" title={path} onBlur={backToStart}>
-        {foldersAbove(path).map((folder) => (
-          <li key={folder}>
-            <BreadcrumbFolder folder={folder} current={path} onBrowse={props.onBrowse} />
-            <span className="breadcrumb-separator" aria-hidden="true">
-              {" / "}
-            </span>
-          </li>
-        ))}
-        <li aria-current="page">
-          <span className="breadcrumb-name">{stem}</span>
-          <span className="breadcrumb-extension">{extension}</span>
-        </li>
-      </ol>
+      <PathToNote path={path} onBrowse={props.onBrowse} />
     </nav>
   );
 };

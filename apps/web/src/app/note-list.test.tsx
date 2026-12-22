@@ -5,7 +5,7 @@ import { createManualClock, type ManualClock } from "@kushi/core/core/saving/man
 import { type Vault, VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { addressOf, comeBack, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
   unmountApps();
@@ -66,7 +66,6 @@ const timesSeen = () =>
   });
 const editor = () =>
   document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
-const comeBack = () => window.dispatchEvent(new Event("focus"));
 
 describe("the note list in the sidebar", () => {
   test("lists the vault's notes only, last modified first, in groups, each with its time", async () => {

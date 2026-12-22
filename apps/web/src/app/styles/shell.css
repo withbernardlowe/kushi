@@ -132,6 +132,10 @@ p.breadcrumb,
   }
 }
 
+.breadcrumb-dot-folder {
+  color: var(--ink-meta);
+}
+
 .breadcrumb-separator,
 .breadcrumb-extension {
   color: var(--ink-faint);
