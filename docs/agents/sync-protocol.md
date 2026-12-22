@@ -13,7 +13,7 @@
 
 伺服器和 client 不會同時更新：使用者的瀏覽器分頁、CLI 可能比伺服器舊，也可能比伺服器新。`API_VERSION` 只在真的不相容時才加一（client 接受目前和前一個版本，見 `checkApiVersion`），所以平常的擴充都要讓兩邊互相容忍：
 
-- **新欄位一律選填，舊 client 要能忽略它。** client 的 parser 只取它認得的欄位，多出來的欄位不會出錯，例如 `create` 事件的 `conflictOf`。
+- **新欄位一律選填，舊 client 要能忽略它。** client 的 parser 只取它認得的欄位，多出來的欄位不會出錯，例如 `create` 事件的 `conflictOf`。檔案的修改時間（modification time，`modifiedAt`）也是這樣加的：舊伺服器的清單和升級前記下的變更事件沒有它，client 要當成「不知道」，不能假設一定有；`applyChange` 遇到沒有它的 `write` 會留著上次知道的時間。
 - **不要在 `ChangeEvent` 加新的 `type`。** `parseChanges` 只要有一個事件不認得，整批變更就當成「不是協定」丟掉，舊 client 會一直接不下去。活動紀錄（`parseActivityPage`）不一樣，它會略過不認得的那一筆，所以新種類的活動或回報可以加。
 - **伺服器不認得的東西要略過，不是拒絕。** 新 client 送給舊伺服器的回報，如果種類不認得就略過（`report` 的說明寫了這條，`protocol.test.ts` 也有測）；舊伺服器回傳時沒有新欄位，client 要給預設值（例如 `ActivityPage.problems` 沒有時當 0）。
 - **伺服器的規則寫進合約測試**（見第 8 步），不要只寫在其中一邊的測試。
@@ -33,6 +33,7 @@
 照合約實作。容易漏的地方：
 
 - 每個寫入操作記下是誰做的；`asDevice`、`asIntegrationKey` 會用另一個身分開同一個筆記庫，新操作在那裡也要分得出身分（例如整合金鑰不能 `report`）。
+- 檔案的內容都由 `store` 存，修改時間也在那裡記：預設是現在，也就是把這次當成 client 的寫入。伺服器自己改寫內容（`renameLinks`）時要傳入檔案原本的時間。Worker 的 `storeFile` 是同一條規則。
 - 時間要用 `now` 選項給的時鐘（`clock()`），不要直接呼叫 `Date.now()`：app 和同步核心的測試用 `now` 把時間固定住。
 
 ### 3. HTTP client 與它的 parser：`packages/core/src/sync/http-server-vault.ts`

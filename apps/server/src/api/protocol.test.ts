@@ -356,10 +356,12 @@ describe("over HTTP", () => {
     // What a client from before reads of a create: its type and its entry, nothing else.
     const { conflictOf, ...known } = changes[0] ?? {};
     const version = (await listedVersion(server, "a 衝突副本.md")) ?? panic("no conflict copy");
-    expect(known).toEqual({
+    // The entry has a later field too, its modification time, which that client ignores.
+    expect(known).toMatchObject({
       type: "create",
       entry: { kind: "file", path: "a 衝突副本.md", version, hash: sha256Hex(bytes("二")) },
     });
+    expect(Object.keys(known).toSorted()).toEqual(["entry", "type"]);
     expect(conflictOf).toBe("a.md");
   });
 

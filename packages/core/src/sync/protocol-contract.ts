@@ -16,6 +16,7 @@ import {
   type ServerVault,
   TooLarge,
 } from "./protocol.ts";
+import { applyChanges } from "./file-list.ts";
 import type { SizeLimits } from "./limits.ts";
 
 /** What a vault on the server holds before a contract test: files and empty folders. */
@@ -146,7 +147,14 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         const read = unwrap(await server.read(notePath(raw)));
         expect(read.content).toEqual(content);
         const entry = listed.find((each) => each.path === raw);
-        expect(entry).toEqual({ kind: "file", path: raw, version: read.version, hash: read.hash });
+        expect(entry).toEqual(
+          expect.objectContaining({
+            kind: "file",
+            path: raw,
+            version: read.version,
+            hash: read.hash,
+          }),
+        );
       }
     });
 
@@ -933,7 +941,7 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         { type: "create", entry: { kind: "folder", path: "日記" } },
         {
           type: "create",
-          entry: { kind: "file", path: "日記/a.md", version: restored.version, hash: HASH_OF_ABC },
+          entry: { kind: "file", ...restored },
         },
       ]);
       expect(unwrap(await server.trash()).map((file) => file.path)).toEqual(["b.md"]);
@@ -994,6 +1002,123 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         written.hash,
       ]);
       expect(await versionTexts(server, "a.md")).toEqual(["二", "一"]);
+    });
+  });
+
+  describe("modification times (修改時間)", () => {
+    const MINUTE = 60 * 1000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Moves the clock a minute forward, and gives the time then. */
+    const aMinuteLater = (): number => {
+      vi.setSystemTime(Date.now() + MINUTE);
+      return Date.now();
+    };
+
+    /** The modification time of every file listed, by path; undefined for a folder. */
+    const modified = async (server: ServerVault): Promise<Record<string, number | undefined>> =>
+      Object.fromEntries(
+        unwrap(await server.list()).entries.map((entry) => [
+          entry.path,
+          "modifiedAt" in entry ? entry.modifiedAt : undefined,
+        ]),
+      );
+
+    test("a file is modified when it is created, and again at each write; a folder has no time", async () => {
+      const server = await open({ files: {} });
+      const created = aMinuteLater();
+      unwrap(await server.create(notePath("日記/a.md"), bytes("一")));
+      unwrap(await server.create(notePath("附件/b.png"), new Uint8Array([0xff])));
+      const before = await modified(server);
+      const written = aMinuteLater();
+      const version = await versionAt(server, "日記/a.md");
+      const given = unwrap(await server.write(notePath("日記/a.md"), bytes("二"), version));
+
+      expect(before).toEqual({
+        日記: undefined,
+        "日記/a.md": created,
+        附件: undefined,
+        "附件/b.png": created,
+      });
+      expect(await modified(server)).toEqual({ ...before, "日記/a.md": written });
+      expect(given.modifiedAt).toBe(written);
+    });
+
+    test("moving a file or a folder keeps the time of every file moved", async () => {
+      const server = await open({ files: {} });
+      const created = aMinuteLater();
+      unwrap(await server.create(notePath("a.md"), bytes("一")));
+      unwrap(await server.create(notePath("日記/b.md"), bytes("二")));
+      aMinuteLater();
+      unwrap(await server.move(notePath("a.md"), notePath("改名.md"), { links: "rewrite" }));
+      unwrap(await server.move(notePath("日記"), notePath("舊日記"), { links: "rewrite" }));
+
+      expect(await modified(server)).toEqual({
+        "改名.md": created,
+        舊日記: undefined,
+        "舊日記/b.md": created,
+      });
+    });
+
+    test("a note whose links a move rewrote keeps its time, whether it moved itself or not", async () => {
+      const server = await open({ files: {} });
+      const created = aMinuteLater();
+      unwrap(await server.create(notePath("外.md"), bytes("[[日記/a]]")));
+      unwrap(await server.create(notePath("日記/a.md"), bytes("[外](../外.md)")));
+      aMinuteLater();
+      const { rewritten } = unwrap(
+        await server.move(notePath("日記"), notePath("舊/日記"), { links: "rewrite" }),
+      );
+
+      expect(rewritten.map((note) => note.path).toSorted()).toEqual(["外.md", "舊/日記/a.md"]);
+      expect(await modified(server)).toEqual({
+        "外.md": created,
+        舊: undefined,
+        "舊/日記": undefined,
+        "舊/日記/a.md": created,
+      });
+    });
+
+    test("restoring a past version, or a file from the trash, is a write: modified now", async () => {
+      const server = await open({ files: { "a.md": "一", "b.md": "二" } });
+      const [first] = unwrap(await server.history(notePath("a.md")));
+      unwrap(await server.deleteFile(notePath("b.md"), await versionAt(server, "b.md")));
+      const [trashed] = unwrap(await server.trash());
+      const restored = aMinuteLater();
+      unwrap(
+        await server.restoreVersion(
+          notePath("a.md"),
+          first?.id ?? panic("no version"),
+          await versionAt(server, "a.md"),
+        ),
+      );
+      unwrap(await server.restoreTrashed(trashed?.id ?? panic("not in the trash")));
+
+      expect(await modified(server)).toEqual({ "a.md": restored, "b.md": restored });
+    });
+
+    test("a list kept up to date with the changes has the times the server lists", async () => {
+      const server = await open({ files: { "a.md": "一", "想法.md": "", "連結.md": "[[想法]]" } });
+      const listed = unwrap(await server.list());
+      aMinuteLater();
+      unwrap(await server.write(notePath("a.md"), bytes("二"), await versionAt(server, "a.md")));
+      aMinuteLater();
+      unwrap(await server.create(notePath("新的/b.md"), bytes("三")));
+      aMinuteLater();
+      unwrap(await server.move(notePath("想法.md"), notePath("靈感.md"), { links: "rewrite" }));
+
+      const { changes } = unwrap(await server.changesSince(listed.cursor));
+
+      const byPath = (one: ListEntry, other: ListEntry) => (one.path < other.path ? -1 : 1);
+      expect(applyChanges(listed.entries, changes).toSorted(byPath)).toEqual(
+        [...unwrap(await server.list()).entries].toSorted(byPath),
+      );
     });
   });
 

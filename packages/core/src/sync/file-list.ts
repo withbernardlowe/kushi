@@ -11,11 +11,17 @@ export const applyChange = (entries: Map<string, ListEntry>, change: ChangeEvent
       entries.set(change.entry.path, change.entry);
       return;
     case "write": {
-      entries.set(change.path, {
+      const { path, version, hash } = change;
+      const before = entries.get(path);
+      // A change without the time leaves the last one known.
+      const modifiedAt =
+        change.modifiedAt ?? (before?.kind === "file" ? before.modifiedAt : undefined);
+      entries.set(path, {
         kind: "file",
-        path: change.path,
-        version: change.version,
-        hash: change.hash,
+        path,
+        version,
+        hash,
+        ...(modifiedAt === undefined ? {} : { modifiedAt }),
       });
       return;
     }

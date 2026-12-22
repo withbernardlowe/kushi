@@ -164,6 +164,29 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     `);
     sql.exec("CREATE INDEX reports_by_time ON reports (at, seq)");
   },
+  // When each file was last modified (修改時間), in milliseconds: the last
+  // write a client made, which moves and the links rewritten for them keep.
+  // NULL for directories. A file already stored gets the time its current
+  // version was saved. The search index's update trigger is made anew for
+  // the columns the index holds, so that a new time does not index the note
+  // again: that scans the whole index, once for every file here.
+  (sql) => {
+    sql.exec("ALTER TABLE files ADD COLUMN modified_at INTEGER");
+    sql.exec("DROP TRIGGER note_search_update");
+    sql.exec(`
+      CREATE TRIGGER note_search_update AFTER UPDATE OF path, text ON files BEGIN
+        DELETE FROM note_search WHERE path = old.path;
+        INSERT INTO note_search (path, text) SELECT new.path, new.text WHERE new.text IS NOT NULL;
+      END
+    `);
+    sql.exec(
+      `UPDATE files SET modified_at = COALESCE(
+         (SELECT saved_at FROM history WHERE history.path = files.path ORDER BY seq DESC LIMIT 1),
+         ?)
+       WHERE kind = 'file'`,
+      Date.now(),
+    );
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

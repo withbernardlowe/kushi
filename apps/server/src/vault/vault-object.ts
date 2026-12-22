@@ -82,6 +82,9 @@ export type StoredContent = {
   readonly text: string | null;
 };
 
+/** What storing a file gives: its new version, hash and modification time. */
+type StoredWrite = Written & { readonly modifiedAt: number };
+
 /** A file as read: where its content is, and its version. */
 export type StoredRead = StoredContent & { readonly version: ServerVersion };
 
@@ -91,6 +94,8 @@ type FileRow = {
   version: string;
   hash: string | null;
   text: string | null;
+  /** When the file was last modified; null for a directory. */
+  modified_at: number | null;
 };
 
 /**
@@ -414,7 +419,8 @@ export class VaultObject extends DurableObject {
   /**
    * Stores the content at `path` as written by `device`, and keeps it in the
    * file's history (see `startsNewVersion`); `fresh` starts a new history
-   * version whatever the rule says.
+   * version whatever the rule says. `modifiedAt` is now, unless the write is
+   * the server's own and keeps the time the file had.
    */
   private storeFile(
     path: NotePath,
@@ -422,18 +428,20 @@ export class VaultObject extends DurableObject {
     text: string | null,
     device: string,
     fresh = false,
-  ): ServerVersion {
+    modifiedAt = Date.now(),
+  ): StoredWrite {
     const version = crypto.randomUUID();
     this.sql.exec(
-      "INSERT OR REPLACE INTO files (path, kind, version, hash, text) VALUES (?, 'file', ?, ?, ?)",
+      "INSERT OR REPLACE INTO files (path, kind, version, hash, text, modified_at) VALUES (?, 'file', ?, ?, ?, ?)",
       path,
       version,
       hash,
       text,
+      modifiedAt,
     );
     indexLinks(this.sql, path, text ?? "");
     this.remember(path, hash, text, device, fresh);
-    return version;
+    return { version, hash, modifiedAt };
   }
 
   private remember(
@@ -552,7 +560,7 @@ export class VaultObject extends DurableObject {
 
   list(): Listing {
     const entries = this.sql
-      .exec<FileRow>("SELECT path, kind, version, hash FROM files ORDER BY path")
+      .exec<FileRow>("SELECT path, kind, version, hash, modified_at FROM files ORDER BY path")
       .toArray()
       .map((row): ListEntry =>
         row.kind === "directory"
@@ -562,6 +570,7 @@ export class VaultObject extends DurableObject {
               path: storedPath(row.path),
               version: row.version,
               hash: row.hash ?? "",
+              ...(row.modified_at === null ? {} : { modifiedAt: row.modified_at }),
             },
       );
     return { entries, cursor: this.cursor() };
@@ -686,9 +695,9 @@ export class VaultObject extends DurableObject {
       const row = this.row(path);
       if (restored === undefined || row === undefined) return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
-      const version = this.storeFile(path, restored.hash, restored.text, device, true);
-      this.log({ type: "write", path, version, hash: restored.hash, reason: "edit" }, device);
-      return done({ version, hash: restored.hash });
+      const written = this.storeFile(path, restored.hash, restored.text, device, true);
+      this.log({ type: "write", path, ...written, reason: "edit" }, device);
+      return done(written);
     });
   }
 
@@ -719,12 +728,9 @@ export class VaultObject extends DurableObject {
       if (place._tag === "Err") return refused(place.error.error, { path });
       this.addFolders(place.value, device);
       this.sql.exec("DELETE FROM trash WHERE seq = ?", trashed.seq);
-      const version = this.storeFile(path, trashed.hash, trashed.text, device, true);
-      this.log(
-        { type: "create", entry: { kind: "file", path, version, hash: trashed.hash } },
-        device,
-      );
-      return done({ path, version, hash: trashed.hash });
+      const written = this.storeFile(path, trashed.hash, trashed.text, device, true);
+      this.log({ type: "create", entry: { kind: "file", path, ...written } }, device);
+      return done({ path, ...written });
     });
   }
 
@@ -783,9 +789,9 @@ export class VaultObject extends DurableObject {
       const row = this.row(path);
       if (row?.kind !== "file") return refused("not_found");
       if (row.version !== expected) return refused("version_conflict", { current: row.version });
-      const version = this.storeFile(path, hash, text, device);
-      this.log({ type: "write", path, version, hash, reason: "edit" }, device);
-      return done({ version, hash });
+      const written = this.storeFile(path, hash, text, device);
+      this.log({ type: "write", path, ...written, reason: "edit" }, device);
+      return done(written);
     });
   }
 
@@ -819,15 +825,15 @@ export class VaultObject extends DurableObject {
       const place = this.placeFor(path);
       if (place._tag === "Err") return place;
       this.addFolders(place.value, device);
-      const version = this.storeFile(path, hash, text, device, true);
-      const entry = { kind: "file" as const, path, version, hash };
+      const written = this.storeFile(path, hash, text, device, true);
+      const entry = { kind: "file" as const, path, ...written };
       this.log(
         conflictOf === undefined
           ? { type: "create", entry }
           : { type: "create", entry, conflictOf },
         device,
       );
-      return done({ version, hash });
+      return done(written);
     });
   }
 
@@ -870,15 +876,15 @@ export class VaultObject extends DurableObject {
       const appended = appendToSection(row?.text ?? undefined, heading, text);
       const hash = sha256HexNow(encodeUtf8(appended.text));
       this.addFolders(place.value, actor);
-      const version = this.storeFile(path, hash, appended.text, actor, appended.created);
+      const written = this.storeFile(path, hash, appended.text, actor, appended.created);
       this.log(
         appended.created
-          ? { type: "create", entry: { kind: "file", path, version, hash } }
-          : { type: "write", path, version, hash, reason: "edit" },
+          ? { type: "create", entry: { kind: "file", path, ...written } }
+          : { type: "write", path, ...written, reason: "edit" },
         actor,
       );
       const result: AppendResult = {
-        version,
+        version: written.version,
         hash,
         created: appended.created,
         headingAdded: appended.headingAdded,
@@ -951,9 +957,10 @@ export class VaultObject extends DurableObject {
       const rewritten = rewrites.map((rewrite): RewrittenNote => {
         const path = plan.moves.get(rewrite.path) ?? rewrite.path;
         const hash = sha256HexNow(encodeUtf8(rewrite.text));
-        const version = this.storeFile(path, hash, rewrite.text, device);
-        this.log({ type: "write", path, version, hash, reason: "renameLinks" }, device);
-        return { path, version, hash };
+        const kept = this.row(path)?.modified_at ?? undefined;
+        const written = this.storeFile(path, hash, rewrite.text, device, false, kept);
+        this.log({ type: "write", path, ...written, reason: "renameLinks" }, device);
+        return { path, version: written.version, hash };
       });
       return done({ rewritten });
     });
