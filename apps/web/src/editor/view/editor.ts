@@ -1,5 +1,5 @@
 import "./editor.css";
-import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
+import { fromPromise, match, unreachable } from "@kushi/core/lib/result/index.ts";
 import {
   applyEditIntent,
   caret as caretAt,
@@ -19,6 +19,8 @@ import {
   isCollapsed,
   lineText,
   type Position,
+  positionAfter,
+  positionBefore,
   recordEdit,
   redo,
   type Replacement,
@@ -38,7 +40,9 @@ import {
   LINE_CLASS,
   lineElementsOf,
   onSameRow,
+  outsideHiddenSource,
   readDomSelection,
+  touchesHiddenSource,
   writeDomSelection,
 } from "./dom-position.ts";
 import { attachEmbedImages, type ImageSource } from "./embed-images.ts";
@@ -51,8 +55,8 @@ import {
   renderChange,
   renderNote,
   revealFocusInCodeBlock,
+  showInlineSource,
   showLineMarks,
-  showLinkSource,
 } from "./render.ts";
 
 export type EditorView = {
@@ -84,12 +88,19 @@ export type EditorView = {
   readonly composing: () => boolean;
   /**
    * Whether the editor draws its selection's source: the lines that show
-   * their source and the links that are expanded. Not until the selection
-   * is first shown (the editor focused, a selection given, an edit made):
-   * a note just opened draws every line as rendered, whatever its model
-   * selection. Once shown, they follow the selection, focused or not.
+   * their source and the links and inline marks that are expanded. Not until
+   * the selection is first shown (the editor focused, a selection given, an
+   * edit made): a note just opened draws every line as rendered, whatever its
+   * model selection. Once shown, they follow the selection, focused or not.
    */
   readonly showsSelectionSource: () => boolean;
+  /**
+   * Whether the mouse button is held on the note's text, placing the caret
+   * or dragging a selection. Links and inline marks then stay as they were
+   * when it went down, whatever the selection reaches, so the text does not
+   * move under the pointer; they follow the selection once it is released.
+   */
+  readonly pressing: () => boolean;
   /**
    * Resolves once the editor has handled the input given so far: no
    * composition is in progress (one that ended has reached the model), the
@@ -129,6 +140,30 @@ const afterFrame = () =>
   new Promise<"frame">((resolve) =>
     requestAnimationFrame(() => setTimeout(() => resolve("frame"), 0)),
   );
+
+/**
+ * Whether an intent types or deletes text at the caret, rather than breaking
+ * a line, changing a list item or picking a link suggestion.
+ */
+const typesText = (intent: EditIntent): boolean => {
+  switch (intent._tag) {
+    case "InsertText":
+    case "Paste":
+    case "DeleteBackward":
+    case "DeleteForward":
+    case "DeleteSelection":
+      return true;
+    case "InsertLineBreak":
+    case "InsertBreakInItem":
+    case "IndentItem":
+    case "OutdentItem":
+    case "ToggleTask":
+    case "CompleteLink":
+      return false;
+    default:
+      return unreachable(intent);
+  }
+};
 
 /** The browser refused to write the clipboard, for example without permission. */
 class ClipboardWriteFailed {
@@ -172,10 +207,18 @@ export const mountEditor = (
   /** Runs the dev check on the lines an input drew, once the editor has handled it. */
   const checkAfterInput = (lines: readonly number[]) => options.checkAfterInput?.(view, lines);
 
-  const select = (selection: Selection) => {
+  /** See `EditorView.pressing`. An edit or a selection set meanwhile ends it early. */
+  let pressing = false;
+
+  const moveSelection = (selection: Selection) => {
     state = setSelection(state, selection);
     showSelection();
     checkAfterInput([]);
+  };
+
+  const select = (selection: Selection) => {
+    pressing = false;
+    moveSelection(selection);
   };
 
   /** Whether `showSource` has run yet (see `EditorView.showsSelectionSource`). */
@@ -185,7 +228,7 @@ export const mountEditor = (
   const showSource = () => {
     selectionSourceShown = true;
     showLineMarks(element, state.note, state.selection);
-    showLinkSource(element, state.selection);
+    if (!pressing) showInlineSource(element, state.selection);
   };
 
   /** The browser moved the DOM selection; the model already has it. */
@@ -197,15 +240,40 @@ export const mountEditor = (
   };
 
   /**
-   * Shows the model's selection. Links expand before the DOM selection is
-   * written, so it is never put in a collapsed link's hidden source.
+   * The browser moved the selection, and the source it reaches is still
+   * hidden: takes the ends of the selection that are at a line's start or
+   * end on screen out over the hidden source there.
    */
-  const showSelection = () => {
+  const settleSelection = () => {
+    const { anchor, focus } = state.selection;
+    const outside: Selection = {
+      anchor: outsideHiddenSource(element, anchor),
+      focus: outsideHiddenSource(element, focus),
+    };
+    if (
+      comparePositions(anchor, outside.anchor) === 0 &&
+      comparePositions(focus, outside.focus) === 0
+    ) {
+      selectionMoved();
+      return;
+    }
+    state = setSelection(state, outside);
+    showSelection();
+  };
+
+  /**
+   * Shows the model's selection. Links and inline marks expand before the DOM
+   * selection is written, so it is never put in hidden source.
+   * With `typed`, it is where typing or deleting text left it, which is what
+   * opens the link suggestions.
+   */
+  const showSelection = (typed = false) => {
     showSource();
     writeDomSelection(element, state.selection);
     revealFocusInCodeBlock(element);
     caret.update();
-    suggestions.update();
+    if (typed) suggestions.typed();
+    else suggestions.update();
   };
 
   // The undo steps of this editor, kept in memory for as long as it is mounted.
@@ -221,7 +289,8 @@ export const mountEditor = (
    * selection with `show`, then runs the dev check on the lines drawn.
    * Every edit is drawn through here, so none goes unchecked.
    */
-  const drawChange = (change: LineChange, show: () => void = showSelection) => {
+  const drawChange = (change: LineChange, show: () => void = () => showSelection()) => {
+    pressing = false;
     const drawn = renderChange(element, state.note, change);
     images.sync();
     show();
@@ -233,8 +302,9 @@ export const mountEditor = (
     const edit = applyEditIntent(target, intent);
     history = recordEdit(history, target, edit, editKindOf(intent), performance.now());
     state = edit.state;
-    drawChange(edit.change);
-    if (changesText(target, edit)) textChanged();
+    const changed = changesText(target, edit);
+    drawChange(edit.change, () => showSelection(changed && typesText(intent)));
+    if (changed) textChanged();
   };
 
   /** Edits from outside waiting for a composition to end. */
@@ -322,8 +392,10 @@ export const mountEditor = (
   /**
    * Where a caret move ends when the editor makes it itself: into or inside
    * the hanging text a line starts with (a heading's, list item's or quote's
-   * marks), where every column is one stop, and Home on the first visual row
-   * of a line with an opening mark. Undefined leaves the move to the browser.
+   * marks), where every column is one stop; Home on the first visual row of a
+   * line with an opening mark; and one character left or right to the
+   * edge of source that is still hidden, where the browser would skip or stop
+   * short of it. Undefined leaves the move to the browser.
    */
   const motionTarget = (motion: Motion, selection: Selection): Position | undefined => {
     const { focus } = selection;
@@ -336,7 +408,11 @@ export const mountEditor = (
       const column = openingMarkLineStart(state.note, focus);
       return column === undefined ? undefined : { ...focus, column };
     }
-    return stepInHangingText(state.note, focus, motion === "left" ? "backward" : "forward");
+    const backward = motion === "left";
+    const inHanging = stepInHangingText(state.note, focus, backward ? "backward" : "forward");
+    if (inHanging !== undefined) return inHanging;
+    const next = backward ? positionBefore(state.note, focus) : positionAfter(state.note, focus);
+    return touchesHiddenSource(element, next) ? next : undefined;
   };
 
   /** Whether ↑ from `selection` leaves the editor: a caret on the note's first visual row. */
@@ -364,7 +440,7 @@ export const mountEditor = (
   // Attached before the input layer, so while the list is open its keys reach it first.
   const suggestions =
     options.linkFiles === undefined
-      ? { update: () => {}, destroy: () => {} }
+      ? { typed: () => {}, update: () => {}, destroy: () => {} }
       : attachLinkSuggestions(element, container, {
           files: options.linkFiles,
           state: () => state,
@@ -382,7 +458,20 @@ export const mountEditor = (
     onDragPastHanging: (position) => {
       const { anchor, focus } = syncedState().selection;
       if (focus.line === position.line && focus.column === position.column) return;
-      select({ anchor, focus: position });
+      moveSelection({ anchor, focus: position });
+    },
+    onPressStart: () => {
+      pressing = true;
+    },
+    onPressEnd: () => {
+      if (!pressing) return;
+      pressing = false;
+      // A press that was taken over (Cmd+click on a link) may leave the
+      // selection outside the editor: then there is nothing to show.
+      if (composition !== undefined || readDomSelection(element) === undefined) return;
+      state = syncedState();
+      settleSelection();
+      checkAfterInput([]);
     },
     onMarkerPress: (position, extend) => {
       // A task's box only checks or unchecks it: the caret and the focus stay where they are.
@@ -395,10 +484,12 @@ export const mountEditor = (
       select(extend ? { anchor, focus: position } : caretAt(position.line, position.column));
     },
     onHistory: moveInHistory,
-    onSelectionChange: () => {
+    onSelectionChange: (vertical) => {
       if (composition === undefined) {
         state = syncedState();
-        selectionMoved();
+        // Setting the selection would lose the column ↑ and ↓ come back to.
+        if (vertical || pressing) selectionMoved();
+        else settleSelection();
         checkAfterInput([]);
       } else {
         caret.update();
@@ -406,6 +497,7 @@ export const mountEditor = (
       handled();
     },
     onCompositionStart: () => {
+      pressing = false;
       state = syncedState();
       selectionMoved();
       composition = startComposition(state);
@@ -418,8 +510,10 @@ export const mountEditor = (
       history = recordEdit(history, state, ended.edit, "typing", performance.now());
       const before = state;
       state = ended.edit.state;
-      drawChange(ended.redraw);
-      if (changesText(before, ended.edit)) textChanged();
+      // A cancelled composition typed nothing.
+      const changed = changesText(before, ended.edit);
+      drawChange(ended.redraw, () => showSelection(changed));
+      if (changed) textChanged();
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
       handled();
     },
@@ -496,6 +590,7 @@ export const mountEditor = (
     },
     composing: () => composition !== undefined,
     showsSelectionSource: () => selectionSourceShown,
+    pressing: () => pressing,
     settled,
     destroy: () => {
       destroyed = true;

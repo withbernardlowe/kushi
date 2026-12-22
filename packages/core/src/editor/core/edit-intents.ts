@@ -62,7 +62,7 @@ export type EditIntent =
   /**
    * Picking a link suggestion: the link name typed after `[[` becomes
    * `text`, the link is closed with `]]` and the caret goes after it (see
-   * `linkCompletion`). Nothing changes when no link name is being typed.
+   * `linkCompletion`). Nothing changes when no link name is at the caret.
    */
   | { readonly _tag: "CompleteLink"; readonly text: string };
 
@@ -332,7 +332,7 @@ const boundaries = (text: string): number[] => [
 ];
 
 /** One grapheme back, or the end of the previous line from a line's start. */
-const positionBefore = (note: NoteText, position: Position): Position => {
+export const positionBefore = (note: NoteText, position: Position): Position => {
   if (position.column > 0) {
     const text = lineAt(note, position.line).text;
     const column = boundaries(text).findLast((boundary) => boundary < position.column) ?? 0;
@@ -343,7 +343,7 @@ const positionBefore = (note: NoteText, position: Position): Position => {
 };
 
 /** One grapheme forward, or the start of the next line from a line's end. */
-const positionAfter = (note: NoteText, position: Position): Position => {
+export const positionAfter = (note: NoteText, position: Position): Position => {
   const text = lineAt(note, position.line).text;
   if (position.column < text.length) {
     const column = boundaries(text).find((boundary) => boundary > position.column) ?? text.length;

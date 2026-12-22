@@ -55,6 +55,9 @@ const NOTES = [
   "- 上\n  字\n下",
   "> - 上\n>   字\n下",
   "上\n> 一\n> 二\n1. 三\n2. 四",
+  // Inline marks, hidden until the caret touches them, right after the hanging text.
+  "上\n> **字**\n下",
+  "上\n1. ==字==\n下",
 ];
 
 // Each test presses at most 20 or so keys each way, one call to the browser

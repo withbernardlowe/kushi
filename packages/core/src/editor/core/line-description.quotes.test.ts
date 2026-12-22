@@ -53,9 +53,9 @@ describe("quotes in a line's description", () => {
 
   test("a quote's text carries inline styles and links", () => {
     expect(describeLine("> **粗**").spans.slice(2)).toEqual([
-      { from: 2, to: 4, role: "mark", styles: ["strong"] },
+      { from: 2, to: 4, role: "inline-mark", styles: ["strong"], styled: { from: 2, to: 7 } },
       { from: 4, to: 5, role: "text", styles: ["strong"] },
-      { from: 5, to: 7, role: "mark", styles: ["strong"] },
+      { from: 5, to: 7, role: "inline-mark", styles: ["strong"], styled: { from: 2, to: 7 } },
     ]);
     const link = describeLine("> [文字](https://example.com)").spans.find(
       (span) => span.link !== undefined,

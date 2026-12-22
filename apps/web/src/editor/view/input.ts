@@ -1,6 +1,11 @@
 import { isComposition } from "@kushi/core/core/keyboard/index.ts";
 import type { EditIntent, Position, Selection } from "@kushi/core/editor/core/index.ts";
-import { HANGING_ATTRIBUTE, LINE_CLASS, positionFromDom } from "./dom-position.ts";
+import {
+  HANGING_ATTRIBUTE,
+  LINE_CLASS,
+  positionFromDom,
+  withoutHiddenEnds,
+} from "./dom-position.ts";
 import { isShortcut, platform } from "./keyboard.ts";
 
 /**
@@ -26,9 +31,19 @@ export type InputHandlers = {
   readonly onEditIntent: (intent: EditIntent, range: Selection | undefined) => void;
   /**
    * The browser moved the selection on its own (arrow keys, Home/End, mouse),
-   * or, during a composition, as the composed text changed.
+   * or, during a composition, as the composed text changed. `vertical` is
+   * true when a key that moves by rows did it: the browser then remembers
+   * the column to come back to, until the selection is set for it.
    */
-  readonly onSelectionChange: () => void;
+  readonly onSelectionChange: (vertical: boolean) => void;
+  /**
+   * The left button went down on the note's text, before the browser moves
+   * the selection there: what the pointer is on must not move until
+   * `onPressEnd`, or the selection would follow the text instead.
+   */
+  readonly onPressStart: () => void;
+  /** The button of `onPressStart` was released. */
+  readonly onPressEnd: () => void;
   /** An IME composition started; until it ends the browser edits the DOM itself. */
   readonly onCompositionStart: () => void;
   /** The composition ended, committed or cancelled; the DOM holds its result. */
@@ -158,6 +173,9 @@ const motionOf = (event: KeyboardEvent): { motion: Motion; extend: boolean } | u
   }
 };
 
+/** The keys that move the caret by rows. */
+const VERTICAL_KEYS: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown"]);
+
 /**
  * Hidden hanging text is never hit by the pointer itself: a press on it is a
  * press on the marker drawn in its place (generated content of the element).
@@ -205,6 +223,14 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   let composing = false;
   /** Where the pointer is while the left button drags a selection that began in the editor. */
   let drag: { x: number; y: number } | undefined;
+  /** Whether the last key or press was a key that moves by rows. */
+  let vertical = false;
+
+  const endDrag = () => {
+    if (drag === undefined) return;
+    drag = undefined;
+    handlers.onPressEnd();
+  };
 
   const onBeforeInput = (event: InputEvent) => {
     // Chrome cannot cancel beforeinput during composition; let the IME work.
@@ -237,7 +263,7 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   };
 
   const onSelectionChange = () => {
-    handlers.onSelectionChange();
+    handlers.onSelectionChange(vertical);
     followDrag();
   };
 
@@ -248,18 +274,20 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   const onMouseMove = (event: MouseEvent) => {
     if (drag === undefined) return;
     // The button can be released outside the window, where no mouseup reaches us.
-    drag = (event.buttons & 1) === 0 ? undefined : { x: event.clientX, y: event.clientY };
-    if (drag === undefined || frame !== undefined) return;
+    if ((event.buttons & 1) === 0) {
+      endDrag();
+      return;
+    }
+    drag = { x: event.clientX, y: event.clientY };
+    if (frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
       followDrag();
     });
   };
-  const onMouseUp = () => {
-    drag = undefined;
-  };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    vertical = VERTICAL_KEYS.has(event.key);
     if (isComposing(event, composing)) return;
     if (isShortcut("selectAll", event)) {
       event.preventDefault();
@@ -284,10 +312,12 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   };
 
   const onMouseDown = (event: MouseEvent) => {
+    vertical = false;
     if (composing || event.button !== 0) return;
     const marker = pressedMarker(event);
     if (marker === undefined) {
       drag = { x: event.clientX, y: event.clientY };
+      handlers.onPressStart();
       return;
     }
     const position = positionFromDom(root, marker, marker.childNodes.length);
@@ -328,7 +358,7 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
   root.addEventListener("drop", onDrag);
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("mousemove", onMouseMove);
-  document.addEventListener("mouseup", onMouseUp);
+  document.addEventListener("mouseup", endDrag);
   return () => {
     root.removeEventListener("beforeinput", onBeforeInput);
     root.removeEventListener("keydown", onKeyDown);
@@ -342,7 +372,7 @@ export const attachInput = (root: HTMLElement, handlers: InputHandlers): (() => 
     root.removeEventListener("drop", onDrag);
     document.removeEventListener("selectionchange", onSelectionChange);
     document.removeEventListener("mousemove", onMouseMove);
-    document.removeEventListener("mouseup", onMouseUp);
+    document.removeEventListener("mouseup", endDrag);
     if (frame !== undefined) cancelAnimationFrame(frame);
   };
 };
@@ -358,5 +388,7 @@ const targetRange = (
   if (range === undefined) return undefined;
   const anchor = positionFromDom(root, range.startContainer, range.startOffset);
   const focus = positionFromDom(root, range.endContainer, range.endOffset);
-  return anchor === undefined || focus === undefined ? undefined : { anchor, focus };
+  if (anchor === undefined || focus === undefined) return undefined;
+  const { start, end } = withoutHiddenEnds(root, anchor, focus);
+  return { anchor: start, focus: end };
 };
