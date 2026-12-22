@@ -135,7 +135,7 @@ const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
 const versionOf = (file: File): FileVersion => ({ token: `${file.lastModified}:${file.size}` });
 
 /** Ok when the file is still at the version a write was based on. */
-const unchangedSince = (
+export const unchangedSince = (
   path: NotePath,
   current: FileVersion,
   expected: FileVersion,

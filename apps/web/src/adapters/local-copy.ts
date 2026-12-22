@@ -14,6 +14,7 @@
 import {
   ChangedOutside,
   FileNotFound,
+  isInDotEntry,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -27,6 +28,7 @@ import {
 import {
   type AsyncResult,
   err,
+  fail,
   gen,
   mapError,
   match,
@@ -57,7 +59,7 @@ import {
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/local-state.ts";
 import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
-import { fileSystemVault } from "./file-system-vault.ts";
+import { fileSystemVault, unchangedSince } from "./file-system-vault.ts";
 import { type DeviceSetting, treeOf } from "./kushi-server-vault.ts";
 import { reportQueue } from "./report-queue.ts";
 import { readHashCache, readSyncState, writeSyncState } from "./local-copy-folder.ts";
@@ -148,6 +150,20 @@ const writeFailed = (
     FileNotFound: (notFound) => notFound,
     // Only notes are written: too large is over the note's limit.
     TooLarge: (tooLarge) => new NoteTooLarge(path, tooLarge.limit),
+    ...REQUEST_FAILED,
+  });
+
+/** Deleting the file at `path` on the server failed; changed there since it was read, it changed outside. */
+const deleteFailed = (
+  path: NotePath,
+  error: VersionConflict | FileNotFound | RequestError,
+): ChangedOutside | FileNotFound | VaultAccessFailed =>
+  match<
+    VersionConflict | FileNotFound | RequestError,
+    ChangedOutside | FileNotFound | VaultAccessFailed
+  >(error, {
+    VersionConflict: () => new ChangedOutside(path),
+    FileNotFound: (notFound) => notFound,
     ...REQUEST_FAILED,
   });
 
@@ -566,6 +582,70 @@ export const localCopyAdapter = (
     return fallback();
   };
 
+  // Deleting before the first sync is done ------------------------------------
+
+  /**
+   * Whether no sync has finished yet: none knows what both sides hold, so a
+   * file missing from the folder is one to download, not one deleted here.
+   */
+  const beforeFirstSync = async (): Promise<boolean> => {
+    await recalled;
+    const { base } = lastSync;
+    return downloading && Object.keys(base.files).length === 0 && base.folders.length === 0;
+  };
+
+  /**
+   * Moves the file at `from` to `to`, in `.trash/`, before the first sync is
+   * done. Left to the sync it would come down again, so it is deleted on the
+   * server at once, into its trash too: before it leaves the folder, or, not
+   * down yet, once its content is in `.trash/`. With the server out of
+   * reach it stays where it is.
+   */
+  const trashBeforeFirstSync: Vault["moveFile"] = (from, to, expected) =>
+    gen(async function* () {
+      const onServer = await fromServerRead(from);
+      if (onServer._tag === "Err") {
+        if (onServer.error._tag !== "FileNotFound") return yield* fail(onServer.error);
+        return yield* await files.moveFile(from, to, expected);
+      }
+      const { content, version } = onServer.value;
+      const deleteThere = async () => {
+        const deleted = mapError(await server.deleteFile(from, version), (error) =>
+          deleteFailed(from, error),
+        );
+        return deleted._tag === "Err" && deleted.error._tag === "FileNotFound"
+          ? ok(undefined)
+          : deleted;
+      };
+      const here = await files.readVersion(from);
+      if (here._tag === "Ok") {
+        yield* unchangedSince(from, here.value, expected);
+        yield* await deleteThere();
+        return yield* await files.moveFile(from, to, here.value);
+      }
+      if (here.error._tag !== "FileNotFound") return yield* fail(here.error);
+      yield* unchangedSince(from, { token: version }, expected);
+      yield* mapError(await files.createFile(to, content), (error) =>
+        // The server took it, so no limit of the folder's stops it.
+        error._tag === "FileTooLarge" ? new VaultAccessFailed(error) : error,
+      );
+      return yield* await deleteThere();
+    });
+
+  /**
+   * Removes the empty folder at `path` before the first sync is done, on the
+   * server too, which would have it made here again; it may be only there.
+   */
+  const removeFolderBeforeFirstSync: Vault["removeEmptyFolder"] = async (path) => {
+    const here = await files.removeEmptyFolder(path);
+    if (here._tag === "Err" && here.error._tag !== "FileNotFound") return here;
+    const there = mapError(await server.deleteFolder(path), (error) =>
+      error._tag === "FolderNotEmpty" ? error : readFailed(error),
+    );
+    // Only in the folder, or only on the server: gone from where it was.
+    return there._tag === "Err" && there.error._tag === "FileNotFound" ? here : there;
+  };
+
   const vault: Vault = {
     ...files,
     name: options.name,
@@ -628,7 +708,8 @@ export const localCopyAdapter = (
     },
     createFile: async (path, bytes) => changed(path, await files.createFile(path, bytes)),
     moveFile: async (from, to, expected) => {
-      const moved = await files.moveFile(from, to, expected);
+      const toTrash = isInDotEntry(to) && (await beforeFirstSync());
+      const moved = await (toTrash ? trashBeforeFirstSync : files.moveFile)(from, to, expected);
       if (moved._tag === "Ok") {
         movedFrom.set(to, movedFrom.get(from) ?? from);
         movedFrom.delete(from);
@@ -636,7 +717,13 @@ export const localCopyAdapter = (
       return changed(to, changed(from, moved));
     },
     createFolder: async (path) => changed(path, await files.createFolder(path)),
-    removeEmptyFolder: async (path) => changed(path, await files.removeEmptyFolder(path)),
+    removeEmptyFolder: async (path) => {
+      const early = await beforeFirstSync();
+      return changed(
+        path,
+        await (early ? removeFolderBeforeFirstSync : files.removeEmptyFolder)(path),
+      );
+    },
   };
 
   /** Stops syncing, then `stop`s for good; syncs again where that failed. */
