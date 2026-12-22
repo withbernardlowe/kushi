@@ -21,8 +21,10 @@ import {
 } from "../vault/import-progress.ts";
 import { MoveEntryDialog } from "../vault/move-dialog.tsx";
 import { useNewNote } from "../vault/new-note.ts";
+import { NoteList } from "../vault/note-list.tsx";
 import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
 import { useSaving } from "../vault/saving-context.ts";
+import { loadSidebarView } from "../vault/sidebar-view.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
@@ -56,6 +58,8 @@ export const VaultShell = (props: {
   // The vault's notices, shown in the bottom right; only danger ones while immersed.
   const notices = useNotices();
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
+  // The shell is made again for each vault, so this is the open vault's.
+  const [sidebarView] = useState(() => loadSidebarView(props.vault.name));
   /** How the quick switcher is open: matching notes, or commands (the command palette). */
   const [switching, setSwitching] = useState<QuickSwitcherOpening | undefined>(undefined);
   const openSwitcher = useCallback(() => setSwitching({ mode: "notes" }), []);
@@ -213,7 +217,7 @@ export const VaultShell = (props: {
               <SearchEntry onOpen={openSwitcher} />
             </div>
             <div className="sidebar-body">
-              <FileTree />
+              {sidebarView === "folders" ? <FileTree /> : <NoteList />}
             </div>
             <div className="sidebar-foot">
               <NewNoteEntry onNewNote={newNote} />

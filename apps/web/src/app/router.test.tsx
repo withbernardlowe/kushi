@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
@@ -9,7 +9,7 @@ import {
 } from "@kushi/core/core/vault/sample-vault.ts";
 import { drawnFonts, fontFamilies, inChromium } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { renderApp } from "./testing.tsx";
+import { renderApp, showFileTreeIn } from "./testing.tsx";
 
 /** The sample vault, already open. */
 const sampleVault = () => fakeVaultSource({ start: { _tag: "Ready", vault: createSampleVault() } });
@@ -20,6 +20,9 @@ const renderAt = async (path: string): Promise<HTMLElement> =>
 
 /** The sample note, opened from the sample vault. */
 const SAMPLE = `/n/${SAMPLE_NOTE_PATH}`;
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("我的筆記", "標點", "混排"));
 
 afterEach(() => {
   document.body.replaceChildren();

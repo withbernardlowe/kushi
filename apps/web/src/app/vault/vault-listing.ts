@@ -1,11 +1,19 @@
 import { createContext, useContext } from "react";
 import { type VaultFiles, vaultFilesOf } from "@kushi/core/core/links/index.ts";
-import { type Vault, type VaultEntry, visibleTree } from "@kushi/core/core/vault/index.ts";
+import type { NoteListFile } from "@kushi/core/core/note-list/index.ts";
+import {
+  filesIn,
+  type NotePath,
+  type Vault,
+  type VaultEntry,
+  visibleTree,
+} from "@kushi/core/core/vault/index.ts";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
 
 /**
  * The open vault as last listed, shared by everything that needs to know
- * what files it holds: the file tree and the link suggestions (ADR 0006).
+ * what files it holds: the note list, the file tree and the link
+ * suggestions (ADR 0006).
  * It is listed when the vault opens, whenever Kushi adds a file, and
  * whenever the person comes back to Kushi; nothing else lists it, and
  * reading it never reaches the adapter.
@@ -15,8 +23,21 @@ export type VaultListing = {
   readonly tree: () => readonly VaultEntry[] | undefined;
   /** Every file, for the link suggestions; undefined until the vault is first listed. */
   readonly files: () => VaultFiles | undefined;
+  /** Every file with when it was last modified, for the note list; undefined until the vault is first listed. */
+  readonly noteListFiles: () => readonly NoteListFile[] | undefined;
   /** Calls `listener` each time a listing is done. Returns a function that unsubscribes. */
   readonly subscribe: (listener: () => void) => () => void;
+  /**
+   * Calls `listener` each time `noteListFiles` changes: a listing is done, or
+   * Kushi wrote a note. Returns a function that unsubscribes.
+   */
+  readonly subscribeNoteListFiles: (listener: () => void) => () => void;
+  /**
+   * Kushi wrote the note at `path` at `at`: that is its modification time
+   * until a listing started later gives the vault's own. Autosave writes
+   * every second or so while typing, so the vault is not listed again for it.
+   */
+  readonly written: (path: NotePath, at: Date) => void;
   /**
    * Lists the vault again: when it opens, when the person comes back, and
    * when Kushi itself added or put back a file. A listing that fails keeps
@@ -27,10 +48,25 @@ export type VaultListing = {
 };
 
 export const createVaultListing = (vault: Vault): VaultListing => {
-  let listed: { readonly tree: readonly VaultEntry[]; readonly files: VaultFiles } | undefined;
+  let listed:
+    | {
+        readonly tree: readonly VaultEntry[];
+        readonly files: VaultFiles;
+        readonly noteListFiles: readonly NoteListFile[];
+      }
+    | undefined;
   const listeners = new Set<() => void>();
+  const noteListListeners = new Set<() => void>();
   let started = 0;
   let shown = 0;
+  /** The notes Kushi wrote, each with when, and the last listing started before it. */
+  const writes = new Map<NotePath, { readonly at: number; readonly during: number }>();
+  /** `files` with the times of the writes not listed yet. */
+  const withWrites = (files: readonly NoteListFile[]): readonly NoteListFile[] =>
+    files.map((file) => {
+      const write = writes.get(file.path);
+      return write === undefined ? file : { ...file, modifiedAt: write.at };
+    });
   const list = async () => {
     started += 1;
     const listing = started;
@@ -39,19 +75,30 @@ export const createVaultListing = (vault: Vault): VaultListing => {
     match(result, {
       Ok: ({ value }) => {
         shown = listing;
-        listed = { tree: visibleTree(value), files: vaultFilesOf(value) };
-        for (const listener of listeners) listener();
+        for (const [path, { during }] of writes) if (during < listing) writes.delete(path);
+        const tree = visibleTree(value);
+        listed = { tree, files: vaultFilesOf(value), noteListFiles: withWrites(filesIn(tree)) };
+        for (const listener of [...listeners, ...noteListListeners]) listener();
       },
       // Nothing to list now; the last listing stays.
       Err: () => undefined,
     });
   };
+  const addTo = (set: Set<() => void>) => (listener: () => void) => {
+    set.add(listener);
+    return () => set.delete(listener);
+  };
   return {
     tree: () => listed?.tree,
     files: () => listed?.files,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+    noteListFiles: () => listed?.noteListFiles,
+    subscribe: addTo(listeners),
+    subscribeNoteListFiles: addTo(noteListListeners),
+    written: (path, at) => {
+      writes.set(path, { at: at.getTime(), during: started });
+      if (listed === undefined) return;
+      listed = { ...listed, noteListFiles: withWrites(listed.noteListFiles) };
+      for (const listener of noteListListeners) listener();
     },
     list,
   };

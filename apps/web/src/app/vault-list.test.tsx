@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { type HandleMemory, inMemoryHandleMemory } from "../adapters/handle-memory.ts";
@@ -13,9 +13,10 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { mouse } from "../editor/view/testing.ts";
 import {
   addressOf,
-  loggingFetch,
   chooseInVaultMenu,
+  loggingFetch,
   renderApp,
+  showFileTreeIn,
   signInProgress,
   unmountApps,
 } from "./testing.tsx";
@@ -23,6 +24,9 @@ import {
 /** The OPFS folders and IndexedDB caches the tests made, removed after each test. */
 const folders: string[] = [];
 const caches: string[] = [];
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本", "工作", "日常"));
 
 afterEach(async () => {
   unmountApps();
@@ -67,6 +71,7 @@ const folderOnComputer = async (name: string): Promise<FileSystemDirectoryHandle
   const writable = await file.createWritable();
   await writable.write(`# ${name}\n`);
   await writable.close();
+  showFileTreeIn(name);
   return folder;
 };
 

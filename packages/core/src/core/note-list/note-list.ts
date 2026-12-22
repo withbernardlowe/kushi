@@ -46,6 +46,9 @@ const isListed = ({ path }: NoteListFile): boolean =>
 const startOfDay = (now: Date, daysBack = 0): number =>
   new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack).getTime();
 
+/** When the past 7 days (過去 7 天) start. */
+const startOfPastWeek = (now: Date): number => startOfDay(now, 7);
+
 /**
  * Each group with the time it starts at, latest first: a note is in the
  * first one that starts no later than it was modified. Early in a month or
@@ -53,7 +56,7 @@ const startOfDay = (now: Date, daysBack = 0): number =>
  */
 const groupStarts = (now: Date): readonly (readonly [NoteGroupTitle, number])[] => [
   ["今天", startOfDay(now)],
-  ["過去 7 天", startOfDay(now, 7)],
+  ["過去 7 天", startOfPastWeek(now)],
   ["本月", new Date(now.getFullYear(), now.getMonth(), 1).getTime()],
   ["今年", new Date(now.getFullYear(), 0, 1).getTime()],
   ["更早", UNKNOWN],
@@ -63,7 +66,8 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
 /**
- * How a note's row says when it was modified. A time ahead of `now` (another
+ * How a note's row says when it was modified. The past 7 days always have
+ * the month and day, early in a year too, when some are last year's. A time ahead of `now` (another
  * device's clock, or a server's, runs fast) reads as just now.
  */
 const timeText = (modifiedAt: number | undefined, now: Date): string | undefined => {
@@ -77,7 +81,7 @@ const timeText = (modifiedAt: number | undefined, now: Date): string | undefined
   }
   if (modifiedAt >= startOfDay(now, 1)) return "昨天";
   const modified = new Date(modifiedAt);
-  return modified.getFullYear() === now.getFullYear()
+  return modifiedAt >= startOfPastWeek(now) || modified.getFullYear() === now.getFullYear()
     ? `${modified.getMonth() + 1}/${modified.getDate()}`
     : `${modified.getFullYear()}/${modified.getMonth() + 1}`;
 };

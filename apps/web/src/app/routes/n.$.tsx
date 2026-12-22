@@ -91,6 +91,8 @@ type VaultServices = {
   readonly notices: Notices;
   /** Lists the vault again, for the file tree and the link suggestions alike. */
   readonly relistVault: () => void;
+  /** The note at `path` was written now: the note list has it first. */
+  readonly noteWritten: (path: NotePath) => void;
   /** The vault's files as last listed, for the editor's link suggestions. */
   readonly linkFiles: LinkFiles;
   /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
@@ -227,6 +229,7 @@ const editAndSave = (
     clock,
     notices,
     relistVault,
+    noteWritten,
     linkFiles,
     checkOnComingBack,
     leave,
@@ -381,6 +384,8 @@ const editAndSave = (
         }
         return match(value, {
           Saved: ({ saved: now }) => {
+            // The same when there was nothing to write.
+            if (now !== saved) noteWritten(path);
             saved = now;
             return true;
           },
@@ -491,6 +496,7 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         clock,
         notices,
         relistVault: () => void listing.list(),
+        noteWritten: (at) => listing.written(at, clock.now()),
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),

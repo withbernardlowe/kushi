@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
@@ -6,7 +6,17 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, openCommandPalette, paletteRows, renderApp, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  openCommandPalette,
+  paletteRows,
+  renderApp,
+  showFileTreeIn,
+  unmountApps,
+} from "./testing.tsx";
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本"));
 
 afterEach(() => {
   unmountApps();
