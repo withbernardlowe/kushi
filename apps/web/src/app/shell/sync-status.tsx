@@ -53,7 +53,6 @@ export const SyncStatus = (props: {
     details.current = element;
     if (element === null) setOpen(false);
   }, []);
-  const closePopover = useCallback(() => details.current?.hidePopover(), []);
   const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
   // Read when the details open, so 上次同步 is current each time.
   const [openedAt, setOpenedAt] = useState(() => new Date());
@@ -72,27 +71,15 @@ export const SyncStatus = (props: {
         : { _tag: "Importing", ...importing };
   if (state === undefined) return null;
   const tone = syncTone(state);
-  /** What the details say; `close` closes what they are shown in. */
-  const contents = (close: () => void) =>
-    state._tag === "Importing" ? (
-      <ImportDetails state={state} />
-    ) : (
-      props.remote !== undefined && (
-        <SyncDetails
-          state={state}
-          vaultName={props.vaultName}
-          remote={props.remote}
-          now={openedAt}
-          {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
-          {...(props.activity === undefined ? {} : { activity: props.activity })}
-          onClose={close}
-          onOpenFile={(path) => {
-            close();
-            props.onOpenFile?.(path);
-          }}
-        />
-      )
-    );
+  const shown = {
+    state,
+    vaultName: props.vaultName,
+    remote: props.remote,
+    now: openedAt,
+    onOpenFile: props.onOpenFile,
+    ...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder }),
+    ...(props.activity === undefined ? {} : { activity: props.activity }),
+  };
   return (
     <>
       <button
@@ -123,7 +110,11 @@ export const SyncStatus = (props: {
       {inSheet ? (
         sheetOpen && (
           <BottomSheet {...sheetProps} label="同步狀態">
-            {(close) => <div className="sync-details-sheet">{contents(close)}</div>}
+            {(close) => (
+              <div className="sync-details-sheet">
+                <DetailsOf {...shown} onClose={close} />
+              </div>
+            )}
           </BottomSheet>
         )
       ) : (
@@ -136,7 +127,7 @@ export const SyncStatus = (props: {
           aria-label="同步狀態"
           onToggle={onToggle}
         >
-          {open && contents(closePopover)}
+          {open && <DetailsOf {...shown} onClose={() => details.current?.hidePopover()} />}
         </div>
       )}
     </>
@@ -149,6 +140,37 @@ export type ActivityOf = {
   readonly read: ReadActivity;
   /** The time now, which tells whether the latest entry was today. */
   readonly now: () => Date;
+};
+
+/** What the details say, in the popover and in the Bottom Sheet; `onClose` closes either. */
+const DetailsOf = ({
+  state,
+  remote,
+  onOpenFile,
+  ...props
+}: {
+  readonly state: SyncState;
+  readonly vaultName: string;
+  readonly remote: RemoteView | undefined;
+  readonly now: Date;
+  readonly activity?: ActivityOf;
+  readonly onAllowFolder?: () => void;
+  readonly onOpenFile: ((path: string) => void) | undefined;
+  readonly onClose: () => void;
+}) => {
+  if (state._tag === "Importing") return <ImportDetails state={state} />;
+  if (remote === undefined) return null;
+  return (
+    <SyncDetails
+      {...props}
+      state={state}
+      remote={remote}
+      onOpenFile={(path) => {
+        props.onClose();
+        onOpenFile?.(path);
+      }}
+    />
+  );
 };
 
 /** What the details say in `state`: a heading, the facts, and a note on what it means. */
