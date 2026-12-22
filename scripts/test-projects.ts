@@ -131,6 +131,8 @@ export const testProjects = <Provider, Commands, ServerPlugins>(
         retry,
         root: WEB_ROOT,
         include: BROWSER_TESTS,
+        // Empties localStorage before each test: files share a browser.
+        setupFiles: ["src/test-setup.ts"],
         exclude: [...configDefaults.exclude, PERF_TESTS],
         // A failed diff prints every line, not only the five around each
         // change: a flaky test's diagnostics (`signInProgress`, #174) are
