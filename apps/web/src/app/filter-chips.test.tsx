@@ -93,6 +93,8 @@ describe("the filter chips above the note list", () => {
     await expect.element(list()).toHaveTextContent("這裡沒有筆記。");
     expect(shown().count).toEqual(["含子目錄", "0 篇"]);
     unmountApps();
+    // Or the filter folder would be remembered.
+    localStorage.clear();
 
     await open(["圖片/地圖.png"]);
     await expect.element(list()).toHaveTextContent("還沒有筆記。");

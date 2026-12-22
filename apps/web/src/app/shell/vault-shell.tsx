@@ -17,6 +17,7 @@ import { useNotices } from "../notice/notices.ts";
 import { DropImport } from "../vault/drop-import.tsx";
 import { useExpandedFolders } from "../vault/expanded-folders.ts";
 import { FileTree } from "../vault/file-tree.tsx";
+import { useFilterFolder } from "../vault/filter-folder.ts";
 import {
   createImportRun,
   ImportRunContext,
@@ -78,7 +79,7 @@ export const VaultShell = (props: {
     switchView.current?.focus();
   };
   /** The filter folder (篩選目錄) the note list is narrowed to; undefined for the whole vault (全部). */
-  const [filterFolder, setFilterFolder] = useState<NotePath | undefined>(undefined);
+  const { filterFolder, choose, followMove } = useFilterFolder(props.vault.name);
   /** How the quick switcher is open: matching notes, or commands (the command palette). */
   const [switching, setSwitching] = useState<QuickSwitcherOpening | undefined>(undefined);
   const openSwitcher = useCallback(() => setSwitching({ mode: "notes" }), []);
@@ -245,10 +246,10 @@ export const VaultShell = (props: {
               </div>
               {sidebarView === "folders" ? (
                 <div className="sidebar-body">
-                  <FileTree folders={expandedFolders} />
+                  <FileTree folders={expandedFolders} onMoved={followMove} />
                 </div>
               ) : (
-                <NoteList filterFolder={filterFolder} onFilter={setFilterFolder} />
+                <NoteList filterFolder={filterFolder} onFilter={choose} />
               )}
               <div className="sidebar-foot">
                 <NewNoteEntry onNewNote={newNote} />
