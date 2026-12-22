@@ -30,7 +30,8 @@ export type NotePreviews = {
   readonly of: (path: NotePath) => ShownPreview | undefined;
   /**
    * The thumbnail (縮圖) of the first image of the note at `path`, as a URL;
-   * undefined when it has none, and until it is read.
+   * undefined when it has none, until it is read, and while it cannot be.
+   * The older image's stays only while the changed one's is being read.
    */
   readonly thumbnailOf: (path: NotePath) => string | undefined;
   /** Calls `listener` each time the preview or the thumbnail of `path` changes. Returns a function that unsubscribes. */
@@ -198,7 +199,13 @@ export const createNotePreviews = (
           paths.map(async (path) => {
             const version = listed.get(path);
             const found = await source.read(path, listed);
-            return [path, found && { value: found.url, version }] as const;
+            // Not to be had now: none until it is, as the one kept may be of an older image.
+            return [
+              path,
+              found === undefined
+                ? { value: undefined, version: undefined }
+                : { value: found.url, version },
+            ] as const;
           }),
         ),
       ),

@@ -3,7 +3,7 @@ import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { indexedDbThumbnailCache, type ThumbnailCache } from "../adapters/thumbnail-cache.ts";
 import { kushiServerAdapter } from "../adapters/kushi-server-vault.ts";
 import { memoryCache } from "../adapters/local-cache.ts";
-import type { Vault } from "@kushi/core/core/vault/index.ts";
+import type { Vault, VaultEntry } from "@kushi/core/core/vault/index.ts";
 import {
   createMemoryVault,
   type FileContent,
@@ -40,6 +40,13 @@ const newDevice = (): (() => ThumbnailCache) => {
   databases.push(name);
   return () => indexedDbThumbnailCache(name);
 };
+
+/**
+ * How long a poll waits for a thumbnail to come, go or change. In local mode
+ * the first needs a worker started and the image decoded and encoded in it:
+ * about 40 ms, but over 1 s on a busy machine, most of it in the worker.
+ */
+const DRAWN = { timeout: 5000 };
 
 const RED = solidPng(300, 200, [200, 30, 30]);
 const BLUE = solidPng(300, 200, [30, 30, 200]);
@@ -99,7 +106,7 @@ describe("the thumbnail of a note in the note list (縮圖)", () => {
         "附件/燈.png": BLUE,
       }),
     );
-    await expect.poll(() => colourOf(shownFor("展場平面圖"))).toBe("red");
+    await expect.poll(() => colourOf(shownFor("展場平面圖")), DRAWN).toBe("red");
     expect(previewsShown()).toEqual({
       展場平面圖: "入口左邊放大張的。",
       打包清單: "書分三箱裝。",
@@ -112,31 +119,46 @@ describe("the thumbnail of a note in the note list (縮圖)", () => {
 
   test("is not said by a screen reader", async () => {
     await open(vaultOf({ "a.md": "走道。\n![[a.png]]\n", "a.png": RED }));
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
     expect(shownFor("a")?.getAttribute("alt")).toBe("");
   });
 
   test("is not there, nor any room for it, when the image is missing or has none", async () => {
-    await open(
-      vaultOf({
-        "有圖.md": "一\n![[好的.png]]\n",
-        "沒有圖.md": "一\n",
-        "不存在.md": "一\n![[沒有這張.png]]\n",
-        "向量圖.md": "一\n![[圖.svg]]\n",
-        "壞掉的.md": "一\n![[壞掉的.png]]\n",
-        "好的.png": RED,
-        "圖.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
-        // A PNG as far as its first bytes tell.
-        "壞掉的.png": RED.slice(0, 40),
-      }),
-    );
-    await expect.poll(() => shownFor("有圖")).toBeDefined();
-    // Asked for in the order of the rows; what is broken is told so in the worker, as what is not.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const memory = vaultOf({
+      "慢的.md": "一\n![[慢的.png]]\n",
+      "沒有圖.md": "一\n",
+      "不存在.md": "一\n![[沒有這張.png]]\n",
+      "向量圖.md": "一\n![[圖.svg]]\n",
+      "壞掉的.md": "一\n![[壞掉的.png]]\n",
+      "慢的.png": BLUE,
+      "圖.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
+      // A PNG as far as its first bytes tell.
+      "壞掉的.png": RED.slice(0, 40),
+    });
+    const read: string[] = [];
+    const slow = Promise.withResolvers<void>();
+    await open({
+      ...memory,
+      readBytes: async (path) => {
+        read.push(path);
+        if (path === "慢的.png") await slow.promise;
+        return memory.readBytes(path);
+      },
+    });
+    await expect
+      .poll(() => read.toSorted(), DRAWN)
+      .toEqual(["圖.svg", "壞掉的.png", "慢的.png"].toSorted());
+    // Two images are read at once, and the slow one is one of them: another
+    // has its turn only once what came of each image before it is shown.
+    memory.writeOutside("好的.png", RED);
+    memory.writeOutside("有圖.md", "一\n![[好的.png]]\n");
+    comeBack();
+    await expect.poll(() => shownFor("有圖"), DRAWN).toBeDefined();
     const without = ["沒有圖", "不存在", "向量圖", "壞掉的"];
     expect(without.map(shownFor)).toEqual(without.map(() => undefined));
     expect(new Set(without.map(widthOf)).size).toBe(1);
     expect(widthOf("沒有圖")).toBeGreaterThan(widthOf("有圖") ?? Infinity);
+    slow.resolve();
   });
 
   test("is never of an image on the web, which is not asked for", async () => {
@@ -148,7 +170,7 @@ describe("the thumbnail of a note in the note list (縮圖)", () => {
         "a.png": RED,
       }),
     );
-    await expect.poll(() => colourOf(shownFor("都有"))).toBe("red");
+    await expect.poll(() => colourOf(shownFor("都有")), DRAWN).toBe("red");
     expect(shownFor("網路")).toBeUndefined();
     const asked = performance.getEntriesByType("resource").map((entry) => entry.name);
     expect(asked.filter((name) => name.includes("images.kushi.test"))).toEqual([]);
@@ -157,22 +179,43 @@ describe("the thumbnail of a note in the note list (縮圖)", () => {
   test("changes when the image at the path does", async () => {
     const vault = vaultOf({ "a.md": "一\n![[a.png]]\n", "a.png": RED });
     await open(vault);
-    await expect.poll(() => colourOf(shownFor("a"))).toBe("red");
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("red");
     vault.writeOutside("a.png", BLUE);
     comeBack();
-    await expect.poll(() => colourOf(shownFor("a"))).toBe("blue");
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("blue");
+  });
+
+  test("changes with the image where files are listed without a version", async () => {
+    const memory = vaultOf({ "a.md": "一\n![[a.png]]\n", "a.png": RED });
+    const unversioned = (entries: readonly VaultEntry[]): VaultEntry[] =>
+      entries.map((entry) => {
+        if (entry.kind === "folder") return { ...entry, children: unversioned(entry.children) };
+        const { version: _version, ...file } = entry;
+        return file;
+      });
+    await open({
+      ...memory,
+      listTree: async () => {
+        const tree = await memory.listTree();
+        return tree._tag === "Ok" ? ok(unversioned(tree.value)) : tree;
+      },
+    });
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("red");
+    memory.writeOutside("a.png", BLUE);
+    comeBack();
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("blue");
   });
 
   test("changes when the note's first image does", async () => {
     const vault = vaultOf({ "a.md": "一\n![[a.png]]\n", "a.png": RED, "b.png": BLUE });
     await open(vault);
-    await expect.poll(() => colourOf(shownFor("a"))).toBe("red");
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("red");
     vault.writeOutside("a.md", "一\n![[b.png]]\n![[a.png]]\n");
     comeBack();
-    await expect.poll(() => colourOf(shownFor("a"))).toBe("blue");
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("blue");
     vault.writeOutside("a.md", "一\n");
     comeBack();
-    await expect.poll(() => shownFor("a")).toBeUndefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeUndefined();
   });
 
   test("comes and goes with the image, the note left as it was", async () => {
@@ -182,10 +225,10 @@ describe("the thumbnail of a note in the note list (縮圖)", () => {
     expect(shownFor("a")).toBeUndefined();
     vault.writeOutside("附件/a.png", RED);
     comeBack();
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
     vault.deleteOutside("附件/a.png");
     comeBack();
-    await expect.poll(() => shownFor("a")).toBeUndefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeUndefined();
   });
 });
 
@@ -209,8 +252,8 @@ describe("without a server (本機模式)", () => {
       Array.from(document.querySelectorAll(".note-list-name"), (name) => name.textContent);
     await expect.poll(() => namesShown().length).toBeGreaterThan(0);
     const names = namesShown();
-    await expect.poll(() => shownFor(names[0] ?? "")).toBeDefined();
-    await expect.poll(() => shownFor(names[8] ?? "")).toBeDefined();
+    await expect.poll(() => shownFor(names[0] ?? ""), DRAWN).toBeDefined();
+    await expect.poll(() => shownFor(names[8] ?? ""), DRAWN).toBeDefined();
     const list = document.querySelector(".sidebar-body");
     const near = Math.ceil((2 * (list?.clientHeight ?? 0)) / 66) + 1;
     expect(near).toBeLessThan(names.length);
@@ -218,7 +261,7 @@ describe("without a server (本機模式)", () => {
     const last = namesShown().at(-1) ?? "";
     expect(shownFor(last)).toBeUndefined();
     list?.scrollTo(0, list.scrollHeight);
-    await expect.poll(() => shownFor(last)).toBeDefined();
+    await expect.poll(() => shownFor(last), DRAWN).toBeDefined();
     expect(most()).toBe(2);
   });
 
@@ -234,12 +277,12 @@ describe("without a server (本機模式)", () => {
       }),
     );
     await open(vault, device());
-    await expect.poll(() => shownFor("a")).toBeDefined();
-    await expect.poll(() => shownFor("b")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
+    await expect.poll(() => shownFor("b"), DRAWN).toBeDefined();
     await expect.poll(() => read.toSorted()).toEqual(["圖.png", "圖.svg"]);
     await open(vault, device());
-    await expect.poll(() => colourOf(shownFor("a"))).toBe("red");
-    await expect.poll(() => shownFor("b")).toBeDefined();
+    await expect.poll(() => colourOf(shownFor("a")), DRAWN).toBe("red");
+    await expect.poll(() => shownFor("b"), DRAWN).toBeDefined();
     expect(read).toHaveLength(2);
   });
 });
@@ -288,7 +331,9 @@ describe("on a Kushi server", () => {
       if (before._tag === "Err") return panic(`no ${path} on the server`);
       return memory.write(notePath(path), content, before.value.version);
     };
-    return { asked, read, state, visit, replace };
+    const create = (path: string, content: Uint8Array<ArrayBuffer>) =>
+      memory.create(notePath(path), content);
+    return { asked, read, state, visit, replace, create, make: memory.thumbnail };
   };
 
   const ONE = { "a.md": "一\n![[a.png]]\n", "a.png": RED };
@@ -302,40 +347,69 @@ describe("on a Kushi server", () => {
       "b.png": RED,
     });
     await visit();
-    await expect.poll(() => shownFor("a")).toBeDefined();
-    await expect.poll(() => shownFor("b")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
+    await expect.poll(() => shownFor("b"), DRAWN).toBeDefined();
     const first = srcOf("a");
     expect(srcOf("b")).toBe(first);
     // The image itself is not downloaded for it.
     expect(read).toEqual([]);
     const before = asked.length;
     await visit();
-    await expect.poll(() => srcOf("a")).toBe(first);
+    await expect.poll(() => srcOf("a"), DRAWN).toBe(first);
     state.offline = true;
     await visit();
-    await expect.poll(() => srcOf("a")).toBe(first);
+    await expect.poll(() => srcOf("a"), DRAWN).toBe(first);
     expect(asked).toHaveLength(before);
   });
 
   test("an image another device changes has its new thumbnail, its old one until then", async () => {
     const { visit, replace } = await onServer(ONE);
     await visit();
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
     const before = srcOf("a");
     await replace("a.png", BLUE);
-    await expect.poll(() => srcOf("a")).not.toBe(before);
+    await expect.poll(() => srcOf("a"), DRAWN).not.toBe(before);
     expect(srcOf("a")).toBeDefined();
+  });
+
+  test("an image changed whose new thumbnail cannot be made now has none, nor any room for it, until it can", async () => {
+    const { asked, state, visit, replace } = await onServer({ ...ONE, "b.md": "二\n" });
+    await visit();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
+    const before = srcOf("a");
+    const answered = Promise.withResolvers<void>();
+    state.answer = async () => {
+      await answered.promise;
+      return err(new ServerFailed(503));
+    };
+    await replace("a.png", BLUE);
+    await expect.poll(() => asked).toEqual(["a.png", "a.png"]);
+    // The old one, while the new one is asked for.
+    expect(srcOf("a")).toBe(before);
+    answered.resolve();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeUndefined();
+    expect(previewsShown()).toEqual({ a: "一", b: "二" });
+    expect(widthOf("a")).toBe(widthOf("b"));
+    state.answer = undefined;
+    comeBack();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
+    expect(srcOf("a")).not.toBe(before);
   });
 
   test("one never seen is not there offline, and comes once the server is back", async () => {
     const { state, visit } = await onServer(ONE);
-    state.answer = async () => err(new ServerUnreachable("offline"));
+    // The connection is lost as the thumbnail is asked for, and stays so.
+    state.answer = async () => {
+      state.offline = true;
+      return err(new ServerUnreachable("offline"));
+    };
     const vault = await visit();
     await expect.poll(() => previewsShown()["a"]).toBe("一");
     await expect.poll(vault.remote.online).toBe(false);
     expect(shownFor("a")).toBeUndefined();
     state.answer = undefined;
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    state.offline = false;
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
   });
 
   test("a server that cannot make one now is asked again later, the vault still online", async () => {
@@ -347,7 +421,7 @@ describe("on a Kushi server", () => {
     expect(shownFor("a")).toBeUndefined();
     state.answer = undefined;
     comeBack();
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
   });
 
   test("an image that never has one is not asked for again on a later visit", async () => {
@@ -357,10 +431,10 @@ describe("on a Kushi server", () => {
       "b.svg": "<svg/>",
     });
     await visit();
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
     await expect.poll(() => asked.toSorted()).toEqual(["a.png", "b.svg"]);
     await visit();
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
     expect(shownFor("b")).toBeUndefined();
     expect(asked).toHaveLength(2);
   });
@@ -378,15 +452,36 @@ describe("on a Kushi server", () => {
     expect(widthOf("a")).toBe(widthOf("b"));
     state.answer = undefined;
     await visit();
-    await expect.poll(() => shownFor("a")).toBeDefined();
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
   });
 
   test("a thumbnail the browser cannot draw is not there", async () => {
-    const { asked, state, visit } = await onServer(ONE);
-    state.answer = async () => ok({ content: new Uint8Array([1, 2, 3]), hash: "0" });
+    const slow = ["1", "2", "3", "4", "5"];
+    const { asked, state, visit, create, make } = await onServer({
+      ...ONE,
+      "z.md": "二\n![[z.png]]\n",
+      ...Object.fromEntries(
+        slow.flatMap((name): [string, string | Uint8Array<ArrayBuffer>][] => [
+          [`${name}.md`, `慢\n![[${name}.png]]\n`],
+          [`${name}.png`, RED],
+        ]),
+      ),
+    });
+    const held = Promise.withResolvers<void>();
+    state.answer = async (path) => {
+      if (path === "a.png") return ok({ content: new Uint8Array([1, 2, 3]), hash: "0" });
+      if (path !== "z.png") await held.promise;
+      return make(path);
+    };
     await visit();
-    await expect.poll(() => asked).toEqual(["a.png"]);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect
+      .poll(() => asked.toSorted())
+      .toEqual([...slow.map((name) => `${name}.png`), "a.png"]);
+    // Six are asked for at once, five of them slow: another has its turn
+    // only once what came of the one that cannot be drawn is shown.
+    await create("z.png", BLUE);
+    await expect.poll(() => shownFor("z"), DRAWN).toBeDefined();
     expect(shownFor("a")).toBeUndefined();
+    held.resolve();
   });
 });
