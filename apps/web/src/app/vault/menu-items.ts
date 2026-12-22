@@ -29,8 +29,8 @@ export type MenuActions = {
  * - the blank space (the root): 新增筆記、新增目錄
  * - and last, on a Kushi server, a folder's or file's integration key.
  *
- * Each item says itself whether it is off offline: renaming and moving
- * are; creating and deleting are not (ADR 0011).
+ * Each item says itself whether it is off: renaming and moving are when
+ * `renamingOff` says why, as offline; creating and deleting are not (ADR 0011).
  */
 export const menuGroups = (target: MenuTarget, actions: MenuActions): MenuGroup[] => {
   const creating: MenuItem[] = [];

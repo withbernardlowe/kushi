@@ -122,6 +122,11 @@ export interface RemoteStatus {
    * the vault as it opens now (open it in place of the one open now).
    */
   readonly stopSync?: (access: BrowserOfflineAccess) => AsyncResult<SyncedAdapter, StopSyncFailed>;
+  /**
+   * Whether the first sync with the folder on this computer is done; until
+   * then renaming and moving wait. Absent when the vault syncs to none.
+   */
+  readonly firstSyncDone?: () => boolean;
   /** How far the first download into the folder has gone; undefined when none is going on. */
   readonly download?: () => Progress | undefined;
   /** How far a sync into the folder after the first has gone; undefined when none is going on. */

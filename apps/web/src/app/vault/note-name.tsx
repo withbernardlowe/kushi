@@ -22,7 +22,7 @@ import { match } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useComingBack } from "./coming-back.ts";
 import { type NotMovedSaid, useMoveEntry } from "./moving.ts";
-import { showMovingWaits, useMovingWaits } from "./remote-status.ts";
+import { showRenamingOff, useRenamingOff } from "./remote-status.ts";
 import { problemText } from "./rename-box.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -31,8 +31,8 @@ import { useVaultListing } from "./vault-listing.ts";
 export type NoteNameHandle = {
   /**
    * Focuses the note name, the caret at its end: ↑ from the note's first
-   * row. Returns whether it took the focus: offline on a remote vault it
-   * cannot be edited, and does not.
+   * row. Returns whether it took the focus: while renaming is off
+   * (`renamingOff`) it cannot be edited, and does not.
    */
   readonly focusAtEnd: () => boolean;
 };
@@ -59,7 +59,8 @@ const selectIn = (element: HTMLElement, all: boolean) => {
  * does nothing, and leaving it leaves the name as it was. A name found taken
  * only by the move (made outside Kushi since the vault was listed) is said
  * the same way; a note found gone says so as coming back to Kushi does.
- * Offline on a remote vault it cannot be changed (ADR 0011).
+ * While renaming is off (`renamingOff`), as offline on a remote vault, it
+ * cannot be changed (ADR 0011).
  */
 export const NoteName = (props: {
   readonly path: NotePath;
@@ -72,7 +73,7 @@ export const NoteName = (props: {
   const listing = useVaultListing();
   const tree = useSyncExternalStore(listing.subscribe, listing.tree);
   const moveEntry = useMoveEntry();
-  const movingWaits = useMovingWaits();
+  const off = useRenamingOff(path);
   const notices = useNotices();
   const comingBack = useComingBack();
   const { openNotes } = useSaving();
@@ -105,13 +106,13 @@ export const NoteName = (props: {
     props.ref,
     () => ({
       focusAtEnd: () => {
-        if (field.current === null || movingWaits) return false;
+        if (field.current === null || off !== undefined) return false;
         field.current.focus();
         selectIn(field.current, false);
         return true;
       },
     }),
-    [movingWaits],
+    [off],
   );
 
   // 改名, and a note just created to be named, edit the name, all of it selected (`OpenNotes.editName`).
@@ -188,12 +189,12 @@ export const NoteName = (props: {
           aria-label="筆記名稱"
           aria-invalid={problem !== undefined}
           aria-describedby={problem === undefined ? undefined : messageId}
-          contentEditable={movingWaits ? false : "plaintext-only"}
+          contentEditable={off === undefined ? "plaintext-only" : false}
           suppressContentEditableWarning
           spellCheck={false}
           translate="no"
           onClick={() => {
-            if (movingWaits) showMovingWaits(notices);
+            if (off !== undefined) showRenamingOff(notices, off);
           }}
           onInput={(event) => setTyped(event.currentTarget.textContent)}
           onKeyDown={(event) => {

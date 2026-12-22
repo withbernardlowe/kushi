@@ -191,7 +191,9 @@ export type ServerLinkedMove = {
   /** Every file that moves, old path to new: one file, or all of a folder's. */
   readonly moves: Moves;
   /** Renames on the server, rewriting the links there (the adapter's capability). */
-  readonly renameWithLinks: () => ReturnType<ExtendedCapabilities["renameWithLinks"]>;
+  readonly renameWithLinks: (
+    beforeMove: () => Promise<void>,
+  ) => ReturnType<ExtendedCapabilities["renameWithLinks"]>;
   /** The editor on the note at a path, if one is open. */
   readonly editorAt: (path: NotePath) => OpenNote | undefined;
 };
@@ -209,12 +211,15 @@ export const moveOnServerRewritingLinks = async (
   linked: ServerLinkedMove,
 ): AsyncResult<Rewritten, ServerMoveError> => {
   const { files, moves, editorAt } = linked;
-  const movingEditors = [...moves.keys()].flatMap((from) => {
-    const editor = editorAt(from);
-    return editor === undefined ? [] : [{ from, to: moves.get(from) ?? from, editor }];
+  let movingEditors: readonly { readonly to: NotePath; readonly editor: OpenNote }[] = [];
+  let resumes: readonly (() => void)[] = [];
+  const renamed = await linked.renameWithLinks(async () => {
+    movingEditors = [...moves].flatMap(([from, to]) => {
+      const editor = editorAt(from);
+      return editor === undefined ? [] : [{ to, editor }];
+    });
+    resumes = await Promise.all(movingEditors.map(({ editor }) => editor.hold()));
   });
-  const resumes = await Promise.all(movingEditors.map(({ editor }) => editor.hold()));
-  const renamed = await linked.renameWithLinks();
   if (renamed._tag === "Ok") {
     const plan = { before: files, after: filesAfterMoves(files, moves), moves };
     const notes = files.targets.map((target) => target.path).filter(isNote);

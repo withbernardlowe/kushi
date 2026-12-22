@@ -1418,8 +1418,9 @@ export const kushiServerAdapter = (
         const moved = await move(from, to, { links: "keep" });
         return moved._tag === "Err" ? moved : ok(undefined);
       },
-      renameWithLinks: async (from, to) => {
+      renameWithLinks: async (from, to, beforeMove) => {
         if (!online) return offlineMove();
+        await beforeMove?.();
         const moved = await move(from, to, { links: "rewrite" });
         return moved._tag === "Err"
           ? moved
