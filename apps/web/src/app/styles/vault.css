@@ -407,7 +407,7 @@
    count. In line with the text of the rows below. */
 .note-list-head {
   flex: none;
-  padding: var(--space-1) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 /* FilterChips: the path to the filter folder, then the folders right in it. */
@@ -417,7 +417,7 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   margin: 0;
-  padding: 0;
+  padding: 0 var(--space-2);
   list-style: none;
   font: var(--ui-section);
 
@@ -432,6 +432,7 @@
 .filter-chips-path > li:not(:last-child) {
   display: flex;
   align-items: center;
+  gap: var(--space-1);
 
   &::after {
     content: "›" / "";
@@ -441,8 +442,9 @@
 
 /* Two rows of chips at most; the others are scrolled to. */
 .filter-chips-subfolders {
+  gap: var(--chip-gap);
   /* allow-px: the chips' borders. */
-  max-block-size: calc(2 * (1lh + 2 * var(--space-1) + 2px) + var(--space-1));
+  max-block-size: calc(2 * (1lh + 2 * var(--chip-padding-block) + 2px) + var(--chip-gap));
   overflow-y: auto;
   /* It comes to rest on whole rows, from the keyboard too. */
   scroll-snap-type: y mandatory;
@@ -464,9 +466,9 @@
 .filter-chip {
   display: block;
   max-inline-size: 100%;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--chip-padding-block) var(--chip-padding-inline);
   border: 1px solid transparent;
-  border-radius: var(--radius-item);
+  border-radius: var(--radius-chip);
   background: none;
   font: inherit;
   color: var(--ink-muted);
@@ -486,6 +488,7 @@
   /* A folder to go down to: outlined, on one line. */
   .filter-chips-subfolders & {
     border-color: var(--line-strong);
+    color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

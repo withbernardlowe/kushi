@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
@@ -140,6 +141,21 @@ describe("the filter chips above the note list", () => {
 describe("the filter chips' layout", () => {
   const height = (element: Element | null | undefined) =>
     element?.getBoundingClientRect().height ?? Number.NaN;
+
+  test("both rows start where the text of the caption, the count and the group titles does", async () => {
+    await open(FILES);
+    await expect.element(subfolder("圖片")).toBeVisible();
+    const textLeft = (selector: string) => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(selector) ?? panic(`no ${selector}`));
+      return range.getBoundingClientRect().left;
+    };
+    const left = textLeft(".filter-chips-caption");
+    expect(textLeft(".note-list-count")).toBeCloseTo(left, 0);
+    expect(textLeft(".note-list-heading")).toBeCloseTo(left, 0);
+    expect(segment("全部").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+    expect(subfolder("圖片").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+  });
 
   test("many subfolders take two rows, the others scrolled to", async () => {
     await open(Array.from({ length: 40 }, (_, index) => `目錄 ${index + 1}/筆記.md`));
