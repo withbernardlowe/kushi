@@ -2,7 +2,7 @@ import { Outlet, useNavigate, useParams, useRouteContext } from "@tanstack/react
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
-  foldersAbove,
+  foldersTo,
   isNote,
   type NotePath,
   parseNotePath,
@@ -91,7 +91,7 @@ export const VaultShell = (props: {
     flushSync(() => {
       if (!sidebarOpen) toggleSidebar();
       setSidebarView("folders");
-      expandedFolders.expand([...foldersAbove(folder), folder]);
+      expandedFolders.expand(foldersTo(folder));
     });
     fileTree.current?.focusRow(folder);
   };
