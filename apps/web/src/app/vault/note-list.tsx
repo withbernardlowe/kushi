@@ -31,8 +31,9 @@ const BATCH = 60;
 
 const MINUTE_MS = 60_000;
 
-/** What the list shows until the vault is first listed. */
-const NOTHING_LISTED: readonly NoteListFile[] = [];
+/** What the list is made from until the vault is first listed. */
+const NO_FILES: readonly NoteListFile[] = [];
+const NO_FOLDERS: readonly NotePath[] = [];
 
 /**
  * The time now, for `files`: read again whenever they change, and as each
@@ -116,9 +117,19 @@ export const NoteList = () => {
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw ?? "");
   const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
+  const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
   const failed = useSyncExternalStore(listing.subscribeNoteListFiles, listing.failed);
   const now = useNow(clock, files);
-  const groups = useMemo(() => noteList({ files: files ?? NOTHING_LISTED, now }), [files, now]);
+  const { groups } = useMemo(
+    () =>
+      noteList({
+        files: files ?? NO_FILES,
+        folders: folders ?? NO_FOLDERS,
+        filterFolder: undefined,
+        now,
+      }),
+    [files, folders, now],
+  );
   const paths = groups.flatMap((group) => group.notes.map((note) => note.path));
   const [count, setCount] = useState(BATCH);
   /** The row last focused: the Tab stop while it is listed. */

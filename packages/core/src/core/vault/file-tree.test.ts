@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { childPath, entriesIn, type VaultEntry, visibleTree } from "./index.ts";
+import { childPath, entriesIn, foldersIn, type VaultEntry, visibleTree } from "./index.ts";
 
 const file = (path: string): VaultEntry => ({
   kind: "file",
@@ -112,4 +112,9 @@ describe("what is in a folder of the tree", () => {
     expect(entriesIn(tree, childPath(undefined, "c.md"))).toEqual([]);
     expect(entriesIn(tree, childPath(undefined, "日記/新"))).toEqual([]);
   });
+});
+
+test("every folder of the tree is found, each before those in it", () => {
+  const tree = [folder("a", [folder("a/b", [folder("a/b/c", [])])]), folder("d", []), file("e.md")];
+  expect(foldersIn(tree)).toEqual(["a", "a/b", "a/b/c", "d"]);
 });

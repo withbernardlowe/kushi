@@ -64,3 +64,15 @@ test("a listing started after a note is written gives the vault's own time", asy
   await listing.list();
   expect(modifiedAt()).toEqual([1]);
 });
+
+test("the folders are every one of the vault, those with no notes included", async () => {
+  const vault = createMemoryVault({
+    name: "v",
+    files: { "a/b/c.md": "", "圖片/d.png": "" },
+    folders: ["空的"],
+  });
+  const listing = createVaultListing(vault);
+  expect(listing.folders()).toBeUndefined();
+  await listing.list();
+  expect(listing.folders()?.toSorted()).toEqual(["a", "a/b", "圖片", "空的"].toSorted());
+});

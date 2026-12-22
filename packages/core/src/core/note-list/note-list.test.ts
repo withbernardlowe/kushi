@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { childPath } from "../vault/index.ts";
+import { childPath, filesIn, foldersIn, type NotePath, type VaultEntry } from "../vault/index.ts";
 import { noteList, type NoteListFile } from "./index.ts";
 
 /** Thursday 10 December 2026, 15:30 local time. */
@@ -10,8 +10,12 @@ const file = (path: string, modified: Date | undefined): NoteListFile => ({
   modifiedAt: modified?.getTime(),
 });
 
-const pathsOf = (files: readonly NoteListFile[], now = NOW): string[] =>
-  noteList({ files, now }).flatMap((group) => group.notes.map((note) => note.path));
+/** The note list of the whole vault, or of what is under `filterFolder`. */
+const listOf = (files: readonly NoteListFile[], filterFolder?: NotePath, now = NOW) =>
+  noteList({ files, folders: [], filterFolder, now });
+
+const pathsOf = (files: readonly NoteListFile[], filterFolder?: NotePath): string[] =>
+  listOf(files, filterFolder).groups.flatMap((group) => group.notes.map((note) => note.path));
 
 describe("the notes listed", () => {
   test("come last modified first, whatever order and folder the files are in", () => {
@@ -54,7 +58,10 @@ describe("the notes listed", () => {
 
 /** Each group's title with the paths of its notes. */
 const groupsOf = (files: readonly NoteListFile[], now = NOW): [string, string[]][] =>
-  noteList({ files, now }).map(({ title, notes }) => [title, notes.map(({ path }) => path)]);
+  listOf(files, undefined, now).groups.map(({ title, notes }) => [
+    title,
+    notes.map(({ path }) => path),
+  ]);
 
 describe("the groups", () => {
   test("are today, yesterday, the past 7 days, this month, this year and earlier, in that order", () => {
@@ -197,7 +204,7 @@ describe("the groups", () => {
 
 /** The time shown on a note modified at `modified`. */
 const timeOf = (modified: Date | undefined, now = NOW): string | undefined =>
-  noteList({ files: [file("a.md", modified)], now })[0]?.notes[0]?.time;
+  listOf([file("a.md", modified)], undefined, now).groups[0]?.notes[0]?.time;
 
 describe("the time shown", () => {
   test("is 剛剛 until a minute has passed", () => {
@@ -255,5 +262,117 @@ describe("the time shown", () => {
 
   test("is left out when it is not known", () => {
     expect(timeOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("with a filter folder", () => {
+  const at = new Date(2026, 11, 10, 9, 0);
+  const projects = childPath(undefined, "projects");
+
+  test("the notes are those under it at every level, in the same order and groups", () => {
+    const { groups } = listOf(
+      [
+        file("projects/搬家/紙箱/a.md", new Date(2024, 2, 1)),
+        file("projects/b.md", new Date(2026, 11, 10, 9, 30)),
+        file("日誌/c.md", new Date(2026, 11, 10, 15, 0)),
+        file("projects/搬家/d.md", new Date(2026, 11, 10, 14, 30)),
+        file("e.md", at),
+      ],
+      projects,
+    );
+    expect(groups).toEqual([
+      {
+        title: "今天",
+        notes: [
+          { path: "projects/搬家/d.md", time: "1 小時" },
+          { path: "projects/b.md", time: "6 小時" },
+        ],
+      },
+      { title: "更早", notes: [{ path: "projects/搬家/紙箱/a.md", time: "2024/3" }] },
+    ]);
+  });
+
+  test("a folder or note beside it whose name starts the same is not in it", () => {
+    expect(
+      pathsOf(
+        [file("projects/a.md", at), file("projects-old/b.md", at), file("projects.md", at)],
+        projects,
+      ),
+    ).toEqual(["projects/a.md"]);
+  });
+
+  test("the count is of the notes under it at every level, no other file and none in a dot folder", () => {
+    const files = [
+      file("projects/a.md", at),
+      file("projects/搬家/b.md", new Date(2024, 2, 1)),
+      file("projects/搬家/平面圖.png", at),
+      file("projects/.obsidian/c.md", at),
+      file("d.md", at),
+    ];
+    expect(listOf(files, projects).count).toBe(2);
+    expect(listOf(files).count).toBe(3);
+    expect(listOf(files, childPath(undefined, "空的")).count).toBe(0);
+  });
+
+  test("its path starts at 全部, the whole vault, and ends with it, however deep", () => {
+    const pathOf = (filterFolder?: NotePath) => listOf([], filterFolder).path;
+    const all = { name: "全部", folder: undefined };
+    expect(pathOf()).toEqual([all]);
+    expect(pathOf(projects)).toEqual([all, { name: "projects", folder: "projects" }]);
+    expect(pathOf(childPath(projects, "搬家/2026/紙箱/第 2 箱/雜物"))).toEqual([
+      all,
+      { name: "projects", folder: "projects" },
+      { name: "搬家", folder: "projects/搬家" },
+      { name: "2026", folder: "projects/搬家/2026" },
+      { name: "紙箱", folder: "projects/搬家/2026/紙箱" },
+      { name: "第 2 箱", folder: "projects/搬家/2026/紙箱/第 2 箱" },
+      { name: "雜物", folder: "projects/搬家/2026/紙箱/第 2 箱/雜物" },
+    ]);
+  });
+
+  test("its subfolders are those right in it, in natural order, dot folders left out", () => {
+    const folders = [
+      "projects",
+      "projects/第 10 次",
+      "projects/第 2 次",
+      "projects/第 2 次/照片",
+      "projects/.obsidian",
+      "projects-old",
+      "projects-old/舊的",
+      "日誌",
+      ".trash",
+    ].map((path) => childPath(undefined, path));
+    const subfoldersOf = (filterFolder?: NotePath) =>
+      noteList({ files: [], folders, filterFolder, now: NOW }).subfolders;
+    expect(subfoldersOf(projects)).toEqual([
+      { name: "第 2 次", folder: "projects/第 2 次" },
+      { name: "第 10 次", folder: "projects/第 10 次" },
+    ]);
+    expect(
+      subfoldersOf()
+        .map(({ name }) => name)
+        .toSorted(),
+    ).toEqual(["projects", "projects-old", "日誌"].toSorted());
+    expect(subfoldersOf(childPath(projects, "第 2 次/照片"))).toEqual([]);
+  });
+
+  test("a subfolder with no notes, or with nothing in it, is there too", () => {
+    const tree: readonly VaultEntry[] = [
+      {
+        kind: "folder",
+        name: "圖片",
+        path: childPath(undefined, "圖片"),
+        children: [{ kind: "file", name: "a.png", path: childPath(undefined, "圖片/a.png") }],
+      },
+      { kind: "folder", name: "空的", path: childPath(undefined, "空的"), children: [] },
+    ];
+    const { subfolders, count } = noteList({
+      files: filesIn(tree),
+      folders: foldersIn(tree),
+      filterFolder: undefined,
+      now: NOW,
+    });
+    expect(subfolders.map(({ name }) => name).toSorted()).toEqual(["圖片", "空的"].toSorted());
+    expect(count).toBe(0);
   });
 });
