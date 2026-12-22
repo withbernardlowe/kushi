@@ -1,11 +1,11 @@
-import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId } from "react";
 import { type CommandName, commandTitle, shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
 import type { CommandActions } from "./commands.ts";
 import { MenuList, type MenuListItem } from "./menu-list.tsx";
-import { usePhoneLayout } from "./phone-layout.ts";
 import { useMenuButton } from "./use-menu-button.ts";
+import { useSheetButton } from "./use-sheet-button.ts";
 
 /** A menu item and what it does: a command, or another action. */
 type ActionItem = MenuListItem & { readonly run?: () => void };
@@ -17,8 +17,8 @@ type ActionItem = MenuListItem & { readonly run?: () => void };
  * with no action now is left out, as the command palette leaves it out; one
  * that is off (`OffWithReason`) is listed off, its reason under the items. The menu is
  * a popover the button toggles: it closes on Esc, on a click outside, and
- * once an item is chosen. With a `sheetTitle`, the phone layout has the same
- * items in a Bottom Sheet instead.
+ * once an item is chosen. The phone layout has the same items in a Bottom
+ * Sheet instead.
  */
 export const MenuButton = (props: {
   /** The commands listed, in groups, in this order, where they have an action. */
@@ -36,6 +36,8 @@ export const MenuButton = (props: {
   readonly label?: string;
   /** The button's tooltip. */
   readonly title?: string;
+  /** The Bottom Sheet's accessible name. */
+  readonly sheetLabel: string;
   /** What the items act on, the note's name, say: the line at the top of the Bottom Sheet. */
   readonly sheetTitle?: string;
   /** What the button shows. */
@@ -43,13 +45,9 @@ export const MenuButton = (props: {
 }) => {
   const triggerId = useId();
   const { close, buttonProps, menuProps } = useMenuButton();
-  const phone = usePhoneLayout();
-  const inSheet = phone && props.sheetTitle !== undefined;
-  const ownRef = useRef<HTMLButtonElement>(null);
-  const button = props.buttonRef ?? ownRef;
-  const [sheetOpen, setSheetOpen] = useState(false);
-  // Out of the phone layout with the sheet open: it is gone, and stays gone when back.
-  if (sheetOpen && !inSheet) setSheetOpen(false);
+  const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton(
+    props.buttonRef,
+  );
 
   /** The item for `command`; none when it is not there now. */
   const itemOf = (command: CommandName): ActionItem[] => {
@@ -77,24 +75,13 @@ export const MenuButton = (props: {
         className={props.className}
         aria-label={props.label}
         title={props.title}
-        {...(inSheet
-          ? {
-              "aria-haspopup": "dialog",
-              "aria-expanded": sheetOpen,
-              onClick: () => setSheetOpen(true),
-            }
-          : buttonProps)}
+        {...(inSheet ? sheetButtonProps : buttonProps)}
       >
         {props.children}
       </button>
       {inSheet ? (
         sheetOpen && (
-          <BottomSheet
-            label={props.label ?? props.sheetTitle}
-            title={props.sheetTitle}
-            opener={button}
-            onClose={() => setSheetOpen(false)}
-          >
+          <BottomSheet {...sheetProps} label={props.sheetLabel} title={props.sheetTitle}>
             {(closeSheet) => (
               <MenuList
                 groups={groups}

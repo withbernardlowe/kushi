@@ -16,6 +16,7 @@ import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
 import type { AppRouterContext } from "../router.tsx";
+import { useVisibleArea } from "../shell/visible-area.ts";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
 import { runningBuild } from "../update/running-build.ts";
@@ -215,6 +216,7 @@ const Workspace = () => {
   const [generation, setGeneration] = useState(0);
   const ready = state._tag === "Ready" ? state : undefined;
   const autosaves = ready?.autosaves;
+  useVisibleArea();
   useSaveOnLeaving(autosaves);
   useCheckOnComingBack(ready?.comingBack);
   useRecentListed(ready?.listing, ready?.recentNotes);

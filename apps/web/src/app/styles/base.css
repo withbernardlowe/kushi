@@ -222,6 +222,14 @@ body {
   }
 }
 
+/* On a phone it keeps to what is above the keyboard. */
+@media (width < 720px) {
+  .dialog:modal {
+    inset-block: var(--visible-top) calc(100% - var(--visible-top) - var(--visible-height));
+    max-block-size: calc(var(--visible-height) - 2 * var(--space-4));
+  }
+}
+
 .dialog-title {
   margin: 0 0 var(--space-3);
   font: var(--ui-body);

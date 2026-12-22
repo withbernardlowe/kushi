@@ -41,6 +41,7 @@ const STYLE = `
     "Noto Sans JP Variable", monospace;
   --ui-body: 400 13px/20px var(--font-sans);
   --ui-section: 400 12px/16px var(--font-sans);
+  --ui-touch: 400 16px/24px var(--font-sans);
   --note-body: 350 16px/1.7 var(--font-sans);
   --note-h1: 700 25.6px/1.3 var(--font-sans);
   --note-h2: 700 20.8px/1.3 var(--font-sans);
@@ -52,6 +53,7 @@ body {
   color: var(--ink);
   font: var(--note-body);
   text-autospace: normal;
+  overflow-wrap: anywhere;
 }
 main { max-width: 36em; margin: 0 auto; padding: 48px 24px; }
 h1 { font: var(--note-h1); margin: 0 0 16px; }
@@ -162,6 +164,12 @@ pre {
   overflow-x: auto;
 }
 pre code { font-size: inherit; white-space: pre; }
+@media (width < 720px) { main { padding: 24px 16px; } }
+@media (pointer: coarse) {
+  button { font: var(--ui-touch); min-height: 44px; padding-inline: 16px; }
+  input:not([type="radio"], [type="checkbox"]) { font: var(--ui-touch); min-height: 44px; }
+  label.choice { font: var(--ui-touch); min-height: 44px; }
+}
 `;
 
 // Browser code shared by the three pages. Plain JavaScript in a string: the

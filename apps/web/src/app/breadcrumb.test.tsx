@@ -372,7 +372,7 @@ describe("the breadcrumb", () => {
   });
 
   test("too long, is cut with …, the whole path in its title; tabbing to a folder cut off shows it", async () => {
-    await page.viewport(700, 600);
+    await page.viewport(740, 600);
     const deep = `${Array.from({ length: 12 }, (_, index) => `很深的目錄 ${index + 1}`).join("/")}/筆記.md`;
     await openVaultOf([deep], `/n/${deep}`);
     await expect.element(segment("很深的目錄 1")).toBeVisible();

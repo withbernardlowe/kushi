@@ -8,8 +8,10 @@ import type {
 } from "../../adapters/vault-source.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalCopyRecord } from "../../adapters/local-copy-memory.ts";
-import { moveFocus } from "../shell/menu.ts";
+import { BottomSheet } from "../shell/bottom-sheet.tsx";
+import { MenuList } from "../shell/menu-list.tsx";
 import { useMenuButton } from "../shell/use-menu-button.ts";
+import { useSheetButton } from "../shell/use-sheet-button.ts";
 import { MoreIcon } from "../icons.tsx";
 import { agoLabel } from "../shell/sync-state.ts";
 import { OfflineAccessDialog } from "../shell/offline-access-dialog.tsx";
@@ -76,6 +78,17 @@ type VaultListProps = {
 type Form = "connect" | "create" | undefined;
 
 /**
+ * What to do with no vault listed yet. A browser that cannot open folders
+ * hears of the server; of folders only where there is no server either.
+ */
+const firstStepText = (canOpenFolders: boolean, hasServer: boolean): string => {
+  if (canOpenFolders) return "選一個裝 Markdown 檔案的目錄當作筆記庫。";
+  return hasServer
+    ? "登入你的 Kushi 伺服器，打開那裡的筆記庫。"
+    : "這個瀏覽器不能開啟電腦上的目錄。請改用 Chrome 或 Edge。";
+};
+
+/**
  * The vault list (VaultList in docs/design-system.md): the whole screen,
  * before a vault is open or from 切換筆記庫…. The folders on this computer,
  * then the vaults on the Kushi server signed in to, each row saying how
@@ -85,11 +98,10 @@ export const VaultListScreen = (props: VaultListProps) => {
   const { list, server } = props;
   const [form, setForm] = useState<Form>(undefined);
   const [settingAccess, setSettingAccess] = useState<ServerVaultRow | undefined>(undefined);
-  const nothingYet = list.canOpenFolders && list.folders.length === 0 && list.server === undefined;
+  const nothingYet = list.folders.length === 0 && list.server === undefined;
   return (
     <div className="vault-list">
-      {!list.canOpenFolders && <p>這個瀏覽器不能開啟電腦上的目錄。請改用 Chrome 或 Edge。</p>}
-      {nothingYet && <p>選一個裝 Markdown 檔案的目錄當作筆記庫。</p>}
+      {nothingYet && <p>{firstStepText(list.canOpenFolders, server !== undefined)}</p>}
       {list.folders.length > 0 && (
         <Group heading="這台電腦上的目錄">
           <ul className="vault-list-rows">
@@ -264,58 +276,70 @@ const Row = (props: {
         </span>
       </button>
       {onOfflineAccess !== undefined && (
-        <RowMenu onOpen={props.onOpen} onOfflineAccess={onOfflineAccess} />
+        <RowMenu name={props.name} onOpen={props.onOpen} onOfflineAccess={onOfflineAccess} />
       )}
     </li>
   );
 };
 
-/** A row's ⋯ menu (Menu in docs/design-system.md), as the top bar's works. */
-const RowMenu = (props: { readonly onOpen: () => void; readonly onOfflineAccess: () => void }) => {
+/**
+ * A row's ⋯ menu (Menu in docs/design-system.md), as the top bar's works; in
+ * the phone layout a Bottom Sheet under the vault's name.
+ */
+const RowMenu = (props: {
+  readonly name: string;
+  readonly onOpen: () => void;
+  readonly onOfflineAccess: () => void;
+}) => {
   const triggerId = useId();
   const { close, buttonProps, menuProps } = useMenuButton();
+  const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
 
-  const choose = (action: () => void) => () => {
-    action();
-    close();
-  };
-
+  const groups = [
+    [
+      { label: "打開", run: props.onOpen },
+      { label: "離線存取…", run: props.onOfflineAccess },
+    ],
+  ];
   return (
     <>
       <button
+        ref={button}
         type="button"
         id={triggerId}
         className="vault-list-more"
         aria-label="更多"
-        {...buttonProps}
+        {...(inSheet ? sheetButtonProps : buttonProps)}
       >
         <MoreIcon />
       </button>
-      <div {...menuProps} className="menu">
-        <div
-          focusgroup="menu nomemory"
-          role="menu"
-          aria-labelledby={triggerId}
-          onKeyDown={moveFocus}
-        >
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={choose(props.onOpen)}
-          >
-            打開
-          </button>
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={choose(props.onOfflineAccess)}
-          >
-            離線存取…
-          </button>
+      {inSheet ? (
+        sheetOpen && (
+          <BottomSheet {...sheetProps} label="更多" title={props.name}>
+            {(closeSheet) => (
+              <MenuList
+                groups={groups}
+                labelledBy={triggerId}
+                onChoose={(item) => {
+                  closeSheet();
+                  item.run();
+                }}
+              />
+            )}
+          </BottomSheet>
+        )
+      ) : (
+        <div {...menuProps} className="menu">
+          <MenuList
+            groups={groups}
+            labelledBy={triggerId}
+            onChoose={(item) => {
+              item.run();
+              close();
+            }}
+          />
         </div>
-      </div>
+      )}
     </>
   );
 };

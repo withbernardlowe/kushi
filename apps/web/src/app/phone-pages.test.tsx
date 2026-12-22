@@ -353,6 +353,35 @@ describe("what a finger needs", () => {
       expect(document.documentElement.scrollWidth).toBe(width);
     },
   );
+
+  test.runIf(inChromium).each([390, 320])(
+    "at %ipx the vault menu and the search fit the window",
+    async (width) => {
+      await showOnPhone(width, 640);
+      await emulateTouchScreen();
+      await openVaultOf(FILES);
+      const fits = (dialog: Element) => {
+        const { left, right } = dialog.getBoundingClientRect();
+        expect({ left, right }).toEqual({ left: 0, right: width });
+        expect(dialog.scrollWidth).toBe(width);
+        for (const each of dialog.querySelectorAll("button, [role=menuitem]")) {
+          expect(each.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+        }
+        expect(document.documentElement.scrollWidth).toBe(width);
+      };
+      await userEvent.click(vaultMenu());
+      const sheet = page.getByRole("dialog", { name: "筆記庫選單" });
+      await expect.element(sheet).toBeVisible();
+      fits(sheet.element());
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(row("想法"));
+      await expect.element(noteName("想法")).toBeVisible();
+      await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+      const search = page.getByRole("dialog", { name: "快速切換" });
+      await expect.element(search.getByRole("button", { name: "取消" })).toBeVisible();
+      fits(search.element());
+    },
+  );
 });
 
 describe("crossing 720px", () => {

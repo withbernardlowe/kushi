@@ -19,13 +19,15 @@ import { match } from "@kushi/core/lib/result/index.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
+import { BottomSheet } from "./bottom-sheet.tsx";
 import { FolderMenu } from "./folder-menu.tsx";
 import { useMenuButton } from "./use-menu-button.ts";
+import { useSheetButton } from "./use-sheet-button.ts";
 
 /**
  * A folder in the breadcrumb: a button and the menu it opens, with what is
- * in the folder. A folder no longer in the vault opens none, and closes the
- * one open.
+ * in the folder, a Bottom Sheet in the phone layout. A folder no longer in
+ * the vault opens none, and closes the one open.
  */
 const BreadcrumbFolder = (props: {
   readonly folder: NotePath;
@@ -36,17 +38,33 @@ const BreadcrumbFolder = (props: {
   readonly children?: ReactNode;
 }) => {
   const name = nameOf(props.folder);
-  const button = useRef<HTMLButtonElement>(null);
   const listing = useVaultListing();
   const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
   const gone = folders !== undefined && !folders.includes(props.folder);
   const { open, close, buttonProps, menuProps } = useMenuButton({ canOpen: !gone });
+  const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
+  const closeSheet = sheetProps.onClose;
   useLayoutEffect(() => {
-    if (!open || !gone) return;
+    if (!gone || !(open || sheetOpen)) return;
     close();
+    closeSheet();
     // The item that had the focus is gone with the folder.
     if (document.activeElement === document.body) button.current?.focus();
-  }, [open, gone, close]);
+  });
+  /** What is in the folder; `closeMenu` closes what it is shown in, the focus back on the button. */
+  const menu = (closeMenu: () => void) => (
+    <FolderMenu
+      folder={props.folder}
+      current={props.current}
+      inSheet={inSheet}
+      onChoose={closeMenu}
+      onBrowse={(folder) => {
+        // Closing gives the focus back to the button, so it comes first.
+        closeMenu();
+        props.onBrowse(folder);
+      }}
+    />
+  );
   return (
     <>
       <button
@@ -54,29 +72,24 @@ const BreadcrumbFolder = (props: {
         type="button"
         className="breadcrumb-folder"
         aria-label={`打開${name}的選單`}
-        {...buttonProps}
+        {...(inSheet ? sheetButtonProps : buttonProps)}
       >
         {props.children ?? name}
       </button>
-      <div
-        {...menuProps}
-        className="menu folder-menu"
-        // Or the breadcrumb's own would show over the menu.
-        title=""
-      >
-        {open && (
-          <FolderMenu
-            folder={props.folder}
-            current={props.current}
-            onChoose={close}
-            onBrowse={(folder) => {
-              // Closing gives the focus back to the button, so it comes first.
-              close();
-              props.onBrowse(folder);
-            }}
-          />
-        )}
-      </div>
+      {/* The empty title, or the breadcrumb's own would show over the menu. */}
+      {inSheet ? (
+        <span title="">
+          {sheetOpen && !gone && (
+            <BottomSheet {...sheetProps} label={`${name}的選單`}>
+              {menu}
+            </BottomSheet>
+          )}
+        </span>
+      ) : (
+        <div {...menuProps} className="menu folder-menu" title="">
+          {open && menu(close)}
+        </div>
+      )}
     </>
   );
 };

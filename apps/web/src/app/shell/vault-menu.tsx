@@ -13,7 +13,8 @@ import { usePhoneLayout } from "./phone-layout.ts";
  * vault's name at the top of the sidebar, or of the list page in the phone
  * layout, a button for a menu of what acts on the whole vault or the app.
  * 離線存取… and 活動紀錄 are there only for a vault on a server, as their
- * commands have an action only there. In the phone layout it ends with what
+ * commands have an action only there. In the phone layout it opens as a
+ * Bottom Sheet and ends with what
  * the window's corner has on a computer: 深色 and 版本.
  */
 export const VaultMenu = (props: {
@@ -39,6 +40,7 @@ export const VaultMenu = (props: {
         className="vault-menu-button"
         menuClassName="vault-menu"
         title={props.vaultName}
+        sheetLabel="筆記庫選單"
       >
         <span className="vault-menu-name">{props.vaultName}</span>
         <ChevronIcon />
