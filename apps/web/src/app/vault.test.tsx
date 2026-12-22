@@ -335,7 +335,7 @@ describe("how file tree rows look", () => {
   test("names keep their extension, in a fainter ink", async () => {
     await renderApp("/", sampleReady());
     const readme = row("README.md").element();
-    const extension = readme.querySelector(".file-tree-ext");
+    const extension = readme.querySelector(".file-name-ext");
     expect(extension?.textContent).toBe(".md");
     expect(extension && getComputedStyle(extension).color).toBe(token("--ink-faint"));
     expect(getComputedStyle(readme).color).toBe(token("--ink-muted"));

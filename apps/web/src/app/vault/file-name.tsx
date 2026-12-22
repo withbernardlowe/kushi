@@ -6,7 +6,7 @@ export const FileName = (props: { readonly name: string }) => {
   return (
     <>
       {base}
-      {extension !== "" && <span className="file-tree-ext">{extension}</span>}
+      {extension !== "" && <span className="file-name-ext">{extension}</span>}
     </>
   );
 };

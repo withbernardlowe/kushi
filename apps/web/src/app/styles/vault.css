@@ -713,7 +713,7 @@
 }
 
 /* A name keeps its extension, faint, so `.md` reads as a quiet suffix. */
-.file-tree-ext {
+.file-name-ext {
   color: var(--ink-faint);
 }
 
