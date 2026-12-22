@@ -80,6 +80,21 @@ describe("a full mirror between a local folder and a vault on a server", () => {
     expect(report.conflictCopies).toEqual(["散步（Kushi 衝突 12-10 09.05）.md"]);
   });
 
+  test("gives each file's modification time as the server has it, for downloads, uploads and moves", async () => {
+    let time = 1000;
+    const remote = createMemoryServerVault({ files: { "a.md": "甲" } }, { now: () => time });
+    const local = createMemoryLocalFolder({});
+    const first = await sync(local, remote, EMPTY_MIRROR_BASE);
+    expect(first.modifiedAt).toEqual({ "a.md": 1000 });
+
+    time = 2000;
+    await local.rename(path("a.md"), path("新/a.md"), first.base.files["a.md"]);
+    await local.write(path("b.md"), encodeUtf8("乙"), undefined);
+    const second = await sync(local, remote, first.base);
+
+    expect(second.modifiedAt).toEqual({ "b.md": 2000, "新/a.md": 1000 });
+  });
+
   test("the conflict copy is logged on the server as one, of the file both sides changed", async () => {
     const remote = createMemoryServerVault({ files: { "散步.md": "v0" } });
     const local = createMemoryLocalFolder({});
@@ -119,6 +134,7 @@ describe("a full mirror between a local folder and a vault on a server", () => {
           skipped: first.skipped,
           reports: first.reports,
           unsentConflictCopies: first.unsentConflictCopies,
+          modifiedAt: first.modifiedAt,
         }),
       ),
     );
@@ -534,6 +550,7 @@ describe("reporting (回報) the files that did not sync", () => {
       skipped: first.skipped,
       reports: first.reports,
       unsentConflictCopies: first.unsentConflictCopies,
+      modifiedAt: first.modifiedAt,
     });
 
     const loaded = parseLocalSyncState(JSON.parse(saved)) ?? panic("not a sync state");

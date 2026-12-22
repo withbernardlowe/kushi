@@ -606,6 +606,7 @@ describe("同步到電腦上的目錄", () => {
         skipped: [],
         reports: NO_REPORT_STATE,
         unsentConflictCopies: {},
+        modifiedAt: {},
       }),
     );
     await signIn(server, device);

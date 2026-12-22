@@ -11,6 +11,11 @@ import {
   LOCAL_STATE_FOLDER,
   parseExcludedPaths,
 } from "@kushi/core/sync/excluded-paths.ts";
+import {
+  type HashCache,
+  LOCAL_HASH_CACHE_PATH,
+  parseHashCache,
+} from "@kushi/core/sync/hash-cache.ts";
 import { LocalFolderFailed } from "@kushi/core/sync/local-folder.ts";
 import {
   EMPTY_LOCAL_SYNC_STATE,
@@ -101,6 +106,12 @@ export const readBinding = async (
 
 export const writeBinding = (root: FileSystemDirectoryHandle, binding: LocalBinding) =>
   writeText(root, LOCAL_BINDING_PATH, localStateText(binding));
+
+/** The hash of each file in `root` as last listed; empty when there is none to read. */
+export const readHashCache = async (root: FileSystemDirectoryHandle): Promise<HashCache> => {
+  const text = await readText(root, LOCAL_HASH_CACHE_PATH);
+  return parseHashCache(text._tag === "Ok" ? text.value : undefined);
+};
 
 /** Where `root`'s last sync left off; the empty state before its first one. */
 export const readSyncState = async (

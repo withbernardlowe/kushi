@@ -568,12 +568,10 @@ describe("the modification times (修改時間) in the file list", () => {
         state.lists += 1;
         return state.reachable ? memory.list() : cutOff();
       },
-      changesSince: async (cursor) =>
-        state.reachable ? memory.changesSince(cursor) : cutOff(),
+      changesSince: async (cursor) => (state.reachable ? memory.changesSince(cursor) : cutOff()),
       write: async (path, content, expected) =>
         state.reachable ? memory.write(path, content, expected) : cutOff(),
-      create: async (path, content) =>
-        state.reachable ? memory.create(path, content) : cutOff(),
+      create: async (path, content) => (state.reachable ? memory.create(path, content) : cutOff()),
     };
     return { state, memory, server };
   };

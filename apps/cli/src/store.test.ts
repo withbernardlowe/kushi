@@ -68,6 +68,7 @@ test("a folder's binding and state are in the Local Copy's format, which the app
     skipped: [],
     reports: NO_REPORT_STATE,
     unsentConflictCopies: {},
+    modifiedAt: { "a.md": 1_000 },
   });
 
   const local = join(folder, ".kushi", "local");
@@ -82,5 +83,6 @@ test("a folder's binding and state are in the Local Copy's format, which the app
     skipped: [],
     reports: NO_REPORT_STATE,
     unsentConflictCopies: {},
+    modifiedAt: { "a.md": 1_000 },
   });
 });
