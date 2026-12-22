@@ -167,7 +167,9 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
   // When each file was last modified (修改時間), in milliseconds: the last
   // write a client made, which moves and the links rewritten for them keep.
   // NULL for directories. A file already stored gets the time its current
-  // version was saved. The search index's update trigger is made anew for
+  // version was saved: the history at its path may also hold, with a later
+  // `seq`, the versions of a deleted file that was there before it, told
+  // apart by the hash. The search index's update trigger is made anew for
   // the columns the index holds, so that a new time does not index the note
   // again: that scans the whole index, once for every file here.
   (sql) => {
@@ -181,7 +183,8 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     `);
     sql.exec(
       `UPDATE files SET modified_at = COALESCE(
-         (SELECT saved_at FROM history WHERE history.path = files.path ORDER BY seq DESC LIMIT 1),
+         (SELECT saved_at FROM history WHERE history.path = files.path
+          ORDER BY history.hash = files.hash DESC, seq DESC LIMIT 1),
          ?)
        WHERE kind = 'file'`,
       Date.now(),
