@@ -57,17 +57,19 @@ const groupsOf = (files: readonly NoteListFile[], now = NOW): [string, string[]]
   noteList({ files, now }).map(({ title, notes }) => [title, notes.map(({ path }) => path)]);
 
 describe("the groups", () => {
-  test("are today, the past 7 days, this month, this year and earlier, in that order", () => {
+  test("are today, yesterday, the past 7 days, this month, this year and earlier, in that order", () => {
     expect(
       groupsOf([
         file("更早.md", new Date(2024, 2, 1)),
         file("今年.md", new Date(2026, 5, 1)),
         file("本月.md", new Date(2026, 11, 1)),
         file("這週.md", new Date(2026, 11, 8)),
+        file("昨天.md", new Date(2026, 11, 9)),
         file("今天.md", new Date(2026, 11, 10, 8, 0)),
       ]),
     ).toEqual([
       ["今天", ["今天.md"]],
+      ["昨天", ["昨天.md"]],
       ["過去 7 天", ["這週.md"]],
       ["本月", ["本月.md"]],
       ["今年", ["今年.md"]],
@@ -96,11 +98,19 @@ describe("the groups", () => {
     ];
     expect(groupsOf(files, new Date(2026, 11, 10, 23, 59, 59, 999))).toEqual([
       ["今天", ["後.md"]],
-      ["過去 7 天", ["前.md"]],
+      ["昨天", ["前.md"]],
     ]);
     expect(groupsOf(files, new Date(2026, 11, 11, 0, 0))).toEqual([
-      ["過去 7 天", ["後.md", "前.md"]],
+      ["昨天", ["後.md"]],
+      ["過去 7 天", ["前.md"]],
     ]);
+  });
+
+  test("yesterday on the 1st of a month or a year is the last day of the one before", () => {
+    const files = [file("除夕.md", new Date(2026, 11, 31, 0, 0))];
+    expect(groupsOf(files, new Date(2027, 0, 1, 9, 0))).toEqual([["昨天", ["除夕.md"]]]);
+    const monthEnd = [file("月底.md", new Date(2026, 10, 30, 0, 0))];
+    expect(groupsOf(monthEnd, new Date(2026, 11, 1, 9, 0))).toEqual([["昨天", ["月底.md"]]]);
   });
 
   test("the past 7 days are the 7 calendar days before today, whatever the time now", () => {
