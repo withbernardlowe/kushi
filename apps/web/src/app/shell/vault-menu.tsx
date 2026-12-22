@@ -5,7 +5,8 @@ import type { CommandActions } from "./commands.ts";
  * The vault menu (筆記庫選單, AppShell in docs/design-system.md): the open
  * vault's name at the top of the sidebar, a button for a menu of what acts
  * on the whole vault or the app. 離線存取… and 活動紀錄 are there only for a
- * vault on a server, as their commands have an action only there.
+ * vault on a server, as their commands have an action only there. In the
+ * phone layout it opens as a Bottom Sheet.
  */
 export const VaultMenu = (props: {
   readonly vaultName: string;
@@ -17,6 +18,7 @@ export const VaultMenu = (props: {
     className="vault-menu-button"
     menuClassName="vault-menu"
     title={props.vaultName}
+    sheetLabel="筆記庫選單"
   >
     <span className="vault-menu-name">{props.vaultName}</span>
     <ChevronIcon />

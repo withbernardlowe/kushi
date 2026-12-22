@@ -71,7 +71,7 @@ const PlusIcon = () => (
 );
 
 /** ‹, 14px in the sidebar (Icons in docs/design-system.md). */
-const BackIcon = () => (
+export const BackIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
     <path
       d="M10 3.5 5.5 8l4.5 4.5"

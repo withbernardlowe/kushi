@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type {
   ServerSignIn,
@@ -10,8 +10,8 @@ import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalCopyRecord } from "../../adapters/local-copy-memory.ts";
 import { BottomSheet } from "../shell/bottom-sheet.tsx";
 import { MenuList } from "../shell/menu-list.tsx";
-import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { useMenuButton } from "../shell/use-menu-button.ts";
+import { useSheetButton } from "../shell/use-sheet-button.ts";
 import { MoreIcon } from "../icons.tsx";
 import { agoLabel } from "../shell/sync-state.ts";
 import { OfflineAccessDialog } from "../shell/offline-access-dialog.tsx";
@@ -293,11 +293,7 @@ const RowMenu = (props: {
 }) => {
   const triggerId = useId();
   const { close, buttonProps, menuProps } = useMenuButton();
-  const phone = usePhoneLayout();
-  const button = useRef<HTMLButtonElement>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  // Out of the phone layout with the sheet open: it is gone, and stays gone when back.
-  if (sheetOpen && !phone) setSheetOpen(false);
+  const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
 
   const groups = [
     [
@@ -313,24 +309,13 @@ const RowMenu = (props: {
         id={triggerId}
         className="vault-list-more"
         aria-label="更多"
-        {...(phone
-          ? {
-              "aria-haspopup": "dialog",
-              "aria-expanded": sheetOpen,
-              onClick: () => setSheetOpen(true),
-            }
-          : buttonProps)}
+        {...(inSheet ? sheetButtonProps : buttonProps)}
       >
         <MoreIcon />
       </button>
-      {phone ? (
+      {inSheet ? (
         sheetOpen && (
-          <BottomSheet
-            label="更多"
-            title={props.name}
-            opener={button}
-            onClose={() => setSheetOpen(false)}
-          >
+          <BottomSheet {...sheetProps} label="更多" title={props.name}>
             {(closeSheet) => (
               <MenuList
                 groups={groups}
