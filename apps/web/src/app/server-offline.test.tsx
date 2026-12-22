@@ -624,12 +624,12 @@ describe("離線存取", () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
     await openOfflineAccess();
-    const dialog = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
-    await expect.element(dialog).toBeVisible();
+    const offlineAccess = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
+    await expect.element(offlineAccess).toBeVisible();
     await expect.element(option(KEEP_OPENED)).toBeChecked();
     await expect.element(option(KEEP_ALL)).not.toBeChecked();
     await userEvent.click(page.getByRole("button", { name: "取消" }));
-    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(offlineAccess).not.toBeInTheDocument();
     expect(server.batchReads()).toEqual([]);
   });
 

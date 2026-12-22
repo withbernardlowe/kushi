@@ -97,13 +97,17 @@ const caseInsensitive = (folder: FileSystemDirectoryHandle): FileSystemDirectory
                   };
                 }
                 const value: unknown = Reflect.get(of, each, of);
-                return typeof value === "function" ? value.bind(of) : value;
+                return typeof value === "function"
+                  ? (...args: unknown[]): unknown => Reflect.apply(value, of, args)
+                  : value;
               },
             });
           };
         }
         const value: unknown = Reflect.get(target, property, target);
-        return typeof value === "function" ? value.bind(target) : value;
+        return typeof value === "function"
+          ? (...args: unknown[]): unknown => Reflect.apply(value, target, args)
+          : value;
       },
     });
     inner.set(wrapped, handle);
