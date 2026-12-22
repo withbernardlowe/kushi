@@ -34,6 +34,7 @@ import {
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
+import type { Credential } from "../access/access.ts";
 import { createIntegrationKey } from "../access/testing.ts";
 import type { GrantMetadata } from "../oauth/grants.ts";
 import {
@@ -50,6 +51,7 @@ import {
 } from "../oauth/testing.ts";
 import { workerSockets } from "../vault/testing.ts";
 import handler from "../index.ts";
+import { answerApi } from "./routes.ts";
 import { sha256Hex as webCryptoSha256 } from "../sha256.ts";
 
 let owner: Browser;
@@ -781,6 +783,32 @@ describe("thumbnails (縮圖)", () => {
     const read = await client(other, undefined, async () => one).thumbnail(path);
 
     expect(read).toEqual({ _tag: "Err", error: new Forbidden() });
+  });
+
+  test("outside the folder a credential reaches, one is forbidden (403), and inside it is not", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const outside = notePath("別的/a.png");
+    must(await client(vault).create(path, BLUE_PNG));
+    must(await client(vault).create(outside, BLUE_PNG));
+    // No way to sign in gives a grant a folder yet, and an integration key, which has one, is refused before.
+    const credential: Credential = {
+      _tag: "Grant",
+      accountId,
+      grantId: "a grant",
+      reach: { _tag: "Folder", vault, path: notePath("附件") },
+      scope: ["read"],
+      auth: { token, audience: ORIGIN, scope: ["read"] },
+    };
+    const asks = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: async () => token,
+      fetch: (url, { cf: _cf, ...init }: RequestInit) =>
+        answerApi(new Request(url, init), env, credential),
+    });
+
+    expect(await asks.thumbnail(outside)).toEqual({ _tag: "Err", error: new Forbidden() });
+    expect((await asks.thumbnail(path))._tag).toBe("Ok");
   });
 
   test("a device that only reads gets them", async () => {
