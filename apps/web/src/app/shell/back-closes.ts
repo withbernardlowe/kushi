@@ -47,6 +47,15 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
   let scrollRestoration: ScrollRestoration | undefined =
     depthOf(history.location.state) > 0 ? "auto" : undefined;
 
+  let restoring: ReturnType<typeof setTimeout> | undefined;
+  /** Hands scrolling back to the browser, once the history is at the page's own entry. */
+  const restoreScrolling = (): void => {
+    clearTimeout(restoring);
+    if (scrollRestoration === undefined || depthOf(history.location.state) > 0) return;
+    window.history.scrollRestoration = scrollRestoration;
+    scrollRestoration = undefined;
+  };
+
   /** Brings the history's entries in line with what is open, then lets a navigation through. */
   const settle = (): void => {
     if (leaving) return;
@@ -58,12 +67,9 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
       history.go(open.length - depth);
       return;
     }
-    if (depth === 0 && scrollRestoration !== undefined) {
-      window.history.scrollRestoration = scrollRestoration;
-      scrollRestoration = undefined;
-    }
     const navigate = waiting.shift();
     if (navigate !== undefined) {
+      restoreScrolling();
       navigate();
       settle();
       return;
@@ -72,14 +78,18 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
       // Coming back to the page's own entry must not scroll it: it did not go
       // anywhere, and what was chosen in the sheet may have scrolled it since.
       if (depth === 0) {
-        scrollRestoration = window.history.scrollRestoration;
+        clearTimeout(restoring);
+        scrollRestoration ??= window.history.scrollRestoration;
         window.history.scrollRestoration = "manual";
       }
       // The router puts entries made at once together into one: write the page's first.
       history.flush();
       push(history.location.href, { [DEPTH]: depth + 1 });
       settle();
+      return;
     }
+    // Not at once: Safari scrolls only after it has told of coming back.
+    if (depth === 0) restoring = setTimeout(restoreScrolling);
   };
 
   /** The page of the entry the history is at: its own entry's index, and its address. */
@@ -124,6 +134,7 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
   const nothingOpen = () => !leaving && open.length === 0 && depthOf(history.location.state) === 0;
   history.push = (path, state, options) => {
     if (nothingOpen()) {
+      restoreScrolling();
       push(path, state, options);
       return;
     }

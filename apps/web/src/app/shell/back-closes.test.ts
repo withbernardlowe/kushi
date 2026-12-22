@@ -21,6 +21,7 @@ describe.each(Object.entries(kinds))("back closes what is open, history %s", (_k
   const address = location.href;
   let history: RouterHistory;
   beforeEach(() => {
+    window.history.scrollRestoration = "auto";
     history = make();
   });
   afterEach(() => {
@@ -55,6 +56,7 @@ describe.each(Object.entries(kinds))("back closes what is open, history %s", (_k
     const close = vi.fn<() => void>();
     back.opened(close)();
     await expect.poll(index).toBe(before);
+    await expect.poll(() => window.history.scrollRestoration).toBe("auto");
     history.back();
     await expect.poll(at).toBe("start");
     expect(close).not.toHaveBeenCalled();
