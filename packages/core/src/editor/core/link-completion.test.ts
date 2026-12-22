@@ -47,6 +47,33 @@ describe("where link suggestions open", () => {
     },
   );
 
+  test("not between the two ] that close the link", () => {
+    expect(linkQueryAt(stateOf("[[想法]‸]"))).toBeUndefined();
+  });
+
+  test.each([
+    "```\nif [[ ‸a ]]\n```",
+    "```[[‸\n```",
+    "~~~\n[[想‸\n~~~",
+    "看 `[[‸`",
+    "看 `[[想‸ ]]` 後",
+    "- `[[想‸`",
+    "看 `[[` 後‸",
+    "[[想 `a‸b`",
+  ])("not in code: %j", (marked) => {
+    expect(linkQueryAt(stateOf(marked))).toBeUndefined();
+  });
+
+  test.each([
+    { marked: "`a` [[想‸", query: "想" },
+    { marked: "[[想‸ `a`", query: "想" },
+    { marked: "```\na\n```\n[[想‸", query: "想" },
+    { marked: "```\n[[想‸", query: "想" },
+    { marked: "---\n上層: [[想‸\n---", query: "想" },
+  ])("beside code, after a code block, in one never closed, in frontmatter: $marked", (at) => {
+    expect(linkQueryAt(stateOf(at.marked))?.query).toBe(at.query);
+  });
+
   test("not with a selection, only a caret", () => {
     const state = createState("[[想法", {
       anchor: { line: 0, column: 2 },
@@ -81,6 +108,11 @@ describe("picking a link suggestion", () => {
     expect(pick("[[舊‸]]", "新")).toBe("[[新]]‸");
     expect(pick("[[舊‸名|別名]] 後", "新")).toBe("[[新|別名]]‸ 後");
     expect(pick("[[舊‸#標題]]", "新")).toBe("[[新#標題]]‸");
+  });
+
+  test("in code nothing changes", () => {
+    const state = stateOf("看 `[[想‸`");
+    expect(applyEditIntent(state, { _tag: "CompleteLink", text: "想法" }).state).toEqual(state);
   });
 
   test("away from [[ nothing changes", () => {
