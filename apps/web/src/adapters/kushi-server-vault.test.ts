@@ -295,6 +295,23 @@ describe("trashing files while the server cannot be reached (離線時刪除)", 
     await vi.waitFor(async () => expect(await reportsOn(memory)).toEqual([KEPT]));
   });
 
+  test("a file that stays is told to who watches the vault, though its change was pushed while it was off the list", async () => {
+    const { vault, capabilities, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
+    await trash("a.md");
+    const listings: Promise<string[]>[] = [];
+    const stop = capabilities.watch?.(() => listings.push(listedIn(vault))) ?? panic("no watch");
+    await vi.waitFor(() => expect(memory.subscribers()).toBe(1));
+    await writeElsewhere(memory, "a.md", "手機");
+    await vi.waitFor(() => expect(listings).toHaveLength(1));
+    expect(await listings[0]).toEqual([]);
+
+    reconnect();
+
+    await vi.waitFor(() => expect(listings).toHaveLength(2));
+    expect(await listings[1]).toEqual(["a.md"]);
+    stop();
+  });
+
   test("a file another device deleted meanwhile is gone, with nothing to report", async () => {
     const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
     await trash("a.md");
