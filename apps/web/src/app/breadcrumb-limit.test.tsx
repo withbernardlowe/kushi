@@ -5,6 +5,7 @@ import { page, userEvent } from "vitest/browser";
 import {
   filterPathShown,
   openVaultOf,
+  segment,
   showFileTreeIn,
   subfolderChip,
   textsOf,
@@ -22,9 +23,6 @@ afterEach(() => {
 const filesIn = (folder: string, count: number, extension = ".md") =>
   Array.from({ length: count }, (_, index) => `${folder}/${index + 1}${extension}`);
 
-/** The breadcrumb's button for the folder `name`. */
-const segment = (name: string) =>
-  page.getByRole("button", { name: `打開${name}的選單`, exact: true });
 const menu = () => page.getByRole("menu");
 const items = () => textsOf(".folder-menu [role=menuitem]");
 const lastRow = () => menu().getByRole("menuitem", { name: /^還有 / });

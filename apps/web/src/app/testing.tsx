@@ -90,6 +90,13 @@ export const openVaultOf = async (files: readonly string[], path = "/") => {
 export const textsOf = (selector: string): (string | null)[] =>
   Array.from(document.querySelectorAll(selector), (element) => element.textContent);
 
+/** The breadcrumb's button for the folder `name`. */
+export const segment = (name: string) =>
+  page.getByRole("button", { name: `打開${name}的選單`, exact: true });
+
+/** The window gets the focus back, as when the person comes back to Kushi: the vault is listed again. */
+export const comeBack = () => window.dispatchEvent(new Event("focus"));
+
 /** The names on the path to the filter folder (篩選目錄), 全部 first. */
 export const filterPathShown = () => textsOf('nav[aria-label="目前所在"] button');
 

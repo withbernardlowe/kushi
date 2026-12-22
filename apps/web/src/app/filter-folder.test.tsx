@@ -5,7 +5,14 @@ import { type Vault, VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { err } from "@kushi/core/lib/result/index.ts";
 import { deleteEntry } from "./delete-testing.ts";
-import { filterPathShown, renderApp, subfolderChip, textsOf, unmountApps } from "./testing.tsx";
+import {
+  comeBack,
+  filterPathShown,
+  renderApp,
+  subfolderChip,
+  textsOf,
+  unmountApps,
+} from "./testing.tsx";
 
 // Other test files leave theirs behind.
 beforeEach(() => localStorage.clear());
@@ -55,9 +62,6 @@ const rename = async (folder: string, name: string) => {
   row(folder).element().focus();
   await userEvent.keyboard(`{F2}${name}{Enter}`);
 };
-
-/** The window gets focus back, as when switching back to Kushi from another app. */
-const comeBack = () => window.dispatchEvent(new FocusEvent("focus"));
 
 /** Deletes 搬家 and all in it outside Kushi. */
 const deleteOutside = (vault: MemoryVault) => {

@@ -4,7 +4,15 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { mouse } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, filterPathShown, openVaultOf, textsOf, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  comeBack,
+  filterPathShown,
+  openVaultOf,
+  segment,
+  textsOf,
+  unmountApps,
+} from "./testing.tsx";
 
 // Other test files leave theirs behind.
 beforeEach(() => localStorage.clear());
@@ -29,15 +37,10 @@ const FILES = [
   "收件匣.md",
 ];
 
-/** The breadcrumb's button for the folder `name`. */
-const segment = (name: string) =>
-  page.getByRole("button", { name: `打開${name}的選單`, exact: true });
 const menu = () => page.getByRole("menu");
 const item = (name: string) => menu().getByRole("menuitem", { name, exact: true });
 const caption = () => textsOf(".folder-menu-caption");
 const items = () => textsOf(".folder-menu [role=menuitem]");
-/** The vault listed again, as when the person comes back to Kushi. */
-const comeBack = () => window.dispatchEvent(new Event("focus"));
 
 /** What the menu of 專案 lists. */
 const IN_PROJECTS = [

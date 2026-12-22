@@ -7,8 +7,10 @@ import { match, panic } from "@kushi/core/lib/result/index.ts";
 import { mouse } from "../editor/view/testing.ts";
 import {
   addressOf,
+  comeBack,
   filterPathShown,
   openVaultOf,
+  segment,
   showFileTreeIn,
   textsOf,
   unmountApps,
@@ -30,8 +32,6 @@ const FILES = [
   "專案/讀書會/書單.md",
 ];
 
-/** The breadcrumb's button for the folder 專案. */
-const segment = () => page.getByRole("button", { name: "打開專案的選單", exact: true });
 const menu = (name: string) => page.getByRole("menu", { name, exact: true });
 const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
 /** The line at the top of the menu. */
@@ -41,13 +41,11 @@ const items = () => textsOf(".folder-menu [role=menuitem]:not(.folder-menu-capti
 
 const notePath = (raw: string): NotePath =>
   match(parseNotePath(raw), { Ok: ({ value }) => value, Err: () => panic(`bad path ${raw}`) });
-/** The vault listed again, as when the person comes back to Kushi. */
-const comeBack = () => window.dispatchEvent(new Event("focus"));
 
 describe("going down in the menu of a folder in the breadcrumb", () => {
   test("a folder chosen takes the menu's place, however far down, the focus on its first item", async () => {
     await openVaultOf(FILES, "/n/專案/企劃.md");
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await expect.element(menu("專案裡")).toBeVisible();
     await userEvent.click(item("Kushi"));
     await expect.element(menu("Kushi裡")).toBeVisible();
@@ -66,8 +64,8 @@ describe("going down in the menu of a folder in the breadcrumb", () => {
 
 /** Opens the menu of 專案 from the keyboard, onto its first item, 讀書會. */
 const openByKey = async () => {
-  await expect.element(segment()).toBeVisible();
-  segment().element().focus();
+  await expect.element(segment("專案")).toBeVisible();
+  segment("專案").element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(item("讀書會")).toHaveFocus();
 };
@@ -96,7 +94,7 @@ describe("going back up", () => {
 
   test("the line at the top does the same, once there is a level to go up to", async () => {
     await openVaultOf(FILES, "/n/專案/企劃.md");
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await expect.element(menu("專案裡")).toBeVisible();
     expect(document.querySelector("button.folder-menu-caption")).toBeNull();
 
@@ -130,7 +128,7 @@ describe("going back up", () => {
     ["an IME's, keyCode 229", { keyCode: 229 }],
   ])("a ← that is %s, does not", async (_, init) => {
     await openVaultOf(FILES, "/n/專案/企劃.md");
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await userEvent.click(item("Kushi"));
     await expect.element(item("筆記")).toHaveFocus();
     const event = new KeyboardEvent("keydown", {
@@ -154,7 +152,7 @@ describe("going back up", () => {
       ],
       "/n/專案/a.md",
     );
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await userEvent.click(item("目錄 30"));
     await expect.element(menu("目錄 30裡")).toBeVisible();
     const scroller = () => document.querySelector(".folder-menu:popover-open");
@@ -192,7 +190,7 @@ describe("an empty folder", () => {
 describe("the menu, once gone down in", () => {
   /** Has the menu of 專案 show Kushi. */
   const goIntoKushi = async () => {
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await userEvent.click(item("Kushi"));
     await expect.element(menu("Kushi裡")).toBeVisible();
   };
@@ -205,7 +203,7 @@ describe("the menu, once gone down in", () => {
     await goIntoKushi();
     await userEvent.keyboard("{Escape}");
     await closed();
-    await expect.element(segment()).toHaveFocus();
+    await expect.element(segment("專案")).toHaveFocus();
 
     await goIntoKushi();
     // The menu is over the first lines.
@@ -213,10 +211,10 @@ describe("the menu, once gone down in", () => {
     await closed();
 
     await goIntoKushi();
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await closed();
 
-    await userEvent.click(segment());
+    await userEvent.click(segment("專案"));
     await expect.element(menu("專案裡")).toBeVisible();
     expect(items()).toEqual(["▸讀書會", "▸Kushi", "企劃.md"]);
   });
@@ -285,6 +283,6 @@ describe("the folder gone down to, gone from the vault", () => {
     }
     comeBack();
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await expect.element(segment()).toHaveFocus();
+    await expect.element(segment("專案")).toHaveFocus();
   });
 });
