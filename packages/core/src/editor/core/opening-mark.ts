@@ -1,9 +1,10 @@
 /**
  * Opening marks: the hanging source a heading, a task or an unordered list
  * item starts with (see `textOpeningMarkEnd`), drawn as something else
- * until the caret reaches it. How the caret moves through them, and which lines show theirs.
+ * until the caret reaches it. How the caret moves through them and through
+ * the other hanging text a line can start with, and which lines show theirs.
  */
-import { textOpeningMarkEnd } from "./line-description.ts";
+import { type SpanRole, textOpeningMarkEnd } from "./line-description.ts";
 import { describeNoteLine, noteContextOf } from "./note-context.ts";
 import { lineCount, lineText, type NoteText } from "./note-text.ts";
 import { comparePositions, orderedRange, type Position, type Selection } from "./selection.ts";
@@ -19,14 +20,37 @@ export const openingMarkEnd = (note: NoteText, line: number): number | undefined
   return noteContextOf(note).blocks[line] === undefined ? markEnd : undefined;
 };
 
+/** The roles of the spans drawn hanging outside a line's text. */
+const HANGING_ROLES: ReadonlySet<SpanRole> = new Set<SpanRole>([
+  "heading-mark",
+  "line-mark",
+  "bullet-mark",
+  "task-mark",
+  "hanging-space",
+]);
+
+/**
+ * Where the hanging text line `line` of `note` starts with ends, or 0 when
+ * it has none. Wider than its opening mark: a quote's `>`s, an ordered
+ * item's number and a continuation line's indent hang too, though they are
+ * always drawn as written.
+ */
+const hangingTextEnd = (note: NoteText, line: number): number => {
+  const { spans } = describeNoteLine(note, line);
+  const text = spans.find((span) => !HANGING_ROLES.has(span.role));
+  return text?.from ?? spans.at(-1)?.to ?? 0;
+};
+
 /**
  * Where ArrowLeft (backward) or ArrowRight (forward) moves the caret from
- * `position` when the move ends inside an opening mark (up to the start of
- * the line's text): every column of the mark is one stop, and forward from
- * the end of a line enters the heading, task or list item after it at column 0.
+ * `position` when the move ends inside the hanging text a line starts with
+ * (up to the start of the line's text): every column of it is one stop, and
+ * forward from the end of a line enters the hanging text of the line after
+ * it at column 0. Left to the browser, the caret would stop twice at the
+ * same column where one piece of hanging text ends and the next starts.
  * Undefined for every other move, which the browser makes.
  */
-export const stepInOpeningMark = (
+export const stepInHangingText = (
   note: NoteText,
   position: Position,
   direction: "backward" | "forward",
@@ -34,13 +58,12 @@ export const stepInOpeningMark = (
   const { line, column } = position;
   const text = lineText(note, line);
   if (direction === "forward" && column === text.length && line + 1 < lineCount(note)) {
-    const entersMark = openingMarkEnd(note, line + 1) !== undefined;
-    return entersMark ? { line: line + 1, column: 0 } : undefined;
+    return hangingTextEnd(note, line + 1) > 0 ? { line: line + 1, column: 0 } : undefined;
   }
-  const markEnd = openingMarkEnd(note, line);
-  if (markEnd === undefined) return undefined;
   const next = direction === "backward" ? column - 1 : column + 1;
-  return column <= markEnd && next >= 0 && next <= markEnd ? { line, column: next } : undefined;
+  if (next < 0) return undefined;
+  const end = hangingTextEnd(note, line);
+  return column <= end && next <= end ? { line, column: next } : undefined;
 };
 
 /**

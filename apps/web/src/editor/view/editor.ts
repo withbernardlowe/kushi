@@ -28,7 +28,7 @@ import {
   selectedText,
   serializeNoteText,
   setSelection,
-  stepInOpeningMark,
+  stepInHangingText,
   taskBoxOf,
   undo,
 } from "@kushi/core/editor/core/index.ts";
@@ -321,8 +321,9 @@ export const mountEditor = (
 
   /**
    * Where a caret move ends when the editor makes it itself: into or inside
-   * the opening mark of a heading, task or list item, where every column is one stop,
-   * and Home on its first visual row. Undefined leaves the move to the browser.
+   * the hanging text a line starts with (a heading's, list item's or quote's
+   * marks), where every column is one stop, and Home on the first visual row
+   * of a line with an opening mark. Undefined leaves the move to the browser.
    */
   const motionTarget = (motion: Motion, selection: Selection): Position | undefined => {
     const { focus } = selection;
@@ -335,7 +336,7 @@ export const mountEditor = (
       const column = openingMarkLineStart(state.note, focus);
       return column === undefined ? undefined : { ...focus, column };
     }
-    return stepInOpeningMark(state.note, focus, motion === "left" ? "backward" : "forward");
+    return stepInHangingText(state.note, focus, motion === "left" ? "backward" : "forward");
   };
 
   /** Whether ↑ from `selection` leaves the editor: a caret on the note's first visual row. */
