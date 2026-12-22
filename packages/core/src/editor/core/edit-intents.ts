@@ -62,7 +62,7 @@ export type EditIntent =
   /**
    * Picking a link suggestion: the link name typed after `[[` becomes
    * `text`, the link is closed with `]]` and the caret goes after it (see
-   * `linkCompletion`). Nothing changes when no link name is being typed.
+   * `linkCompletion`). Nothing changes when no link name is at the caret.
    */
   | { readonly _tag: "CompleteLink"; readonly text: string };
 

@@ -108,22 +108,38 @@ const samePosition = (a: LinkQuery["start"], b: LinkQuery["start"] | undefined):
 
 let lists = 0;
 
+/** The link suggestions of one editor, told of what the editor does. */
+export type LinkSuggestions = {
+  /**
+   * The user typed or deleted text, and the editor shows the result: opens
+   * the list when that leaves the caret in a link's name.
+   */
+  readonly typed: () => void;
+  /**
+   * The editor shows a selection, or text changed otherwise (undo, an edit
+   * from outside): never opens the list, only keeps an open one in line with
+   * the caret, or closes it once the caret is out of that link's name. The
+   * selectionchange that follows each input comes here too.
+   */
+  readonly update: () => void;
+  readonly destroy: () => void;
+};
+
 /**
- * Link suggestions (連結建議): while the caret follows `[[` or `![[`, a list
- * of the vault's files whose names match what is typed floats below the
- * `[[`, in `layer`, outside the editable `root`, so the note's text never
- * moves. ↑↓ move the choice, Enter or Tab picks it, Esc closes the list
- * until the caret leaves that link. While the list is open those keys are
- * its own, except during an IME composition, when every key is the IME's.
- *
- * `update` brings the list in line with the editor's state; the editor
- * calls it whenever it has shown a new selection or text.
+ * Link suggestions (連結建議): typing or deleting in a link's name, after
+ * `[[` or `![[`, opens a list of the vault's files whose names match what is
+ * before the caret. It floats below the `[[`, in `layer`, outside the
+ * editable `root`, so the note's text never moves. ↑↓ move the choice, Enter
+ * or Tab picks it, Esc closes the list until the caret leaves that link.
+ * While the list is open those keys are its own, except during an IME
+ * composition, when every key is the IME's. A caret that only passes
+ * through a link opens nothing, so there those keys do what they always do.
  */
 export const attachLinkSuggestions = (
   root: HTMLElement,
   layer: HTMLElement,
   host: LinkSuggestionsHost,
-): { readonly update: () => void; readonly destroy: () => void } => {
+): LinkSuggestions => {
   const listId = `${LINK_SUGGESTIONS_CLASS}-${(lists += 1)}`;
   const list = document.createElement("div");
   list.className = LINK_SUGGESTIONS_CLASS;
@@ -141,9 +157,10 @@ export const attachLinkSuggestions = (
   };
 
   /** The link name the list is open for, what it shows, and which suggestion is chosen. */
-  let open:
-    | { readonly typed: LinkQuery; readonly shown: Shown; readonly chosen: number }
-    | undefined;
+  type Open = { readonly typed: LinkQuery; readonly shown: Shown; readonly chosen: number };
+  let open: Open | undefined;
+  /** What was open when the user went to another window, to open again on coming back. */
+  let left: Open | undefined;
   /** Where the name starts of the link whose list Esc closed. */
   let dismissed: LinkQuery["start"] | undefined;
   /** What the list's rows show now, so an update that changes nothing writes nothing. */
@@ -292,26 +309,34 @@ export const attachLinkSuggestions = (
       : { _tag: "Suggestions", suggestions: searchOf(files).search(typed.query) };
   };
 
-  const update = () => {
+  /** Brings the list in line with the editor's state; only `mayOpen` opens a closed one. */
+  const follow = (mayOpen: boolean) => {
     // While composing, the list stays as it was before the composition.
     if (host.composing()) return;
-    const typed = document.activeElement === root ? linkQueryAt(host.state()) : undefined;
-    if (typed === undefined) {
-      if (document.activeElement === root) dismissed = undefined;
+    if (!mayOpen && open === undefined && dismissed === undefined) return;
+    const focused = document.activeElement === root;
+    const typed = focused ? linkQueryAt(host.state()) : undefined;
+    if (focused && (typed === undefined || !samePosition(typed.start, dismissed))) {
+      dismissed = undefined;
+    }
+    const before =
+      typed !== undefined && samePosition(typed.start, open?.typed.start) ? open : undefined;
+    if (typed === undefined || dismissed !== undefined || (!mayOpen && before === undefined)) {
       close();
       return;
     }
-    if (samePosition(typed.start, dismissed)) return;
-    dismissed = undefined;
-    const sameQuery =
-      open !== undefined &&
-      open.typed.query === typed.query &&
-      samePosition(typed.start, open.typed.start);
-    open = { typed, shown: shownFor(typed), chosen: sameQuery ? (open?.chosen ?? 0) : 0 };
-    const count = open.shown._tag === "Suggestions" ? open.shown.suggestions.length : 0;
-    if (open.chosen >= count) open = { ...open, chosen: 0 };
+    const shown = shownFor(typed);
+    const count = shown._tag === "Suggestions" ? shown.suggestions.length : 0;
+    const kept = before?.typed.query === typed.query ? before.chosen : 0;
+    open = { typed, shown, chosen: kept < count ? kept : 0 };
     draw();
   };
+
+  const typed = () => {
+    left = undefined;
+    follow(true);
+  };
+  const update = () => follow(false);
 
   const pick = (index: number) => {
     const files = host.files.current();
@@ -351,7 +376,17 @@ export const attachLinkSuggestions = (
     action();
   };
 
-  const onBlur = () => close();
+  const onBlur = () => {
+    // When the whole window loses the focus, the editor is still its active element.
+    left = document.activeElement === root ? open : undefined;
+    close();
+  };
+  const onFocus = () => {
+    // Opened as it was left, then brought in line: closed if the caret is elsewhere by now.
+    if (left !== undefined) open = left;
+    left = undefined;
+    update();
+  };
   // Scrolling moves the `[[`: the list follows once per frame, however many scrollers moved.
   let following = false;
   const onScroll = () => {
@@ -364,17 +399,18 @@ export const attachLinkSuggestions = (
   };
   const stopListening = host.files.onChange(update);
   root.addEventListener("keydown", onKeyDown);
-  root.addEventListener("focus", update);
+  root.addEventListener("focus", onFocus);
   root.addEventListener("blur", onBlur);
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
 
   return {
+    typed,
     update,
     destroy: () => {
       close();
       stopListening();
       root.removeEventListener("keydown", onKeyDown);
-      root.removeEventListener("focus", update);
+      root.removeEventListener("focus", onFocus);
       root.removeEventListener("blur", onBlur);
       document.removeEventListener("scroll", onScroll, { capture: true });
       list.remove();
