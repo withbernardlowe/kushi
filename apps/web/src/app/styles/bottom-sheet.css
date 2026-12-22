@@ -1,0 +1,107 @@
+/* BottomSheet (docs/design-system.md): the phone layout's menus and details,
+   a modal dialog across the bottom of the window, on the scrim. */
+.bottom-sheet:modal {
+  position: fixed;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: none;
+  max-block-size: calc(100dvh - var(--space-6));
+  margin: 0;
+  padding: 0;
+  padding-block-end: max(var(--space-4), env(safe-area-inset-bottom));
+  border: none;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-dialog);
+  font: var(--ui-touch);
+  color: var(--ink);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  /* Let go before it closes, it goes back; dragged, it follows at once. */
+  transition: translate var(--duration-bar-in);
+
+  &[data-dragging] {
+    transition: none;
+    user-select: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+
+  &::backdrop {
+    background: var(--scrim);
+    overflow: hidden;
+    overscroll-behavior: contain;
+    touch-action: none;
+  }
+}
+
+/* The page behind keeps still under a finger. With a mouse it stays as it
+   is: taking its scrollbar away would make its text wrap anew. */
+@media (pointer: coarse) {
+  :root:has(.bottom-sheet:modal) {
+    overflow: hidden;
+  }
+}
+
+.bottom-sheet-head {
+  flex: none;
+  padding: var(--space-2) var(--space-5) 0;
+  /* All of it is for dragging. */
+  touch-action: none;
+}
+
+.bottom-sheet-grip {
+  inline-size: 36px;
+  block-size: 4px;
+  margin-inline: auto;
+  border-radius: var(--radius-full);
+  background: var(--line-strong);
+}
+
+.bottom-sheet-title {
+  margin: 0;
+  padding-block: var(--space-3) var(--space-1);
+  overflow: hidden;
+  font: var(--ui-body);
+  color: var(--ink-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What scrolls when it is too tall for the window. */
+.bottom-sheet-body {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+
+  /* Items go from edge to edge, in the size a finger needs. */
+  & .menu-item {
+    padding: var(--space-3) var(--space-5);
+    border-radius: 0;
+    color: var(--ink);
+
+    &[data-tone="danger"] {
+      color: var(--danger);
+    }
+
+    &[aria-disabled="true"] {
+      color: var(--ink-faint);
+    }
+  }
+
+  /* No keyboard to press it on. */
+  & .menu-shortcut {
+    display: none;
+  }
+
+  & .menu-note {
+    padding: var(--space-3) var(--space-5) 0;
+    font: var(--ui-body);
+  }
+}

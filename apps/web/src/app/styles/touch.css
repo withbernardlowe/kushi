@@ -1,0 +1,59 @@
+/* Touch sizes (MobileShell in docs/design-system.md): what can be tapped is
+   at least touch-target, and what is typed is ui-touch (16px), or an iPhone
+   zooms the page in. For a finger, however wide the window: a tablet has the
+   computer's layout with these sizes. Loaded last, over each component's own. */
+@media (pointer: coarse) {
+  /* Buttons, fields and the top bar take their size from these. */
+  :root {
+    --control-height: var(--touch-target);
+    --topbar-height: 48px;
+    /* A chip's line (ui-section) and borders make up the rest of touch-target. */
+    --chip-padding-block: 13px;
+  }
+
+  .text-field,
+  .file-tree-rename-box,
+  .import-dialog-folder {
+    font: var(--ui-touch);
+  }
+
+  .menu-item {
+    padding-block: var(--space-3);
+    font: var(--ui-touch);
+  }
+
+  /* One line of ui-body (20px) and this above and below. */
+  .breadcrumb-folder,
+  .vault-menu-button,
+  .sidebar-entry,
+  .file-tree-row,
+  .quick-switcher-option,
+  .move-dialog-option {
+    padding-block: var(--space-3);
+  }
+
+  .move-dialog-list {
+    max-block-size: calc(8 * (1lh + 2 * var(--space-3)));
+  }
+
+  .menu-item,
+  .vault-list-open {
+    box-sizing: border-box;
+    min-block-size: var(--touch-target);
+  }
+
+  .theme-toggle {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+
+  /* Links on a line of their own; one in the middle of a sentence stays as it is. */
+  .sync-details-file,
+  .sync-details-link,
+  .notice-note,
+  .import-dialog-change {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--touch-target);
+  }
+}

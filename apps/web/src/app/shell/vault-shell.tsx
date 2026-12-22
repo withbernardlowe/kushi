@@ -250,7 +250,7 @@ export const VaultShell = (props: {
                 ? {}
                 : { activity: { read: readActivity, now: clock.now } })}
             />
-            {note !== undefined && <NoteMenu actions={actions} />}
+            {note !== undefined && <NoteMenu note={note} actions={actions} />}
           </header>
           <DropImport>
             <aside className="sidebar" hidden={!sidebarOpen}>

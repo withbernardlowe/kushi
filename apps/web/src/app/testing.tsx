@@ -111,6 +111,24 @@ export const emulateTouchScreen = async (): Promise<void> => {
   });
 };
 
+/** A finger put down at `from`, moved to `to` in steps and lifted. Chromium only. */
+export const touchDrag = async (from: Point, to: Point): Promise<void> => {
+  // The tests run in an iframe; CDP counts from the page around it.
+  const frame = window.frameElement?.getBoundingClientRect();
+  const at = (share: number) => ({
+    x: (frame?.x ?? 0) + from.x + (to.x - from.x) * share,
+    y: (frame?.y ?? 0) + from.y + (to.y - from.y) * share,
+  });
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: Point[]) =>
+    cdp().send("Input.dispatchTouchEvent", { type, touchPoints });
+  await send("touchStart", [at(0)]);
+  for (const share of [0.1, 0.25, 0.5, 0.75, 1]) await send("touchMove", [at(share)]);
+  await send("touchEnd", []);
+};
+
+/** A point in the window, as `getBoundingClientRect` counts. */
+type Point = { readonly x: number; readonly y: number };
+
 /** The text of each element `selector` matches, in the page's order. */
 export const textsOf = (selector: string): (string | null)[] =>
   Array.from(document.querySelectorAll(selector), (element) => element.textContent);
