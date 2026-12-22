@@ -1,17 +1,30 @@
 import { Link } from "@tanstack/react-router";
-import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { folderContents } from "@kushi/core/core/note-list/index.ts";
-import { nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
+import { folderOf, nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
+import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
+
+/** `folder`, or the nearest above it still in the vault, no further up than `top`. */
+const nearestThere = (
+  folder: NotePath,
+  top: NotePath,
+  folders: readonly NotePath[] | undefined,
+): NotePath => {
+  if (folder === top || folders === undefined || folders.includes(folder)) return folder;
+  return nearestThere(folderOf(folder) ?? top, top, folders);
+};
 
 /**
  * What the menu of a folder in the breadcrumb shows (Menu in
  * docs/design-system.md): what is right in `folder`, under a line saying so:
  * its folders, its notes, last modified first, then its other files, which
- * cannot be opened. It follows the vault as it is listed again. Rendered
- * only while the menu is open.
+ * cannot be opened. A folder chosen takes its place, and the line at the top
+ * then goes back up, as ← does, as far as `folder`. It follows the vault as
+ * it is listed again. Rendered only while the menu is open, so it always
+ * opens at `folder`.
  */
 export const FolderMenu = (props: {
   readonly folder: NotePath;
@@ -20,35 +33,82 @@ export const FolderMenu = (props: {
   /** A note was chosen; its link opens it. */
   readonly onChoose: () => void;
 }) => {
-  const { folder } = props;
+  /** The folder shown, and the one in it just gone up from. */
+  const [{ folder, left }, setShown] = useState<{
+    readonly folder: NotePath;
+    readonly left?: NotePath;
+  }>({ folder: props.folder });
+  /** Where going up leads; the breadcrumb's own folder is as far as it goes. */
+  const parent = folder === props.folder ? undefined : folderOf(folder);
   const listing = useVaultListing();
   const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
   const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
+  // Gone from the vault, it gives way to the nearest level still there. Set,
+  // not worked out each time: the menu does not go down again by itself.
+  const there = nearestThere(folder, props.folder, folders);
+  if (there !== folder) setShown({ folder: there });
   const captionId = useId();
+  const emptyId = useId();
   const contents =
     files === undefined || folders === undefined
       ? undefined
       : folderContents({ files, folders, folder });
+  const empty =
+    contents !== undefined &&
+    contents.subfolders.length + contents.notes.length + contents.otherFiles.length === 0;
   const menu = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const leftItem = useRef<HTMLButtonElement>(null);
+  /** The first of what is in the folder; in an empty one, the line that goes back up. */
+  const firstItem = () =>
+    itemsIn(menu.current).find((item) => item !== back.current) ?? back.current;
   /** The item that has the focus, or had it when it was taken away. */
   const focused = useRef<Element | undefined>(undefined);
+  /** Another folder was asked for, and the focus is to go into it. */
+  const moving = useRef(false);
+  const show = (next: NotePath, from?: NotePath) => {
+    moving.current = true;
+    setShown(from === undefined ? { folder: next } : { folder: next, left: from });
+  };
+  const goUp = () => {
+    if (parent !== undefined) show(parent, folder);
+  };
+  const drawn = useRef(folder);
+  useLayoutEffect(() => {
+    if (drawn.current === folder) return;
+    drawn.current = folder;
+    // The popover around the menu is what scrolls.
+    menu.current?.parentElement?.scrollTo(0, 0);
+    if (!moving.current) return;
+    moving.current = false;
+    (leftItem.current ?? firstItem())?.focus();
+  });
   // An item taken away leaves the focus on the page's body.
   useLayoutEffect(() => {
     if (focused.current === undefined || focused.current.isConnected) return;
     focused.current = undefined;
-    if (document.activeElement === document.body) itemsIn(menu.current)[0]?.focus();
+    if (document.activeElement === document.body) firstItem()?.focus();
   });
   return (
     <>
-      <p id={captionId} className="folder-menu-caption">
-        {nameOf(folder)}裡
-      </p>
+      {parent === undefined && (
+        <p id={captionId} className="folder-menu-caption">
+          {nameOf(folder)}裡
+        </p>
+      )}
       <div
         ref={menu}
         focusgroup="menu nomemory"
         role="menu"
         aria-labelledby={captionId}
-        onKeyDown={moveFocus}
+        onKeyDown={(event) => {
+          moveFocus(event);
+          if (event.key !== "ArrowLeft" || isCompositionEvent(event.nativeEvent)) return;
+          // With a modifier it is the browser's: ⌘← and Alt+← go back a page.
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          event.preventDefault();
+          goUp();
+        }}
         onFocus={(event) => {
           focused.current = event.target;
         }}
@@ -57,13 +117,31 @@ export const FolderMenu = (props: {
           if (document.activeElement !== event.target) focused.current = undefined;
         }}
       >
+        {parent !== undefined && (
+          <button
+            ref={back}
+            type="button"
+            className="menu-item folder-menu-caption"
+            role="menuitem"
+            aria-describedby={empty ? emptyId : undefined}
+            aria-label={`${nameOf(folder)}裡，退回${nameOf(parent)}`}
+            onClick={goUp}
+          >
+            <span className="folder-menu-mark" aria-hidden="true">
+              ‹
+            </span>
+            <span id={captionId}>{nameOf(folder)}裡</span>
+          </button>
+        )}
         {contents?.subfolders.map((subfolder) => (
           <button
             key={subfolder.folder}
+            ref={subfolder.folder === left ? leftItem : undefined}
             type="button"
             className="menu-item"
             role="menuitem"
             title={subfolder.name}
+            onClick={() => show(subfolder.folder)}
           >
             <span className="folder-menu-mark" aria-hidden="true">
               ▸
@@ -99,6 +177,11 @@ export const FolderMenu = (props: {
           </button>
         ))}
       </div>
+      {empty && (
+        <p id={emptyId} className="folder-menu-empty">
+          這裡是空的。
+        </p>
+      )}
     </>
   );
 };
