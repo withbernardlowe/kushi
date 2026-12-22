@@ -19,8 +19,12 @@ export const NewNoteEntry = (props: { readonly onNewNote: () => void }) => (
   <button
     type="button"
     className="sidebar-entry"
+    // A double click is one: its second press would take the focus from the
+    // new note's name, and its second click would make another note.
+    onMouseDown={(event) => {
+      if (event.detail > 1) event.preventDefault();
+    }}
     onClick={(event) => {
-      // The second click of a double click would make a second note.
       if (event.detail <= 1) props.onNewNote();
     }}
   >
