@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -11,11 +11,12 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   addressOf,
-  loggingFetch,
   chooseInVaultMenu,
+  loggingFetch,
   openCommandPalette,
   paletteRows,
   renderApp,
+  showFileTreeIn,
   signInProgress,
   unmountApps,
 } from "./testing.tsx";
@@ -27,6 +28,9 @@ const deleteCache = (name: string) =>
   new Promise((resolve) => {
     indexedDB.deleteDatabase(name).onsuccess = resolve;
   });
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本", "工作", "日常"));
 
 afterEach(async () => {
   unmountApps();
@@ -213,6 +217,35 @@ describe("offline on a Kushi server", () => {
     goOnline(server);
     await expect.poll(() => textOn(server, "日記/未命名.md")).toBe("");
   });
+
+  test.each([
+    [
+      "the sidebar's ＋ 新增筆記",
+      () => userEvent.click(page.getByRole("button", { name: "新增筆記", exact: true })),
+    ],
+    [
+      "the command palette's 新增筆記",
+      async () => {
+        await openCommandPalette();
+        await userEvent.keyboard("新增筆記{Enter}");
+      },
+    ],
+  ])(
+    "%s works offline as the menu's: the caret in the text, a notice saying why",
+    async (_, makeNote) => {
+      const server = fakeKushiServer({ vaults: diary });
+      const { router } = await signIn(server, newDevice());
+      await expect.element(row("日記")).toBeVisible();
+      goOffline(server);
+      await expect.poll(() => document.querySelector(".sync-status")?.textContent).toBe("離線");
+      await makeNote();
+      await expect.poll(() => addressOf(router)).toBe("/n/未命名.md");
+      await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
+      await expect.poll(noticeText).toBe("離線時無法改名。");
+      goOnline(server);
+      await expect.poll(() => textOn(server, "未命名.md")).toBe("");
+    },
+  );
 
   test("offline, 改名 and 搬移到… are off, saying why", async () => {
     const server = fakeKushiServer({ vaults: diary });

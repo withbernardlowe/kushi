@@ -63,8 +63,11 @@ export type MemoryVault = Vault & {
   readonly sizeOf: (path: string) => number | undefined;
   /** The version of the file at `path` now, or undefined when there is none. */
   readonly versionOf: (path: string) => FileVersion | undefined;
-  /** Creates or overwrites the file at `path`, with its folders, as if from outside, giving it a new version. */
-  readonly writeOutside: (path: string, content: FileContent) => void;
+  /**
+   * Creates or overwrites the file at `path`, with its folders, as if from
+   * outside, giving it a new version: last modified now, or at `modified`.
+   */
+  readonly writeOutside: (path: string, content: FileContent, modified?: Date) => void;
   /** Deletes the file at `path` as if from outside; a folder left empty goes too. */
   readonly deleteOutside: (path: string) => void;
   /** From now on every write fails with VaultAccessFailed, until called with false. */
@@ -77,17 +80,24 @@ export type MemoryVault = Vault & {
   readonly changeBeforeNextWrite: (path: string, content: FileContent) => void;
 };
 
-export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
-  // A clock of its own: each change ticks it, so versions differ without real time.
-  let clock = 0;
-  const files = new Map<string, { content: FileContent; version: FileVersion }>();
-  const store = (path: string, content: FileContent): FileVersion => {
+/** A memory vault holding `seed`; `now` gives the time each write is recorded at, in milliseconds. */
+export const createMemoryVault = (
+  seed: MemoryVaultSeed,
+  now: () => number = Date.now,
+): MemoryVault => {
+  // Counts the changes, so versions differ even when the time does not.
+  let changesMade = 0;
+  const files = new Map<
+    string,
+    { content: FileContent; version: FileVersion; modifiedAt: number }
+  >();
+  const store = (path: string, content: FileContent, modifiedAt = now()): FileVersion => {
     parsePath(path);
-    clock += 1;
+    changesMade += 1;
     // Bytes are copied, so a caller changing its array later does not change the file.
     const kept = typeof content === "string" ? content : content.slice();
-    const version = { token: String(clock) };
-    files.set(path, { content: kept, version });
+    const version = { token: String(changesMade) };
+    files.set(path, { content: kept, version, modifiedAt });
     return version;
   };
   for (const [path, content] of Object.entries(seed.files)) store(path, content);
@@ -126,9 +136,10 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       const path = childPath(parent, nameOf(parsePath(raw)));
       return { kind: "folder", name: nameOf(path), path, children: entriesIn(path, allFolders) };
     });
-    const fileEntries = [...files.keys()].filter(isChild).map((raw): VaultEntry => {
+    const fileEntries = [...files].flatMap(([raw, { modifiedAt }]): VaultEntry[] => {
+      if (!isChild(raw)) return [];
       const path = parsePath(raw);
-      return { kind: "file", name: nameOf(path), path };
+      return [{ kind: "file", name: nameOf(path), path, modifiedAt }];
     });
     return [...folderEntries, ...fileEntries];
   };
@@ -182,7 +193,7 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       if (files.has(to) || folders().has(to)) return err(new AlreadyExists(to));
       if (parentsOf(to).some((folder) => files.has(folder))) return err(new FileNotFound(to));
       files.delete(from);
-      // A move keeps the file's version, as a real file keeps its modification time.
+      // A move keeps the file's version and modification time, as a real one does.
       files.set(to, file);
       // The folders it was in stay, empty or not, as real ones do.
       const left = folderOf(from);
@@ -215,8 +226,8 @@ export const createMemoryVault = (seed: MemoryVaultSeed): MemoryVault => {
       return file === undefined ? undefined : bytesOf(file.content).length;
     },
     versionOf: (path) => files.get(path)?.version,
-    writeOutside: (path, content) => {
-      store(path, content);
+    writeOutside: (path, content, modified) => {
+      store(path, content, modified?.getTime());
     },
     deleteOutside: (path) => {
       if (!files.delete(path)) panic(`"${path}" is not a file in this memory vault`);

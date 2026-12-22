@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -8,7 +8,13 @@ import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { blankOfTree, drop, droppedFile, droppedFolder } from "./drop-testing.ts";
-import { asksToConfirmLeaving, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  asksToConfirmLeaving,
+  renderApp,
+  showFileTreeIn,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -17,6 +23,9 @@ const deleteCache = (name: string) =>
   new Promise((resolve) => {
     indexedDB.deleteDatabase(name).onsuccess = resolve;
   });
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("工作"));
 
 afterEach(async () => {
   unmountApps();

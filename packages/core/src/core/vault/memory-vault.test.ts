@@ -69,3 +69,15 @@ test("a change asked for before the next write lands after Kushi read the file, 
   expect((await vault.moveFile(notePath("a.md"), notePath("b.md"), now))._tag).toBe("Ok");
   expect(vault.textOf("b.md")).toBe("外面改的");
 });
+
+test("a file's modification time is the time the vault's clock gave when it was written", async () => {
+  let time = 1000;
+  const vault = createMemoryVault({ name: "v", files: { "a.md": "一", "b.md": "二" } }, () => time);
+  time = 2000;
+  vault.writeOutside("b.md", "二改");
+  const listed = await vault.listTree();
+  expect(listed._tag === "Ok" && listed.value).toEqual([
+    { kind: "file", name: "a.md", path: "a.md", modifiedAt: 1000 },
+    { kind: "file", name: "b.md", path: "b.md", modifiedAt: 2000 },
+  ]);
+});

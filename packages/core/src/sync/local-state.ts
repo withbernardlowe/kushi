@@ -8,6 +8,7 @@ import { LOCAL_STATE_FOLDER } from "./excluded-paths.ts";
 import {
   EMPTY_MIRROR_BASE,
   type MirrorBase,
+  type ModificationTimes,
   type SkippedPath,
   type UnsentConflictCopies,
 } from "./mirror.ts";
@@ -31,6 +32,8 @@ export type LocalSyncState = {
   readonly reports: ReportState;
   /** The conflict copies to mark as such when they go to the server. */
   readonly unsentConflictCopies: UnsentConflictCopies;
+  /** When each file of `base` was last modified, as the server has it; for listing offline. */
+  readonly modifiedAt: ModificationTimes;
 };
 
 export const EMPTY_LOCAL_SYNC_STATE: LocalSyncState = {
@@ -39,6 +42,7 @@ export const EMPTY_LOCAL_SYNC_STATE: LocalSyncState = {
   skipped: [],
   reports: NO_REPORT_STATE,
   unsentConflictCopies: {},
+  modifiedAt: {},
 };
 
 /** A binding or a sync state as the file holds it: indented JSON ending in a newline. */
@@ -84,6 +88,15 @@ const parseUnsentConflictCopies = (value: unknown): UnsentConflictCopies =>
       )
     : {};
 
+const parseModificationTimes = (value: unknown): ModificationTimes =>
+  isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value).filter(
+          (entry): entry is [string, number] => typeof entry[1] === "number",
+        ),
+      )
+    : {};
+
 /** The sync state in `value`, parsed JSON; undefined when it is not one. */
 export const parseLocalSyncState = (value: unknown): LocalSyncState | undefined => {
   const base = isRecord(value) ? value["base"] : undefined;
@@ -103,5 +116,6 @@ export const parseLocalSyncState = (value: unknown): LocalSyncState | undefined 
     skipped: parseSkipped(value["skipped"]),
     reports: parseReportState(value["reports"]),
     unsentConflictCopies: parseUnsentConflictCopies(value["unsentConflictCopies"]),
+    modifiedAt: parseModificationTimes(value["modifiedAt"]),
   };
 };

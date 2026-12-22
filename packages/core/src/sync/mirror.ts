@@ -38,6 +38,7 @@ import {
 import {
   type ContentHash,
   type ListedFile,
+  type ListEntry,
   type Report,
   type ReportEvent,
   type RequestError,
@@ -89,6 +90,13 @@ export type UnsyncedFile = { readonly path: string; readonly reason: UnsyncedRea
  */
 export type UnsentConflictCopies = Readonly<Record<string, string>>;
 
+/**
+ * When each file was last modified (修改時間), in milliseconds since the
+ * epoch, as the server has it: a file in the folder has the time the sync
+ * wrote it. A file the server gives no time for is left out.
+ */
+export type ModificationTimes = Readonly<Record<string, number>>;
+
 /** A file or folder that moved from one path to another. */
 export type MovedPath = { readonly from: string; readonly to: string };
 
@@ -118,6 +126,8 @@ export type MirrorReport = {
   readonly reports: ReportState;
   /** The conflict copies still to send marked as such, to give the next sync. */
   readonly unsentConflictCopies: UnsentConflictCopies;
+  /** When each file of `base` was last modified, as the server has it. */
+  readonly modifiedAt: ModificationTimes;
 };
 
 export type MirrorOptions = {
@@ -682,6 +692,15 @@ export const syncMirror = async (
   const folders = await syncFolders(options, excluded, skipped);
   if (folders._tag === "Err") return folders;
 
+  // From the list as it is after the sync, so what it uploaded has its time too.
+  const modifiedAt = new Map<string, number>();
+  for (const entry of folders.value.listed) {
+    if (entry.kind !== "file" || entry.modifiedAt === undefined) continue;
+    const raw = nfc(entry.path);
+    // Changed there meanwhile: the time is not that of the version in the base.
+    if (nextFiles.get(raw) === entry.hash) modifiedAt.set(raw, entry.modifiedAt);
+  }
+
   /** How a file reported as not synced, no longer left so, was resolved; undefined while it is not. */
   const resolvedHow = (raw: string): ResolvedHow | undefined =>
     excluded(raw, "file")
@@ -703,7 +722,7 @@ export const syncMirror = async (
   return ok({
     base: {
       files: Object.fromEntries([...nextFiles].toSorted(([a], [b]) => byPath(a, b))),
-      folders: folders.value,
+      folders: folders.value.folders,
     },
     cursor: listing.value.cursor,
     uploaded,
@@ -723,6 +742,7 @@ export const syncMirror = async (
         ([copy]) => !nextFiles.has(copy) && (localFiles.has(copy) || madeCopies.has(copy)),
       ),
     ),
+    modifiedAt: Object.fromEntries([...modifiedAt].toSorted(([a], [b]) => byPath(a, b))),
   });
 };
 
@@ -770,13 +790,17 @@ const reportsAfter = (
 /**
  * Brings the folders in line once the files are: a folder new on one side
  * is made on the other, one gone from a side is removed from the other if
- * it is empty there. Returns the folders both sides now hold.
+ * it is empty there. Returns the folders both sides now hold, and the
+ * server's list it worked from, taken once the files were synced.
  */
 const syncFolders = async (
   options: MirrorOptions,
   excluded: (path: string, kind: "file" | "folder") => boolean,
   skipped: SkippedPath[],
-): AsyncResult<string[], MirrorError> => {
+): AsyncResult<
+  { readonly folders: string[]; readonly listed: readonly ListEntry[] },
+  MirrorError
+> => {
   const { local, remote } = options;
   const listing = await remote.list();
   if (listing._tag === "Err") return listing;
@@ -826,7 +850,7 @@ const syncFolders = async (
       }
     }
   }
-  return ok(result.toSorted(byPath));
+  return ok({ folders: result.toSorted(byPath), listed: listing.value.entries });
 };
 
 /** The rules that apply to a mirror right now, with both sides' files listed. */

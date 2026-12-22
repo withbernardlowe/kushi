@@ -89,8 +89,10 @@ type VaultServices = {
   readonly autosaves: AutosaveGroup;
   readonly clock: Clock;
   readonly notices: Notices;
-  /** Lists the vault again, for the file tree and the link suggestions alike. */
+  /** Lists the vault again, for the note list, the file tree and the link suggestions alike. */
   readonly relistVault: () => void;
+  /** The note at `path` was written, at `modifiedAt` when the vault said, or now: the note list has it first. */
+  readonly noteWritten: (path: NotePath, modifiedAt: number | undefined) => void;
   /** The vault's files as last listed, for the editor's link suggestions. */
   readonly linkFiles: LinkFiles;
   /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
@@ -227,6 +229,7 @@ const editAndSave = (
     clock,
     notices,
     relistVault,
+    noteWritten,
     linkFiles,
     checkOnComingBack,
     leave,
@@ -252,6 +255,11 @@ const editAndSave = (
   let view = mountEditor(host, handed?.text ?? opened.text, editorOptions);
   let hideInDev = showInDev(view);
   let saved = handed?.saved ?? opened.saved;
+  /**
+   * The text a move's link rewrites made of the note with nothing else not
+   * yet written: saving it is no modification (修改) for the app to note.
+   */
+  let relinked: string | undefined;
   /** Whether the changes are over the size limit, as far as is known: the last write said so. */
   let overLimit = handed !== undefined;
   /** The changes kept for the next editor on the note, once closed over the limit. */
@@ -380,7 +388,14 @@ const editAndSave = (
           relistVault();
         }
         return match(value, {
-          Saved: ({ saved: now }) => {
+          Saved: ({ saved: now, modifiedAt }) => {
+            // The same when there was nothing to write.
+            if (now !== saved) {
+              // Whether rewritten links alone change the modification time is the vault's to say.
+              if (now.text === relinked) relistVault();
+              else noteWritten(path, modifiedAt);
+              relinked = undefined;
+            }
             saved = now;
             return true;
           },
@@ -431,7 +446,11 @@ const editAndSave = (
   // Through the editor, an edit from outside is saved like typing, with what is not yet written.
   const thisNote: OpenNote = {
     text: () => view.text(),
-    replace: (replacementsFor) => view.replace(replacementsFor),
+    rewriteLinks: (replacementsFor) => {
+      const onlyRelinks = view.text() === (relinked ?? saved.text);
+      view.replace(replacementsFor);
+      if (onlyRelinks) relinked = view.text();
+    },
     hold: async () => {
       holding = true;
       await tracked.flush();
@@ -491,6 +510,7 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         clock,
         notices,
         relistVault: () => void listing.list(),
+        noteWritten: (at, modifiedAt = clock.now().getTime()) => listing.written(at, modifiedAt),
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),

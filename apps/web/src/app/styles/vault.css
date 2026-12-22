@@ -1,4 +1,4 @@
-/* VaultList, AppShell's sidebar, FileTree (docs/design-system.md). */
+/* VaultList, AppShell's sidebar, NoteList, FileTree (docs/design-system.md). */
 
 /* VaultList: the whole screen, a column in the middle, near the top: the
    folders on this computer, then the server's vaults, one row each, and
@@ -211,7 +211,7 @@
   }
 }
 
-/* The vault menu stays at the top while the tree below it scrolls. */
+/* The vault menu and 搜尋 stay at the top while the tree below them scrolls. */
 .sidebar-head {
   flex: none;
   padding: var(--space-3) var(--space-2) var(--space-1);
@@ -226,6 +226,73 @@
   scrollbar-color: var(--scrollbar) transparent;
 }
 
+/* What is done from the bottom of the sidebar, a line above it: ＋ 新增筆記
+   on the left, 瀏覽目錄… on the right while the note list shows. It stays
+   there while what is above it scrolls. */
+.sidebar-foot {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+
+/* A row or button of the sidebar: the vault's name, 搜尋 and the like, a
+   note in the list, a file or folder in the tree. Each adds its layout and
+   what sets it apart in its own rule, all of them below this one. */
+.vault-menu-button,
+.sidebar-entry,
+.note-list-row,
+.file-tree-row {
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: var(--ui-body);
+  color: var(--ink-muted);
+  text-align: start;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--label);
+  }
+
+  /* The note open now. */
+  &[aria-current="page"] {
+    background: var(--label);
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+/* 搜尋, ‹ 最近修改, ＋ 新增筆記, 瀏覽目錄…: a sidebar item like the tree's rows. */
+.sidebar-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+
+  .sidebar-head > & {
+    inline-size: 100%;
+  }
+
+  & svg {
+    flex: none;
+    inline-size: 14px;
+    block-size: 14px;
+  }
+}
+
+.sidebar-entry-shortcut {
+  margin-inline-start: auto;
+  color: var(--ink-faint);
+}
+
 /* VaultMenu: the vault's name, a sidebar item that opens the vault menu.
    A long name is cut with "…", the sidebar keeping its width. */
 .vault-menu-button {
@@ -233,24 +300,11 @@
   align-items: center;
   gap: var(--space-1);
   inline-size: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-radius: var(--radius-item);
-  background: none;
-  font: var(--ui-body);
   font-weight: 600;
   color: var(--ink);
-  text-align: start;
-  cursor: pointer;
 
-  &:hover,
   &[aria-expanded="true"] {
     background: var(--label);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
   }
 
   & svg {
@@ -349,6 +403,63 @@
   }
 }
 
+/* NoteList: the notes by when they were last modified, in groups; a row is
+   a note's name and, at its end, the time. */
+.note-list {
+  position: relative;
+  /* The whole sidebar takes a drop: below the last note too. */
+  min-block-size: 100%;
+  font: var(--ui-body);
+  color: var(--ink-muted);
+}
+
+.note-list-heading {
+  margin: 0;
+  padding: var(--space-3) var(--space-2) var(--space-1);
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}
+
+.note-list-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note-list-row {
+  display: flex;
+  gap: var(--space-2);
+  /* Moved to from the keyboard, a group's first row brings its title along. */
+  scroll-margin-block-start: var(--space-6);
+}
+
+.note-list-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-list-time {
+  flex: none;
+  color: var(--ink-meta);
+}
+
+/* Listing, or nothing to list. */
+.note-list-status {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-meta);
+}
+
+/* Reaches up over the last rows, so the next batch is there before they are scrolled past. */
+.note-list-end {
+  block-size: var(--space-7);
+  margin-block-start: calc(-1 * var(--space-7));
+  pointer-events: none;
+}
+
 .file-tree {
   position: relative;
   /* The whole sidebar takes a drop: below the last row is the root. */
@@ -358,9 +469,10 @@
 }
 
 /* Files dragged in from the computer: the folder that would take them, its
-   row and everything shown inside it, or the whole tree for the root. */
+   row and everything shown inside it, or the whole tree or list for the root. */
 .file-tree-drop-target,
-.file-tree[data-drop-target] {
+.file-tree[data-drop-target],
+.note-list[data-drop-target] {
   border-radius: var(--radius-item);
   background: var(--label);
   outline: 2px solid var(--focus-ring);
@@ -368,12 +480,13 @@
 }
 
 .file-tree-drop-target .file-tree-row,
-.file-tree[data-drop-target] .file-tree-row {
+.file-tree[data-drop-target] .file-tree-row,
+.note-list[data-drop-target] .note-list-name {
   color: var(--ink);
 }
 
 /* 匯入到「〈目錄〉」, at the end of the folder's row. */
-.file-tree-drop-label {
+.drop-label {
   position: absolute;
   inset-inline-end: var(--space-1);
   margin-block-start: var(--space-1);
@@ -386,6 +499,14 @@
   pointer-events: none;
 }
 
+/* For the root, at the top of what is scrolled to; it takes no room itself. */
+.drop-label-root {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  block-size: 0;
+}
+
 .file-tree-level {
   margin: 0;
   padding: 0;
@@ -396,33 +517,8 @@
   display: block;
   box-sizing: border-box;
   inline-size: 100%;
-  padding-block: var(--space-1);
-  padding-inline-end: var(--space-2);
-  border: none;
-  border-radius: var(--radius-item);
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-align: start;
-  text-decoration: none;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--label);
-  }
-
-  &[aria-current="page"] {
-    background: var(--label);
-    color: var(--ink);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
-  }
 }
 
 /* A name keeps its extension, faint, so `.md` reads as a quiet suffix. */

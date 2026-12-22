@@ -1,0 +1,229 @@
+import { Link, useParams } from "@tanstack/react-router";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  type ListedNote,
+  type NoteGroup,
+  noteList,
+  type NoteListFile,
+} from "@kushi/core/core/note-list/index.ts";
+import {
+  nameOf,
+  type NotePath,
+  notePathOf,
+  withoutNoteExtension,
+} from "@kushi/core/core/vault/index.ts";
+import type { Clock } from "@kushi/core/core/saving/index.ts";
+import { DropLabel, useDropTarget } from "./drop-import.tsx";
+import { useSaving } from "./saving-context.ts";
+import { useVaultListing } from "./vault-listing.ts";
+
+/** How many notes are listed at first, and how many more each time the list is scrolled to its end. */
+const BATCH = 60;
+
+const MINUTE_MS = 60_000;
+
+/** What the list shows until the vault is first listed. */
+const NOTHING_LISTED: readonly NoteListFile[] = [];
+
+/**
+ * The time now, for `files`: read again whenever they change, and as each
+ * minute of the clock starts, so the times shown and, at midnight, the
+ * groups keep up.
+ */
+const useNow = (clock: Clock, files: unknown): Date => {
+  const [read, setRead] = useState(() => ({ files, now: clock.now() }));
+  if (read.files !== files) setRead({ files, now: clock.now() });
+  useEffect(() => {
+    let cancel: () => void;
+    const waitForNextMinute = () => {
+      cancel = clock.after(MINUTE_MS - (clock.now().getTime() % MINUTE_MS), () => {
+        setRead((last) => ({ ...last, now: clock.now() }));
+        waitForNextMinute();
+      });
+    };
+    waitForNextMinute();
+    return () => cancel();
+  }, [clock]);
+  return read.now;
+};
+
+/** The first `count` notes of `groups`, in their groups. */
+const firstNotes = (groups: readonly NoteGroup[], count: number): readonly NoteGroup[] => {
+  let left = count;
+  return groups.flatMap((group) => {
+    const notes = group.notes.slice(0, left);
+    left -= notes.length;
+    return notes.length === 0 ? [] : [{ ...group, notes }];
+  });
+};
+
+const NoteRow = (props: {
+  readonly note: ListedNote;
+  readonly current: boolean;
+  readonly tabStop: boolean;
+}) => {
+  const { path, time } = props.note;
+  return (
+    <Link
+      to="/n/$"
+      params={{ _splat: path }}
+      className="note-list-row"
+      data-note-path={path}
+      title={withoutNoteExtension(path)}
+      tabIndex={props.tabStop ? 0 : -1}
+      aria-current={props.current ? "page" : undefined}
+    >
+      <span className="note-list-name">{withoutNoteExtension(nameOf(path))}</span>
+      {time !== undefined && <span className="note-list-time">{time}</span>}
+    </Link>
+  );
+};
+
+/** At the end of the rows listed: calls `onReached` as it scrolls into view. */
+const ListEnd = (props: { readonly onReached: () => void }) => {
+  const end = useRef<HTMLDivElement>(null);
+  const { onReached } = props;
+  useEffect(() => {
+    if (end.current === null) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) onReached();
+    });
+    observer.observe(end.current);
+    return () => observer.disconnect();
+  }, [onReached]);
+  return <div ref={end} className="note-list-end" />;
+};
+
+/**
+ * The note list (筆記清單) in the sidebar: the vault's notes, last modified
+ * first, in groups by when that was. A click or Enter opens a note. It is
+ * one Tab stop, moved in with ↑ ↓ Home End. Only a first batch of rows is
+ * drawn; the next is added as the list is scrolled to its end. Files
+ * dragged in from the computer are imported into the root.
+ */
+export const NoteList = () => {
+  const listing = useVaultListing();
+  const { clock } = useSaving();
+  const { _splat: raw } = useParams({ strict: false });
+  const current = notePathOf(raw ?? "");
+  const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
+  const failed = useSyncExternalStore(listing.subscribeNoteListFiles, listing.failed);
+  const now = useNow(clock, files);
+  const groups = useMemo(() => noteList({ files: files ?? NOTHING_LISTED, now }), [files, now]);
+  const paths = groups.flatMap((group) => group.notes.map((note) => note.path));
+  const [count, setCount] = useState(BATCH);
+  /** The row last focused: the Tab stop while it is listed. */
+  const [active, setActive] = useState<NotePath | undefined>(undefined);
+  const listed = paths.slice(0, count);
+  const tabStop = [active, current].find((path) => path !== undefined && listed.includes(path));
+  const idPrefix = useId();
+  const navRef = useRef<HTMLElement>(null);
+  /** The row that has the focus, or is to have it once it is listed. */
+  const focused = useRef<NotePath | undefined>(undefined);
+
+  // It lists no folders: files dropped anywhere on it go to the root.
+  const { dropAt, handlers } = useDropTarget();
+
+  const focusRow = (path: NotePath | undefined) => {
+    const row = Array.from(
+      navRef.current?.querySelectorAll<HTMLElement>("[data-note-path]") ?? [],
+    ).find((element) => element.dataset["notePath"] === path);
+    row?.focus();
+  };
+
+  // A row that moves to another group is drawn anew, and one of the next
+  // batch is not drawn yet: the focus goes to it once it is.
+  useLayoutEffect(() => {
+    if (focused.current === undefined) return;
+    const { activeElement } = document;
+    const elsewhere = activeElement !== null && activeElement !== document.body;
+    if (elsewhere && navRef.current?.contains(activeElement) !== true) return;
+    if (activeElement instanceof HTMLElement) {
+      if (activeElement.dataset["notePath"] === focused.current) return;
+    }
+    focusRow(focused.current);
+  });
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const { target } = event;
+    if (!(target instanceof HTMLElement)) return;
+    const index = listed.findIndex((path) => path === target.dataset["notePath"]);
+    if (index === -1) return;
+    const to: Record<string, number | undefined> = {
+      ArrowDown: Math.min(index + 1, paths.length - 1),
+      ArrowUp: Math.max(index - 1, 0),
+      Home: 0,
+      End: listed.length - 1,
+    };
+    const next = to[event.key];
+    if (next === undefined || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+      return;
+    }
+    event.preventDefault();
+    if (next < listed.length) {
+      focusRow(paths[next]);
+      return;
+    }
+    focused.current = paths[next];
+    setCount((shown) => shown + BATCH);
+  };
+
+  return (
+    <nav
+      ref={navRef}
+      className="note-list"
+      aria-label="筆記清單"
+      data-drop-target={dropAt === undefined ? undefined : ""}
+      {...handlers}
+      onKeyDown={onKeyDown}
+      onFocus={(event) => {
+        const path = paths.find((each) => each === event.target.dataset["notePath"]);
+        focused.current = path;
+        setActive(path);
+      }}
+      onBlur={(event) => {
+        // The window losing the focus leaves it on the row.
+        if (document.activeElement !== event.target) focused.current = undefined;
+      }}
+    >
+      {dropAt !== undefined && <DropLabel at={dropAt} />}
+      {files === undefined && (
+        <p className="note-list-status">{failed ? "沒辦法列出筆記。" : "正在列出筆記…"}</p>
+      )}
+      {files !== undefined && paths.length === 0 && (
+        <p className="note-list-status">還沒有筆記。</p>
+      )}
+      {firstNotes(groups, count).map((group, index) => (
+        <section key={group.title} aria-labelledby={`${idPrefix}-${index}`}>
+          <h2 id={`${idPrefix}-${index}`} className="note-list-heading">
+            {group.title}
+          </h2>
+          <ul className="note-list-rows">
+            {group.notes.map((note) => (
+              <li key={note.path}>
+                <NoteRow
+                  note={note}
+                  current={note.path === current}
+                  tabStop={note.path === (tabStop ?? listed[0])}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {/* Made again for each batch: when that one does not fill the sidebar either, the next follows. */}
+      {count < paths.length && (
+        <ListEnd key={count} onReached={() => setCount((shown) => shown + BATCH)} />
+      )}
+    </nav>
+  );
+};

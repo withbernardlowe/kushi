@@ -2,7 +2,7 @@
 // real files in a folder on this computer, synced while Kushi is open. The
 // folder is a folder in the origin private file system, handed to the app
 // by a directory picker that answers at once.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -34,7 +34,13 @@ import {
   TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
-import { chooseInVaultMenu, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  chooseInVaultMenu,
+  renderApp,
+  showFileTreeIn,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const SCRATCH = "local-copy-tests";
@@ -46,6 +52,9 @@ const deleteDatabase = (name: string) =>
   new Promise((resolve) => {
     indexedDB.deleteDatabase(name).onsuccess = resolve;
   });
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本"));
 
 afterEach(async () => {
   unmountApps();
@@ -615,6 +624,7 @@ describe("同步到電腦上的目錄", () => {
         skipped: [],
         reports: NO_REPORT_STATE,
         unsentConflictCopies: {},
+        modifiedAt: {},
       }),
     );
     await signIn(server, device);
@@ -1237,7 +1247,7 @@ describe("同步到電腦上已經有檔案的目錄", () => {
       .element(page.getByRole("dialog", { name: "不能把「Obsidian 筆記」和「日記本」同步" }))
       .toBeVisible();
     expect(dialogText()).toContain(
-      "「Obsidian 筆記」和「日記本」都已經有檔案。請選一個空目錄；要把「Obsidian 筆記」裡的檔案放進「日記本」，請把它拖到目錄樹上匯入。",
+      "「Obsidian 筆記」和「日記本」都已經有檔案。請選一個空目錄；要把「Obsidian 筆記」裡的檔案放進「日記本」，請把它拖到側欄上匯入。",
     );
     expect(await filesIn(device.folder)).toEqual(["筆記.md"]);
     expect(await filesOnServer(server)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);

@@ -2,7 +2,7 @@
 // brought up to date with the server's change log instead of listing again.
 import { isWithin, movedAlong } from "../core/vault/index.ts";
 import { unreachable } from "../lib/result/index.ts";
-import type { ChangeEvent, ListEntry } from "./protocol.ts";
+import { type ChangeEvent, type ListEntry, modifiedAtAfter } from "./protocol.ts";
 
 /** Applies one change to `entries`, the file list by path, in place. */
 export const applyChange = (entries: Map<string, ListEntry>, change: ChangeEvent): void => {
@@ -11,11 +11,13 @@ export const applyChange = (entries: Map<string, ListEntry>, change: ChangeEvent
       entries.set(change.entry.path, change.entry);
       return;
     case "write": {
-      entries.set(change.path, {
+      const { path, version, hash } = change;
+      entries.set(path, {
         kind: "file",
-        path: change.path,
-        version: change.version,
-        hash: change.hash,
+        path,
+        version,
+        hash,
+        ...modifiedAtAfter(change, entries.get(path)),
       });
       return;
     }

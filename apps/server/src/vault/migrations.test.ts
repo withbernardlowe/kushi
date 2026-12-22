@@ -170,3 +170,40 @@ describe("history", () => {
     expect(text).toBe("以前寫的");
   });
 });
+
+describe("modification times (修改時間)", () => {
+  test("a file a vault held before them was modified when its current version was saved", async () => {
+    const vault = newVault();
+    await runInDurableObject(vault, (_vault, state) => {
+      wipe(state.storage);
+      // The steps before modification times, and files stored as they stored them.
+      migrate(state.storage, VAULT_MIGRATIONS.slice(0, 8));
+      const { sql } = state.storage;
+      const file = "INSERT INTO files (path, kind, version, hash, text) VALUES (?, ?, ?, ?, ?)";
+      sql.exec(file, "日記", "directory", "", null, null);
+      sql.exec(file, "日記/a.md", "file", "v1", "h1", "以前寫的");
+      sql.exec(file, "b.png", "file", "v2", "h2", null);
+      const saved =
+        "INSERT INTO history (path, started_at, saved_at, device, hash, text) VALUES (?, ?, ?, '', ?, ?)";
+      sql.exec(saved, "日記/a.md", 1000, 2000, "h0", "更早的");
+      sql.exec(saved, "日記/a.md", 3000, 4000, "h1", "以前寫的");
+      sql.exec(saved, "b.png", 5000, 5000, "h2", null);
+      // Moved to where a file since deleted was, whose versions started later.
+      sql.exec(file, "c.md", "file", "v3", "h3", "搬來的");
+      sql.exec(saved, "c.md", 6000, 6000, "h3", "搬來的");
+      sql.exec(saved, "c.md", 7000, 7000, "h4", "刪掉的");
+    });
+
+    await evictDurableObject(vault);
+
+    expect((await vault.list()).entries).toEqual([
+      { kind: "file", path: "b.png", version: "v2", hash: "h2", modifiedAt: 5000 },
+      { kind: "file", path: "c.md", version: "v3", hash: "h3", modifiedAt: 6000 },
+      { kind: "folder", path: "日記" },
+      { kind: "file", path: "日記/a.md", version: "v1", hash: "h1", modifiedAt: 4000 },
+    ]);
+    // Search still finds the notes, and follows them as they move.
+    await vault.move(notePath("日記/a.md"), notePath("d.md"), { links: "keep" });
+    expect((await vault.search("以前寫")).map((hit) => hit.path)).toEqual(["d.md"]);
+  });
+});

@@ -48,12 +48,12 @@ export const newNotePath = (
   return ok(childPath(folder, checked.value));
 };
 
-/** The name a note made from the file tree's 新增筆記 has until it is named. */
+/** The name a note made with 新增筆記 has until it is named. */
 const UNTITLED = "未命名";
 
 /**
- * Where the file tree's 新增筆記 makes a note in `folder` (the root when
- * undefined): the first of 未命名.md, 未命名 2.md, 未命名 3.md… that no
+ * Where 新增筆記 (the file tree's menu, the sidebar's button, the command)
+ * makes a note in `folder` (the root when undefined): the first of 未命名.md, 未命名 2.md, 未命名 3.md… that no
  * entry of the folder in `tree`, nor any path in `tried`, has in any case
  * or width (`matchKey`).
  */

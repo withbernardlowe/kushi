@@ -1,6 +1,5 @@
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import {
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   useEffect,
@@ -14,39 +13,24 @@ import {
   folderOf,
   foldersAbove,
   isNote,
-  movedAlong,
   nameOf,
   type NotePath,
   parseNotePath,
   splitExtension,
-  untitledNotePath,
-  type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isShortcut } from "../../editor/view/index.ts";
-import { type DroppedEntry, isDroppedEntry } from "../../adapters/dropped-entries.ts";
-import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
-import { SIZE_LIMITS, type UnsyncedReason } from "@kushi/core/sync/index.ts";
+import type { UnsyncedReason } from "@kushi/core/sync/index.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
-import { remoteOf } from "../../adapters/remote-vault.ts";
-import { ImportDialog } from "./import-dialog.tsx";
-import { useImportRun } from "./import-progress.ts";
-import {
-  importInto,
-  importNotice,
-  type PendingImport,
-  readDrop,
-  shownFolder,
-  sourceText,
-} from "./importing.ts";
-import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
+import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
+import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { showClosableWarning, useNotices } from "../notice/notices.ts";
-import { showNotCreated } from "./not-created.ts";
+import { useNewNote } from "./new-note.ts";
 import {
   renamingOff,
   showMovingWaits,
@@ -55,56 +39,8 @@ import {
   useRemoteStatus,
 } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
-import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
-
-/** Whether `path` is listed anywhere in `entries`. */
-const isListed = (entries: readonly VaultEntry[], path: NotePath): boolean =>
-  entries.some(
-    (entry) => entry.path === path || (entry.kind === "folder" && isListed(entry.children, path)),
-  );
-
-/** The path of every folder in `entries`, at every level. */
-const folderPaths = (entries: readonly VaultEntry[]): NotePath[] =>
-  entries.flatMap((entry) =>
-    entry.kind === "folder" ? [entry.path, ...folderPaths(entry.children)] : [],
-  );
-
-/**
- * Forgets the open folders that are no longer in the vault (`there`):
- * moved or renamed outside Kushi, a folder is one gone and one added, and
- * the added one starts closed. When the open note's folders went, the note
- * is no longer revealed, so its folders open again once it is listed again.
- */
-const forgetGoneFolders = (state: Opened, there: ReadonlySet<string>): Opened => {
-  if ([...state.folders].every((path) => there.has(path))) return state;
-  const revealedThere =
-    state.revealed !== undefined && foldersAbove(state.revealed).every((path) => there.has(path));
-  return {
-    ...state,
-    folders: new Set([...state.folders].filter((path) => there.has(path))),
-    revealed: revealedThere ? state.revealed : undefined,
-  };
-};
-
-/**
- * The open folders once the folder `from` is at `to`: it and the folders in
- * it stay open under their new paths.
- */
-const movedFolders = (
-  folders: ReadonlySet<string>,
-  from: NotePath,
-  to: NotePath,
-): ReadonlySet<string> =>
-  new Set(
-    [...folders].map((path) =>
-      match(parseNotePath(path), {
-        Ok: ({ value }): string => movedAlong(value, from, to),
-        Err: () => path,
-      }),
-    ),
-  );
 
 /** A row on screen: an entry whose folders above are all open. */
 type Row = {
@@ -328,15 +264,6 @@ const EntryRows = (props: LevelProps) =>
 /** What the tree shows until the vault is first listed. */
 const NOTHING_LISTED: readonly VaultEntry[] = [];
 
-/** The folders open in a vault, and the note whose folders were last opened for it. */
-type Opened = {
-  readonly vault: Vault;
-  readonly folders: ReadonlySet<string>;
-  readonly revealed: NotePath | undefined;
-  /** The listing whose gone folders were last forgotten. */
-  readonly checked: readonly VaultEntry[] | undefined;
-};
-
 /**
  * The file tree (目錄樹) in the sidebar, an ARIA tree: folders open and close
  * on click or with the arrow keys and are remembered for each vault; notes
@@ -345,16 +272,11 @@ type Opened = {
  * folder from its menu (搬移到…), a folder with everything in it and
  * staying open if it was. A folder is made from the menu of a folder or
  * of the blank space (新增目錄), named in place first. It shows the vault as last
- * listed (`VaultListing`); an open folder no longer in the vault is
- * forgotten then.
+ * listed (`VaultListing`), with the `folders` open that the shell keeps
+ * while the note list shows instead (`useExpandedFolders`).
  */
-/** How many files an import into a vault on a server sends at once. */
-const SERVER_IMPORT_CONCURRENCY = 4;
-
-/** How many 未命名 names 新增筆記 tries, each taken outside Kushi meanwhile, before it gives up. */
-const NEW_NOTE_ATTEMPTS = 5;
-
-export const FileTree = () => {
+export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
+  const { expanded, toggle, expand, moved: foldersMoved } = props.folders;
   const vault = useVault();
   const listing = useVaultListing();
   const { _splat: raw } = useParams({ strict: false });
@@ -365,34 +287,6 @@ export const FileTree = () => {
   const listed = useSyncExternalStore(listing.subscribe, listing.tree);
   const entries = listed ?? NOTHING_LISTED;
   const [active, setActive] = useState<string | undefined>(undefined);
-  const [opened, setOpened] = useState<Opened>(() => ({
-    vault,
-    folders: loadExpandedFolders(vault.name),
-    revealed: undefined,
-    checked: undefined,
-  }));
-  if (opened.vault !== vault) {
-    setOpened({
-      vault,
-      folders: loadExpandedFolders(vault.name),
-      revealed: undefined,
-      checked: undefined,
-    });
-  }
-  // Each listing forgets the open folders no longer in the vault.
-  if (listed !== undefined && listed !== opened.checked) {
-    setOpened({ ...forgetGoneFolders(opened, new Set(folderPaths(listed))), checked: listed });
-  }
-  // Opening a file, from the tree, an address or the sync details, opens the folders above it,
-  // once: closing one of them afterwards keeps it closed.
-  if (current !== undefined && current !== opened.revealed && isListed(entries, current)) {
-    setOpened({
-      ...opened,
-      folders: new Set([...opened.folders, ...foldersAbove(current)]),
-      revealed: current,
-    });
-  }
-  const expanded = opened.folders;
   const remoteView = useRemoteStatus(vault);
   const unsynced = new Map(
     (remoteView?.unsynced ?? []).map((file): [string, UnsyncedReason] => [file.path, file.reason]),
@@ -400,6 +294,7 @@ export const FileTree = () => {
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
   const moveEntry = useMoveEntry();
+  const newNote = useNewNote(vault);
   const notices = useNotices();
   /** Offline on a remote vault, renaming and moving wait for the connection. */
   const movingWaits = useMovingWaits();
@@ -412,33 +307,7 @@ export const FileTree = () => {
   useEffect(() => () => pendingMenu.current?.abort(), []);
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
-  const { clock, openNotes } = useSaving();
-  const navigate = useNavigate();
   const navRef = useRef<HTMLElement>(null);
-  /**
-   * Where files dragged in from the computer would go, while they are over
-   * the tree: a folder (undefined for the root) and how far down its row is.
-   */
-  const [dropAt, setDropAt] = useState<
-    { readonly folder: NotePath | undefined; readonly top: number } | undefined
-  >(undefined);
-  /** A drop read and waiting for its confirmation, and the folder it was dropped on. */
-  const [importing, setImporting] = useState<
-    { readonly pending: PendingImport; readonly target: NotePath | undefined } | undefined
-  >(undefined);
-  const importRun = useImportRun();
-
-  useEffect(() => {
-    storeExpandedFolders(opened.vault.name, opened.folders);
-  }, [opened.vault, opened.folders]);
-
-  const toggle = (path: NotePath) =>
-    setOpened((state) => {
-      const folders = new Set(state.folders);
-      if (!folders.delete(path)) folders.add(path);
-      return { ...state, folders };
-    });
-
   const rows = visibleRows(entries, expanded);
   const onScreen = (path: string | undefined) =>
     rows.find((row) => row.entry.path === path && canTabTo(row.entry));
@@ -491,8 +360,7 @@ export const FileTree = () => {
   };
 
   /** Once `from` has moved to `to`: a folder open there stays open, with the folders in it. */
-  const keepOpen = (from: NotePath, to: NotePath) => () =>
-    setOpened((state) => ({ ...state, folders: movedFolders(state.folders, from, to) }));
+  const keepOpen = (from: NotePath, to: NotePath) => () => foldersMoved(from, to);
 
   /**
    * Ends renaming `from`: to `name` (undefined to leave it as it is). Ended
@@ -515,57 +383,14 @@ export const FileTree = () => {
   const startNewFolder = (folder: NotePath | undefined) => {
     setMenu(undefined);
     setRenaming(undefined);
-    if (folder !== undefined) {
-      setOpened((state) => ({ ...state, folders: new Set([...state.folders, folder]) }));
-    }
+    if (folder !== undefined) expand([folder]);
     setNewFolder({ in: folder });
   };
 
-  /**
-   * Makes a note in `folder` (the root when undefined) under the first free
-   * 未命名 name and opens it, the folders above it open, its note name to be
-   * typed. A name taken outside Kushi since the vault was listed is listed
-   * again and the next one tried, a few times at most. Offline on a remote
-   * vault the note is made all the same (ADR 0011), but cannot be named:
-   * the caret goes to its text, and a notice says why.
-   */
-  const startNewNote = async (folder: NotePath | undefined) => {
+  /** 新增筆記 in `folder` (the root when undefined), the folders above the note open. */
+  const startNewNote = (folder: NotePath | undefined) => {
     setMenu(undefined);
-    const tried: NotePath[] = [];
-    for (let attempt = 0; attempt < NEW_NOTE_ATTEMPTS; attempt += 1) {
-      const path = untitledNotePath(folder, listing.tree() ?? [], tried);
-      const made = await vault.createNote(path, "");
-      if (made._tag === "Err") {
-        const { error } = made;
-        const tryNext = match(error, {
-          // Taken outside Kushi since the vault was listed: the next name is tried.
-          AlreadyExists: () => true,
-          FileNotFound: () => false,
-          VaultAccessFailed: () => false,
-        });
-        if (!tryNext) {
-          showNotCreated(notices, path, error);
-          return;
-        }
-        tried.push(path);
-        await listing.list();
-        continue;
-      }
-      setOpened((state) => ({
-        ...state,
-        folders: new Set([...state.folders, ...foldersAbove(path)]),
-      }));
-      void listing.list();
-      if (movingWaits) {
-        openNotes.focusOnceOpen(path);
-        showMovingWaits(notices);
-      } else {
-        openNotes.editName(path);
-      }
-      void navigate({ to: "/n/$", params: { _splat: path } });
-      return;
-    }
-    showClosableWarning(notices, "new-note-failed", "「未命名」的名稱都被佔用了，筆記沒有建立。");
+    void newNote(folder, (path) => expand(foldersAbove(path)));
   };
 
   /** Says the folder at `path` was not made, and why; it stays until closed. */
@@ -600,7 +425,7 @@ export const FileTree = () => {
       Ok: (): boolean => {
         setNewFolder(undefined);
         if (refocus) focusNext.current = path;
-        setOpened((state) => ({ ...state, folders: new Set([...state.folders, path]) }));
+        expand([path]);
         return true;
       },
       Err: ({ error }) =>
@@ -625,10 +450,7 @@ export const FileTree = () => {
   const revealMoved = (from: NotePath, to: NotePath) => {
     keepOpen(from, to)();
     focusNext.current = to;
-    setOpened((state) => ({
-      ...state,
-      folders: new Set([...state.folders, ...foldersAbove(to)]),
-    }));
+    expand(foldersAbove(to));
   };
 
   const startMoving = (path: NotePath) => {
@@ -645,7 +467,7 @@ export const FileTree = () => {
    * row it is over, the folder a file's row is in, the root on blank space;
    * and how far down the nav that folder's row is, for the label.
    */
-  const dropTargetAt = (element: EventTarget) => {
+  const dropPlaceAt = (element: EventTarget): DropPlace => {
     const row = element instanceof Element ? element.closest("[data-entry-path]") : null;
     const path = row instanceof HTMLElement ? row.dataset["entryPath"] : undefined;
     const here = rows.find((candidate) => candidate.entry.path === path);
@@ -654,95 +476,16 @@ export const FileTree = () => {
     return { folder, top: folderRow?.offsetTop ?? 0 };
   };
 
-  /** Files dragged in from the computer, which the tree imports; not a link or text dragged about. */
-  const carriesFiles = (event: DragEvent) =>
-    Array.from(event.dataTransfer?.types ?? []).includes("Files");
-
-  const onDragOver = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "copy";
-    const next = dropTargetAt(event.target);
-    if (dropAt === undefined || next.folder !== dropAt.folder || next.top !== dropAt.top) {
-      setDropAt(next);
-    }
+  /** The folder an import goes into opens at once, so what comes in is on screen. */
+  const openImported = (target: NotePath | undefined) => {
+    if (target === undefined) return;
+    expand([...foldersAbove(target), target]);
   };
-
-  const onDrop = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    setDropAt(undefined);
-    const { folder } = dropTargetAt(event.target);
-    // The entries are only there while the drop event is being handled.
-    const dropped: DroppedEntry[] = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
-      const entry = item.kind === "file" ? item.webkitGetAsEntry() : null;
-      return isDroppedEntry(entry) ? [entry] : [];
-    });
-    if (dropped.length === 0) return;
-    void readDrop(vault, dropped, folder).then((read) =>
-      match(read, {
-        Ok: ({ value }) => setImporting({ pending: value, target: folder }),
-        Err: ({ error }) =>
-          notices.show({
-            key: "import-unreadable",
-            tone: "warn",
-            text: `讀不到「${nameOf(error.path)}」，沒有匯入。`,
-            actions: [{ label: "關閉", run: () => notices.dismiss("import-unreadable") }],
-          }),
-      }),
-    );
-  };
-
-  /**
-   * Imports the confirmed drop into `target` in the background, the sync
-   * status telling how far it has come. The folder opens at once and the
-   * tree is listed again as files come in, so what came in is on screen.
-   */
-  const startImport = (target: NotePath | undefined) => {
-    const confirmed = importing;
-    setImporting(undefined);
-    if (confirmed === undefined) return;
-    const at = clock.now();
-    if (target !== undefined) {
-      setOpened((state) => ({
-        ...state,
-        folders: new Set([...state.folders, ...foldersAbove(target), target]),
-      }));
-    }
-    const source = sourceText(confirmed.pending);
-    // One listing at a time while files come in; the last one comes after the import.
-    let listingNow = false;
-    const onProgress = (done: number, total: number) => {
-      importRun.set({ source, done, total });
-      if (done === 0 || listingNow) return;
-      listingNow = true;
-      void listing.list().finally(() => {
-        listingNow = false;
-      });
-    };
-    const remote = remoteOf(vault);
-    void importInto(vault, confirmed.pending, target, at, {
-      // On a server each file is a request: a few at a time.
-      concurrency: remote === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
-      onProgress,
-      // Straight to a server, a file too large is held back before it is sent;
-      // synced to a folder on this computer, it goes into the folder, and the
-      // sync tells it apart.
-      ...(remote !== undefined && remote.localFolder === undefined ? { limits: SIZE_LIMITS } : {}),
-    }).then(async (done) => {
-      await listing.list();
-      importRun.set(undefined);
-      notices.show(
-        importNotice(done, shownFolder(vault.name, target), stampOf(at), () =>
-          notices.dismiss("import-done"),
-        ),
-      );
-    });
-  };
+  const { dropAt, handlers } = useDropTarget({ placeAt: dropPlaceAt, onImport: openImported });
 
   const menuGroupsFor = (target: MenuTarget) =>
     menuGroups(target, {
-      newNote: (folder) => void startNewNote(folder),
+      newNote: startNewNote,
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
@@ -822,16 +565,10 @@ export const FileTree = () => {
       className="file-tree"
       aria-label="目錄樹"
       data-drop-target={dropAt !== undefined && dropAt.folder === undefined ? "" : undefined}
-      onDragEnter={onDragOver}
-      onDragOver={onDragOver}
-      onDragLeave={(event) => {
-        const { relatedTarget } = event;
-        const stillIn = relatedTarget instanceof Node && navRef.current?.contains(relatedTarget);
-        if (stillIn !== true) setDropAt(undefined);
-      }}
-      onDrop={onDrop}
+      {...handlers}
       onContextMenu={onBlankContextMenu}
     >
+      {dropAt !== undefined && <DropLabel at={dropAt} />}
       <ul
         ref={treeRef}
         role="tree"
@@ -876,19 +613,6 @@ export const FileTree = () => {
           }}
         />
       </ul>
-      {dropAt !== undefined && (
-        <span className="file-tree-drop-label" style={{ insetBlockStart: dropAt.top }}>
-          匯入到「{dropAt.folder === undefined ? vault.name : nameOf(dropAt.folder)}」
-        </span>
-      )}
-      <ImportDialog
-        pending={importing?.pending}
-        target={importing?.target}
-        vaultName={vault.name}
-        entries={entries}
-        onImport={startImport}
-        onClose={() => setImporting(undefined)}
-      />
       <EntryMenu
         at={menu}
         groups={menu === undefined ? [] : menuGroupsFor(menu.target)}

@@ -46,6 +46,7 @@ import {
   type Report,
   type ReportEvent,
   type ResolvedHow,
+  type WithModifiedAt,
   type Moved,
   NotInTrash,
   type RequestError,
@@ -279,6 +280,12 @@ const pathAt = (record: Record<string, unknown>, key: string): NotePath | undefi
   return parsed._tag === "Ok" ? parsed.value : undefined;
 };
 
+/** The modification time in `record`, when it has one: a server from before it sends none. */
+const modifiedIn = (record: Record<string, unknown>): WithModifiedAt => {
+  const modifiedAt = record["modifiedAt"];
+  return typeof modifiedAt === "number" ? { modifiedAt } : {};
+};
+
 const parseEntry = (value: unknown): ListEntry | undefined => {
   if (!isRecord(value)) return undefined;
   const path = pathAt(value, "path");
@@ -287,7 +294,7 @@ const parseEntry = (value: unknown): ListEntry | undefined => {
   const version = stringAt(value, "version");
   const hash = stringAt(value, "hash");
   if (value["kind"] !== "file" || version === undefined || hash === undefined) return undefined;
-  return { kind: "file", path, version, hash };
+  return { kind: "file", path, version, hash, ...modifiedIn(value) };
 };
 
 /** An entry of the file list as JSON gives it back; undefined when it is not one. */
@@ -303,7 +310,9 @@ const parseWritten = (value: unknown): Written | undefined => {
   if (!isRecord(value)) return undefined;
   const version = stringAt(value, "version");
   const hash = stringAt(value, "hash");
-  return version === undefined || hash === undefined ? undefined : { version, hash };
+  return version === undefined || hash === undefined
+    ? undefined
+    : { version, hash, ...modifiedIn(value) };
 };
 
 const parseMoved = (value: unknown): Moved | undefined => {

@@ -26,8 +26,17 @@ export type ContentHash = string;
  */
 export type Cursor = string;
 
+/**
+ * When a file was last modified (修改時間), in milliseconds since the epoch:
+ * when the server took the last write a client made to it. A move keeps it,
+ * and so does the server rewriting the file's links for one (`renameLinks`).
+ * Not for telling versions apart, which `ServerVersion` does. Absent from a
+ * server that does not keep it, and from a change logged before it did.
+ */
+export type WithModifiedAt = { readonly modifiedAt?: number };
+
 /** A file in the vault's file list: a note or an attachment. */
-export type ListedFile = {
+export type ListedFile = WithModifiedAt & {
   readonly kind: "file";
   readonly path: NotePath;
   readonly version: ServerVersion;
@@ -43,19 +52,34 @@ export type ListedFolder = {
 /** An entry of the file list (清單項目). */
 export type ListEntry = ListedFile | ListedFolder;
 
+/** `modifiedAt` as the field that holds it, left out when not known. */
+export const withModifiedAt = (modifiedAt: number | undefined): WithModifiedAt =>
+  modifiedAt === undefined ? {} : { modifiedAt };
+
+/**
+ * The modification time of a file after `change`: the one the change gives,
+ * or, when it gives none, the last one known, that of `before`, the entry
+ * at the file's path until then.
+ */
+export const modifiedAtAfter = (
+  change: WithModifiedAt,
+  before: ListEntry | undefined,
+): WithModifiedAt =>
+  withModifiedAt(change.modifiedAt ?? (before?.kind === "file" ? before.modifiedAt : undefined));
+
 /** Why a file changed: written by a client, or rewritten by the server when a rename moved what it links to. */
 export type ChangeReason = "edit" | "renameLinks";
 
 /** A change in the vault's change log. */
 export type ChangeEvent =
-  /** An existing file got new content. */
-  | {
+  /** An existing file got new content. For `renameLinks`, `modifiedAt` is the time it keeps. */
+  | (WithModifiedAt & {
       readonly type: "write";
       readonly path: NotePath;
       readonly version: ServerVersion;
       readonly hash: ContentHash;
       readonly reason: ChangeReason;
-    }
+    })
   /**
    * A file or folder appeared. A file's missing folders come first, each an
    * event of its own. `conflictOf`: the file is a conflict copy (衝突副本)
@@ -108,8 +132,8 @@ export type ReadNote = {
   readonly hash: ContentHash;
 };
 
-/** What a write or a create gives: the file's new version and hash. */
-export type Written = {
+/** What a write or a create gives: the file's new version, hash and modification time. */
+export type Written = WithModifiedAt & {
   readonly version: ServerVersion;
   readonly hash: ContentHash;
 };
@@ -258,7 +282,7 @@ export type TrashedFile = {
   readonly hash: ContentHash;
 };
 
-/** What putting a file back from the trash gives: where it is, its new version and hash. */
+/** What putting a file back from the trash gives: where it is, its new version, hash and modification time. */
 export type Untrashed = Written & { readonly path: NotePath };
 
 /**

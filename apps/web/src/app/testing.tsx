@@ -7,6 +7,7 @@ import type { VaultSource } from "../adapters/vault-source.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { createAppRouter } from "./router.tsx";
+import { storeSidebarView } from "./vault/sidebar-view.ts";
 
 const rendered: Root[] = [];
 
@@ -65,6 +66,15 @@ export const renderApp = async (
     await router.load();
   });
   return { container, router };
+};
+
+/**
+ * Has the sidebar show the file tree (目錄樹) in the vaults of these names, as
+ * this device remembers it, for tests that work in the tree; the sidebar
+ * shows the note list otherwise. Clearing localStorage forgets it.
+ */
+export const showFileTreeIn = (...vaultNames: readonly string[]): void => {
+  for (const name of vaultNames) storeSidebarView(name, "folders");
 };
 
 /** The address the app is at, decoded, as the address bar shows it. */

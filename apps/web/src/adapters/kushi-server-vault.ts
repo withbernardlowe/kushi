@@ -22,7 +22,7 @@ import {
   type FileVersion,
   FolderNotEmpty,
   foldersAbove,
-  isDotEntry,
+  isInDotEntry,
   isNote,
   isWithin,
   nameOf,
@@ -33,6 +33,7 @@ import {
   VaultAccessFailed,
   type VaultEntry,
   type VaultFolder,
+  type WrittenVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
@@ -66,6 +67,8 @@ import {
   type TooLarge,
   type VersionConflict,
   type Written,
+  modifiedAtAfter,
+  withModifiedAt,
 } from "@kushi/core/sync/index.ts";
 import {
   type CachedListing,
@@ -84,9 +87,6 @@ const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(e
 export class Offline {
   readonly _tag = "Offline";
 }
-
-/** Whether `path` is a dot entry or inside one, so the vault leaves it out. */
-const isHidden = (path: NotePath): boolean => path.split("/").some(isDotEntry);
 
 type MutableFolder = { readonly entry: VaultFolder; readonly children: VaultEntry[] };
 
@@ -111,14 +111,28 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
     return folder;
   };
   for (const entry of entries) {
-    if (isHidden(entry.path)) continue;
+    if (isInDotEntry(entry.path)) continue;
     if (entry.kind === "folder") folderAt(entry.path);
-    else childrenOf(entry.path).push({ kind: "file", name: nameOf(entry.path), path: entry.path });
+    else {
+      const { path, modifiedAt } = entry;
+      childrenOf(path).push({
+        kind: "file",
+        name: nameOf(path),
+        path,
+        ...withModifiedAt(modifiedAt),
+      });
+    }
   }
   return top;
 };
 
 const versionOf = (token: string): FileVersion => ({ token });
+
+/** What the server wrote, as the vault gives it. */
+const writtenVersion = ({ version, modifiedAt }: Written): WrittenVersion => ({
+  ...versionOf(version),
+  ...withModifiedAt(modifiedAt),
+});
 
 /** A refusal a write and a move share, as the vault names it. */
 const refusal = (error: VersionConflict | FileNotFound | RequestError) => {
@@ -275,7 +289,7 @@ export const kushiServerVault = (name: string, server: ServerVault): RemoteVault
  * device wrote itself is left out. `renameWithLinks` and `moveFolder` move
  * on the server in one step. A write that finds the note changed only by
  * the server rewriting its links for a rename makes the same rewrites and
- * is sent again (衝突時重做改寫連結).
+ * is sent again (衝突時重做改寫連結), unless it then has nothing of its own.
  */
 export const kushiServerAdapter = (
   name: string,
@@ -419,9 +433,11 @@ export const kushiServerAdapter = (
     if (listed === undefined) {
       const listing = reached(await server.list());
       if (listing._tag === "Err") return listing;
+      askedForTimes = true;
       listed = { entries: listing.value.entries, cursor: listing.value.cursor };
     } else {
-      const changes = reached(await server.changesSince(listed.cursor));
+      const from = listed.cursor;
+      const changes = reached(await server.changesSince(from));
       if (changes._tag === "Err") {
         const error = changes.error;
         if (error._tag !== "CursorExpired") return err(error);
@@ -429,14 +445,47 @@ export const kushiServerAdapter = (
         listed = undefined;
         return refreshList();
       }
+      // Another refresh took these changes meanwhile: they are followed once, the rest from there.
+      if (listed?.cursor !== from) return refreshList();
       listed = {
         entries: relinks.follow(listed.entries, changes.value.changes),
         cursor: changes.value.cursor,
       };
+      await fillInTimes();
     }
     await cache.writeListing(listed);
     if (offlineAccess === "browser") void fetchAll();
     return ok(undefined);
+  };
+
+  /** Whether the server was asked for the whole file list since the page loaded. */
+  let askedForTimes = false;
+  /**
+   * A file list kept before the server gave modification times (修改時間)
+   * has none, and following changes gives them only to files that change:
+   * the rest are asked for, once, as an older server gives none. Only the
+   * times are taken, so the changes are still followed in order.
+   */
+  const fillInTimes = async (): Promise<void> => {
+    const lacksTime = (entry: ListEntry) => entry.kind === "file" && entry.modifiedAt === undefined;
+    if (askedForTimes || listed === undefined || !listed.entries.some(lacksTime)) return;
+    const listing = reached(await server.list());
+    // The list held is still good; the times are asked for next time.
+    if (listing._tag === "Err") return;
+    askedForTimes = true;
+    const given = new Map(listing.value.entries.map((entry) => [entry.path, entry]));
+    listed = {
+      ...listed,
+      entries: listed.entries.map((entry) => {
+        const fresh = given.get(entry.path);
+        return entry.kind === "file" &&
+          fresh?.kind === "file" &&
+          fresh.version === entry.version &&
+          fresh.modifiedAt !== undefined
+          ? { ...entry, modifiedAt: fresh.modifiedAt }
+          : entry;
+      }),
+    };
   };
 
   /** Puts what a request to the server did into the file list, before the next refresh. */
@@ -457,15 +506,17 @@ export const kushiServerAdapter = (
     for (const change of pending) {
       switch (change.type) {
         case "write":
-        case "create":
+        case "create": {
           addFolders(change.path);
           entries.set(change.path, {
             kind: "file",
             path: change.path,
             version: change.token,
             hash: "",
+            ...modifiedAtAfter(change, entries.get(change.path)),
           });
           break;
+        }
         case "createFolder":
           addFolders(change.path);
           entries.set(change.path, { kind: "folder", path: change.path });
@@ -581,7 +632,7 @@ export const kushiServerAdapter = (
     );
     if (created._tag === "Ok") {
       const { version, hash } = created.value;
-      listedNow({ kind: "file", path, version, hash });
+      listedNow({ kind: "file", path, ...created.value });
       sentAs.set(path, { token, server: version });
       await keepNote({ path, text, version, hash });
       return sent(version);
@@ -600,7 +651,7 @@ export const kushiServerAdapter = (
         const written = reached(await ownWrite(path, text, base));
         if (written._tag === "Ok") {
           const { version, hash } = written.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...written.value });
           sentAs.set(path, { token, server: version });
           await keepNote({ path, text, version, hash });
           return sent(version);
@@ -643,6 +694,7 @@ export const kushiServerAdapter = (
     );
     const replaced = pending[later];
     if (replaced === undefined || !("text" in replaced)) return;
+    const modified = withModifiedAt(replaced.modifiedAt);
     pending[later] =
       version === undefined
         ? {
@@ -650,6 +702,7 @@ export const kushiServerAdapter = (
             path: replaced.path,
             text: replaced.text,
             token: replaced.token,
+            ...modified,
             ...(replaced.type === "create" && replaced.conflictOf !== undefined
               ? { conflictOf: replaced.conflictOf }
               : {}),
@@ -660,6 +713,7 @@ export const kushiServerAdapter = (
             text: replaced.text,
             base: version,
             token: replaced.token,
+            ...modified,
           };
   };
 
@@ -942,10 +996,10 @@ export const kushiServerAdapter = (
         const written = reached(await ownWrite(path, text, serverVersion(path, expected.token)));
         if (written._tag === "Ok") {
           const { version, hash } = written.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...written.value });
           sentAs.delete(path);
           await keepNote({ path, text, version, hash });
-          return ok(versionOf(version));
+          return ok(writtenVersion(written.value));
         }
         if (!unreachableServer(written.error)) return err(writeError(written.error));
       }
@@ -953,9 +1007,10 @@ export const kushiServerAdapter = (
       if (current === undefined) return err(new FileNotFound(path));
       if (current !== expected.token) return err(new ChangedOutside(path));
       const token = `offline-${crypto.randomUUID()}`;
+      const modifiedAt = now().getTime();
       const waiting = waitingAt(path);
       if (waiting !== undefined && "text" in waiting) {
-        pending[pending.indexOf(waiting)] = { ...waiting, text, token };
+        pending[pending.indexOf(waiting)] = { ...waiting, text, token, modifiedAt };
         await savePending();
         if (online) void sendPending();
       } else {
@@ -965,6 +1020,7 @@ export const kushiServerAdapter = (
           text,
           base: serverVersion(path, expected.token),
           token,
+          modifiedAt,
         });
       }
       return ok(versionOf(token));
@@ -977,9 +1033,9 @@ export const kushiServerAdapter = (
         );
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...created.value });
           await keepNote({ path, text, version, hash });
-          return ok(versionOf(version));
+          return ok(writtenVersion(created.value));
         }
         if (!unreachableServer(created.error)) return err(createError(created.error));
       }
@@ -989,10 +1045,11 @@ export const kushiServerAdapter = (
         return err(new FileNotFound(path));
       }
       const token = `offline-${crypto.randomUUID()}`;
+      const modifiedAt = now().getTime();
       await enqueue(
         conflictOf === undefined
-          ? { type: "create", path, text, token }
-          : { type: "create", path, text, token, conflictOf },
+          ? { type: "create", path, text, token, modifiedAt }
+          : { type: "create", path, text, token, modifiedAt, conflictOf },
       );
       return ok(versionOf(token));
     },
@@ -1007,7 +1064,7 @@ export const kushiServerAdapter = (
         const created = reached(await ownCreate(path, bytes), "file");
         if (created._tag === "Ok") {
           const { version, hash } = created.value;
-          listedNow({ kind: "file", path, version, hash });
+          listedNow({ kind: "file", path, ...created.value });
           if (text._tag === "Ok") await keepNote({ path, text: text.value, version, hash });
           return ok(versionOf(version));
         }

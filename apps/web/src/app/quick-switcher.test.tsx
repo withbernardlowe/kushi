@@ -1,10 +1,14 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { inChromium, ONE_CALL_AT_A_TIME_TIMEOUT_MS, whileRunning } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import { platform } from "../editor/view/index.ts";
+import { addressOf, renderApp, showFileTreeIn, unmountApps, vaultMenuButton } from "./testing.tsx";
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("筆記庫"));
 
 afterEach(() => {
   unmountApps();
@@ -99,6 +103,35 @@ describe("opening the quick switcher", () => {
     await userEvent.keyboard("{F2}");
     await expect.element(page.getByRole("textbox", { name: "新的名稱" })).toHaveFocus();
     await openSwitcher();
+  });
+});
+
+describe("搜尋 in the sidebar", () => {
+  /** 搜尋, under the vault menu. */
+  const search = () => page.getByRole("complementary").getByRole("button", { name: /^搜尋/u });
+
+  test("shows the quick switcher's shortcut, and a click opens the quick switcher", async () => {
+    await renderApp("/", ready(notes()));
+    await expect
+      .element(search())
+      .toHaveTextContent(platform() === "apple" ? "搜尋⌘O" : "搜尋Ctrl+O");
+    await userEvent.click(search());
+    await expect.element(switcher()).toBeVisible();
+    await expect.element(searchBox()).toHaveFocus();
+    await expect.element(searchBox()).toHaveValue("");
+  });
+
+  test("Tab goes to it from the vault menu, Enter opens the quick switcher, and Esc comes back to it", async () => {
+    await renderApp("/", ready(notes()));
+    await expect.element(row("想法.md")).toBeVisible();
+    vaultMenuButton().element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(search()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(searchBox()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => switcher().query()).toBeNull();
+    await expect.element(search()).toHaveFocus();
   });
 });
 

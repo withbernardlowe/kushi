@@ -1,10 +1,19 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  openCommandPalette,
+  renderApp,
+  showFileTreeIn,
+  unmountApps,
+} from "./testing.tsx";
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("筆記庫"));
 
 afterEach(() => {
   unmountApps();
@@ -181,4 +190,58 @@ describe("making a note from the file tree (新增筆記)", () => {
     expect(vault.textOf("未命名.md")).toBe("外面寫的");
     expect(vault.textOf("未命名 2.md")).toBe("");
   });
+});
+
+/** Presses ＋ 新增筆記 at the bottom of the sidebar. */
+const pressNewNote = () =>
+  userEvent.click(
+    page.getByRole("complementary").getByRole("button", { name: "新增筆記", exact: true }),
+  );
+
+/** Runs 新增筆記 from the command palette. */
+const runNewNote = async () => {
+  await openCommandPalette();
+  await userEvent.keyboard("新增筆記{Enter}");
+};
+
+describe.each([
+  ["the sidebar's ＋ 新增筆記", pressNewNote],
+  ["the command palette's 新增筆記", runNewNote],
+])("making a note from %s", (_, makeNote) => {
+  test("makes 未命名.md at the top, not beside the note open, and opens it, 未命名 selected in its note name", async () => {
+    const vault = notes();
+    const { router } = await renderApp("/n/日記/散步.md", ready(vault));
+    await expect.element(row("想法.md")).toBeVisible();
+    await makeNote();
+    await expect.poll(() => addressOf(router)).toBe("/n/未命名.md");
+    expect(vault.textOf("未命名.md")).toBe("");
+    await expect.element(row("未命名.md")).toBeVisible();
+    await expect.element(nameField()).toHaveFocus();
+    expect(selectedInName()).toBe("未命名");
+  });
+
+  test("a 未命名.md there, listed or made outside Kushi since, is left as it is: the next number is used", async () => {
+    const vault = createMemoryVault({
+      name: "筆記庫",
+      files: { "想法.md": "", "未命名.md": "舊的" },
+    });
+    const { router } = await renderApp("/", ready(vault));
+    await expect.element(row("想法.md")).toBeVisible();
+    vault.writeOutside("未命名 2.md", "外面寫的");
+    await makeNote();
+    await expect.poll(() => addressOf(router)).toBe("/n/未命名 3.md");
+    expect(vault.textOf("未命名.md")).toBe("舊的");
+    expect(vault.textOf("未命名 2.md")).toBe("外面寫的");
+    expect(vault.textOf("未命名 3.md")).toBe("");
+  });
+});
+
+test("a double click on ＋ 新增筆記 makes one note", async () => {
+  const vault = notes();
+  const { router } = await renderApp("/", ready(vault));
+  await expect.element(row("想法.md")).toBeVisible();
+  await userEvent.dblClick(page.getByRole("button", { name: "新增筆記", exact: true }));
+  await expect.poll(() => addressOf(router)).toBe("/n/未命名.md");
+  await expect.element(nameField()).toHaveFocus();
+  expect(vault.textOf("未命名 2.md")).toBeUndefined();
 });

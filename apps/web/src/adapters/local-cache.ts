@@ -36,7 +36,8 @@ export type CachedListing = {
 /**
  * A change made while the server could not be reached, waiting to be sent
  * (待送清單): a write based on a version, a create only where nothing is, or
- * a folder made or removed. `token` is the version Kushi was given for it.
+ * a folder made or removed. `token` is the version Kushi was given for it,
+ * and `modifiedAt` when it was made (ms); one kept by an older Kushi has none.
  */
 export type PendingChange =
   | {
@@ -45,12 +46,14 @@ export type PendingChange =
       readonly text: string;
       readonly base: ServerVersion;
       readonly token: string;
+      readonly modifiedAt?: number;
     }
   | {
       readonly type: "create";
       readonly path: NotePath;
       readonly text: string;
       readonly token: string;
+      readonly modifiedAt?: number;
       /** The note is a conflict copy (衝突副本) of the note at this path. */
       readonly conflictOf?: NotePath;
     }
@@ -173,19 +176,21 @@ const parsePendingChange = (value: unknown): PendingChange | undefined => {
   if (path === undefined) return undefined;
   const text = stringOf(value["text"]);
   const token = stringOf(value["token"]);
+  const at = value["modifiedAt"];
+  const modified = typeof at === "number" ? { modifiedAt: at } : {};
   switch (value["type"]) {
     case "write": {
       const base = stringOf(value["base"]);
       return text === undefined || token === undefined || base === undefined
         ? undefined
-        : { type: "write", path, text, base, token };
+        : { type: "write", path, text, base, token, ...modified };
     }
     case "create": {
       if (text === undefined || token === undefined) return undefined;
       const conflictOf = pathOf(value["conflictOf"]);
       return conflictOf === undefined
-        ? { type: "create", path, text, token }
-        : { type: "create", path, text, token, conflictOf };
+        ? { type: "create", path, text, token, ...modified }
+        : { type: "create", path, text, token, ...modified, conflictOf };
     }
     case "createFolder":
     case "removeFolder":

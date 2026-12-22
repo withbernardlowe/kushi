@@ -1,5 +1,5 @@
 import type { NotePath } from "./note-path.ts";
-import type { VaultEntry, VaultFolder } from "./vault.ts";
+import type { VaultEntry, VaultFile, VaultFolder } from "./vault.ts";
 
 // `numeric` orders the numbers inside names by value: "2" before "10".
 const collator = new Intl.Collator("zh-Hant", { numeric: true });
@@ -38,3 +38,7 @@ export const entriesIn = (
   folder: NotePath | undefined,
 ): readonly VaultEntry[] =>
   folder === undefined ? tree : (folderAt(tree, folder)?.children ?? []);
+
+/** Every file in `entries`, at every level, in the tree's order. */
+export const filesIn = (entries: readonly VaultEntry[]): readonly VaultFile[] =>
+  entries.flatMap((entry) => (entry.kind === "folder" ? filesIn(entry.children) : [entry]));

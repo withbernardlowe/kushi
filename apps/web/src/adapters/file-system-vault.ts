@@ -29,28 +29,46 @@ const isMissing = (cause: unknown): boolean =>
   cause instanceof DOMException &&
   (cause.name === "NotFoundError" || cause.name === "TypeMismatchError");
 
-const listFolder = async function* (
+/** The file `handle` as listed; undefined when it is gone since its folder was read. */
+const listFile = async (
+  handle: FileSystemFileHandle,
+  path: NotePath,
+): Promise<VaultEntry | undefined> => {
+  const file = await fromPromise(
+    () => handle.getFile(),
+    (cause) => cause,
+  );
+  if (file._tag === "Err" && isMissing(file.error)) return undefined;
+  return {
+    kind: "file",
+    name: handle.name,
+    path,
+    // A file that cannot be read now (locked by another program) is listed all the same.
+    ...(file._tag === "Ok" ? { modifiedAt: file.value.lastModified } : {}),
+  };
+};
+
+/**
+ * What is in `folder`. Its files are asked for their times together: one at
+ * a time is slow with thousands.
+ */
+const listFolder = async (
   folder: FileSystemDirectoryHandle,
   path: NotePath | undefined,
-): AsyncGenerator<VaultEntry> {
+): Promise<VaultEntry[]> => {
+  const entries: Promise<VaultEntry | undefined>[] = [];
   for await (const handle of folder.values()) {
     // Dot entries (`.git`, `.obsidian`) are not the vault's notes: never walked into.
     if (isDotEntry(handle.name)) continue;
     const entryPath = childPath(path, handle.name);
     if (handle.kind === "directory") {
-      const children = [];
-      for await (const child of listFolder(handle, entryPath)) children.push(child);
-      yield { kind: "folder", name: handle.name, path: entryPath, children };
-    } else {
-      yield { kind: "file", name: handle.name, path: entryPath };
-    }
+      const children = await listFolder(handle, entryPath);
+      entries.push(
+        Promise.resolve({ kind: "folder", name: handle.name, path: entryPath, children }),
+      );
+    } else entries.push(listFile(handle, entryPath));
   }
-};
-
-const collect = async (root: FileSystemDirectoryHandle): Promise<VaultEntry[]> => {
-  const entries = [];
-  for await (const entry of listFolder(root, undefined)) entries.push(entry);
-  return entries;
+  return (await Promise.all(entries)).filter((entry) => entry !== undefined);
 };
 
 /** Any other failure of File System Access: the folder could not be reached as asked. */
@@ -170,7 +188,7 @@ declare global {
  */
 export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   name: root.name,
-  listTree: () => fromPromise(() => collect(root), accessFailed),
+  listTree: () => fromPromise(() => listFolder(root, undefined), accessFailed),
   readNote: (path) =>
     gen(async function* () {
       const { file, bytes } = yield* await contentAt(root, path);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import type { ResumeOutcome } from "../adapters/vault-source.ts";
@@ -8,7 +8,10 @@ import {
   SAMPLE_NOTE,
   SAMPLE_NOTE_PATH,
 } from "@kushi/core/core/vault/sample-vault.ts";
-import { addressOf, renderApp } from "./testing.tsx";
+import { addressOf, renderApp, showFileTreeIn } from "./testing.tsx";
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("我的筆記", "別的", "v", "另一個筆記庫"));
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -202,11 +205,13 @@ describe("the file tree from the keyboard", () => {
 
   /**
    * Tabs past the top bar's ☰, and ⋯ when a note is open, and the sidebar's
-   * vault menu, into the tree.
+   * vault menu, 搜尋 and ‹ 最近修改, into the tree.
    */
   const tabIntoTree = async (noteOpen = false) => {
     await userEvent.tab();
     if (noteOpen) await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
   };

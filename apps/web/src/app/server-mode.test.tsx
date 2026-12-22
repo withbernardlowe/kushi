@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -10,7 +10,13 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  loggingFetch,
+  renderApp,
+  showFileTreeIn,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 /**
  * Each device's local cache, an IndexedDB database of its own, by the
@@ -25,6 +31,9 @@ const cacheOf = (settings: SettingStore): string => {
   caches.set(settings, name);
   return name;
 };
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本", "工作", "筆記庫", "我的筆記"));
 
 afterEach(async () => {
   unmountApps();
@@ -126,8 +135,13 @@ const diary: Readonly<Record<string, MemoryServerSeed>> = {
 };
 
 /** Writes `text` to the note at `path` on the server, as another device would. */
-const writeOnOtherDevice = async (server: FakeKushiServer, path: string, text: string) => {
-  const vault = server.vault("日記本");
+const writeOnOtherDevice = async (
+  server: FakeKushiServer,
+  path: string,
+  text: string,
+  name = "日記本",
+) => {
+  const vault = server.vault(name);
   const read = await vault.read(notePath(path));
   const version = read._tag === "Ok" ? read.value.version : panic(`no ${path} on the server`);
   const written = await vault.write(notePath(path), encodeUtf8(text), version);
@@ -319,6 +333,63 @@ describe("renaming on a Kushi server", () => {
     expect(server.reads()).toEqual([]);
   });
 
+  test("a note open while what it links to is renamed keeps its modification time, having had no edit of its own", async () => {
+    const server = fakeKushiServer({ vaults: linked });
+    const timeOf = async (path: string) => {
+      const listed = await server.vault("筆記庫").list();
+      const entry =
+        listed._tag === "Ok" ? listed.value.entries.find((each) => each.path === path) : undefined;
+      return entry?.kind === "file" ? entry.modifiedAt : panic(`no ${path} on the server`);
+    };
+    const { clock } = await signIn(server, memorySettings(), "/n/a.md");
+    await expect.poll(editorText).toBe("見 [[想法]]\n");
+    const before = await timeOf("a.md");
+
+    await renameFromMenu("想法.md");
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.poll(editorText).toBe("見 [[靈感]]\n");
+    // A rename first waits for every save, so the one of the first rename's rewrite is done.
+    await expect.element(row("靈感.md")).toBeVisible();
+    await renameFromMenu("靈感.md");
+    await userEvent.keyboard("點子{Enter}");
+    await expect.poll(editorText).toBe("見 [[點子]]\n");
+    expect(await timeOf("a.md")).toBe(before);
+
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}新");
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "筆記庫", "a.md")).toBe("見 [[點子]]\n新");
+    expect(await timeOf("a.md")).toBeGreaterThan(before ?? panic("no time"));
+    expect((await pathsOn(server)).filter((path) => path.includes("衝突"))).toEqual([]);
+  });
+
+  test("an open note whose links a rename changes keeps its place in the note list", async () => {
+    const server = fakeKushiServer({
+      vaults: { 清單: { files: { "想法.md": "", "b.md": "# 乙\n", "c.md": "# 丙\n" } } },
+    });
+    await signIn(server, memorySettings(), "/n/想法.md");
+    const names = () =>
+      Array.from(document.querySelectorAll(".note-list-name"), (name) => name.textContent);
+    await expect.poll(names).toHaveLength(3);
+    // A note that links to itself, so renaming it from its own menu rewrites it in the editor.
+    await writeOnOtherDevice(server, "想法.md", "見 [[想法]]\n", "清單");
+    await expect.poll(names).toEqual(["想法", "b", "c"]);
+    await expect.poll(editorText).toBe("見 [[想法]]\n");
+    await writeOnOtherDevice(server, "b.md", "# 乙二\n", "清單");
+    await expect.poll(names).toEqual(["b", "想法", "c"]);
+
+    await userEvent.click(page.getByRole("button", { name: "這篇筆記的選單" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "改名", exact: true }));
+    await expect.element(page.getByRole("textbox", { name: "筆記名稱" })).toHaveFocus();
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.poll(editorText).toBe("見 [[靈感]]\n");
+    await expect.poll(names).toEqual(["b", "靈感", "c"]);
+    // Another note opens only once the one left is saved.
+    await userEvent.click(page.getByRole("link", { name: /^c / }));
+    await expect.poll(editorText).toBe("# 丙\n");
+    expect(names()).toEqual(["b", "靈感", "c"]);
+  });
+
   test("an edit not yet sent, to a note another device's rename rewrote, is sent with the rewrite, not kept twice", async () => {
     const server = fakeKushiServer({ vaults: linked });
     const { clock } = await signIn(server, memorySettings(), "/n/a.md");
@@ -359,6 +430,22 @@ describe("changes another device makes (即時推送)", () => {
     await server.vault("日記本").create(notePath("手機上寫的.md"), encodeUtf8("# 手機\n"));
 
     await expect.element(row("手機上寫的.md")).toBeVisible();
+  });
+
+  test("a note another device writes goes to the top of the note list", async () => {
+    const server = fakeKushiServer({
+      vaults: { 清單: { files: { "a.md": "# 甲\n", "b.md": "# 乙\n" } } },
+    });
+    await signIn(server);
+    const names = () =>
+      Array.from(document.querySelectorAll(".note-list-name"), (name) => name.textContent);
+    await expect.poll(names).toHaveLength(2);
+
+    // Listed by name while their times are the same: b goes first, so each write changes the order.
+    await writeOnOtherDevice(server, "b.md", "# 乙\n在手機寫的\n", "清單");
+    await expect.poll(names).toEqual(["b", "a"]);
+    await writeOnOtherDevice(server, "a.md", "# 甲\n在手機寫的\n", "清單");
+    await expect.poll(names).toEqual(["a", "b"]);
   });
 
   test("the open note shows what another device wrote", async () => {

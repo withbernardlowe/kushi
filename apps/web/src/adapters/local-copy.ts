@@ -14,7 +14,6 @@
 import {
   ChangedOutside,
   FileNotFound,
-  type FileVersion,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -22,6 +21,8 @@ import {
   type Vault,
   VaultAccessFailed,
   type VaultEntry,
+  type VaultFile,
+  type WrittenVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
@@ -51,13 +52,15 @@ import {
   type UnsyncedFile,
   type VaultAdapter,
   type VersionConflict,
+  withModifiedAt,
 } from "@kushi/core/sync/index.ts";
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/local-state.ts";
+import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
 import { fileSystemVault } from "./file-system-vault.ts";
 import { type DeviceSetting, treeOf } from "./kushi-server-vault.ts";
 import { reportQueue } from "./report-queue.ts";
-import { readSyncState, writeSyncState } from "./local-copy-folder.ts";
+import { readHashCache, readSyncState, writeSyncState } from "./local-copy-folder.ts";
 import type { OfflineAccess, Progress, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 export type LocalCopyOptions = {
@@ -153,7 +156,15 @@ const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
   entries.flatMap((entry): ListEntry[] =>
     entry.kind === "folder"
       ? [{ kind: "folder", path: entry.path }, ...flatten(entry.children)]
-      : [{ kind: "file", path: entry.path, version: "", hash: "" }],
+      : [
+          {
+            kind: "file",
+            path: entry.path,
+            version: "",
+            hash: "",
+            ...withModifiedAt(entry.modifiedAt),
+          },
+        ],
   );
 
 /**
@@ -243,7 +254,9 @@ export const localCopyAdapter = (
   /** Whether the folder has not yet held every file: notes not in it are read from the server. */
   let downloading = true;
   /** Paths changed in Kushi and not yet synced (待送). */
-  const dirty = new Set<string>();
+  const dirty = new Set<NotePath>();
+  /** Where each file moved in Kushi and not yet synced was at the last sync. */
+  const movedFrom = new Map<NotePath, NotePath>();
   /** The versions on the server of the notes read from it, not yet in the folder. */
   const fromServer = new Map<NotePath, ServerVersion>();
   /** The files the last sync left unsynced (沒同步的檔案). */
@@ -286,8 +299,24 @@ export const localCopyAdapter = (
   /** What one sync brought: the engine's report, and the paths Kushi had changed. */
   type Synced = { readonly report: MirrorReport; readonly sent: ReadonlySet<string> };
 
+  /**
+   * What the last sync knew: the files both sides held, their modification
+   * times and hashes. Kept here, as reading them from the folder while a
+   * sync replaces the files can find them missing.
+   */
+  let lastSync: Pick<LocalSyncState, "base" | "modifiedAt"> & { readonly hashes: HashCache } = {
+    ...EMPTY_LOCAL_SYNC_STATE,
+    hashes: new Map(),
+  };
+  /** Done once what the folder kept of its last sync, before Kushi opened it, is in `lastSync`. */
+  const recalled = (async () => {
+    const [kept, hashes] = await Promise.all([readSyncState(folder), readHashCache(folder)]);
+    if (kept._tag === "Ok") lastSync = { ...kept.value, hashes };
+  })();
+
   const syncOnce = (): AsyncResult<Synced, MirrorError> =>
     gen(async function* () {
+      await recalled;
       local ??= openFileSystemLocalFolder(folder);
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
       state = readSyncState(folder);
@@ -298,7 +327,7 @@ export const localCopyAdapter = (
         downloading = false;
         notify();
       }
-      const sent = new Set(dirty);
+      const sent: ReadonlySet<NotePath> = new Set(dirty);
       const before = await fingerprintOf(opened);
       const report = yield* await syncMirror({
         local: opened,
@@ -323,11 +352,14 @@ export const localCopyAdapter = (
         skipped: report.skipped,
         reports: report.reports,
         unsentConflictCopies: report.unsentConflictCopies,
+        modifiedAt: report.modifiedAt,
       };
       state = Promise.resolve(ok(next));
       yield* await writeSyncState(folder, next);
       for (const path of sent) dirty.delete(path);
       const after = await fingerprintOf(opened);
+      lastSync = { ...next, hashes: await readHashCache(folder) };
+      for (const path of sent) movedFrom.delete(path);
       // The folder changed while this sync ran, and not by it (a file too
       // large deleted meanwhile, say): the next look sees it and syncs again.
       lastLocal = after !== before && changedHere(report).length === 0 ? before : after;
@@ -471,17 +503,56 @@ export const localCopyAdapter = (
     return read;
   };
 
+  /**
+   * The files in the folder with their modification times (修改時間): the
+   * server's for a file as the last sync left it, as the folder has only the
+   * time the sync wrote it; the folder's own for one changed here since. The
+   * hash cache tells the two apart without reading any file. `serverTimes`
+   * gives the times of files the first sync has not finished with.
+   */
+  const withServerTimes = async (
+    entries: readonly VaultEntry[],
+    serverTimes: ReadonlyMap<string, number> = new Map(),
+  ): Promise<readonly VaultEntry[]> => {
+    await recalled;
+    const { base, modifiedAt, hashes } = lastSync;
+    const timeOf = (file: VaultFile): number | undefined => {
+      const path = file.path.normalize("NFC");
+      const before = movedFrom.get(file.path)?.normalize("NFC") ?? path;
+      const syncedHash = base.files[before];
+      if (syncedHash === undefined) {
+        return dirty.has(file.path) ? undefined : serverTimes.get(path);
+      }
+      const hashed = hashes.get(path) ?? hashes.get(before);
+      return hashed?.modified === file.modifiedAt && hashed?.hash === syncedHash
+        ? modifiedAt[before]
+        : undefined;
+    };
+    const timed = (entry: VaultEntry): VaultEntry => {
+      if (entry.kind === "folder") return { ...entry, children: entry.children.map(timed) };
+      const time = timeOf(entry);
+      return time === undefined ? entry : { ...entry, modifiedAt: time };
+    };
+    return entries.map(timed);
+  };
+
   const listTree = async (): AsyncResult<readonly VaultEntry[], VaultAccessFailed> => {
     const here = await files.listTree();
-    if (here._tag === "Err" || !downloading) return here;
+    if (here._tag === "Err") return here;
+    if (!downloading) return ok(await withServerTimes(here.value));
     const listing = await server.list();
-    if (listing._tag === "Err") return here;
-    const paths = new Set(flatten(here.value).map((entry) => entry.path));
+    if (listing._tag === "Err") return ok(await withServerTimes(here.value));
+    const serverTimes = new Map(
+      listing.value.entries.flatMap((entry): [string, number][] =>
+        entry.kind === "file" && entry.modifiedAt !== undefined
+          ? [[entry.path.normalize("NFC"), entry.modifiedAt]]
+          : [],
+      ),
+    );
+    const inFolder = flatten(await withServerTimes(here.value, serverTimes));
+    const paths = new Set(inFolder.map((entry) => entry.path));
     return ok(
-      treeOf([
-        ...flatten(here.value),
-        ...listing.value.entries.filter((entry) => !paths.has(entry.path)),
-      ]),
+      treeOf([...inFolder, ...listing.value.entries.filter((entry) => !paths.has(entry.path))]),
     );
   };
 
@@ -539,7 +610,10 @@ export const localCopyAdapter = (
       if (written._tag === "Err") return written;
       fromServer.set(path, written.value.version);
       schedule(syncDelay);
-      return ok<FileVersion>({ token: written.value.version });
+      return ok<WrittenVersion>({
+        token: written.value.version,
+        ...withModifiedAt(written.value.modifiedAt),
+      });
     },
     createNote: async (path, text, createOptions) => {
       const of = createOptions?.conflictOf;
@@ -553,8 +627,14 @@ export const localCopyAdapter = (
       return changed(path, await files.createNote(path, text));
     },
     createFile: async (path, bytes) => changed(path, await files.createFile(path, bytes)),
-    moveFile: async (from, to, expected) =>
-      changed(to, changed(from, await files.moveFile(from, to, expected))),
+    moveFile: async (from, to, expected) => {
+      const moved = await files.moveFile(from, to, expected);
+      if (moved._tag === "Ok") {
+        movedFrom.set(to, movedFrom.get(from) ?? from);
+        movedFrom.delete(from);
+      }
+      return changed(to, changed(from, moved));
+    },
     createFolder: async (path) => changed(path, await files.createFolder(path)),
     removeEmptyFolder: async (path) => changed(path, await files.removeEmptyFolder(path)),
   };

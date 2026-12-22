@@ -6,7 +6,7 @@ export {
   type NameProblem,
   NameWithSlash,
 } from "./entry-name.ts";
-export { compareNames, entriesIn, folderAt, visibleTree } from "./file-tree.ts";
+export { compareNames, entriesIn, filesIn, folderAt, visibleTree } from "./file-tree.ts";
 export { type MoveDestination, moveDestinations } from "./move-destinations.ts";
 export { matchKey } from "./match-key.ts";
 export { newNotePath, untitledNotePath } from "./new-note.ts";
@@ -47,6 +47,7 @@ export {
   type ReadVersionError,
   type RemoveEmptyFolderError,
   isDotEntry,
+  isInDotEntry,
   sameVersion,
   type Vault,
   VaultAccessFailed,
@@ -54,6 +55,7 @@ export {
   type VaultFile,
   type VaultFolder,
   type WriteNoteError,
+  type WrittenVersion,
 } from "./vault.ts";
 export {
   type FolderMove,
