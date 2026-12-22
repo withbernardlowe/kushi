@@ -37,9 +37,10 @@ export type CachedListing = {
  * A change made while the server could not be reached, waiting to be sent
  * (待送清單): a write based on a version, a create only where nothing is, a
  * file deleted into the server's trash (垃圾桶), or a folder made or removed.
- * A deletion's `base` is the server's version it was made on, or, while a
- * write or create of the file waits before it, that change's `token`. `token` is the version Kushi was given for it,
- * and `modifiedAt` when it was made (ms); one kept by an older Kushi has none.
+ * `token` is the version Kushi was given for it, and `modifiedAt` when it was
+ * made (ms); one kept by an older Kushi has none. A deletion's `base` is the
+ * server's version it was made on, or, while a write or create of the file
+ * waits before it, that change's `token`.
  */
 export type PendingChange =
   | {
