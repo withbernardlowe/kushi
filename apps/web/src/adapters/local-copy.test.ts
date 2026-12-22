@@ -29,30 +29,24 @@ const newFolder = async (): Promise<FileSystemDirectoryHandle> => {
   return scratch.getDirectoryHandle(crypto.randomUUID(), { create: true });
 };
 
-/** A Local Copy of the vault on `server` in `folder`, as the app opens one; one sync at a time. */
-const open = (folder: FileSystemDirectoryHandle, server: ServerVault) => {
-  let queue = Promise.resolve();
-  return localCopyAdapter({
+/**
+ * A Local Copy of the vault on `server` in `folder`, as the app opens one. The
+ * origin names the Web Lock its syncs take: copies in one folder share it, as
+ * tabs do, and each test's folder has its own.
+ */
+const open = (folder: FileSystemDirectoryHandle, server: ServerVault) =>
+  localCopyAdapter({
     name: "日記本",
     vaultId: "vault-1",
     folder,
     server,
-    origin: "https://kushi.test",
+    origin: `https://${folder.name}.test`,
     offlineAccess: { read: () => "folder", write: () => undefined },
     syncDelay: 0,
     retryEvery: 60_000,
     lookEvery: 60_000,
     events: new EventTarget(),
-    exclusively: <T>(run: () => Promise<T>): Promise<T> => {
-      const ran = queue.then(run);
-      queue = ran.then(
-        () => undefined,
-        () => undefined,
-      );
-      return ran;
-    },
   });
-};
 
 const imported: ReportEvent = { type: "imported", imported: 2, notImported: 0, failed: [] };
 
