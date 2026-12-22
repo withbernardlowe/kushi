@@ -394,7 +394,7 @@ describe("the breadcrumb", () => {
   test("fades out with the top bar while typing, and comes back when tabbed into", async () => {
     await openVaultOf(FILES, "/n/專案/Kushi/設計.md");
     await expect.poll(() => document.querySelector(".kushi-line")).not.toBeNull();
-    await userEvent.click(document.querySelector(".kushi-line") ?? panic("no line"));
+    await userEvent.click(page.getByRole("main").getByText("原本的"));
     await userEvent.keyboard("字");
     const opacity = () =>
       getComputedStyle(document.querySelector(".top-bar") ?? panic("no bar")).opacity;
