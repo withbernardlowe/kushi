@@ -16,6 +16,13 @@ export type OpenNote = {
   readonly hold: () => Promise<() => void>;
   /** The note's file moved to `path`: its changes are written there from now on. */
   readonly movedTo: (path: NotePath) => void;
+  /** Whether it has changes not yet written, or being written. */
+  readonly pending: () => boolean;
+  /**
+   * The note's file went to the trash: nothing more is written, no change
+   * is left to write, and no notice about it stays.
+   */
+  readonly deleted: () => void;
   /** Focuses the editor, the caret at the note's start. */
   readonly focusAtStart: () => void;
 };

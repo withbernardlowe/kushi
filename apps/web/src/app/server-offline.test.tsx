@@ -9,6 +9,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { platform } from "../editor/view/index.ts";
 import {
   addressOf,
   chooseInVaultMenu,
@@ -262,6 +263,23 @@ describe("offline on a Kushi server", () => {
     // Forced: Playwright takes an aria-disabled item for not clickable.
     await userEvent.click(rename, { force: true });
     expect(page.getByRole("textbox", { name: "新的名稱" }).query()).toBeNull();
+  });
+
+  test("a file cannot be deleted yet, online or offline: no 刪除 in its menu, and the key does nothing", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, newDevice());
+    const remove = platform() === "apple" ? "{Meta>}{Backspace}{/Meta}" : "{Delete}";
+    for (const online of [true, false]) {
+      if (!online) goOffline(server);
+      await userEvent.click(row("a.md"), { button: "right" });
+      await expect.element(page.getByRole("menuitem", { name: /改名/ })).toBeVisible();
+      expect(page.getByRole("menuitem", { name: /刪除/ }).query()).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      row("a.md").element().focus();
+      await userEvent.keyboard(remove);
+      expect(page.getByRole("dialog").query()).toBeNull();
+    }
+    expect(await textOn(server, "a.md")).toBe("# 甲\n");
   });
 
   test("offline, the note's ⋯ lists 改名 and 搬移到… off, saying why, and the command palette leaves them out", async () => {

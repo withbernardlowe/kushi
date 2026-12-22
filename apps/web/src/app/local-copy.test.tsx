@@ -741,6 +741,28 @@ describe("同步到電腦上的目錄", () => {
     ).toEqual([{ type: "conflictCopy", path: copy, from: "a.md" }]);
   });
 
+  test("a note deleted in Kushi goes into the folder's .trash/, and into the server's trash", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolderAndSettle();
+
+    await userEvent.click(page.getByRole("treeitem", { name: "日記", exact: true }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /^刪除/ }));
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "刪除" }));
+
+    await expect.poll(() => textIfThere(device.folder, ".trash/日記/散步.md")).toBe("# 散步\n");
+    expect(await textIfThere(device.folder, "日記/散步.md")).toBeUndefined();
+    const trashed = async () => {
+      const trash = await server.vault("日記本").trash();
+      return trash._tag === "Ok" ? trash.value.map((file) => file.path) : [];
+    };
+    await expect.poll(trashed, SYNCED).toEqual(["日記/散步.md"]);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    expect((await pathsOn(server)).filter((path) => path.startsWith(".trash"))).toEqual([]);
+  });
+
   test("a browser without a directory picker does not offer it", async () => {
     const server = newServer();
     const device = await newDevice();
@@ -772,6 +794,13 @@ describe("同步到電腦上的目錄，需要重新許可", () => {
     const { clock } = await comeBack(server, device);
 
     await expect.poll(statusText, SYNCED).toBe("同步暫停：需要許可");
+    // Read and written on the server for now, so .trash/ would be a move there.
+    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }), {
+      button: "right",
+    });
+    await expect.element(page.getByRole("menuitem", { name: /改名/ })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: /^刪除/ }).query()).toBeNull();
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
     await typeAtStart("新");
     clock.advance(1000);
