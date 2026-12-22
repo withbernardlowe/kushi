@@ -77,6 +77,8 @@ export const VaultShell = (props: {
     flushSync(() => setSidebarView(view));
     switchView.current?.focus();
   };
+  /** The filter folder (篩選目錄) the note list is narrowed to; undefined for the whole vault (全部). */
+  const [filterFolder, setFilterFolder] = useState<NotePath | undefined>(undefined);
   /** How the quick switcher is open: matching notes, or commands (the command palette). */
   const [switching, setSwitching] = useState<QuickSwitcherOpening | undefined>(undefined);
   const openSwitcher = useCallback(() => setSwitching({ mode: "notes" }), []);
@@ -237,10 +239,13 @@ export const VaultShell = (props: {
                   <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />
                 )}
               </div>
-              {/* Made again for each view, so that it starts at the top. */}
-              <div key={sidebarView} className="sidebar-body">
-                {sidebarView === "folders" ? <FileTree folders={expandedFolders} /> : <NoteList />}
-              </div>
+              {sidebarView === "folders" ? (
+                <div className="sidebar-body">
+                  <FileTree folders={expandedFolders} />
+                </div>
+              ) : (
+                <NoteList filterFolder={filterFolder} onFilter={setFilterFolder} />
+              )}
               <div className="sidebar-foot">
                 <NewNoteEntry onNewNote={newNote} />
                 {sidebarView === "notes" && (

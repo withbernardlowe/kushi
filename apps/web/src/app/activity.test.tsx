@@ -362,7 +362,8 @@ describe("the activity log", () => {
 
   test("只看問題 shows how many problems there are, and only them; 全部 shows everything again", async () => {
     await openActivity();
-    const all = page.getByRole("button", { name: "全部" });
+    // The filter chips in the sidebar have a 全部 too.
+    const all = page.getByRole("group", { name: "顯示" }).getByRole("button", { name: "全部" });
     const problems = page.getByRole("button", { name: "只看問題 · 1" });
     await expect.element(problems).toHaveAttribute("aria-pressed", "false");
     await expect.element(all).toHaveAttribute("aria-pressed", "true");
