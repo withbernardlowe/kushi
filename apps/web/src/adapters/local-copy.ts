@@ -298,14 +298,14 @@ export const localCopyAdapter = (
     hashes: new Map(),
   };
   /** Done once what the folder kept of its last sync, before Kushi opened it, is in `lastSync`. */
-  const loaded = (async () => {
+  const recalled = (async () => {
     const [kept, hashes] = await Promise.all([readSyncState(folder), readHashCache(folder)]);
     if (kept._tag === "Ok") lastSync = { ...kept.value, hashes };
   })();
 
   const syncOnce = (): AsyncResult<Synced, MirrorError> =>
     gen(async function* () {
-      await loaded;
+      await recalled;
       local ??= openFileSystemLocalFolder(folder);
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
       state = readSyncState(folder);
@@ -501,7 +501,7 @@ export const localCopyAdapter = (
     entries: readonly VaultEntry[],
     serverTimes: ReadonlyMap<string, number> = new Map(),
   ): Promise<readonly VaultEntry[]> => {
-    await loaded;
+    await recalled;
     const { base, modifiedAt, hashes } = lastSync;
     const timeOf = (file: VaultFile): number | undefined => {
       const path = file.path.normalize("NFC");
