@@ -14,7 +14,7 @@ const nativeFocusgroup = "focusGroup" in HTMLElement.prototype;
 
 /** The menu's items, in order. */
 export const itemsIn = (menu: HTMLElement | null): HTMLElement[] =>
-  menu === null ? [] : Array.from(menu.querySelectorAll<HTMLElement>("button"));
+  menu === null ? [] : Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
 
 /** ↑ ↓ Home End between items, where the browser has no focusgroup. */
 export const moveFocus = (event: KeyboardEvent<HTMLDivElement>): void => {

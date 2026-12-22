@@ -81,20 +81,62 @@
 }
 
 /* The open note: folders in ink-meta, its name in ink-muted, the extension
-   in ink-faint. Nothing to click; too long, it is cut with an ellipsis. */
+   in ink-faint. Too long, it is cut with an ellipsis. */
 .breadcrumb {
   flex: 1;
   min-inline-size: 0;
   margin: 0;
+}
+
+p.breadcrumb,
+.breadcrumb-path {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.breadcrumb-path {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & > li {
+    display: inline;
+  }
+}
+
+/* Reads as text until hovered, focused or open. */
 .breadcrumb-folder {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  /* Not hidden, which would take the text off the line's baseline. */
+  overflow: clip;
+  padding: var(--space-1);
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: inherit;
+  color: var(--ink-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--label);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+.breadcrumb-dot-folder {
   color: var(--ink-meta);
 }
 
+.breadcrumb-separator,
 .breadcrumb-extension {
   color: var(--ink-faint);
 }
@@ -378,6 +420,51 @@
   &[aria-disabled="true"]:hover {
     background: none;
   }
+}
+
+/* The menu of a folder in the breadcrumb: under it, from its left edge, one
+   width whatever is in it, scrolling when it is long. */
+.folder-menu {
+  position-area: block-end span-inline-end;
+  box-sizing: border-box;
+  inline-size: 280px;
+  max-block-size: min(460px, 100% - var(--space-2));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  & .menu-item {
+    box-sizing: border-box;
+    overflow: hidden;
+    text-decoration: none;
+    text-overflow: ellipsis;
+  }
+
+  /* The note open now. */
+  & .menu-item[aria-current="page"] {
+    background: var(--label);
+    color: var(--ink);
+  }
+}
+
+.folder-menu-caption {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  overflow: hidden;
+  font: var(--ui-section);
+  color: var(--ink-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Said in place of what a folder has, when it has nothing. */
+.folder-menu-empty {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--ink-meta);
+}
+
+.folder-menu-mark {
+  margin-inline-end: var(--space-1);
 }
 
 /* QuickSwitcher (docs/design-system.md): the Dialog of 搬移到…, wider, held

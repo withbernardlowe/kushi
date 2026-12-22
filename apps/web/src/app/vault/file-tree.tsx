@@ -2,8 +2,10 @@ import { Link, useParams } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
   type MouseEvent,
+  type Ref,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,7 +20,6 @@ import {
   nameOf,
   type NotePath,
   parseNotePath,
-  splitExtension,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isShortcut } from "../../editor/view/index.ts";
@@ -31,6 +32,7 @@ import { DeleteDialog } from "./delete-dialog.tsx";
 import { aboutFile, aboutFolder, type DeleteQuestion } from "./delete-question.ts";
 import { type DeleteTarget, type Trash, useDeleteEntry, useTrash } from "./deleting.ts";
 import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
+import { FileName } from "./file-name.tsx";
 import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
@@ -66,16 +68,6 @@ const visibleRows = (
  * reached with the arrow keys only.
  */
 const canTabTo = (entry: VaultEntry): boolean => entry.kind === "folder" || isNote(entry.path);
-
-const FileName = (props: { readonly name: string }) => {
-  const [base, extension] = splitExtension(props.name);
-  return (
-    <>
-      {base}
-      {extension !== "" && <span className="file-tree-ext">{extension}</span>}
-    </>
-  );
-};
 
 /**
  * A file the last sync to the folder on this computer left unsynced: a warn
@@ -260,6 +252,12 @@ const EntryRows = (props: LevelProps) =>
     );
   });
 
+/** What the shell does to the file tree from outside it. */
+export type FileTreeHandle = {
+  /** Focuses the row of `path`, scrolled into view; its folders above are open by now. */
+  readonly focusRow: (path: NotePath) => void;
+};
+
 /** What the tree shows until the vault is first listed. */
 const NOTHING_LISTED: readonly VaultEntry[] = [];
 
@@ -277,6 +275,7 @@ const NOTHING_LISTED: readonly VaultEntry[] = [];
  * note list shows instead (`useExpandedFolders`).
  */
 export const FileTree = (props: {
+  readonly ref?: Ref<FileTreeHandle>;
   readonly folders: ExpandedFolders;
   /** `from`, a file or a folder, moved to `to` from the tree, even if it no longer shows by then. */
   readonly onMoved: (from: NotePath, to: NotePath) => void;
@@ -337,6 +336,7 @@ export const FileTree = (props: {
     target?.focus();
     target?.scrollIntoView({ block: "nearest" });
   };
+  useImperativeHandle(props.ref, () => ({ focusRow }));
 
   // A row to focus may only show after a listing: focus it once it does,
   // unless the person has put focus somewhere else meanwhile (the editor,

@@ -49,7 +49,7 @@ export type FilterPathSegment = {
   readonly folder: NotePath | undefined;
 };
 
-/** A folder right in the filter folder. */
+/** A folder right in another. */
 export type Subfolder = {
   readonly name: string;
   readonly folder: NotePath;
@@ -71,7 +71,8 @@ const UNKNOWN = Number.NEGATIVE_INFINITY;
 
 const modifiedAtOf = (file: NoteListFile): number => file.modifiedAt ?? UNKNOWN;
 
-const byLastModified = (a: NoteListFile, b: NoteListFile): number => {
+/** Last modified first, files whose time is not known last; at the same time, in natural order. */
+export const byLastModified = (a: NoteListFile, b: NoteListFile): number => {
   const [aTime, bTime] = [modifiedAtOf(a), modifiedAtOf(b)];
   return aTime === bTime ? compareNames(a.path, b.path) : aTime > bTime ? -1 : 1;
 };
@@ -131,12 +132,13 @@ const pathTo = (filterFolder: NotePath | undefined): readonly FilterPathSegment[
   ];
 };
 
-const subfoldersOf = (
+/** The folders right in `parent` (the top when undefined), in the file tree's order, dot folders left out. */
+export const subfoldersOf = (
   folders: readonly NotePath[],
-  filterFolder: NotePath | undefined,
+  parent: NotePath | undefined,
 ): readonly Subfolder[] =>
   folders
-    .filter((folder) => folderOf(folder) === filterFolder && !isInDotEntry(folder))
+    .filter((folder) => folderOf(folder) === parent && !isInDotEntry(folder))
     .map((folder) => ({ name: nameOf(folder), folder }))
     .toSorted((a, b) => compareNames(a.name, b.name));
 

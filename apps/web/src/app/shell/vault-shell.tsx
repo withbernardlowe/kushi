@@ -1,7 +1,13 @@
 import { Outlet, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { isNote, type NotePath, parseNotePath, type Vault } from "@kushi/core/core/vault/index.ts";
+import {
+  foldersTo,
+  isNote,
+  type NotePath,
+  parseNotePath,
+  type Vault,
+} from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 import {
@@ -16,7 +22,7 @@ import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { DropImport } from "../vault/drop-import.tsx";
 import { useExpandedFolders } from "../vault/expanded-folders.ts";
-import { FileTree } from "../vault/file-tree.tsx";
+import { FileTree, type FileTreeHandle } from "../vault/file-tree.tsx";
 import { useFilterFolder } from "../vault/filter-folder.ts";
 import {
   createImportRun,
@@ -77,6 +83,17 @@ export const VaultShell = (props: {
     storeSidebarView(props.vault.name, view);
     flushSync(() => setSidebarView(view));
     switchView.current?.focus();
+  };
+  const fileTree = useRef<FileTreeHandle>(null);
+  /** Shows `folder` open in the file tree, in the sidebar from now on, with the focus on its row. */
+  const browse = (folder: NotePath) => {
+    storeSidebarView(props.vault.name, "folders");
+    flushSync(() => {
+      if (!sidebarOpen) toggleSidebar();
+      setSidebarView("folders");
+      expandedFolders.expand(foldersTo(folder));
+    });
+    fileTree.current?.focusRow(folder);
   };
   /** The filter folder (篩選目錄) the note list is narrowed to; undefined for the whole vault (全部). */
   const { filterFolder, choose, followMove } = useFilterFolder(props.vault.name);
@@ -223,7 +240,7 @@ export const VaultShell = (props: {
             >
               <SidebarIcon />
             </button>
-            <Breadcrumb />
+            <Breadcrumb onBrowse={browse} />
             <SyncStatus
               vaultName={props.vault.name}
               remote={remote}
@@ -246,7 +263,7 @@ export const VaultShell = (props: {
               </div>
               {sidebarView === "folders" ? (
                 <div className="sidebar-body">
-                  <FileTree folders={expandedFolders} onMoved={followMove} />
+                  <FileTree ref={fileTree} folders={expandedFolders} onMoved={followMove} />
                 </div>
               ) : (
                 <NoteList filterFolder={filterFolder} onFilter={choose} />

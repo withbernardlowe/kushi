@@ -204,12 +204,16 @@ describe("the file tree from the keyboard", () => {
   };
 
   /**
-   * Tabs past the top bar's ☰, and ⋯ when a note is open, and the sidebar's
-   * vault menu, 搜尋 and ‹ 最近修改, into the tree.
+   * Tabs past the top bar's ☰, and, when a note in one folder is open, that
+   * folder in the breadcrumb and ⋯, and the sidebar's vault menu, 搜尋 and
+   * ‹ 最近修改, into the tree.
    */
   const tabIntoTree = async (noteOpen = false) => {
     await userEvent.tab();
-    if (noteOpen) await userEvent.tab();
+    if (noteOpen) {
+      await userEvent.tab();
+      await userEvent.tab();
+    }
     await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
@@ -331,7 +335,7 @@ describe("how file tree rows look", () => {
   test("names keep their extension, in a fainter ink", async () => {
     await renderApp("/", sampleReady());
     const readme = row("README.md").element();
-    const extension = readme.querySelector(".file-tree-ext");
+    const extension = readme.querySelector(".file-name-ext");
     expect(extension?.textContent).toBe(".md");
     expect(extension && getComputedStyle(extension).color).toBe(token("--ink-faint"));
     expect(getComputedStyle(readme).color).toBe(token("--ink-muted"));

@@ -11,6 +11,7 @@ import {
   chooseInVaultMenu,
   renderApp,
   showFileTreeIn,
+  textsOf,
   unmountApps,
 } from "./testing.tsx";
 
@@ -109,12 +110,13 @@ describe("the breadcrumb", () => {
   test("shows the vault's name before a note is picked", async () => {
     await renderApp("/", sampleReady());
     await expect.poll(breadcrumb).toBe("我的筆記");
+    expect(textsOf(".breadcrumb button")).toEqual([]);
   });
 
-  test("shows the note's folders and file name, none of them links", async () => {
+  test("shows the note's folders, each a button, and its file name, which is not", async () => {
     await renderApp("/n/專案/Kushi/設計.md", sampleReady());
     await expect.poll(breadcrumb).toBe("專案 / Kushi / 設計.md");
-    expect(document.querySelectorAll(".breadcrumb a, .breadcrumb button")).toHaveLength(0);
+    expect(textsOf(".breadcrumb a, .breadcrumb button")).toEqual(["專案", "Kushi"]);
   });
 
   test("follows the note opened from the file tree", async () => {
