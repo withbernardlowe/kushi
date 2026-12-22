@@ -1,11 +1,12 @@
 /**
- * The filter folder (篩選目錄) the note list is narrowed to, kept in
- * localStorage per vault. The first time, and without storage, it is the
- * whole vault (全部); without storage it is only not remembered.
+ * The filter folder (篩選目錄) the note list is narrowed to. The folder last
+ * chosen is kept in localStorage per vault. The first time, and without
+ * storage, it is the whole vault (全部); without storage it is only not
+ * remembered.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
-  foldersAbove,
+  foldersTo,
   movedAlong,
   type NotePath,
   parseNotePath,
@@ -24,14 +25,15 @@ const loadFilterFolder = (vaultName: string): NotePath | undefined =>
 
 /** `folder` if it is in `folders`, else the closest folder above it that is; undefined when none is. */
 const closestIn = (folders: readonly NotePath[], folder: NotePath): NotePath | undefined =>
-  [...foldersAbove(folder), folder].findLast((path) => folders.includes(path));
+  foldersTo(folder).findLast((path) => folders.includes(path));
 
 type Filter = {
   /**
-   * The folder last chosen, under the path Kushi's own moves took it to.
-   * A listing made while a move runs may not hold it yet, or any more, so
-   * each listing is checked against it and not against what the last one
-   * fell back to.
+   * The folder last chosen, under the path Kushi's own moves took it to;
+   * this is what is remembered. A listing may lack it only for now: one made
+   * while a move runs, or of a vault kept offline that is not wholly
+   * downloaded while its server cannot be reached. So each listing is
+   * checked against it and not against what the last one fell back to.
    */
   readonly chosen: NotePath | undefined;
   /** The filter folder: `chosen`, or what it fell back to as the vault was last listed. */
@@ -54,6 +56,8 @@ export type FilterFolder = {
  * it follows moves while the file tree shows too. Once a listing no longer
  * holds it (deleted, or moved outside Kushi), it falls back to the closest
  * folder above it still there; until one succeeds it stays as remembered.
+ * What it fell back to is not remembered: the vault opened again falls
+ * back again, or finds the chosen folder there.
  */
 export const useFilterFolder = (vaultName: string): FilterFolder => {
   const listing = useVaultListing();
@@ -70,7 +74,7 @@ export const useFilterFolder = (vaultName: string): FilterFolder => {
       checked: folders,
     });
   }
-  useEffect(() => writeSetting(storageKey(vaultName), filterFolder), [vaultName, filterFolder]);
+  useEffect(() => writeSetting(storageKey(vaultName), chosen), [vaultName, chosen]);
 
   return {
     filterFolder,
