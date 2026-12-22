@@ -24,18 +24,23 @@ type ReadNotes = {
  * links left, and one that is not UTF-8 is not a note Kushi can open or
  * write: both are left out. One the vault could not read (access lost) is
  * listed as unread, so the caller can say its links were not looked at.
+ * Once `signal` aborts no other read starts, and what was read is given.
  */
 export const readNotes = async (
   vault: Vault,
   paths: readonly NotePath[],
-  onRead: (read: number) => void,
+  {
+    onRead,
+    signal,
+  }: { readonly onRead?: (read: number) => void; readonly signal?: AbortSignal } = {},
 ): Promise<ReadNotes> => {
   const notes: ReadNote[] = [];
   const unread: NotePath[] = [];
   let next = 0;
   let read = 0;
+  const stopped = () => signal?.aborted === true;
   const reader = async () => {
-    while (next < paths.length) {
+    while (next < paths.length && !stopped()) {
       const path = paths[next];
       next += 1;
       if (path === undefined) continue;
@@ -43,7 +48,7 @@ export const readNotes = async (
       if (file._tag === "Ok") notes.push({ path, ...file.value });
       else if (file.error._tag === "VaultAccessFailed") unread.push(path);
       read += 1;
-      onRead(read);
+      onRead?.(read);
     }
   };
   await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, paths.length) }, reader));

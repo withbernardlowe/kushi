@@ -99,6 +99,12 @@ body {
     border-color: color-mix(in oklab, var(--danger), var(--ink) 15%);
     color: var(--paper);
   }
+
+  &:disabled {
+    border-color: var(--line-strong);
+    background: transparent;
+    color: var(--ink-faint);
+  }
 }
 
 /* A floating layer: raised paper, strong outline, popover shadow. */
@@ -264,6 +270,11 @@ body {
   color: var(--ink);
 }
 
+.dialog-warning-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .dialog-warning-icon {
   flex: none;
   inline-size: 16px;
@@ -271,4 +282,15 @@ body {
   /* allow-px: centred on the first 20px line of ui-body. */
   margin-block-start: 2px;
   color: var(--warn);
+}
+
+/* Said to screen readers only. */
+.visually-hidden {
+  position: absolute;
+  /* allow-px: the smallest box that is still read out. */
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

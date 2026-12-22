@@ -765,3 +765,20 @@
     stroke-linejoin: round;
   }
 }
+
+/* The links to what a delete dialog would delete: being checked, then the notes they are in. */
+.delete-dialog-links:has(> :not(.visually-hidden)) {
+  margin-block-start: var(--space-3);
+}
+
+.delete-dialog-checking {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.delete-dialog-notes {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-quote);
+}

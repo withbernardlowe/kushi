@@ -150,7 +150,7 @@ export const moveRewritingLinks = async (
   const reading = (done: number) =>
     linked.onProgress({ stage: "reading", done, total: paths.length });
   reading(0);
-  const { notes, unread } = await readNotes(vault, paths, reading);
+  const { notes, unread } = await readNotes(vault, paths, { onRead: reading });
   const movingEditors = [...moves.keys()].flatMap((from) => {
     const editor = editorAt(from);
     return editor === undefined ? [] : [{ from, editor }];

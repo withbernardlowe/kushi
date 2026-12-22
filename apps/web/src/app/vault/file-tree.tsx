@@ -26,6 +26,7 @@ import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
 import { DeleteDialog } from "./delete-dialog.tsx";
+import { aboutFile } from "./delete-question.ts";
 import { type Trash, useDeleteFile, useTrash } from "./deleting.ts";
 import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
 import type { ExpandedFolders } from "./expanded-folders.ts";
@@ -666,7 +667,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       />
       {deleting !== undefined && (
         <DeleteDialog
-          path={deleting}
+          question={aboutFile(deleting)}
           explanation={trash.explanation}
           onDelete={() => endDeleting(deleting, trash)}
           onCancel={() => endDeleting(deleting, undefined)}
