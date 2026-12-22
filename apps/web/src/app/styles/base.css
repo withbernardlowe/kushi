@@ -88,6 +88,19 @@ body {
   }
 }
 
+/* Deleting, the one action of its dialog: danger ground, paper text. */
+.button-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--paper);
+
+  &:hover:enabled {
+    background: color-mix(in oklab, var(--danger), var(--ink) 15%);
+    border-color: color-mix(in oklab, var(--danger), var(--ink) 15%);
+    color: var(--paper);
+  }
+}
+
 /* A floating layer: raised paper, strong outline, popover shadow. */
 .update-bar,
 .version-panel {

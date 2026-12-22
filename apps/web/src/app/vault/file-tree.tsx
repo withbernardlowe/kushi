@@ -25,6 +25,8 @@ import type { UnsyncedReason } from "@kushi/core/sync/index.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
+import { DeleteDialog } from "./delete-dialog.tsx";
+import { type Trash, useDeleteFile, useTrash } from "./deleting.ts";
 import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
 import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
@@ -270,7 +272,8 @@ const NOTHING_LISTED: readonly VaultEntry[] = [];
  * open on click or Enter; other files are only listed. Any file or folder
  * is renamed in place, from F2 or its menu (右鍵選單), and moved to another
  * folder from its menu (搬移到…), a folder with everything in it and
- * staying open if it was. A folder is made from the menu of a folder or
+ * staying open if it was. A file is deleted from its menu or with Delete
+ * (⌘⌫ on Apple platforms), once confirmed. A folder is made from the menu of a folder or
  * of the blank space (新增目錄), named in place first. It shows the vault as last
  * listed (`VaultListing`), with the `folders` open that the shell keeps
  * while the note list shows instead (`useExpandedFolders`).
@@ -462,6 +465,34 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
     setMoving(path);
   };
 
+  const trash = useTrash();
+  const deleteFile = useDeleteFile();
+  /** The file the dialog asks about before deleting it. */
+  const [deleting, setDeleting] = useState<NotePath | undefined>(undefined);
+
+  const canDelete = (entry: VaultEntry) => trash !== undefined && entry.kind === "file";
+
+  const startDeleting = (path: NotePath) => {
+    setMenu(undefined);
+    setDeleting(path);
+  };
+
+  /**
+   * Ends the dialog for the file at `path`, focus back on its row. Confirmed
+   * (`confirmed`, the trash it goes to), deletes it; once it is off the
+   * tree, focus goes to the row after it, or before it when it was the last.
+   */
+  const endDeleting = (path: NotePath, confirmed: Trash | undefined) => {
+    setDeleting(undefined);
+    focusRow(path);
+    if (confirmed === undefined) return;
+    const index = rows.findIndex((row) => row.entry.path === path);
+    const next = rows[index + 1] ?? rows[index - 1];
+    void deleteFile(confirmed, path, () => {
+      focusNext.current = next?.entry.path;
+    });
+  };
+
   /**
    * The folder a drag over `element` would import into: the folder whose
    * row it is over, the folder a file's row is in, the root on blank space;
@@ -489,6 +520,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
+      deleteFile: trash === undefined ? undefined : startDeleting,
       renamingOff: renamingOff(remoteView),
       newKey,
     });
@@ -551,9 +583,12 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       ArrowLeft: isOpenFolder ? () => toggle(entry.path) : () => focusRow(here.parent),
       Enter: entry.kind === "folder" ? () => toggle(entry.path) : undefined,
     };
-    const action = isShortcut("renameEntry", event.nativeEvent)
+    const shortcut = isShortcut("renameEntry", event.nativeEvent)
       ? () => startRenaming(entry.path)
-      : keys[event.key];
+      : isShortcut("deleteEntry", event.nativeEvent) && canDelete(entry)
+        ? () => startDeleting(entry.path)
+        : undefined;
+    const action = shortcut ?? keys[event.key];
     if (action === undefined) return;
     event.preventDefault();
     action();
@@ -629,6 +664,14 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
         onNotMoved={focusRow}
         onClose={focusRow}
       />
+      {deleting !== undefined && trash !== undefined && (
+        <DeleteDialog
+          path={deleting}
+          explanation={trash.explanation}
+          onDelete={() => endDeleting(deleting, trash)}
+          onCancel={() => endDeleting(deleting, undefined)}
+        />
+      )}
     </nav>
   );
 };

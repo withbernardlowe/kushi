@@ -466,6 +466,13 @@ const editAndSave = (
       saved = { ...saved, path: to };
       removeOpenNote = addOpenNote(to, thisNote);
     },
+    pending: autosave.pending,
+    deleted: () => {
+      whereabouts = "dropped";
+      tracked.drop();
+      notices.dismiss(goneKey(path));
+      notices.dismiss(saveFailedKey(path));
+    },
     focusAtStart: () => {
       view.focus();
       view.select(caret(0, 0));

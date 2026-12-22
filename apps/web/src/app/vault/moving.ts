@@ -36,7 +36,7 @@ import { useCapabilities, useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** A file's or folder's name as notices say it: a note's without `.md`, anything else's whole. */
-const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
+export const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
 
 /** Says why the file at `from` was not moved to `to`; it stays until closed. */
 const showNotMoved = (
