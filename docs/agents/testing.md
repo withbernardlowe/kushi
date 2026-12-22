@@ -64,7 +64,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - `emulateTouchScreen()`：讓 `pointer: coarse` 成立，量 44px、16px 時用，測試結束時自動還原。它走 CDP，測試標 `runIf(inChromium)`。`touchDrag(起點, 終點)` 用一隻手指拖曳，也只能在 Chromium 跑；滑鼠的拖曳用 `mouse`，兩個瀏覽器都能跑。
 - **系統返回**：呼叫 `renderApp` 回傳的 `router.history.back()`。Android 的返回鍵先關對話框、iPhone 滑動返回的動畫、鍵盤與安全區模擬不出來，要在真機上確認。
 
-寫法見 `apps/web/src/app/note-menu-phone.test.tsx`。
+寫法見 `apps/web/src/app/note-menu-phone.test.tsx`（底部面板）和 `apps/web/src/app/phone-pages.test.tsx`（換頁、「‹」、44px）。手機打字後頂列會淡出、點不到，測試要先用 `mouse.move` 讓它回來。
 
 ### 只能在 Chromium 跑的測試
 
