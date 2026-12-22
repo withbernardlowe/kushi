@@ -16,6 +16,8 @@
   box-shadow: var(--shadow-dialog);
   font: var(--ui-touch);
   color: var(--ink);
+  /* Not what is around the button that opens it: the breadcrumb never wraps. */
+  white-space: normal;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -103,5 +105,47 @@
   & .menu-note {
     padding: var(--space-3) var(--space-5) 0;
     font: var(--ui-body);
+  }
+
+  /* The folder shown, which stays at the top; ‹ before it goes up. */
+  & .folder-menu-caption {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    padding: var(--space-3) var(--space-5);
+    border-block-end: 1px solid var(--line);
+    background: var(--paper-raised);
+    font: var(--ui-touch);
+    color: var(--ink-meta);
+  }
+
+  /* An item the focus goes to is not left under that line. */
+  &:has(.folder-menu-caption) {
+    scroll-padding-block-start: calc(1lh + 2 * var(--space-3));
+  }
+
+  & .folder-menu-empty {
+    padding: var(--space-3) var(--space-5);
+  }
+
+  /* An icon before the name, and › at the end of a folder's. */
+  & .menu-item:has(> svg) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+
+    & > svg {
+      flex: none;
+      inline-size: 18px;
+      block-size: 18px;
+      color: var(--ink-muted);
+    }
+  }
+
+  & .folder-menu-name {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

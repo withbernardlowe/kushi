@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type FolderContents, folderContents } from "@kushi/core/core/note-list/index.ts";
-import { folderOf, nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
+import { folderOf, foldersTo, nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
+import { BackIcon } from "./sidebar-entries.tsx";
 
 /** The most notes and other files the menu lists; folders do not count. */
 const MOST_FILES = 30;
@@ -29,11 +30,17 @@ const nearestThere = (
  * shown, and the line at the top then goes back up, as ← does, as far as
  * `folder`. It follows the vault as it is listed again. Rendered only while
  * the menu is open, so it always opens at `folder`.
+ *
+ * In a Bottom Sheet (the phone layout) the line at the top goes up past
+ * `folder`, as far as the outermost: the sheet covers the breadcrumb, whose
+ * other folders have menus of their own on a computer.
  */
 export const FolderMenu = (props: {
   readonly folder: NotePath;
   /** The note open now. */
   readonly current: NotePath;
+  /** Whether it is in a Bottom Sheet, not in a popover. */
+  readonly inSheet: boolean;
   /** A note was chosen; its link opens it. */
   readonly onChoose: () => void;
   /** The last row was chosen: the rest of the files in `folder`, the one listed, are wanted. */
@@ -44,14 +51,16 @@ export const FolderMenu = (props: {
     readonly folder: NotePath;
     readonly from?: NotePath;
   }>({ folder: props.folder });
-  /** Where going up leads; the breadcrumb's own folder is as far as it goes. */
-  const parent = folder === props.folder ? undefined : folderOf(folder);
+  /** As far up as it goes. */
+  const top = (props.inSheet ? foldersTo(props.folder)[0] : undefined) ?? props.folder;
+  /** Where going up leads. */
+  const parent = folder === top ? undefined : folderOf(folder);
   const listing = useVaultListing();
   const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
   const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
   // Gone from the vault, it gives way to the nearest level still there. Set,
   // not worked out each time: the menu does not go down again by itself.
-  const there = nearestThere(folder, props.folder, folders);
+  const there = nearestThere(folder, top, folders);
   if (there !== folder) setShown({ folder: there });
   const captionId = useId();
   const emptyId = useId();
@@ -84,7 +93,7 @@ export const FolderMenu = (props: {
   useLayoutEffect(() => {
     if (drawn.current === folder) return;
     drawn.current = folder;
-    // The popover around the menu is what scrolls.
+    // The popover or the sheet, right around the menu, is what scrolls.
     menu.current?.parentElement?.scrollTo(0, 0);
     if (!moving.current) return;
     moving.current = false;
@@ -134,9 +143,13 @@ export const FolderMenu = (props: {
             aria-label={`${nameOf(folder)}裡，退回${nameOf(parent)}`}
             onClick={goUp}
           >
-            <span className="folder-menu-mark" aria-hidden="true">
-              ‹
-            </span>
+            {props.inSheet ? (
+              <BackIcon />
+            ) : (
+              <span className="folder-menu-mark" aria-hidden="true">
+                ‹
+              </span>
+            )}
             <span id={captionId}>{nameOf(folder)}裡</span>
           </button>
         )}
@@ -150,10 +163,20 @@ export const FolderMenu = (props: {
             title={subfolder.name}
             onClick={() => show({ folder: subfolder.folder })}
           >
-            <span className="folder-menu-mark" aria-hidden="true">
-              ▸
-            </span>
-            {subfolder.name}
+            {props.inSheet ? (
+              <>
+                <FolderIcon />
+                <span className="folder-menu-name">{subfolder.name}</span>
+                <DownIcon />
+              </>
+            ) : (
+              <>
+                <span className="folder-menu-mark" aria-hidden="true">
+                  ▸
+                </span>
+                {subfolder.name}
+              </>
+            )}
           </button>
         ))}
         {contents?.notes.map((note) => (
@@ -208,3 +231,22 @@ const leftOutLabel = ({ notes, otherFiles }: FolderContents["leftOut"]): string 
   if (otherFiles > 0) return `還有 ${notes + otherFiles} 個檔案`;
   return notes > 0 ? `還有 ${notes} 篇` : undefined;
 };
+
+/** A folder, before its name in the Bottom Sheet (Icons in docs/design-system.md). */
+const FolderIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <path d="M2 12.5v-9h4L7.5 5.5H14v7z" strokeWidth="1.25" strokeLinejoin="round" />
+  </svg>
+);
+
+/** ›, after the name of a folder that can be gone down into (Icons in docs/design-system.md). */
+const DownIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <path
+      d="m6 3.5 4.5 4.5L6 12.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

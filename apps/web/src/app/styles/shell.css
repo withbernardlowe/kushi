@@ -431,16 +431,17 @@ p.breadcrumb,
   max-block-size: min(460px, 100% - var(--space-2));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
 
-  & .menu-item {
-    box-sizing: border-box;
-    overflow: hidden;
-    text-decoration: none;
-    text-overflow: ellipsis;
-  }
+/* In the phone layout's Bottom Sheet too. */
+:is(.folder-menu, .bottom-sheet) .menu-item {
+  box-sizing: border-box;
+  overflow: hidden;
+  text-decoration: none;
+  text-overflow: ellipsis;
 
   /* The note open now. */
-  & .menu-item[aria-current="page"] {
+  &[aria-current="page"] {
     background: var(--label);
     color: var(--ink);
   }
