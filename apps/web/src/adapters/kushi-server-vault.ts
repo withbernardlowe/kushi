@@ -1407,8 +1407,8 @@ export const kushiServerAdapter = (
       const read = reached(await server.readMany(wanted));
       if (read._tag === "Ok") {
         // One written or changed since the answer was made is kept as it is now, not put back.
-        const now = listedByPath();
-        await keepNotes(read.value.filter((note) => isListedAt(now, note.path, note.version)));
+        const current = listedByPath();
+        await keepNotes(read.value.filter((note) => isListedAt(current, note.path, note.version)));
         return ok({ notes: [...notes, ...read.value.map(asRead)], notDownloaded: [] });
       }
       if (!unreachableServer(read.error)) return err(accessFailed(read.error));

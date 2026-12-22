@@ -1,6 +1,8 @@
 import { Link, useParams } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
+  type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,6 +18,7 @@ import {
   type NoteListFile,
 } from "@kushi/core/core/note-list/index.ts";
 import {
+  folderOf,
   nameOf,
   type NotePath,
   notePathOf,
@@ -25,6 +28,7 @@ import {
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { DropLabel, useDropTarget } from "./drop-import.tsx";
 import { FilterChips } from "./filter-chips.tsx";
+import { useNotePreview, useNotePreviews } from "./note-previews.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -73,15 +77,85 @@ const firstNotes = (groups: readonly NoteGroup[], count: number): readonly NoteG
 const placeIn = (path: NotePath, filterFolder: NotePath | undefined): string =>
   withoutNoteExtension(filterFolder === undefined ? path : pathInside(path, filterFolder));
 
+/** The folder the note at `path` is in, as seen from the filter folder; undefined right in it. */
+const folderFrom = (path: NotePath, filterFolder: NotePath | undefined): string | undefined => {
+  const folder = folderOf(path);
+  if (folder === undefined || folder === filterFolder) return undefined;
+  const inside = filterFolder === undefined ? folder : pathInside(folder, filterFolder);
+  return inside.replaceAll("/", " / ");
+};
+
+/** Follows whether the row `row` of the note at `path` is near the view; returns a function that stops. */
+type FollowRow = (row: Element, path: NotePath) => () => void;
+
+/**
+ * Has the previews of the rows in view in `scroller`, or up to its height
+ * away from it, read: a row's is there by the time it is scrolled to.
+ */
+const useNearRows = (scroller: RefObject<Element | null>): FollowRow => {
+  const previews = useNotePreviews();
+  const followed = useRef<{ observer: IntersectionObserver; paths: Map<Element, NotePath> }>(
+    undefined,
+  );
+  return useCallback(
+    (row, path) => {
+      const making = () => {
+        const paths = new Map<Element, NotePath>();
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const { target, isIntersecting } of entries) {
+              const at = paths.get(target);
+              if (at !== undefined) previews.setNear(at, isIntersecting);
+            }
+          },
+          { root: scroller.current, rootMargin: "100% 0px" },
+        );
+        return { observer, paths };
+      };
+      const { observer, paths } = (followed.current ??= making());
+      paths.set(row, path);
+      observer.observe(row);
+      return () => {
+        observer.unobserve(row);
+        paths.delete(row);
+        previews.setNear(path, false);
+      };
+    },
+    [previews, scroller],
+  );
+};
+
+/** The second line of a row: the note's first line, blank until it is read. */
+const PreviewLine = (props: { readonly path: NotePath }) => {
+  const preview = useNotePreview(props.path);
+  const missing =
+    preview?._tag === "NotDownloaded"
+      ? "還沒下載"
+      : preview !== undefined && preview.firstLine === undefined
+        ? "沒有內文"
+        : undefined;
+  return (
+    <span className="note-list-preview" data-missing={missing === undefined ? undefined : ""}>
+      {missing ?? (preview?._tag === "Read" ? preview.firstLine : undefined)}
+    </span>
+  );
+};
+
 const NoteRow = (props: {
   readonly note: ListedNote;
   readonly filterFolder: NotePath | undefined;
   readonly current: boolean;
   readonly tabStop: boolean;
+  readonly follow: FollowRow;
 }) => {
   const { path, time } = props.note;
+  const { follow } = props;
+  const row = useRef<HTMLAnchorElement>(null);
+  useEffect(() => (row.current === null ? undefined : follow(row.current, path)), [follow, path]);
+  const folder = folderFrom(path, props.filterFolder);
   return (
     <Link
+      ref={row}
       to="/n/$"
       params={{ _splat: path }}
       className="note-list-row"
@@ -91,7 +165,12 @@ const NoteRow = (props: {
       aria-current={props.current ? "page" : undefined}
     >
       <span className="note-list-name">{withoutNoteExtension(nameOf(path))}</span>
-      {time !== undefined && <span className="note-list-time">{time}</span>}
+      <PreviewLine path={path} />
+      <span className="note-list-where">
+        {folder !== undefined && <span className="note-list-folder">{folder}</span>}
+        {folder !== undefined && time !== undefined && <span aria-hidden="true"> · </span>}
+        {time !== undefined && <span className="note-list-time">{time}</span>}
+      </span>
     </Link>
   );
 };
@@ -122,8 +201,11 @@ const Notes = (props: {
   readonly filterFolder: NotePath | undefined;
   /** What to say in place of the notes, when there are none to show. */
   readonly status: string | undefined;
+  /** What the notes scroll in. */
+  readonly scroller: RefObject<Element | null>;
 }) => {
   const { groups } = props;
+  const follow = useNearRows(props.scroller);
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw ?? "");
   const paths = groups.flatMap((group) => group.notes.map((note) => note.path));
@@ -217,6 +299,7 @@ const Notes = (props: {
                   filterFolder={props.filterFolder}
                   current={note.path === current}
                   tabStop={note.path === (tabStop ?? listed[0])}
+                  follow={follow}
                 />
               </li>
             ))}
@@ -248,6 +331,7 @@ export const NoteList = (props: {
   const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
   const failed = useSyncExternalStore(listing.subscribeNoteListFiles, listing.failed);
   const now = useNow(clock, files);
+  const scroller = useRef<HTMLDivElement>(null);
   const { groups, count, path, subfolders } = useMemo(
     () => noteList({ files: files ?? NO_FILES, folders: folders ?? NO_FOLDERS, filterFolder, now }),
     [files, folders, filterFolder, now],
@@ -269,8 +353,13 @@ export const NoteList = (props: {
         )}
       </div>
       {/* Made again for each filter folder, so that it starts at the top with its first batch. */}
-      <div key={filterFolder ?? ""} className="sidebar-body">
-        <Notes groups={groups} filterFolder={filterFolder} status={statusOf()} />
+      <div key={filterFolder ?? ""} ref={scroller} className="sidebar-body">
+        <Notes
+          groups={groups}
+          filterFolder={filterFolder}
+          status={statusOf()}
+          scroller={scroller}
+        />
       </div>
     </>
   );

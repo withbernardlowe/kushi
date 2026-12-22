@@ -770,7 +770,7 @@ describe("同步到電腦上的目錄", () => {
 
     await openOfflineAccess();
 
-    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeVisible();
+    await expect.element(page.getByRole("radio", { name: /^只存看過的筆記/ })).toBeVisible();
     expect(document.body.textContent).not.toContain(SYNC_TO_FOLDER);
   });
 });
@@ -847,11 +847,11 @@ describe("停止同步電腦上的目錄", () => {
     await syncToFolderAndSettle();
 
     await openOfflineAccess();
-    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("radio", { name: /^只存看過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
     expect(stopSyncText()).toContain(
-      "目錄裡的檔案留在這台電腦上，不再跟伺服器連動。伺服器上的「日記本」不受影響，這台裝置之後改成「只存打開過的筆記」。",
+      "目錄裡的檔案留在這台電腦上，不再跟伺服器連動。伺服器上的「日記本」不受影響，這台裝置之後改成「只存看過的筆記」。",
     );
     await stopSyncAndSettle();
 
@@ -862,7 +862,7 @@ describe("停止同步電腦上的目錄", () => {
     expect(detailsText()).not.toContain("電腦上的目錄");
     await userEvent.keyboard("{Escape}");
     await openOfflineAccess();
-    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /^只存看過的筆記/ })).toBeChecked();
   });
 
   test("offline with changes not sent yet, the confirmation warns they stay only in the folder", async () => {
@@ -943,7 +943,7 @@ describe("離線存取… from the vault list", () => {
     await syncToFolderAndSettle();
 
     await offlineAccessFromList();
-    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("radio", { name: /^只存看過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
 
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
@@ -952,7 +952,7 @@ describe("離線存取… from the vault list", () => {
     expect(await hasLocalState(device.folder)).toBe(false);
     expect(await filesIn(device.folder)).toEqual(["a.md", "圖/p.png", "日記/散步.md"]);
     await openOfflineAccess();
-    await expect.element(page.getByRole("radio", { name: /^只存打開過的筆記/ })).toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /^只存看過的筆記/ })).toBeChecked();
   });
 
   test("leaving a folder and cancelling the confirmation keeps it syncing", async () => {
@@ -962,7 +962,7 @@ describe("離線存取… from the vault list", () => {
     await syncToFolderAndSettle();
 
     await offlineAccessFromList();
-    await userEvent.click(page.getByRole("radio", { name: /^只存打開過的筆記/ }));
+    await userEvent.click(page.getByRole("radio", { name: /^只存看過的筆記/ }));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
     await expect.poll(stopSyncText).toContain("停止同步電腦上的「日記本」目錄？");
     await userEvent.click(page.getByRole("button", { name: "取消" }));

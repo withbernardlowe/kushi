@@ -245,8 +245,8 @@ describe("the vault list", () => {
     await switchVault();
 
     await expect.element(vaultRow(draft)).toHaveAccessibleDescription("本機模式");
-    await expect.element(vaultRow("工作")).toHaveAccessibleDescription("只存打開過的筆記");
-    await expect.element(vaultRow("日常")).toHaveAccessibleDescription("只存打開過的筆記");
+    await expect.element(vaultRow("工作")).toHaveAccessibleDescription("只存看過的筆記");
+    await expect.element(vaultRow("日常")).toHaveAccessibleDescription("只存看過的筆記");
 
     await userEvent.click(moreOn("日常"));
     await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
@@ -256,7 +256,7 @@ describe("the vault list", () => {
     await userEvent.click(page.getByRole("button", { name: "套用" }));
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(vaultRow("日常")).toHaveAccessibleDescription("瀏覽器裡存全部筆記");
-    await expect.element(vaultRow("工作")).toHaveAccessibleDescription("只存打開過的筆記");
+    await expect.element(vaultRow("工作")).toHaveAccessibleDescription("只存看過的筆記");
 
     // Opened, the vault keeps every note, as set.
     await userEvent.click(vaultRow("日常"));

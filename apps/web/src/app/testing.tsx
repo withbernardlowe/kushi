@@ -90,6 +90,18 @@ export const openVaultOf = async (files: readonly string[], path = "/") => {
 export const textsOf = (selector: string): (string | null)[] =>
   Array.from(document.querySelectorAll(selector), (element) => element.textContent);
 
+/**
+ * The preview (預覽) each row of the note list shows, by the note's name; ""
+ * while it is not read.
+ */
+export const previewsShown = (): Record<string, string> =>
+  Object.fromEntries(
+    Array.from(document.querySelectorAll(".note-list-row"), (row) => [
+      row.querySelector(".note-list-name")?.textContent ?? "",
+      row.querySelector(".note-list-preview")?.textContent ?? "",
+    ]),
+  );
+
 /** The breadcrumb's button for the folder `name`. */
 export const segment = (name: string) =>
   page.getByRole("button", { name: `打開${name}的選單`, exact: true });
