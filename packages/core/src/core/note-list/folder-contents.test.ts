@@ -86,4 +86,56 @@ describe("what is in a folder", () => {
     });
     expect(contentsOf("沒有", { folders: ["空"] })).toBeUndefined();
   });
+
+  describe("with a limit", () => {
+    const notes = [file("書/舊.md", 100), file("書/新.md", 300), file("書/中.md", 200)];
+    const others = [file("書/圖 2.png"), file("書/圖 1.png")];
+    const limited = (files: readonly NoteListFile[], limit?: number) =>
+      folderContents({
+        files,
+        folders: ["書", "書/a", "書/b"].map(path),
+        folder: path("書"),
+        limit,
+      });
+
+    test("has everything when there are as many files as the limit", () => {
+      expect(limited([...others, ...notes], 5)).toMatchObject({
+        notes: ["書/新.md", "書/中.md", "書/舊.md"],
+        otherFiles: ["書/圖 1.png", "書/圖 2.png"],
+        leftOut: { notes: 0, otherFiles: 0 },
+      });
+    });
+
+    test("has the notes last modified, counting those left out", () => {
+      expect(limited(notes, 2)).toMatchObject({
+        notes: ["書/新.md", "書/中.md"],
+        leftOut: { notes: 1, otherFiles: 0 },
+      });
+    });
+
+    test("has other files only in the places the notes leave", () => {
+      expect(limited([...others, ...notes], 4)).toMatchObject({
+        notes: ["書/新.md", "書/中.md", "書/舊.md"],
+        otherFiles: ["書/圖 1.png"],
+        leftOut: { notes: 0, otherFiles: 1 },
+      });
+      expect(limited([...others, ...notes], 2)).toMatchObject({
+        notes: ["書/新.md", "書/中.md"],
+        otherFiles: [],
+        leftOut: { notes: 1, otherFiles: 2 },
+      });
+    });
+
+    test("does not count the folders, and has them all", () => {
+      expect(limited(notes, 1)?.subfolders.map((subfolder) => subfolder.name)).toEqual(["a", "b"]);
+    });
+
+    test("left out, has every file", () => {
+      expect(limited([...others, ...notes])).toMatchObject({
+        notes: ["書/新.md", "書/中.md", "書/舊.md"],
+        otherFiles: ["書/圖 1.png", "書/圖 2.png"],
+        leftOut: { notes: 0, otherFiles: 0 },
+      });
+    });
+  });
 });
