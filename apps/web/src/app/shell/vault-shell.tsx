@@ -93,7 +93,7 @@ export const VaultShell = (props: {
   /** The note 搬移到… is open for, from ⋯ or the command palette. */
   const [movingNote, setMovingNote] = useState<NotePath | undefined>(undefined);
   /** Why renaming and moving the note are off now; undefined while they are not. */
-  const noteRenamingOff = renamingOff(remote);
+  const noteRenamingOff = renamingOff(remote, note);
   /** The choice 停止同步 waits to be confirmed for; undefined while it is not asked. */
   const [stopping, setStopping] = useState<BrowserOfflineAccess | undefined>(undefined);
   const { onSwitch } = props;

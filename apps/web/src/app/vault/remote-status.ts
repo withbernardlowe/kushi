@@ -30,6 +30,8 @@ export type RemoteView = {
   readonly syncToFolder?: NonNullable<RemoteStatus["syncToFolder"]>;
   /** The folder on this computer the vault syncs to, by name; undefined when none. */
   readonly localFolder?: string;
+  /** Whether the first sync with that folder is still to be done; renaming waits for it. */
+  readonly firstSync?: boolean;
   /** How far the first download into that folder has gone, while it goes on. */
   readonly download?: Progress;
   /** How far a sync after the first has gone, while it goes on. */
@@ -70,6 +72,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
           remote.syncing(),
           remote.lastSynced()?.getTime(),
           remote.offlineAccess(),
+          remote.firstSyncDone?.(),
           remote.download?.()?.done,
           remote.download?.()?.total,
           remote.transfer?.()?.done,
@@ -95,6 +98,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     setOfflineAccess: remote.setOfflineAccess,
     ...(remote.syncToFolder === undefined ? {} : { syncToFolder: remote.syncToFolder }),
     ...(remote.localFolder === undefined ? {} : { localFolder: remote.localFolder }),
+    ...(remote.firstSyncDone?.() === false ? { firstSync: true } : {}),
     ...(download === undefined ? {} : { download }),
     ...(transfer === undefined ? {} : { transfer }),
     ...(remote.needsPermission?.() === true ? { needsPermission: true } : {}),
@@ -106,25 +110,44 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
   };
 };
 
-/** Why renaming and moving are off, as the menu and the notice say it. */
+/** Why renaming and moving are off offline, as the menu and the notice say it. */
 export const OFFLINE_RENAME = "離線時無法改名";
 
+/** Why they are off until the first sync with the folder on this computer is done. */
+const FIRST_SYNC_RENAME = "同步完成前無法改名";
+
+/** Why they are off for an unsynced file (沒同步的檔案), and for a folder with one in it. */
+const UNSYNCED_RENAME = "這個檔案沒同步，無法改名";
+const UNSYNCED_INSIDE_RENAME = "裡面有檔案沒同步，無法改名";
+
 /**
- * Why renaming and moving must wait, as menus say it; undefined while they
- * need not. They wait when the vault (`remote`, undefined for a folder on
- * this computer) is remote and offline, with no folder on the computer to
- * rename in (ADR 0011). A Local Copy renames in its folder, rewriting links
- * there, and sends the moves once back online.
+ * Why the file or folder at `path` cannot be renamed or moved now, as menus
+ * say it; undefined when it can. The server of a remote vault (`remote`,
+ * undefined for a folder on this computer) renames, so it must be reached
+ * (ADR 0011), and hold what is renamed: a Local Copy's first sync is done,
+ * and nothing there is unsynced. Without `path`, what holds for every file.
  */
-export const renamingOff = (remote: RemoteView | undefined): string | undefined =>
-  remote?.online === false && remote.localFolder === undefined ? OFFLINE_RENAME : undefined;
+export const renamingOff = (
+  remote: RemoteView | undefined,
+  path?: NotePath,
+): string | undefined => {
+  if (remote === undefined) return undefined;
+  if (!remote.online) return OFFLINE_RENAME;
+  if (remote.firstSync === true) return FIRST_SYNC_RENAME;
+  const at = path?.normalize("NFC");
+  const unsynced = (remote.unsynced ?? []).map((file) => file.path);
+  if (at === undefined) return undefined;
+  if (unsynced.includes(at)) return UNSYNCED_RENAME;
+  return unsynced.some((file) => file.startsWith(`${at}/`)) ? UNSYNCED_INSIDE_RENAME : undefined;
+};
 
-/** Whether renaming and moving in the open vault must wait (`renamingOff`). */
-export const useMovingWaits = (): boolean => renamingOff(useRemoteStatus(useVault())) !== undefined;
+/** Why the note at `path` in the open vault cannot be renamed or moved now (`renamingOff`). */
+export const useRenamingOff = (path: NotePath): string | undefined =>
+  renamingOff(useRemoteStatus(useVault()), path);
 
-/** Says renaming and moving wait for the connection, in a notice that goes by itself. */
-export const showMovingWaits = (notices: Notices): void =>
-  notices.show({ key: "offline-rename", tone: "info", text: `${OFFLINE_RENAME}。` });
+/** Says why renaming and moving are off (`renamingOff`), in a notice that goes by itself. */
+export const showRenamingOff = (notices: Notices, why: string): void =>
+  notices.show({ key: "renaming-off", tone: "info", text: `${why}。` });
 
 /** Why creating an integration key is off, as the menu says it. */
 export const OFFLINE_NEW_KEY = "離線時無法建立整合金鑰";

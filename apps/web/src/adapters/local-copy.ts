@@ -9,12 +9,20 @@
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
 // CLI's format, so `kushi sync --watch` can take over (ADR 0013).
 //
+// Renaming and moving are the server's to do, links rewritten there, as when
+// it is read and written directly: what is unsent goes first, and then the
+// folder follows (`local-copy-rename.ts`). Offline they wait (ADR 0011).
+//
 // Until the first download is done, a note not yet in the folder is read
 // from the server, and written there too; the sync brings it down after.
 import {
+  AlreadyExists,
   ChangedOutside,
   FileNotFound,
   isInDotEntry,
+  isNote,
+  isWithin,
+  movedAlong,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -35,17 +43,26 @@ import {
   ok,
   type Result,
 } from "@kushi/core/lib/result/index.ts";
+import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { linkNamesIn, type MovePlan } from "@kushi/core/editor/core/index.ts";
 import {
   followChanges,
   type ListEntry,
   type LocalEntry,
+  type ContentHash,
   type LocalFolder,
   type LocalFolderFailed,
   type MirrorError,
   type MirrorReport,
+  namesAMoveChanges,
   nextRetryDelay,
+  planServerMove,
+  redoRelinks,
+  type Relinked,
   type RequestError,
+  type RewrittenNote,
+  type ServerMoveError,
   type ServerVault,
   type ServerVersion,
   syncMirror,
@@ -60,9 +77,18 @@ import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/lo
 import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
 import { fileSystemVault, unchangedSince } from "./file-system-vault.ts";
-import { type DeviceSetting, treeOf } from "./kushi-server-vault.ts";
+import { type DeviceSetting, Offline, treeOf } from "./kushi-server-vault.ts";
 import { reportQueue } from "./report-queue.ts";
 import { readHashCache, readSyncState, writeSyncState } from "./local-copy-folder.ts";
+import {
+  createRenamedNotes,
+  hashesAfterMove,
+  moveInFolder,
+  nfc,
+  rewriteInFolder,
+  spelledAs,
+  stateAfterMove,
+} from "./local-copy-rename.ts";
 import type { OfflineAccess, Progress, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 export type LocalCopyOptions = {
@@ -167,6 +193,28 @@ const deleteFailed = (
     ...REQUEST_FAILED,
   });
 
+/** Moving `from` on the server failed. */
+const moveFailed = (
+  from: NotePath,
+  error: VersionConflict | AlreadyExists | FileNotFound | RequestError,
+): ServerMoveError =>
+  match<VersionConflict | AlreadyExists | FileNotFound | RequestError, ServerMoveError>(error, {
+    VersionConflict: () => new ChangedOutside(from),
+    AlreadyExists: (taken) => taken,
+    FileNotFound: (notFound) => notFound,
+    ...REQUEST_FAILED,
+  });
+
+/**
+ * What is to be renamed is not all on the server, or a note linking to it
+ * has changes that are not: the server cannot rename it, nor rewrite those
+ * links, so nothing is renamed.
+ */
+class NotOnServer {
+  readonly _tag = "NotOnServer";
+  constructor(readonly path: string) {}
+}
+
 /** Every path in `entries`, nested, as a flat list. */
 const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
   entries.flatMap((entry): ListEntry[] =>
@@ -216,8 +264,8 @@ const changedHere = (report: MirrorReport): string[] => [
 
 /**
  * The vault `name` on a Kushi server, synced to `folder`. Its capabilities
- * are those of local mode plus `watch`: what a sync brings into the folder
- * is told as a change made elsewhere.
+ * are those of local mode plus `watch`, what a sync brings into the folder
+ * told as a change made elsewhere, and `renameWithLinks`, done on the server.
  */
 export const localCopyAdapter = (
   options: LocalCopyOptions,
@@ -324,10 +372,19 @@ export const localCopyAdapter = (
     ...EMPTY_LOCAL_SYNC_STATE,
     hashes: new Map(),
   };
+  /** Whether no sync has left anything on both sides yet, as before the first is done. */
+  const nothingSynced = ({ base }: Pick<LocalSyncState, "base">): boolean =>
+    Object.keys(base.files).length === 0 && base.folders.length === 0;
   /** Done once what the folder kept of its last sync, before Kushi opened it, is in `lastSync`. */
   const recalled = (async () => {
     const [kept, hashes] = await Promise.all([readSyncState(folder), readHashCache(folder)]);
-    if (kept._tag === "Ok") lastSync = { ...kept.value, hashes };
+    if (kept._tag !== "Ok") return;
+    lastSync = { ...kept.value, hashes };
+    // Synced before: the folder held every file then.
+    if (downloading && !nothingSynced(lastSync)) {
+      downloading = false;
+      notify();
+    }
   })();
 
   const syncOnce = (): AsyncResult<Synced, MirrorError> =>
@@ -338,7 +395,7 @@ export const localCopyAdapter = (
       state = readSyncState(folder);
       const opened = yield* await local;
       const { base, reports, unsentConflictCopies } = yield* await state;
-      const first = Object.keys(base.files).length === 0 && base.folders.length === 0;
+      const first = nothingSynced({ base });
       if (!first && downloading) {
         downloading = false;
         notify();
@@ -394,6 +451,43 @@ export const localCopyAdapter = (
     });
   };
 
+  /** The server cannot be reached: tried again later. */
+  const lostServer = () => {
+    online = false;
+    schedule(retryEvery);
+  };
+
+  /** Takes in how a sync went: the connection, what it brought, and what waits. */
+  const settled = (synced: Result<Synced, MirrorError>) => {
+    syncing = false;
+    transfer = undefined;
+    if (synced._tag === "Ok") {
+      online = true;
+      downloading = false;
+      progress = undefined;
+      fromServer.clear();
+      lastSynced = now();
+      options.synced?.(lastSynced);
+      const { report, sent } = synced.value;
+      // A file the sync leaves out is changed in the folder all the
+      // same, by another program: the first sync to leave it out says so.
+      const before = new Set(unsynced.map((file) => file.path));
+      const newlyUnsynced = report.unsynced
+        .map((file) => file.path)
+        .filter((path) => !before.has(path) && !sent.has(path));
+      tell([...changedHere(report), ...changedOutside(report, sent), ...newlyUnsynced]);
+      follow(report.cursor);
+      unsynced = report.unsynced;
+      const failed = unsynced.some((file) => file.reason._tag === "ServerFailed");
+      retryDelay = nextRetryDelay(retryDelay, failed);
+      retryAt = retryDelay === undefined ? undefined : new Date(Date.now() + retryDelay);
+      if (retryDelay !== undefined) schedule(retryDelay);
+    } else if (synced.error._tag === "ServerUnreachable" || synced.error._tag === "ServerFailed") {
+      lostServer();
+    }
+    notify();
+  };
+
   /** Syncs now, or after the sync running now when one is. */
   const sync = (): Promise<void> => {
     if (stopped) return Promise.resolve();
@@ -407,38 +501,7 @@ export const localCopyAdapter = (
         again = false;
         syncing = true;
         notify();
-        const synced = await exclusively(syncOnce);
-        syncing = false;
-        transfer = undefined;
-        if (synced._tag === "Ok") {
-          online = true;
-          downloading = false;
-          progress = undefined;
-          fromServer.clear();
-          lastSynced = now();
-          options.synced?.(lastSynced);
-          const { report, sent } = synced.value;
-          // A file the sync leaves out is changed in the folder all the
-          // same, by another program: the first sync to leave it out says so.
-          const before = new Set(unsynced.map((file) => file.path));
-          const newlyUnsynced = report.unsynced
-            .map((file) => file.path)
-            .filter((path) => !before.has(path) && !sent.has(path));
-          tell([...changedHere(report), ...changedOutside(report, sent), ...newlyUnsynced]);
-          follow(report.cursor);
-          unsynced = report.unsynced;
-          const failed = unsynced.some((file) => file.reason._tag === "ServerFailed");
-          retryDelay = nextRetryDelay(retryDelay, failed);
-          retryAt = retryDelay === undefined ? undefined : new Date(Date.now() + retryDelay);
-          if (retryDelay !== undefined) schedule(retryDelay);
-        } else if (
-          synced.error._tag === "ServerUnreachable" ||
-          synced.error._tag === "ServerFailed"
-        ) {
-          online = false;
-          schedule(retryEvery);
-        }
-        notify();
+        settled(await exclusively(syncOnce));
       } while (again);
       running = undefined;
     })();
@@ -590,8 +653,7 @@ export const localCopyAdapter = (
    */
   const beforeFirstSync = async (): Promise<boolean> => {
     await recalled;
-    const { base } = lastSync;
-    return downloading && Object.keys(base.files).length === 0 && base.folders.length === 0;
+    return downloading && nothingSynced(lastSync);
   };
 
   /**
@@ -646,12 +708,197 @@ export const localCopyAdapter = (
     return there._tag === "Err" && there.error._tag === "FileNotFound" ? here : there;
   };
 
+  // Renaming and moving -------------------------------------------------------
+
+  const renamedNotes = createRenamedNotes();
+  /** The writes of notes going on now; a rename waits for them, to send them first. */
+  const writing = new Set<Promise<unknown>>();
+  /** The rename going on now: notes are written once it is over, on what it made of them. */
+  let renaming:
+    | { readonly from: NotePath; readonly to: NotePath; readonly moved: Promise<boolean> }
+    | undefined;
+
+  /**
+   * Writes a note in the folder. One based on the note as it was before a
+   * rename moved it or rewrote its links gets the same rewrites, and is no
+   * conflict; with nothing but them, the file has it already.
+   */
+  const writeHere: Vault["writeNote"] = async (path, text, expected) => {
+    const since = renamedNotes.since(path, expected);
+    const file = since === undefined ? undefined : await files.readNote(path);
+    if (
+      since === undefined ||
+      file?._tag !== "Ok" ||
+      sha256Hex(encodeUtf8(file.value.text)) !== since.hash
+    ) {
+      return changed(path, await files.writeNote(path, text, expected));
+    }
+    const { version } = file.value;
+    const redone = redoRelinks(since.relinks, text);
+    return redone === file.value.text
+      ? ok({ token: version.token, ...withModifiedAt(lastSync.modifiedAt[nfc(path)]) })
+      : changed(path, await files.writeNote(path, redone, version));
+  };
+
+  /** The files at or inside `from`, or notes whose links `plan` changes, with changes not on the server. */
+  const unsentFor = async (
+    opened: LocalFolder,
+    plan: MovePlan,
+    from: NotePath,
+    report: MirrorReport,
+  ): Promise<string | undefined> => {
+    const names = namesAMoveChanges(plan);
+    const unsent = new Set<string>([
+      ...report.unsynced.map((file) => file.path),
+      ...report.skipped.flatMap((file) => (file.reason === "changedDuringSync" ? [file.path] : [])),
+      ...dirty,
+    ]);
+    for (const raw of unsent) {
+      const path = parseNotePath(raw);
+      if (path._tag === "Err") continue;
+      const here = nfc(path.value);
+      if (isWithin(here, from)) return here;
+      if (!isNote(here)) continue;
+      const read = await opened.read(here);
+      const text = read._tag === "Ok" ? decodeUtf8(read.value) : read;
+      if (text._tag === "Ok" && [...linkNamesIn(text.value)].some((name) => names.has(name))) {
+        return here;
+      }
+    }
+    return undefined;
+  };
+
+  /**
+   * Has the folder follow a move the server made: what is at `from` moves
+   * (`hash` given for a file), the links it rewrote are rewritten here, and
+   * the sync state with them. What cannot is left to the next sync, which
+   * finds what the server did as any change made there.
+   */
+  const followMove = async (
+    opened: LocalFolder,
+    move: { readonly from: NotePath; readonly to: NotePath },
+    hash: ContentHash | undefined,
+    plan: MovePlan,
+    rewritten: readonly RewrittenNote[],
+  ): Promise<void> => {
+    renamedNotes.remember(plan, rewritten, lastSync.hashes);
+    const kept = await readSyncState(folder);
+    const moved = await moveInFolder(opened, move, hash);
+    if (kept._tag === "Err" || moved._tag === "Err") return;
+    const next = stateAfterMove(kept.value, move);
+    const rewrote = await rewriteInFolder(opened, plan, rewritten, next.base.files);
+    const after = {
+      ...next,
+      base: { ...next.base, files: { ...next.base.files, ...rewrote } },
+    };
+    await writeSyncState(folder, after);
+    lastSync = { ...after, hashes: hashesAfterMove(lastSync.hashes, move) };
+  };
+
+  /** Renames under the sync's lock: sends what is unsent, has the server rename, and the folder follow. */
+  const renameAlone = (from: NotePath, to: NotePath): AsyncResult<Relinked, ServerMoveError> =>
+    gen(async function* () {
+      // Those begun before the rename, so the sync sends them.
+      await Promise.allSettled(writing);
+      const sent = await syncOnce();
+      settled(sent);
+      const cannotUse = (error: MirrorError) => new VaultAccessFailed(error);
+      const { report } = yield* mapError(sent, cannotUse);
+      const opened = yield* mapError(
+        await (local ??= openFileSystemLocalFolder(folder)),
+        cannotUse,
+      );
+      const here = yield* mapError(await opened.list(), cannotUse);
+      const there = yield* mapError(await server.list(), accessFailed);
+      const move = { from: nfc(from), to: nfc(to) };
+      const source = here.find((entry) => entry.path === move.from);
+      if (!there.entries.some((entry) => nfc(entry.path) === move.from)) {
+        // Excluded (排除路徑), when the folder has it.
+        return yield* fail(
+          source === undefined
+            ? new FileNotFound(from)
+            : new VaultAccessFailed(new NotOnServer(from)),
+        );
+      }
+      // Something only the folder has, excluded: the server would not see it is in the way.
+      const sameName = (one: string, other: string) =>
+        opened.caseSensitive ? one === other : one.toLowerCase() === other.toLowerCase();
+      if (here.some((entry) => entry !== source && sameName(entry.path, move.to))) {
+        return yield* fail(new AlreadyExists(to));
+      }
+      const spell = spelledAs(there.entries);
+      const paths = there.entries.flatMap((entry) => (entry.kind === "file" ? [entry.path] : []));
+      const plan = planServerMove(paths, spell(from), spell(to));
+      const unsent = await unsentFor(opened, plan, move.from, report);
+      if (unsent !== undefined) {
+        return yield* fail(new VaultAccessFailed(new NotOnServer(unsent)));
+      }
+      const moved = await server.move(spell(from), spell(to), { links: "rewrite" });
+      if (moved._tag === "Err") {
+        if (moved.error._tag === "ServerUnreachable") lostServer();
+        return yield* fail(moveFailed(from, moved.error));
+      }
+      const { rewritten } = moved.value;
+      if (source !== undefined) {
+        const hash = source.kind === "file" ? source.hash : undefined;
+        await followMove(opened, move, hash, plan, rewritten);
+      }
+      // Renamed already, whether this sync gets through or not.
+      settled(await syncOnce());
+      return { rewritten: rewritten.map((note) => note.path) };
+    });
+
+  /**
+   * Renames or moves on the server, and the folder with it (ADR 0011). Takes
+   * the sync's turn: one asked for meanwhile runs after.
+   */
+  const renameWithLinks = async (
+    from: NotePath,
+    to: NotePath,
+  ): AsyncResult<Relinked, ServerMoveError> => {
+    // Before waiting for the sync going on: the first may go on for long.
+    if (!online || downloading || stopped) return err(new VaultAccessFailed(new Offline()));
+    if (running !== undefined) {
+      await running;
+      return renameWithLinks(from, to);
+    }
+    const { promise: moved, resolve } = Promise.withResolvers<boolean>();
+    renaming = { from, to, moved };
+    clearTimeout(timer);
+    const going = (async () => {
+      await looking;
+      syncing = true;
+      notify();
+      const renamed = await exclusively(() => renameAlone(from, to));
+      syncing = false;
+      renaming = undefined;
+      running = undefined;
+      if (again) {
+        again = false;
+        schedule(0);
+      }
+      notify();
+      resolve(renamed._tag === "Ok");
+      return renamed;
+    })();
+    running = going.then(() => undefined);
+    return going;
+  };
+
+  /** Where `path` is once the rename going on now, if it moves it, is over. */
+  const onceMoved = async (path: NotePath): Promise<NotePath> => {
+    if (renaming === undefined || !isWithin(path, renaming.from)) return path;
+    const { from, to, moved } = renaming;
+    return (await moved) ? movedAlong(path, from, to) : path;
+  };
+
   const vault: Vault = {
     ...files,
     name: options.name,
     listTree,
-    readNote: (path) =>
-      orServer(
+    readNote: async (asked) => {
+      const path = await onceMoved(asked);
+      return orServer(
         () => files.readNote(path),
         async () => {
           const read = await fromServerRead(path);
@@ -661,7 +908,8 @@ export const localCopyAdapter = (
             ? ok({ text: text.value, version: { token: read.value.version } })
             : err(new NotUtf8(path));
         },
-      ),
+      );
+    },
     readBytes: (path) =>
       orServer(
         () => files.readBytes(path),
@@ -681,7 +929,13 @@ export const localCopyAdapter = (
     writeNote: async (path, text, expected) => {
       const version = fromServer.get(path);
       if (version === undefined || version !== expected.token) {
-        return changed(path, await files.writeNote(path, text, expected));
+        if (renaming !== undefined) {
+          await renaming.moved;
+          return vault.writeNote(path, text, expected);
+        }
+        const written = writeHere(path, text, expected);
+        writing.add(written);
+        return written.finally(() => writing.delete(written));
       }
       // A note read from the server before it came down: written there.
       const written = mapError(await server.write(path, encodeUtf8(text), version), (error) =>
@@ -760,6 +1014,7 @@ export const localCopyAdapter = (
       server: options.origin,
       vaultId: options.vaultId,
       localFolder: folder.name,
+      firstSyncDone: () => !downloading,
       download: () => progress,
       transfer: () => transfer,
       unsynced: () => unsynced,
@@ -786,6 +1041,7 @@ export const localCopyAdapter = (
   return {
     vault: remoteVault,
     capabilities: {
+      renameWithLinks,
       watch: (onChange) => {
         watchers.add(onChange);
         stopLooking ??= startLooking();

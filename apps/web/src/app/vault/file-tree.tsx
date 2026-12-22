@@ -36,13 +36,7 @@ import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { showClosableWarning, useNotices } from "../notice/notices.ts";
 import { useNewNote } from "./new-note.ts";
-import {
-  renamingOff,
-  showMovingWaits,
-  useMovingWaits,
-  useNewKeyPage,
-  useRemoteStatus,
-} from "./remote-status.ts";
+import { renamingOff, showRenamingOff, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -303,8 +297,6 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
   const moveEntry = useMoveEntry();
   const newNote = useNewNote(vault);
   const notices = useNotices();
-  /** Offline on a remote vault, renaming and moving wait for the connection. */
-  const movingWaits = useMovingWaits();
   const newKey = useNewKeyPage();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
   const [newFolder, setNewFolder] = useState<NewFolder | undefined>(undefined);
@@ -359,8 +351,9 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
 
   const startRenaming = (path: NotePath) => {
     setMenu(undefined);
-    if (movingWaits) {
-      showMovingWaits(notices);
+    const off = renamingOff(remoteView, path);
+    if (off !== undefined) {
+      showRenamingOff(notices, off);
       return;
     }
     setRenaming(path);
@@ -462,8 +455,9 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
 
   const startMoving = (path: NotePath) => {
     setMenu(undefined);
-    if (movingWaits) {
-      showMovingWaits(notices);
+    const off = renamingOff(remoteView, path);
+    if (off !== undefined) {
+      showRenamingOff(notices, off);
       return;
     }
     setMoving(path);
@@ -532,7 +526,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       rename: startRenaming,
       move: startMoving,
       deleteEntry: startDeleting,
-      renamingOff: renamingOff(remoteView),
+      renamingOff: renamingOff(remoteView, target.kind === "root" ? undefined : target.path),
       newKey,
     });
 

@@ -341,7 +341,7 @@ const headingOf = (state: SyncState, vaultName: string, folder?: string): string
   }
 };
 
-/** What the details add below the facts; `localFolder` set, the vault renames offline too. */
+/** What the details add below the facts; `localFolder` is the folder on this computer it syncs to. */
 const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
   switch (state._tag) {
     case "Synced":
@@ -368,7 +368,7 @@ const noteOf = (state: SyncState, localFolder?: string): ReactNode => {
           {state.pending === 0
             ? "恢復連線後自動同步。"
             : `${state.pending} 筆修改還沒送出，恢復連線後自動送出。`}
-          {localFolder === undefined && `${OFFLINE_RENAME}。`}
+          {`${OFFLINE_RENAME}。`}
         </p>
       );
     case "NeedsPermission":

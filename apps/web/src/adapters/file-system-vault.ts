@@ -155,7 +155,12 @@ const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
   });
 
 /** A file's modification time and size in bytes: either changes when something writes it. */
-const versionOf = (file: File): FileVersion => ({ token: `${file.lastModified}:${file.size}` });
+/** The version of a file last modified at `modified` (ms), `size` bytes long. */
+export const versionAt = (modified: number, size: number): FileVersion => ({
+  token: `${modified}:${size}`,
+});
+
+const versionOf = (file: File): FileVersion => versionAt(file.lastModified, file.size);
 
 /** Ok when the file is still at the version a write was based on. */
 export const unchangedSince = (
