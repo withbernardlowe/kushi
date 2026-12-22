@@ -15,6 +15,7 @@ export const NoteMenu = (props: { readonly note: NotePath; readonly actions: Com
     actions={props.actions}
     className="top-bar-button"
     label="這篇筆記的選單"
+    sheetLabel="這篇筆記的選單"
     sheetTitle={withoutNoteExtension(nameOf(props.note))}
   >
     <MoreIcon />
