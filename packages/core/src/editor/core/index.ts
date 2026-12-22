@@ -51,7 +51,7 @@ export {
   openingMarkLineStart,
   openingMarkEnd,
   linesShowingSource,
-  stepInOpeningMark,
+  stepInHangingText,
 } from "./opening-mark.ts";
 export {
   caret,

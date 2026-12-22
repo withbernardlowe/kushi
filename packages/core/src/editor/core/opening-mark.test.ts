@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { parseNoteText } from "./note-text.ts";
+import { lineText, parseNoteText } from "./note-text.ts";
 import { caret, type Selection } from "./selection.ts";
 import {
   openingMarkLineStart,
   openingMarkEnd,
   linesShowingSource,
-  stepInOpeningMark,
+  stepInHangingText,
 } from "./opening-mark.ts";
 
 const range = (anchor: [number, number], focus: [number, number]): Selection => ({
@@ -13,10 +13,10 @@ const range = (anchor: [number, number], focus: [number, number]): Selection => 
   focus: { line: focus[0], column: focus[1] },
 });
 
-describe("stepInOpeningMark", () => {
+describe("stepInHangingText", () => {
   const note = parseNoteText("# 在咖啡店\n正文\n## 標題\n###### 六");
   const step = (line: number, column: number, direction: "backward" | "forward") =>
-    stepInOpeningMark(note, { line, column }, direction);
+    stepInHangingText(note, { line, column }, direction);
 
   test("stops at every column of the mark, backward and forward", () => {
     expect(step(0, 2, "backward")).toEqual({ line: 0, column: 1 });
@@ -41,8 +41,8 @@ describe("stepInOpeningMark", () => {
     expect(step(1, 1, "forward")).toBeUndefined();
     expect(step(3, 8, "forward")).toBeUndefined();
     const plain = parseNoteText("#標題\n正文");
-    expect(stepInOpeningMark(plain, { line: 0, column: 1 }, "backward")).toBeUndefined();
-    expect(stepInOpeningMark(plain, { line: 0, column: 3 }, "forward")).toBeUndefined();
+    expect(stepInHangingText(plain, { line: 0, column: 1 }, "backward")).toBeUndefined();
+    expect(stepInHangingText(plain, { line: 0, column: 3 }, "forward")).toBeUndefined();
   });
 });
 
@@ -113,8 +113,8 @@ describe("a # line inside a code block", () => {
 
   test("is not a heading: the browser moves the caret through it", () => {
     expect(openingMarkEnd(note, 2)).toBeUndefined();
-    expect(stepInOpeningMark(note, { line: 2, column: 1 }, "forward")).toBeUndefined();
-    expect(stepInOpeningMark(note, { line: 1, column: 5 }, "forward")).toBeUndefined();
+    expect(stepInHangingText(note, { line: 2, column: 1 }, "forward")).toBeUndefined();
+    expect(stepInHangingText(note, { line: 1, column: 5 }, "forward")).toBeUndefined();
   });
 
   test("never shows heading source", () => {
@@ -137,11 +137,11 @@ describe("a task's opening mark", () => {
   });
 
   test("the caret stops at every column of it, and enters it at column 0 from the line above", () => {
-    expect(stepInOpeningMark(note, { line: 1, column: 6 }, "backward")).toEqual({
+    expect(stepInHangingText(note, { line: 1, column: 6 }, "backward")).toEqual({
       line: 1,
       column: 5,
     });
-    expect(stepInOpeningMark(note, { line: 0, column: 2 }, "forward")).toEqual({
+    expect(stepInHangingText(note, { line: 0, column: 2 }, "forward")).toEqual({
       line: 1,
       column: 0,
     });
@@ -182,11 +182,11 @@ describe("an unordered list item's opening mark", () => {
   });
 
   test("the caret stops at every column of it, and Home goes to the text, then the line start", () => {
-    expect(stepInOpeningMark(note, { line: 2, column: 4 }, "backward")).toEqual({
+    expect(stepInHangingText(note, { line: 2, column: 4 }, "backward")).toEqual({
       line: 2,
       column: 3,
     });
-    expect(stepInOpeningMark(note, { line: 0, column: 2 }, "forward")).toEqual({
+    expect(stepInHangingText(note, { line: 0, column: 2 }, "forward")).toEqual({
       line: 1,
       column: 0,
     });
@@ -203,13 +203,57 @@ describe("an unordered list item's opening mark", () => {
   });
 });
 
+describe("hanging text that is always drawn as written", () => {
+  /** Where the arrow keys stop on line 1 of `text`, walking each way until the browser takes over. */
+  const walk = (text: string) => {
+    const note = parseNoteText(text);
+    const stops: number[] = [];
+    let at = stepInHangingText(note, { line: 0, column: lineText(note, 0).length }, "forward");
+    while (at !== undefined) {
+      stops.push(at.column);
+      at = at.line === 1 ? stepInHangingText(note, at, "forward") : undefined;
+    }
+    const back: number[] = [];
+    at = { line: 1, column: stops.at(-1) ?? 0 };
+    while (at !== undefined) {
+      back.push(at.column);
+      at = stepInHangingText(note, at, "backward");
+    }
+    expect(back.toReversed()).toEqual(stops.length === 0 ? [0] : stops);
+    return stops;
+  };
+
+  test("every column of a quote's >s and the spaces after them is one stop", () => {
+    expect(walk("上\n> 字")).toEqual([0, 1, 2]);
+    expect(walk("上\n>字")).toEqual([0, 1]);
+    expect(walk("上\n> > 字")).toEqual([0, 1, 2, 3, 4]);
+    expect(walk("上\n>")).toEqual([0, 1]);
+  });
+
+  test("every column of an ordered item's number and the space after it is one stop", () => {
+    expect(walk("上\n1. 字")).toEqual([0, 1, 2, 3]);
+    expect(walk("上\n> 1. 字")).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  test("every column of a continuation line's indent is one stop", () => {
+    expect(walk("- 上\n  字")).toEqual([0, 1, 2]);
+  });
+
+  test("a line whose text does not hang is left to the browser", () => {
+    expect(walk("上\n字")).toEqual([]);
+    expect(walk("上\n")).toEqual([]);
+    expect(walk("上\n---")).toEqual([]);
+    expect(walk("```\n> 字\n```")).toEqual([]);
+  });
+});
+
 describe("a # line inside frontmatter", () => {
   const note = parseNoteText("---\n# comment\n---\n# 標題");
 
   test("is not a heading: the browser moves the caret through it", () => {
     expect(openingMarkEnd(note, 1)).toBeUndefined();
-    expect(stepInOpeningMark(note, { line: 1, column: 1 }, "forward")).toBeUndefined();
-    expect(stepInOpeningMark(note, { line: 0, column: 3 }, "forward")).toBeUndefined();
+    expect(stepInHangingText(note, { line: 1, column: 1 }, "forward")).toBeUndefined();
+    expect(stepInHangingText(note, { line: 0, column: 3 }, "forward")).toBeUndefined();
   });
 
   test("never shows heading source", () => {
