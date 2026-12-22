@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { childPath } from "@kushi/core/core/vault/index.ts";
 import { ok, panic } from "@kushi/core/lib/result/index.ts";
 import type { EditorView } from "./index.ts";
@@ -228,6 +228,7 @@ const rectOf = (element: Element) => element.getBoundingClientRect();
 
 describe("how images are laid out", () => {
   test("several on one line sit side by side in order, and wrap when the column is full", async () => {
+    await page.viewport(414, 896);
     const vault = fakeVault({
       "a.png": png(100, 40),
       "b.png": png(120, 40),

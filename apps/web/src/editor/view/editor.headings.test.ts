@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { caret, type Selection } from "@kushi/core/editor/core/index.ts";
 import type { EditorView } from "./index.ts";
@@ -143,6 +143,8 @@ describe("headings", () => {
   test.each([1, 2, 3, 6])(
     "an H%i has space-2 above and below its text, and its ## and level marker sit on its first line",
     async (level) => {
+      // Narrow enough for the heading to wrap.
+      await page.viewport(414, 896);
       const hashes = "#".repeat(level);
       const view = mount(
         `正文\n${hashes} 標題寫得很長很長，長到一行放不下，要換到第二行才寫得完，再多寫幾個字。\n正文`,

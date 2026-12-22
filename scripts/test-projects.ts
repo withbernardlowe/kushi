@@ -66,6 +66,17 @@ export type BrowserSetup<Provider, Commands, ServerPlugins> = {
   readonly serverPlugins: ServerPlugins;
 };
 
+/** The size of the page the tests run in, in CSS pixels. */
+type Viewport = { readonly width: number; readonly height: number };
+
+/**
+ * The app's tests run on a computer's window: Vitest's own default (414×896)
+ * is narrow enough for the phone layout. Tests of the phone layout ask for
+ * a phone's screen (`showOnPhone` in apps/web/src/app/testing.tsx), and
+ * apps/web/src/test-setup.ts puts this one back before the next test.
+ */
+const DESKTOP_VIEWPORT: Viewport = { width: 1280, height: 800 };
+
 /**
  * What the `browser` and `perf` projects share: the browser and its commands.
  * Each call builds fresh objects, because Vitest writes the project's name
@@ -74,6 +85,7 @@ export type BrowserSetup<Provider, Commands, ServerPlugins> = {
  */
 const browserTestOptions = <Provider, Commands>(
   setup: BrowserSetup<Provider, Commands, unknown>,
+  viewport?: Viewport,
 ) => ({
   // With several test files at once, Firefox now and then drops a
   // mouse drag (seen in editor.selection and editor.headings); one
@@ -84,6 +96,7 @@ const browserTestOptions = <Provider, Commands>(
     enabled: true,
     headless: true,
     provider: setup.provider,
+    ...(viewport === undefined ? {} : { viewport }),
     instances: [{ browser: setup.browserName }],
     commands: { ...setup.commands },
   },
@@ -138,7 +151,7 @@ export const testProjects = <Provider, Commands, ServerPlugins>(
         // change: a flaky test's diagnostics (`signInProgress`, #174) are
         // fields far from the one that failed.
         diff: { expand: true },
-        ...browserTestOptions(setup),
+        ...browserTestOptions(setup, DESKTOP_VIEWPORT),
       },
     },
     {

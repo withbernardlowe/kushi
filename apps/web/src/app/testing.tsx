@@ -1,6 +1,6 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { expect } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { expect, onTestFinished } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -86,6 +86,29 @@ export const openVaultOf = async (files: readonly string[], path = "/") => {
   const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
   const { router } = await renderApp(path, source, { clock });
   return { vault, router };
+};
+
+/**
+ * Makes the window a phone's, 390×844 unless told otherwise, for the rest of
+ * the test: narrow enough for the phone layout. The next test starts on a
+ * computer's window again (test-setup.ts).
+ */
+export const showOnPhone = (width = 390, height = 844): Promise<void> =>
+  page.viewport(width, height);
+
+/** Makes the window as wide as a computer's again, within a test. */
+export const showOnComputer = (): Promise<void> => page.viewport(1280, 800);
+
+/**
+ * Makes the pointer a finger (`pointer: coarse`) for the rest of the test,
+ * for the touch sizes, which do not depend on the width. Chromium only:
+ * mark the test `runIf(inChromium)`.
+ */
+export const emulateTouchScreen = async (): Promise<void> => {
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  });
 };
 
 /** The text of each element `selector` matches, in the page's order. */
