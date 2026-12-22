@@ -85,6 +85,7 @@ export {
   Forbidden,
   IncompatibleApiVersion,
   type ListedFile,
+  type Modified,
   type ListedFolder,
   type ListEntry,
   type Listing,

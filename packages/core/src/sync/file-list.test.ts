@@ -31,6 +31,16 @@ describe("a file list kept on the device", () => {
     ]);
   });
 
+  test("a write without a modification time (an older server's) leaves the last one known", () => {
+    const listed = applyChanges(
+      [{ kind: "file", path: notePath("a.md"), version: "1", hash: "hash-1", modifiedAt: 1000 }],
+      [{ type: "write", path: notePath("a.md"), version: "2", hash: "hash-2", reason: "edit" }],
+    );
+    expect(listed).toEqual([
+      { kind: "file", path: "a.md", version: "2", hash: "hash-2", modifiedAt: 1000 },
+    ]);
+  });
+
   test("drops what was deleted", () => {
     const listed = applyChanges(
       [folder("舊的"), file("舊的/b.md"), file("a.md")],
