@@ -604,13 +604,32 @@
   list-style: none;
 }
 
-/* Three lines, each as high with nothing on it, so a row never changes its height. */
+/* Three lines, each as high with nothing on it, so a row never changes its
+   height. The thumbnail's column is as wide as what is in it: nothing, when
+   there is none. */
 .note-list-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   padding-block: var(--space-2);
   /* Moved to from the keyboard, a group's first row brings its title along. */
   scroll-margin-block-start: var(--space-6);
+}
+
+/* Beside the three lines, and lower than they are together. */
+.note-list-thumbnail {
+  grid-area: 1 / 2 / span 3;
+  align-self: center;
+  inline-size: 44px;
+  block-size: 44px;
+  margin-inline-start: var(--space-2);
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.note-list-name,
+.note-list-preview,
+.note-list-where {
+  grid-column: 1;
 }
 
 .note-list-name,

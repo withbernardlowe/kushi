@@ -29,7 +29,7 @@ import {
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { DropLabel, useDropTarget } from "./drop-import.tsx";
 import { FilterChips } from "./filter-chips.tsx";
-import { useNotePreview, useNotePreviews } from "./note-previews.ts";
+import { useNotePreview, useNotePreviews, useNoteThumbnail } from "./note-previews.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -143,6 +143,17 @@ const PreviewLine = (props: { readonly path: NotePath }) => {
 };
 
 /**
+ * The thumbnail (縮圖) at the end of a row; nothing until there is one, and
+ * for a note without. Decoration, which a screen reader does not say.
+ */
+const Thumbnail = (props: { readonly path: NotePath }) => {
+  const url = useNoteThumbnail(props.path);
+  if (url === undefined) return null;
+  // Dragged on its own, an image is a file, which the list would offer to import.
+  return <img className="note-list-thumbnail" src={url} alt="" draggable={false} />;
+};
+
+/**
  * A note's row. Drawn again only when what it is given changes: a batch
  * added, or the focus moved, leaves the thousands already listed alone.
  */
@@ -171,6 +182,7 @@ const NoteRow = memo(function NoteRow(props: {
     >
       <span className="note-list-name">{withoutNoteExtension(nameOf(path))}</span>
       <PreviewLine path={path} />
+      <Thumbnail path={path} />
       <span className="note-list-where">
         {folder !== undefined && <span className="note-list-folder">{folder}</span>}
         {folder !== undefined && time !== undefined && <span aria-hidden="true"> · </span>}

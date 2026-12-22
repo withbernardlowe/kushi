@@ -13,7 +13,8 @@
 // the sync engine reports a file it leaves unsynced.
 // Beyond the `Vault` minimum it has the `watch` capability: the server
 // pushes what other devices change (即時推送); `readMany`, which keeps what it
-// reads in the local cache as opening a note does; moving a folder in one step
+// reads in the local cache as opening a note does; `thumbnail`, made by the
+// server; moving a folder in one step
 // and renaming with links, done by the server; and `trashFile`: deleted
 // files go to the server's trash (垃圾桶), offline too, once it is reached.
 import {
@@ -279,14 +280,14 @@ const isRequestError = (error: { readonly _tag: string }): error is RequestError
 
 /**
  * What a request is about: the vault as a whole (its list, a move, a
- * folder, a note's text) or one file created on its own (an import).
+ * folder, a note's text) or one file on its own (created by an import, an image's thumbnail).
  */
 type Scope = "vault" | "file";
 
 /**
  * Whether `error` says the server is out of reach, so the vault goes
  * offline. A server failing (5xx) on a request about the vault is taken as
- * out of reach too; on one file created on its own, only that file fails.
+ * out of reach too; on one file on its own, only that file fails.
  */
 const unreachableServer = (error: { readonly _tag: string }, scope: Scope = "vault"): boolean =>
   error._tag === "ServerUnreachable" || (scope === "vault" && error._tag === "ServerFailed");
@@ -1419,6 +1420,17 @@ export const kushiServerAdapter = (
     });
   };
 
+  /** A server that fails on one image (its quota is used up) is still there for the rest of the vault. */
+  const thumbnail: ExtendedCapabilities["thumbnail"] = async (path) => {
+    if (!online) return err(new VaultAccessFailed(new Offline()));
+    const made = reached(await server.thumbnail(path), "file");
+    if (made._tag === "Ok") return made;
+    const { error } = made;
+    return err(
+      error._tag === "NoThumbnail" || error._tag === "FileNotFound" ? error : accessFailed(error),
+    );
+  };
+
   const trashFile = async (
     path: NotePath,
     expected: FileVersion,
@@ -1482,6 +1494,7 @@ export const kushiServerAdapter = (
       ...serverCapabilities(server),
       watch,
       readMany,
+      thumbnail,
       trashFile,
       moveFolder: async (from, to) => {
         if (!online) return offlineMove();

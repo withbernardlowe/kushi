@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import type { ThumbnailCache } from "../adapters/thumbnail-cache.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
@@ -44,12 +45,13 @@ for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
  * Renders the whole app at `path` with `vaultSource`, on an in-memory
  * history instead of the real location (docs/agents/testing.md), in strict
  * mode as `main.tsx` renders it, so effects run twice as in `pnpm dev`. Pass a
- * `clock` (`createManualClock`) to control when autosave writes.
+ * `clock` (`createManualClock`) to control when autosave writes, and a
+ * `thumbnailCache` to keep the thumbnails (縮圖) from one render to the next.
  */
 export const renderApp = async (
   path: string,
   vaultSource: VaultSource,
-  options: { readonly clock?: Clock } = {},
+  options: { readonly clock?: Clock; readonly thumbnailCache?: ThumbnailCache } = {},
 ) => {
   const router = createAppRouter({
     history: createMemoryHistory({ initialEntries: [path] }),

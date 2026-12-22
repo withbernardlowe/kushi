@@ -8,11 +8,7 @@ import "../styles/notice.css";
 import "../styles/shell.css";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
-import {
-  type AutosaveGroup,
-  type Clock,
-  createAutosaveGroup,
-} from "@kushi/core/core/saving/index.ts";
+import { type AutosaveGroup, createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
@@ -82,9 +78,12 @@ type ListShown = {
 /** Until the source has answered, nothing is shown. */
 type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
+/** What an open vault takes from the router's context. */
+type VaultContext = Pick<AppRouterContext, "clock" | "thumbnailCache">;
+
 const openVault = (
   vault: Vault,
-  clock: Clock,
+  { clock, thumbnailCache }: VaultContext,
   capabilities: Capabilities = {},
   applying?: OfflineAccess,
 ): OpenVault => {
@@ -97,7 +96,7 @@ const openVault = (
     autosaves: createAutosaveGroup(),
     notices: createNotices(clock),
     listing,
-    previews: createNotePreviews(vault, listing, capabilities),
+    previews: createNotePreviews(vault, listing, capabilities, thumbnailCache),
     comingBack: createComingBack(),
     openNotes: createOpenNotes(),
     recentNotes: createRecentNotes(vault.name),
@@ -105,8 +104,8 @@ const openVault = (
 };
 
 /** Where the source starts: the vault opened last time, or the list. */
-const shown = (start: VaultStart, clock: Clock): VaultState =>
-  start._tag === "Ready" ? openVault(start.vault, clock, start.capabilities) : start;
+const shown = (start: VaultStart, context: VaultContext): VaultState =>
+  start._tag === "Ready" ? openVault(start.vault, context, start.capabilities) : start;
 
 /**
  * Writes the open vault's notes at once when the page is hidden, and has
@@ -207,7 +206,8 @@ const useRecentListed = (
 
 /** The writing screen once a vault is open, or the vault list until then. */
 const Workspace = () => {
-  const { vaultSource, clock } = Route.useRouteContext();
+  // Taken apart: the context is a new object after each navigation, what is in it is not.
+  const { vaultSource, clock, thumbnailCache } = Route.useRouteContext();
   const navigate = useNavigate();
   const [state, setState] = useState<VaultState>({ _tag: "Starting" });
   // Bumped on each switch, so nothing shown for the last vault carries over.
@@ -223,12 +223,12 @@ const Workspace = () => {
   useEffect(() => {
     let live = true;
     void vaultSource.start().then((start) => {
-      if (live) setState(shown(start, clock));
+      if (live) setState(shown(start, { clock, thumbnailCache }));
     });
     return () => {
       live = false;
     };
-  }, [vaultSource, clock]);
+  }, [vaultSource, clock, thumbnailCache]);
   const server = vaultSource.server;
 
   /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
@@ -253,7 +253,7 @@ const Workspace = () => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
     await beforeSwitch?.();
-    setState(openVault(vault, clock, capabilities, applying));
+    setState(openVault(vault, { clock, thumbnailCache }, capabilities, applying));
     setGeneration((count) => count + 1);
   };
 

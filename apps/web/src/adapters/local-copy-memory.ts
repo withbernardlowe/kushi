@@ -5,6 +5,7 @@
 import { type AsyncResult, fromPromise, gen, tryCatch } from "@kushi/core/lib/result/index.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { MemoryFailed } from "./handle-memory.ts";
+import { done, settled } from "./indexed-db.ts";
 import type { SettingStore } from "./kushi-server-source.ts";
 
 /** The folder each vault on each server syncs to on this device. */
@@ -25,19 +26,6 @@ export interface LocalCopyMemory {
 
 const STORE = "folders";
 const keyOf = (server: string, vault: string) => `${server} ${vault}`;
-
-const settled = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    request.addEventListener("success", () => resolve(request.result));
-    request.addEventListener("error", () => reject(request.error));
-  });
-
-const done = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((resolve, reject) => {
-    transaction.addEventListener("complete", () => resolve());
-    transaction.addEventListener("error", () => reject(transaction.error));
-    transaction.addEventListener("abort", () => reject(transaction.error));
-  });
 
 const openDatabase = (name: string): AsyncResult<IDBDatabase, MemoryFailed> =>
   fromPromise(

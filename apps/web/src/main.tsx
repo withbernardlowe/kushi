@@ -5,6 +5,7 @@ import type { VaultSource } from "./adapters/vault-source.ts";
 import { indexedDbHandleMemory } from "./adapters/handle-memory.ts";
 import { OAUTH_CALLBACK_PATH, withKushiServer } from "./adapters/kushi-server-source.ts";
 import { localVaultSource } from "./adapters/local-vault-source.ts";
+import { indexedDbThumbnailCache } from "./adapters/thumbnail-cache.ts";
 import { createAppRouter } from "./app/router.tsx";
 import { readSetting, writeSetting } from "./app/storage/local-settings.ts";
 import { fetchDeployedCommit } from "./app/update/deployed-version.ts";
@@ -63,7 +64,12 @@ const vaultSource = async (): Promise<VaultSource> => {
 createRoot(root).render(
   <StrictMode>
     <UpdaterContext value={updater}>
-      <RouterProvider router={createAppRouter({ vaultSource: await vaultSource() })} />
+      <RouterProvider
+        router={createAppRouter({
+          vaultSource: await vaultSource(),
+          thumbnailCache: indexedDbThumbnailCache(),
+        })}
+      />
     </UpdaterContext>
   </StrictMode>,
 );
