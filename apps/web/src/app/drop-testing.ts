@@ -1,4 +1,4 @@
-// Files and folders dropped from the computer onto the file tree, as the
+// Files and folders dropped from the computer onto the sidebar, as the
 // browser hands them over, for tests of importing (匯入).
 import type { DroppedEntry } from "../adapters/dropped-entries.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
@@ -64,3 +64,7 @@ export const drop = (target: Element, entries: readonly DroppedEntry[]) => {
   target.dispatchEvent(dragEvent("dragover", entries));
   target.dispatchEvent(dragEvent("drop", entries));
 };
+
+/** The note list itself, all of which takes a drop for the root. */
+export const noteListElement = (): Element =>
+  document.querySelector(".note-list") ?? panic("no note list");

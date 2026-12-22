@@ -1,6 +1,5 @@
 import { Link, useParams } from "@tanstack/react-router";
 import {
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   useEffect,
@@ -23,24 +22,12 @@ import {
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isShortcut } from "../../editor/view/index.ts";
-import { type DroppedEntry, isDroppedEntry } from "../../adapters/dropped-entries.ts";
-import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
-import { SIZE_LIMITS, type UnsyncedReason } from "@kushi/core/sync/index.ts";
+import type { UnsyncedReason } from "@kushi/core/sync/index.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
-import { remoteOf } from "../../adapters/remote-vault.ts";
-import { ImportDialog } from "./import-dialog.tsx";
-import { useImportRun } from "./import-progress.ts";
-import {
-  importInto,
-  importNotice,
-  type PendingImport,
-  readDrop,
-  shownFolder,
-  sourceText,
-} from "./importing.ts";
+import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
 import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
@@ -54,7 +41,6 @@ import {
   useRemoteStatus,
 } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
-import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -347,9 +333,6 @@ type Opened = {
  * listed (`VaultListing`); an open folder no longer in the vault is
  * forgotten then.
  */
-/** How many files an import into a vault on a server sends at once. */
-const SERVER_IMPORT_CONCURRENCY = 4;
-
 export const FileTree = () => {
   const vault = useVault();
   const listing = useVaultListing();
@@ -409,21 +392,7 @@ export const FileTree = () => {
   useEffect(() => () => pendingMenu.current?.abort(), []);
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
-  const { clock } = useSaving();
   const navRef = useRef<HTMLElement>(null);
-  /**
-   * Where files dragged in from the computer would go, while they are over
-   * the tree: a folder (undefined for the root) and how far down its row is.
-   */
-  const [dropAt, setDropAt] = useState<
-    { readonly folder: NotePath | undefined; readonly top: number } | undefined
-  >(undefined);
-  /** A drop read and waiting for its confirmation, and the folder it was dropped on. */
-  const [importing, setImporting] = useState<
-    { readonly pending: PendingImport; readonly target: NotePath | undefined } | undefined
-  >(undefined);
-  const importRun = useImportRun();
-
   useEffect(() => {
     storeExpandedFolders(opened.vault.name, opened.folders);
   }, [opened.vault, opened.folders]);
@@ -605,7 +574,7 @@ export const FileTree = () => {
    * row it is over, the folder a file's row is in, the root on blank space;
    * and how far down the nav that folder's row is, for the label.
    */
-  const dropTargetAt = (element: EventTarget) => {
+  const dropPlaceAt = (element: EventTarget): DropPlace => {
     const row = element instanceof Element ? element.closest("[data-entry-path]") : null;
     const path = row instanceof HTMLElement ? row.dataset["entryPath"] : undefined;
     const here = rows.find((candidate) => candidate.entry.path === path);
@@ -614,91 +583,15 @@ export const FileTree = () => {
     return { folder, top: folderRow?.offsetTop ?? 0 };
   };
 
-  /** Files dragged in from the computer, which the tree imports; not a link or text dragged about. */
-  const carriesFiles = (event: DragEvent) =>
-    Array.from(event.dataTransfer?.types ?? []).includes("Files");
-
-  const onDragOver = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "copy";
-    const next = dropTargetAt(event.target);
-    if (dropAt === undefined || next.folder !== dropAt.folder || next.top !== dropAt.top) {
-      setDropAt(next);
-    }
+  /** The folder an import goes into opens at once, so what comes in is on screen. */
+  const openImported = (target: NotePath | undefined) => {
+    if (target === undefined) return;
+    setOpened((state) => ({
+      ...state,
+      folders: new Set([...state.folders, ...foldersAbove(target), target]),
+    }));
   };
-
-  const onDrop = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    setDropAt(undefined);
-    const { folder } = dropTargetAt(event.target);
-    // The entries are only there while the drop event is being handled.
-    const dropped: DroppedEntry[] = Array.from(event.dataTransfer?.items ?? []).flatMap((item) => {
-      const entry = item.kind === "file" ? item.webkitGetAsEntry() : null;
-      return isDroppedEntry(entry) ? [entry] : [];
-    });
-    if (dropped.length === 0) return;
-    void readDrop(vault, dropped, folder).then((read) =>
-      match(read, {
-        Ok: ({ value }) => setImporting({ pending: value, target: folder }),
-        Err: ({ error }) =>
-          notices.show({
-            key: "import-unreadable",
-            tone: "warn",
-            text: `讀不到「${nameOf(error.path)}」，沒有匯入。`,
-            actions: [{ label: "關閉", run: () => notices.dismiss("import-unreadable") }],
-          }),
-      }),
-    );
-  };
-
-  /**
-   * Imports the confirmed drop into `target` in the background, the sync
-   * status telling how far it has come. The folder opens at once and the
-   * tree is listed again as files come in, so what came in is on screen.
-   */
-  const startImport = (target: NotePath | undefined) => {
-    const confirmed = importing;
-    setImporting(undefined);
-    if (confirmed === undefined) return;
-    const at = clock.now();
-    if (target !== undefined) {
-      setOpened((state) => ({
-        ...state,
-        folders: new Set([...state.folders, ...foldersAbove(target), target]),
-      }));
-    }
-    const source = sourceText(confirmed.pending);
-    // One listing at a time while files come in; the last one comes after the import.
-    let listingNow = false;
-    const onProgress = (done: number, total: number) => {
-      importRun.set({ source, done, total });
-      if (done === 0 || listingNow) return;
-      listingNow = true;
-      void listing.list().finally(() => {
-        listingNow = false;
-      });
-    };
-    const remote = remoteOf(vault);
-    void importInto(vault, confirmed.pending, target, at, {
-      // On a server each file is a request: a few at a time.
-      concurrency: remote === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
-      onProgress,
-      // Straight to a server, a file too large is held back before it is sent;
-      // synced to a folder on this computer, it goes into the folder, and the
-      // sync tells it apart.
-      ...(remote !== undefined && remote.localFolder === undefined ? { limits: SIZE_LIMITS } : {}),
-    }).then(async (done) => {
-      await listing.list();
-      importRun.set(undefined);
-      notices.show(
-        importNotice(done, shownFolder(vault.name, target), stampOf(at), () =>
-          notices.dismiss("import-done"),
-        ),
-      );
-    });
-  };
+  const { dropAt, handlers } = useDropTarget({ placeAt: dropPlaceAt, onImport: openImported });
 
   const menuGroupsFor = (target: MenuTarget) =>
     menuGroups(target, {
@@ -782,16 +675,10 @@ export const FileTree = () => {
       className="file-tree"
       aria-label="目錄樹"
       data-drop-target={dropAt !== undefined && dropAt.folder === undefined ? "" : undefined}
-      onDragEnter={onDragOver}
-      onDragOver={onDragOver}
-      onDragLeave={(event) => {
-        const { relatedTarget } = event;
-        const stillIn = relatedTarget instanceof Node && navRef.current?.contains(relatedTarget);
-        if (stillIn !== true) setDropAt(undefined);
-      }}
-      onDrop={onDrop}
+      {...handlers}
       onContextMenu={onBlankContextMenu}
     >
+      {dropAt !== undefined && <DropLabel at={dropAt} />}
       <ul
         ref={treeRef}
         role="tree"
@@ -836,19 +723,6 @@ export const FileTree = () => {
           }}
         />
       </ul>
-      {dropAt !== undefined && (
-        <span className="file-tree-drop-label" style={{ insetBlockStart: dropAt.top }}>
-          匯入到「{dropAt.folder === undefined ? vault.name : nameOf(dropAt.folder)}」
-        </span>
-      )}
-      <ImportDialog
-        pending={importing?.pending}
-        target={importing?.target}
-        vaultName={vault.name}
-        entries={entries}
-        onImport={startImport}
-        onClose={() => setImporting(undefined)}
-      />
       <EntryMenu
         at={menu}
         groups={menu === undefined ? [] : menuGroupsFor(menu.target)}

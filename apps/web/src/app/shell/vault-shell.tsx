@@ -1,5 +1,6 @@
 import { Outlet, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { isNote, type NotePath, parseNotePath, type Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
@@ -13,6 +14,7 @@ import {
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
+import { DropImport } from "../vault/drop-import.tsx";
 import { FileTree } from "../vault/file-tree.tsx";
 import {
   createImportRun,
@@ -24,14 +26,19 @@ import { useNewNote } from "../vault/new-note.ts";
 import { NoteList } from "../vault/note-list.tsx";
 import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
 import { useSaving } from "../vault/saving-context.ts";
-import { loadSidebarView } from "../vault/sidebar-view.ts";
+import { loadSidebarView, type SidebarView, storeSidebarView } from "../vault/sidebar-view.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { NoteMenu } from "./note-menu.tsx";
-import { NewNoteEntry, SearchEntry } from "./sidebar-entries.tsx";
+import {
+  BrowseFoldersEntry,
+  NewNoteEntry,
+  RecentlyModifiedEntry,
+  SearchEntry,
+} from "./sidebar-entries.tsx";
 import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher, type QuickSwitcherOpening } from "./quick-switcher.tsx";
@@ -59,7 +66,15 @@ export const VaultShell = (props: {
   const notices = useNotices();
   const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   // The shell is made again for each vault, so this is the open vault's.
-  const [sidebarView] = useState(() => loadSidebarView(props.vault.name));
+  const [sidebarView, setSidebarView] = useState(() => loadSidebarView(props.vault.name));
+  /** The button that switches what the sidebar shows: 瀏覽目錄… or 最近修改, whichever is there. */
+  const switchView = useRef<HTMLButtonElement>(null);
+  /** Shows `view` in the sidebar from now on; the button pressed goes, so the focus is put on the one back. */
+  const showInSidebar = (view: SidebarView) => {
+    storeSidebarView(props.vault.name, view);
+    flushSync(() => setSidebarView(view));
+    switchView.current?.focus();
+  };
   /** How the quick switcher is open: matching notes, or commands (the command palette). */
   const [switching, setSwitching] = useState<QuickSwitcherOpening | undefined>(undefined);
   const openSwitcher = useCallback(() => setSwitching({ mode: "notes" }), []);
@@ -211,18 +226,27 @@ export const VaultShell = (props: {
             />
             {note !== undefined && <NoteMenu actions={actions} />}
           </header>
-          <aside className="sidebar" hidden={!sidebarOpen}>
-            <div className="sidebar-head">
-              <VaultMenu vaultName={props.vault.name} actions={actions} />
-              <SearchEntry onOpen={openSwitcher} />
-            </div>
-            <div className="sidebar-body">
-              {sidebarView === "folders" ? <FileTree /> : <NoteList />}
-            </div>
-            <div className="sidebar-foot">
-              <NewNoteEntry onNewNote={newNote} />
-            </div>
-          </aside>
+          <DropImport>
+            <aside className="sidebar" hidden={!sidebarOpen}>
+              <div className="sidebar-head">
+                <VaultMenu vaultName={props.vault.name} actions={actions} />
+                <SearchEntry onOpen={openSwitcher} />
+                {sidebarView === "folders" && (
+                  <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />
+                )}
+              </div>
+              {/* Made again for each view, so that it starts at the top. */}
+              <div key={sidebarView} className="sidebar-body">
+                {sidebarView === "folders" ? <FileTree /> : <NoteList />}
+              </div>
+              <div className="sidebar-foot">
+                <NewNoteEntry onNewNote={newNote} />
+                {sidebarView === "notes" && (
+                  <BrowseFoldersEntry ref={switchView} onBrowse={() => showInSidebar("folders")} />
+                )}
+              </div>
+            </aside>
+          </DropImport>
           <main ref={main} className="app-main">
             <Outlet />
           </main>

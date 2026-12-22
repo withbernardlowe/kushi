@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
 
@@ -33,6 +34,27 @@ export const NewNoteEntry = (props: { readonly onNewNote: () => void }) => (
   </button>
 );
 
+/** 瀏覽目錄… at the bottom of the sidebar: shows the file tree in place of the note list. */
+export const BrowseFoldersEntry = (props: {
+  readonly ref: Ref<HTMLButtonElement>;
+  readonly onBrowse: () => void;
+}) => (
+  <button ref={props.ref} type="button" className="sidebar-entry" onClick={props.onBrowse}>
+    瀏覽目錄…
+  </button>
+);
+
+/** ‹ 最近修改 above the file tree: shows the note list again. */
+export const RecentlyModifiedEntry = (props: {
+  readonly ref: Ref<HTMLButtonElement>;
+  readonly onBack: () => void;
+}) => (
+  <button ref={props.ref} type="button" className="sidebar-entry" onClick={props.onBack}>
+    <BackIcon />
+    最近修改
+  </button>
+);
+
 /** A magnifying glass, 14px in the sidebar (Icons in docs/design-system.md). */
 const SearchIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
@@ -45,5 +67,17 @@ const SearchIcon = () => (
 const PlusIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
     <path d="M8 3v10M3 8h10" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+
+/** ‹, 14px in the sidebar (Icons in docs/design-system.md). */
+const BackIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <path
+      d="M10 3.5 5.5 8l4.5 4.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
   </svg>
 );
