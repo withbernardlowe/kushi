@@ -239,6 +239,8 @@ export const fakeKushiServer = (options: {
     holdCreatesAfter: (count: number) => {
       createsLeft = count;
     },
+    /** How many creates the server is holding unanswered now. */
+    heldCreates: (): number => held.length,
     /** The server errs on every create of `path`, as a 500 would, and answers the rest. */
     failCreatesOf: (path: string) => {
       failingCreates.add(path);
