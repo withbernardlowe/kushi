@@ -1,4 +1,4 @@
-import { type ReactNode, type ToggleEvent, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type {
   ServerSignIn,
@@ -8,7 +8,8 @@ import type {
 } from "../../adapters/vault-source.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalCopyRecord } from "../../adapters/local-copy-memory.ts";
-import { itemsIn, moveFocus } from "../shell/menu.ts";
+import { moveFocus } from "../shell/menu.ts";
+import { useMenuButton } from "../shell/use-menu-button.ts";
 import { MoreIcon } from "../icons.tsx";
 import { agoLabel } from "../shell/sync-state.ts";
 import { OfflineAccessDialog } from "../shell/offline-access-dialog.tsx";
@@ -272,22 +273,11 @@ const Row = (props: {
 /** A row's ⋯ menu (Menu in docs/design-system.md), as the top bar's works. */
 const RowMenu = (props: { readonly onOpen: () => void; readonly onOfflineAccess: () => void }) => {
   const triggerId = useId();
-  const menuId = useId();
-  const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  // A click opens the menu with focus on the button; Enter, Space or ↓ go into it.
-  const byPointer = useRef(false);
-
-  const onToggle = (event: ToggleEvent<HTMLDivElement>) => {
-    const opened = event.newState === "open";
-    setOpen(opened);
-    if (opened && !byPointer.current) itemsIn(menu.current)[0]?.focus();
-    byPointer.current = false;
-  };
+  const { close, buttonProps, menuProps } = useMenuButton();
 
   const choose = (action: () => void) => () => {
     action();
-    menu.current?.hidePopover();
+    close();
   };
 
   return (
@@ -297,17 +287,11 @@ const RowMenu = (props: { readonly onOpen: () => void; readonly onOfflineAccess:
         id={triggerId}
         className="vault-list-more"
         aria-label="更多"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        commandfor={menuId}
-        command="toggle-popover"
-        onPointerDown={() => {
-          byPointer.current = true;
-        }}
+        {...buttonProps}
       >
         <MoreIcon />
       </button>
-      <div id={menuId} ref={menu} className="menu" popover="auto" onToggle={onToggle}>
+      <div {...menuProps} className="menu">
         <div
           focusgroup="menu nomemory"
           role="menu"
