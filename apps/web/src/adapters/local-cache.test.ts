@@ -72,7 +72,7 @@ describe("the reports a local cache keeps", () => {
   });
 });
 
-test("the modification times of the file list and of the changes waiting are read back after the page loads again", async () => {
+test("the file list and the changes waiting, their modification times included, are read back after the page loads again", async () => {
   const name = databaseName();
   const listing: CachedListing = {
     entries: [
@@ -86,6 +86,7 @@ test("the modification times of the file list and of the changes waiting are rea
     { type: "write", path: notePath("a.md"), base: "1", modifiedAt: 2_000, ...waiting },
     { type: "create", path: notePath("c.md"), modifiedAt: 3_000, ...waiting },
     { type: "create", path: notePath("d.md"), ...waiting },
+    { type: "delete", path: notePath("e.md"), base: "2" },
   ];
   const cache = indexedDbCache(name, "vault");
   await cache.writeListing(listing);
