@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -19,7 +19,6 @@ import {
   type NotePath,
   parseNotePath,
   splitExtension,
-  untitledNotePath,
   type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
@@ -46,7 +45,7 @@ import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { showClosableWarning, useNotices } from "../notice/notices.ts";
-import { showNotCreated } from "./not-created.ts";
+import { useNewNote } from "./new-note.ts";
 import {
   renamingOff,
   showMovingWaits,
@@ -351,9 +350,6 @@ type Opened = {
 /** How many files an import into a vault on a server sends at once. */
 const SERVER_IMPORT_CONCURRENCY = 4;
 
-/** How many 未命名 names 新增筆記 tries, each taken outside Kushi meanwhile, before it gives up. */
-const NEW_NOTE_ATTEMPTS = 5;
-
 export const FileTree = () => {
   const vault = useVault();
   const listing = useVaultListing();
@@ -400,6 +396,7 @@ export const FileTree = () => {
   const treeRef = useRef<HTMLUListElement>(null);
   const idPrefix = useId();
   const moveEntry = useMoveEntry();
+  const newNote = useNewNote(vault);
   const notices = useNotices();
   /** Offline on a remote vault, renaming and moving wait for the connection. */
   const movingWaits = useMovingWaits();
@@ -412,8 +409,7 @@ export const FileTree = () => {
   useEffect(() => () => pendingMenu.current?.abort(), []);
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
-  const { clock, openNotes } = useSaving();
-  const navigate = useNavigate();
+  const { clock } = useSaving();
   const navRef = useRef<HTMLElement>(null);
   /**
    * Where files dragged in from the computer would go, while they are over
@@ -521,51 +517,15 @@ export const FileTree = () => {
     setNewFolder({ in: folder });
   };
 
-  /**
-   * Makes a note in `folder` (the root when undefined) under the first free
-   * 未命名 name and opens it, the folders above it open, its note name to be
-   * typed. A name taken outside Kushi since the vault was listed is listed
-   * again and the next one tried, a few times at most. Offline on a remote
-   * vault the note is made all the same (ADR 0011), but cannot be named:
-   * the caret goes to its text, and a notice says why.
-   */
-  const startNewNote = async (folder: NotePath | undefined) => {
+  /** 新增筆記 in `folder` (the root when undefined), the folders above the note open. */
+  const startNewNote = (folder: NotePath | undefined) => {
     setMenu(undefined);
-    const tried: NotePath[] = [];
-    for (let attempt = 0; attempt < NEW_NOTE_ATTEMPTS; attempt += 1) {
-      const path = untitledNotePath(folder, listing.tree() ?? [], tried);
-      const made = await vault.createNote(path, "");
-      if (made._tag === "Err") {
-        const { error } = made;
-        const tryNext = match(error, {
-          // Taken outside Kushi since the vault was listed: the next name is tried.
-          AlreadyExists: () => true,
-          FileNotFound: () => false,
-          VaultAccessFailed: () => false,
-        });
-        if (!tryNext) {
-          showNotCreated(notices, path, error);
-          return;
-        }
-        tried.push(path);
-        await listing.list();
-        continue;
-      }
+    void newNote(folder, (path) =>
       setOpened((state) => ({
         ...state,
         folders: new Set([...state.folders, ...foldersAbove(path)]),
-      }));
-      void listing.list();
-      if (movingWaits) {
-        openNotes.focusOnceOpen(path);
-        showMovingWaits(notices);
-      } else {
-        openNotes.editName(path);
-      }
-      void navigate({ to: "/n/$", params: { _splat: path } });
-      return;
-    }
-    showClosableWarning(notices, "new-note-failed", "「未命名」的名稱都被佔用了，筆記沒有建立。");
+      })),
+    );
   };
 
   /** Says the folder at `path` was not made, and why; it stays until closed. */
@@ -742,7 +702,7 @@ export const FileTree = () => {
 
   const menuGroupsFor = (target: MenuTarget) =>
     menuGroups(target, {
-      newNote: (folder) => void startNewNote(folder),
+      newNote: startNewNote,
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
