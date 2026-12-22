@@ -1,25 +1,25 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  filterPathShown,
+  openVaultOf,
+  renderApp,
+  subfolderChip,
+  subfolderChips,
+  textsOf,
+  unmountApps,
+} from "./testing.tsx";
 
+// Other test files leave theirs behind.
+beforeEach(() => localStorage.clear());
 afterEach(() => {
   unmountApps();
   localStorage.clear();
 });
-
-/** Opens a vault of these files at `path`, the first the last modified, all of them today. */
-const open = (files: readonly string[], path = "/") => {
-  const clock = createManualClock(new Date(2026, 11, 10, 22, 0));
-  const vault = createMemoryVault({ name: "筆記庫", files: {} }, () => clock.now().getTime());
-  for (const [index, file] of files.entries()) {
-    vault.writeOutside(file, "原本的\n", new Date(2026, 11, 10, 21, -index));
-  }
-  return renderApp(path, fakeVaultSource({ start: { _tag: "Ready", vault } }), { clock });
-};
 
 const FILES = [
   "projects/搬家/箱子/書.md",
@@ -33,18 +33,14 @@ const FILES = [
 
 const path = () => page.getByRole("navigation", { name: "目前所在" });
 const segment = (name: string) => path().getByRole("button", { name, exact: true });
-const subfolders = () => page.getByRole("list", { name: /^(第一層|往下一層)$/ });
-const subfolder = (name: string) => subfolders().getByRole("button", { name, exact: true });
 const list = () => page.getByRole("navigation", { name: "筆記清單" });
-const texts = (selector: string) =>
-  Array.from(document.querySelectorAll(selector), (element) => element.textContent);
 /** What the sidebar shows: the path, the folders to go down to under their caption, the count and the notes. */
 const shown = () => ({
-  path: texts('nav[aria-label="目前所在"] button'),
-  caption: texts(".filter-chips-caption"),
-  subfolders: texts(".filter-chips-subfolders button"),
-  count: texts(".note-list-count > *"),
-  notes: texts(".note-list-name"),
+  path: filterPathShown(),
+  caption: textsOf(".filter-chips-caption"),
+  subfolders: textsOf(".filter-chips-subfolders button"),
+  count: textsOf(".note-list-count > *"),
+  notes: textsOf(".note-list-name"),
 });
 
 const WHOLE_VAULT = {
@@ -57,11 +53,11 @@ const WHOLE_VAULT = {
 
 describe("the filter chips above the note list", () => {
   test("a subfolder goes down to it, a segment of the path back up, the list following", async () => {
-    await open(FILES);
+    await openVaultOf(FILES);
     await expect.poll(() => shown().notes).toHaveLength(5);
     expect(shown()).toEqual(WHOLE_VAULT);
 
-    await userEvent.click(subfolder("projects"));
+    await userEvent.click(subfolderChip("projects"));
     await expect.poll(shown).toEqual({
       path: ["全部", "projects"],
       caption: ["往下一層"],
@@ -70,8 +66,8 @@ describe("the filter chips above the note list", () => {
       notes: ["書", "清單", "總覽"],
     });
 
-    await userEvent.click(subfolder("搬家"));
-    await userEvent.click(subfolder("箱子"));
+    await userEvent.click(subfolderChip("搬家"));
+    await userEvent.click(subfolderChip("箱子"));
     await expect.poll(shown).toEqual({
       path: ["全部", "projects", "搬家", "箱子"],
       caption: [],
@@ -89,29 +85,29 @@ describe("the filter chips above the note list", () => {
   });
 
   test("a folder with no notes under it says so, a vault with none that it has none yet", async () => {
-    await open(FILES);
-    await userEvent.click(subfolder("圖片"));
+    await openVaultOf(FILES);
+    await userEvent.click(subfolderChip("圖片"));
     await expect.element(list()).toHaveTextContent("這裡沒有筆記。");
     expect(shown().count).toEqual(["含子目錄", "0 篇"]);
     unmountApps();
     // Or the filter folder would be remembered.
     localStorage.clear();
 
-    await open(["圖片/地圖.png"]);
+    await openVaultOf(["圖片/地圖.png"]);
     await expect.element(list()).toHaveTextContent("還沒有筆記。");
   });
 
   test("a row's title is where the note is in the filter folder", async () => {
-    await open(FILES);
+    await openVaultOf(FILES);
     const book = list().getByRole("link", { name: /^書 / });
     await expect.element(book).toHaveAttribute("title", "projects/搬家/箱子/書");
-    await userEvent.click(subfolder("projects"));
+    await userEvent.click(subfolderChip("projects"));
     await expect.element(book).toHaveAttribute("title", "搬家/箱子/書");
   });
 
   test("a note opened elsewhere, or the file tree shown and left, keeps the filter folder", async () => {
-    const { router } = await open(FILES);
-    await userEvent.click(subfolder("projects"));
+    const { router } = await openVaultOf(FILES);
+    await userEvent.click(subfolderChip("projects"));
     await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
     await expect.element(page.getByRole("combobox", { name: "筆記名稱" })).toHaveFocus();
     await userEvent.keyboard("小說{Enter}");
@@ -128,12 +124,12 @@ describe("the filter chips above the note list", () => {
   });
 
   test("the list starts at the top again, with its first batch, in another filter folder", async () => {
-    await open(Array.from({ length: 150 }, (_, index) => `日誌/${index + 1}.md`));
+    await openVaultOf(Array.from({ length: 150 }, (_, index) => `日誌/${index + 1}.md`));
     const body = () => document.querySelector(".sidebar-body");
     await expect.poll(() => shown().notes).toHaveLength(60);
     body()?.scrollTo(0, 100_000);
     await expect.poll(() => shown().notes).toHaveLength(120);
-    await userEvent.click(subfolder("日誌"));
+    await userEvent.click(subfolderChip("日誌"));
     await expect.poll(() => shown().count).toEqual(["含子目錄", "150 篇"]);
     expect(body()?.scrollTop).toBe(0);
     expect(shown().notes).toHaveLength(60);
@@ -145,8 +141,8 @@ describe("the filter chips' layout", () => {
     element?.getBoundingClientRect().height ?? Number.NaN;
 
   test("both rows start where the text of the caption, the count and the group titles does", async () => {
-    await open(FILES);
-    await expect.element(subfolder("圖片")).toBeVisible();
+    await openVaultOf(FILES);
+    await expect.element(subfolderChip("圖片")).toBeVisible();
     const textLeft = (selector: string) => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector(selector) ?? panic(`no ${selector}`));
@@ -156,12 +152,12 @@ describe("the filter chips' layout", () => {
     expect(textLeft(".note-list-count")).toBeCloseTo(left, 0);
     expect(textLeft(".note-list-heading")).toBeCloseTo(left, 0);
     expect(segment("全部").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
-    expect(subfolder("圖片").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+    expect(subfolderChip("圖片").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
   });
 
   /** Where the subfolders' row is, and each chip in it. */
   const subfolderBoxes = () => {
-    const row = subfolders().element();
+    const row = subfolderChips().element();
     return {
       row: row.getBoundingClientRect(),
       chips: Array.from(row.querySelectorAll("button"), (chip) => chip.getBoundingClientRect()),
@@ -173,19 +169,25 @@ describe("the filter chips' layout", () => {
     Array.from({ length: count }, (_, index) => `名稱長到自己佔一整行的目錄 ${index + 1}/筆記.md`);
 
   test("one or two rows of subfolders are all there is, with no room left below", async () => {
+    /** How much of a row of chips fades out at `end`, in px. */
+    const fade = (end: "start" | "end") =>
+      Number.parseFloat(
+        getComputedStyle(subfolderChips().element()).getPropertyValue(`--fade-${end}`),
+      );
     for (const count of [1, 2]) {
-      await open(wide(count));
-      await expect.element(subfolders()).toBeVisible();
+      await openVaultOf(wide(count));
+      await expect.element(subfolderChips()).toBeVisible();
       const { row, chips, scrolls } = subfolderBoxes();
       expect(scrolls).toBe(false);
       expect(row.bottom).toBeCloseTo(chips.at(-1)?.bottom ?? 0, 0);
+      expect([fade("start"), fade("end")]).toEqual([0, 0]);
       unmountApps();
     }
   });
 
   test("with more, part of the third row shows, the others scrolled to", async () => {
-    await open(wide(3));
-    await expect.element(subfolders()).toBeVisible();
+    await openVaultOf(wide(3));
+    await expect.element(subfolderChips()).toBeVisible();
     const { row, chips, scrolls } = subfolderBoxes();
     expect(scrolls).toBe(true);
     expect(chips[1]?.bottom).toBeLessThan(row.bottom);
@@ -193,13 +195,13 @@ describe("the filter chips' layout", () => {
     const seen = (row.bottom - third.top) / third.height;
     expect(seen).toBeGreaterThan(0.5);
     expect(seen).toBeLessThan(0.8);
-    expect(subfolders().element().scrollWidth).toBe(subfolders().element().clientWidth);
+    expect(subfolderChips().element().scrollWidth).toBe(subfolderChips().element().clientWidth);
   });
 
   test("a chip moved to from the keyboard is whole, there and back", async () => {
-    await open(wide(6));
-    await expect.element(subfolders()).toBeVisible();
-    const buttons = Array.from(subfolders().element().querySelectorAll("button"));
+    await openVaultOf(wide(6));
+    await expect.element(subfolderChips()).toBeVisible();
+    const buttons = Array.from(subfolderChips().element().querySelectorAll("button"));
     buttons[0]?.focus();
     const there = buttons.slice(1).map((button) => ["{ArrowRight}", button] as const);
     const back = buttons.slice(0, -1).toReversed();
@@ -219,9 +221,9 @@ describe("the filter chips' layout", () => {
 
   test("a deep path wraps, its last segment whole however long its name", async () => {
     const long = "一個名稱很長很長的目錄用來確認最後一段不會被截掉也不會超出側欄";
-    await open([`工作/客戶專案/二〇二六年度/網站改版/會議紀錄/${long}/筆記.md`]);
+    await openVaultOf([`工作/客戶專案/二〇二六年度/網站改版/會議紀錄/${long}/筆記.md`]);
     for (const name of ["工作", "客戶專案", "二〇二六年度", "網站改版", "會議紀錄", long]) {
-      await userEvent.click(subfolder(name));
+      await userEvent.click(subfolderChip(name));
     }
     await expect.element(segment(long)).toBeInViewport({ ratio: 1 });
     const last = segment(long).element();
@@ -237,22 +239,22 @@ describe("the filter chips' layout", () => {
 
 describe("the filter chips from the keyboard", () => {
   test("each row is one Tab stop, moved in with ← →; Enter or Space goes to the path's last segment", async () => {
-    await open(FILES);
-    await expect.element(subfolder("projects")).toBeVisible();
+    await openVaultOf(FILES);
+    await expect.element(subfolderChip("projects")).toBeVisible();
     page.getByRole("button", { name: /^搜尋/ }).element().focus();
     await userEvent.keyboard("{Tab}");
     await expect.element(segment("全部")).toHaveFocus();
     await userEvent.keyboard("{Tab}");
-    await expect.element(subfolder("圖片")).toHaveFocus();
+    await expect.element(subfolderChip("圖片")).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
-    await expect.element(subfolder("圖片")).toHaveFocus();
+    await expect.element(subfolderChip("圖片")).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
-    await expect.element(subfolder("閱讀")).toHaveFocus();
+    await expect.element(subfolderChip("閱讀")).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(list().getByRole("link", { name: /^書 / })).toHaveFocus();
     // Back to the chip it was left on.
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    await expect.element(subfolder("閱讀")).toHaveFocus();
+    await expect.element(subfolderChip("閱讀")).toHaveFocus();
 
     await userEvent.keyboard("{ArrowRight}{Enter}");
     await expect.element(segment("projects")).toHaveFocus();
@@ -264,21 +266,84 @@ describe("the filter chips from the keyboard", () => {
   });
 
   test("a click leaves the focus on the path's last segment too", async () => {
-    await open(FILES);
-    await userEvent.click(subfolder("projects"));
+    await openVaultOf(FILES);
+    await userEvent.click(subfolderChip("projects"));
     await expect.element(segment("projects")).toHaveFocus();
+  });
+
+  describe("when a folder went away outside Kushi", () => {
+    /** 搬家 is deleted outside, and the person comes back to Kushi. */
+    const deleteOutside = (vault: MemoryVault) => {
+      vault.deleteOutside("projects/搬家/箱子/書.md");
+      vault.deleteOutside("projects/搬家/清單.md");
+      window.dispatchEvent(new FocusEvent("focus"));
+    };
+
+    test("the focus goes from its chip, to go down to it, to the path's last segment", async () => {
+      const { vault } = await openVaultOf(FILES);
+      await userEvent.click(subfolderChip("projects"));
+      await userEvent.keyboard("{Tab}");
+      await expect.element(subfolderChip("搬家")).toHaveFocus();
+      deleteOutside(vault);
+      await expect.poll(() => shown().subfolders).toEqual([]);
+      await expect.element(segment("projects")).toHaveFocus();
+    });
+
+    test("the focus goes from its segment of the path to the last one left", async () => {
+      const { vault } = await openVaultOf(FILES);
+      await userEvent.click(subfolderChip("projects"));
+      await userEvent.click(subfolderChip("搬家"));
+      await expect.element(segment("搬家")).toHaveFocus();
+      deleteOutside(vault);
+      await expect.poll(() => shown().path).toEqual(["全部", "projects"]);
+      await expect.element(segment("projects")).toHaveFocus();
+    });
+
+    test("the focus stays on a chip that is still there", async () => {
+      const { vault } = await openVaultOf(FILES);
+      await userEvent.click(subfolderChip("projects"));
+      await userEvent.keyboard("{ArrowLeft}");
+      await expect.element(segment("全部")).toHaveFocus();
+      deleteOutside(vault);
+      await expect.poll(() => shown().subfolders).toEqual([]);
+      await expect.element(segment("全部")).toHaveFocus();
+    });
+
+    test("the focus stays in the editor when it is there", async () => {
+      const { vault } = await openVaultOf(FILES, "/n/閱讀/小說.md");
+      await userEvent.click(subfolderChip("projects"));
+      await userEvent.click(subfolderChip("搬家"));
+      const editor = () => document.querySelector<HTMLElement>(".kushi-editor-text");
+      await expect.poll(editor).not.toBeNull();
+      editor()?.focus();
+      expect(document.activeElement).toBe(editor());
+      deleteOutside(vault);
+      await expect.poll(() => shown().path).toEqual(["全部", "projects"]);
+      expect(document.activeElement).toBe(editor());
+    });
+
+    test("the focus stays nowhere when it had left the chip", async () => {
+      const { vault } = await openVaultOf(FILES);
+      await userEvent.click(subfolderChip("projects"));
+      await userEvent.click(subfolderChip("搬家"));
+      await expect.element(segment("搬家")).toHaveFocus();
+      segment("搬家").element().blur();
+      deleteOutside(vault);
+      await expect.poll(() => shown().path).toEqual(["全部", "projects"]);
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 });
 
 describe("the filter chips to a screen reader", () => {
   test("the path is a list with its last segment the current location; the subfolders are a list", async () => {
-    await open(FILES);
-    await userEvent.click(subfolder("projects"));
+    await openVaultOf(FILES);
+    await userEvent.click(subfolderChip("projects"));
     await expect.element(segment("projects")).toHaveAttribute("aria-current", "location");
     await expect.element(segment("全部")).not.toHaveAttribute("aria-current");
     expect(path().getByRole("listitem").elements()).toHaveLength(2);
     await expect.element(page.getByRole("list", { name: "往下一層" })).toBeVisible();
-    expect(subfolders().getByRole("listitem").elements()).toHaveLength(1);
+    expect(subfolderChips().getByRole("listitem").elements()).toHaveLength(1);
   });
 
   test("until the vault is listed there is no count and nothing to go down to", async () => {
