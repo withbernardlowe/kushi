@@ -1,4 +1,13 @@
-import { compareNames, isInDotEntry, isNote, type NotePath } from "../vault/index.ts";
+import {
+  compareNames,
+  folderOf,
+  foldersAbove,
+  isInDotEntry,
+  isNote,
+  isWithin,
+  nameOf,
+  type NotePath,
+} from "../vault/index.ts";
 
 /** A file of the vault as the note list reads it; a `VaultFile` is one. */
 export type NoteListFile = {
@@ -25,8 +34,36 @@ export type NoteGroup = {
 export type NoteListOptions = {
   /** Every file of the vault, in any order; those that are not notes are left out. */
   readonly files: readonly NoteListFile[];
+  /** Every folder of the vault, in any order, those with no notes included. */
+  readonly folders: readonly NotePath[];
+  /** The filter folder (篩選目錄): only the notes under it, at any level, are listed; undefined for the whole vault. */
+  readonly filterFolder: NotePath | undefined;
   /** The time now (`Clock.now`); days, months and years are in local time. */
   readonly now: Date;
+};
+
+/** A step of the way to the filter folder. */
+export type FilterPathSegment = {
+  readonly name: string;
+  /** The folder it stands for; undefined for the whole vault (全部). */
+  readonly folder: NotePath | undefined;
+};
+
+/** A folder right in the filter folder. */
+export type Subfolder = {
+  readonly name: string;
+  readonly folder: NotePath;
+};
+
+export type NoteListing = {
+  /** The notes under the filter folder, last modified first. */
+  readonly groups: readonly NoteGroup[];
+  /** How many notes `groups` has in all. */
+  readonly count: number;
+  /** The way from the whole vault (全部), always first, to the filter folder, last. */
+  readonly path: readonly FilterPathSegment[];
+  /** The folders right in the filter folder, in the file tree's order, with or without notes. */
+  readonly subfolders: readonly Subfolder[];
 };
 
 /** Before every time there is, so a note whose time is not known comes last. */
@@ -86,18 +123,43 @@ const timeText = (modifiedAt: number | undefined, now: Date): string | undefined
     : `${modified.getFullYear()}/${modified.getMonth() + 1}`;
 };
 
+const pathTo = (filterFolder: NotePath | undefined): readonly FilterPathSegment[] => {
+  const folders = filterFolder === undefined ? [] : [...foldersAbove(filterFolder), filterFolder];
+  return [
+    { name: "全部", folder: undefined },
+    ...folders.map((folder) => ({ name: nameOf(folder), folder })),
+  ];
+};
+
+const subfoldersOf = (
+  folders: readonly NotePath[],
+  filterFolder: NotePath | undefined,
+): readonly Subfolder[] =>
+  folders
+    .filter((folder) => folderOf(folder) === filterFolder && !isInDotEntry(folder))
+    .map((folder) => ({ name: nameOf(folder), folder }))
+    .toSorted((a, b) => compareNames(a.name, b.name));
+
 /**
- * The note list (筆記清單): the vault's notes, last modified first, in
- * groups by how long ago that was. Dot entries and what is under them are
- * left out, as in the file tree.
+ * The note list (筆記清單): the notes under the filter folder, last modified
+ * first, in groups by how long ago that was. Dot entries and what is under
+ * them are left out, as in the file tree.
  */
-export const noteList = ({ files, now }: NoteListOptions): readonly NoteGroup[] => {
+export const noteList = ({ files, folders, filterFolder, now }: NoteListOptions): NoteListing => {
   const starts = groupStarts(now);
   const titleOf = (file: NoteListFile): NoteGroupTitle =>
     starts.find(([, start]) => modifiedAtOf(file) >= start)?.[0] ?? "更早";
-  const grouped = Map.groupBy(files.filter(isListed).toSorted(byLastModified), titleOf);
-  return [...grouped].map(([title, notes]) => ({
-    title,
-    notes: notes.map(({ path, modifiedAt }) => ({ path, time: timeText(modifiedAt, now) })),
-  }));
+  const listed = files.filter(
+    (file) => isListed(file) && (filterFolder === undefined || isWithin(file.path, filterFolder)),
+  );
+  const grouped = Map.groupBy(listed.toSorted(byLastModified), titleOf);
+  return {
+    groups: [...grouped].map(([title, notes]) => ({
+      title,
+      notes: notes.map(({ path, modifiedAt }) => ({ path, time: timeText(modifiedAt, now) })),
+    })),
+    count: listed.length,
+    path: pathTo(filterFolder),
+    subfolders: subfoldersOf(folders, filterFolder),
+  };
 };

@@ -39,6 +39,12 @@ export const entriesIn = (
 ): readonly VaultEntry[] =>
   folder === undefined ? tree : (folderAt(tree, folder)?.children ?? []);
 
+/** The path of every folder in `entries`, at every level, in the tree's order: each before the folders in it. */
+export const foldersIn = (entries: readonly VaultEntry[]): readonly NotePath[] =>
+  entries.flatMap((entry) =>
+    entry.kind === "folder" ? [entry.path, ...foldersIn(entry.children)] : [],
+  );
+
 /** Every file in `entries`, at every level, in the tree's order. */
 export const filesIn = (entries: readonly VaultEntry[]): readonly VaultFile[] =>
   entries.flatMap((entry) => (entry.kind === "folder" ? filesIn(entry.children) : [entry]));
