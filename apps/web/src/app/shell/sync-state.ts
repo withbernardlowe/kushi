@@ -178,6 +178,8 @@ export const reasonLabel = (
       return retry?.at === undefined
         ? "伺服器出錯，稍後自動再試"
         : `伺服器出錯，${untilLabel(retry.at, retry.now)}自動再試`;
+    case "ChangedElsewhere":
+      return "別的裝置改過，沒有刪除";
     default:
       return unreachable(reason);
   }

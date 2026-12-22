@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { panic } from "../lib/result/index.ts";
-import type { VaultEntry } from "../core/vault/index.ts";
+import type { FileVersion, VaultEntry } from "../core/vault/index.ts";
 import { notePath, type VaultSeed } from "../core/vault/vault-contract.ts";
 import type { Capabilities, VaultAdapter } from "./capabilities.ts";
 
@@ -110,6 +110,55 @@ export const describeCapabilitiesContract = (open: (seed: VaultSeed) => Promise<
         );
         expect(pathsOf(unwrap(await vault.listTree()))).toEqual(["c.md", "週記", "週記/a.md"]);
         expect(unwrap(await vault.readNote(notePath("c.md"))).text).toBe("[[日記/a]]");
+      });
+    });
+
+    describe("handing a file to the vault's trash (垃圾桶)", () => {
+      const trash = async (adapter: VaultAdapter, raw: string, expected: FileVersion) =>
+        (adapter.capabilities.trashFile ?? panic("no trashFile"))(notePath(raw), expected);
+
+      test("takes the file out of the vault, its folder left, with no folder for the trash", async (context) => {
+        const adapter = await openWith("trashFile", context, {
+          name: "v",
+          files: { "日記/a.md": "一", "圖.png": new Uint8Array([0xff]) },
+        });
+        const { vault } = adapter;
+        const note = unwrap(await vault.readNote(notePath("日記/a.md")));
+        unwrap(await trash(adapter, "日記/a.md", note.version));
+        const image = unwrap(await vault.readVersion(notePath("圖.png")));
+        unwrap(await trash(adapter, "圖.png", image));
+
+        expect(pathsOf(unwrap(await vault.listTree()))).toEqual(["日記"]);
+        expect(failure(await vault.readNote(notePath("日記/a.md")))).toEqual(
+          expect.objectContaining({ _tag: "FileNotFound", path: "日記/a.md" }),
+        );
+      });
+
+      test("leaves a file changed since `expected` alone, with ChangedOutside", async (context) => {
+        const adapter = await openWith("trashFile", context, {
+          name: "v",
+          files: { "a.md": "一" },
+        });
+        const { vault } = adapter;
+        const old = unwrap(await vault.readNote(notePath("a.md"))).version;
+        unwrap(await vault.writeNote(notePath("a.md"), "二", old));
+
+        expect(failure(await trash(adapter, "a.md", old))).toEqual(
+          expect.objectContaining({ _tag: "ChangedOutside", path: "a.md" }),
+        );
+        expect(unwrap(await vault.readNote(notePath("a.md"))).text).toBe("二");
+      });
+
+      test("fails with FileNotFound when no file is there", async (context) => {
+        const adapter = await openWith("trashFile", context, {
+          name: "v",
+          files: { "a.md": "一" },
+        });
+        const { version } = unwrap(await adapter.vault.readNote(notePath("a.md")));
+
+        expect(failure(await trash(adapter, "missing.md", version))).toEqual(
+          expect.objectContaining({ _tag: "FileNotFound", path: "missing.md" }),
+        );
       });
     });
   });

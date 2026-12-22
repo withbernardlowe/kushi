@@ -25,10 +25,10 @@ export const useModalDialog = () => {
 
 /** A warning inside a dialog, before what it says: the warn icon, then the words. */
 export const DialogWarning = (props: { readonly children: ReactNode }) => (
-  <p className="dialog-warning">
+  <div className="dialog-warning">
     <WarnIcon />
-    <span>{props.children}</span>
-  </p>
+    <div className="dialog-warning-text">{props.children}</div>
+  </div>
 );
 
 /** ⚠: a triangle with a mark, 16px, 1.5 stroke with round caps, the warn colour. */

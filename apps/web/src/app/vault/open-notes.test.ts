@@ -12,6 +12,8 @@ const editorCounting = () => {
     rewriteLinks: () => undefined,
     hold: async () => () => undefined,
     movedTo: () => undefined,
+    pending: () => false,
+    deleted: () => undefined,
     focusAtStart: () => {
       focused += 1;
     },

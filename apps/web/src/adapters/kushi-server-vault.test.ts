@@ -1,5 +1,11 @@
 import { describe, expect, test, vi } from "vitest";
-import { FileTooLarge, NoteTooLarge } from "@kushi/core/core/vault/index.ts";
+import {
+  type FileVersion,
+  FileTooLarge,
+  NoteTooLarge,
+  type Vault,
+  type VaultEntry,
+} from "@kushi/core/core/vault/index.ts";
 import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
@@ -7,9 +13,11 @@ import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { openForEditing, saveNote } from "@kushi/core/core/saving/index.ts";
 import {
   createMemoryServerVault,
+  type MemoryServerVault,
   ServerFailed,
   ServerUnreachable,
   type ServerVault,
+  type SizeLimits,
   Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter, kushiServerVault } from "./kushi-server-vault.ts";
@@ -70,6 +78,547 @@ describe("watching a vault while this device moves", () => {
     await vi.waitFor(() => expect(told).toEqual(["別台寫的.md"]));
     stop();
     return undefined;
+  });
+});
+
+describe("trashing a file of a vault on a Kushi server", () => {
+  const trashOf = async (server: ServerVault) => {
+    const read = await server.trash();
+    return read._tag === "Ok" ? read.value.map((file) => file.path) : read;
+  };
+
+  test("puts it in the server's trash, logged as deleted, not as another device's change", async () => {
+    const server = createMemoryServerVault({ files: { "日記/a.md": "一" } });
+    const { vault, capabilities } = kushiServerAdapter("筆記", server);
+    const told: string[] = [];
+    const stop = capabilities.watch?.((path) => told.push(path)) ?? panic("no watch");
+    await vi.waitFor(() => expect(server.subscribers()).toBe(1));
+    const read = await vault.readNote(notePath("日記/a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+
+    const trashed = await (capabilities.trashFile ?? panic("no trashFile"))(
+      notePath("日記/a.md"),
+      read.value.version,
+    );
+    await server.create(notePath("別台寫的.md"), encodeUtf8(""));
+
+    expect(trashed._tag).toBe("Ok");
+    expect(await trashOf(server)).toEqual(["日記/a.md"]);
+    const log = await server.activity();
+    expect(log._tag === "Ok" ? log.value.entries.map((entry) => entry.event) : log).toContainEqual({
+      type: "delete",
+      path: "日記/a.md",
+      kind: "file",
+    });
+    await vi.waitFor(() => expect(told).toEqual(["別台寫的.md"]));
+    stop();
+    return undefined;
+  });
+});
+
+describe("trashing files while the server cannot be reached (離線時刪除)", () => {
+  const AT = new Date(2026, 11, 10, 9, 5);
+
+  /**
+   * `memory`, which `state.reachable` takes off the network and back. With
+   * `state.loseNextAnswer` it goes off just after the server takes the next
+   * write or create, the answer lost.
+   */
+  const cuttable = (memory: ServerVault) => {
+    const state = { reachable: true, loseNextAnswer: false };
+    const guarded =
+      <A extends unknown[], T>(call: (...args: A) => Promise<T>) =>
+      async (...args: A) =>
+        state.reachable ? call(...args) : err(new ServerUnreachable("offline"));
+    const losable =
+      <A extends unknown[], T extends { readonly _tag: string }>(
+        call: (...args: A) => Promise<T>,
+      ) =>
+      async (...args: A) => {
+        const answer = await call(...args);
+        if (!state.loseNextAnswer || answer._tag === "Err") return answer;
+        Object.assign(state, { reachable: false, loseNextAnswer: false });
+        return err(new ServerUnreachable("the answer was lost"));
+      };
+    const server: ServerVault = {
+      ...memory,
+      apiVersion: guarded(memory.apiVersion),
+      list: guarded(memory.list),
+      changesSince: guarded(memory.changesSince),
+      read: guarded(memory.read),
+      write: guarded(losable(memory.write)),
+      create: guarded(losable(memory.create)),
+      createFolder: guarded(memory.createFolder),
+      deleteFile: guarded(memory.deleteFile),
+      deleteFolder: guarded(memory.deleteFolder),
+      report: guarded(memory.report),
+    };
+    return { server, state };
+  };
+
+  /** A vault holding `files`, listed, its notes read, and then cut off from its server. */
+  const openCutOff = async (
+    files: Record<string, string>,
+    seed: { readonly folders?: readonly string[]; readonly limits?: SizeLimits } = {},
+  ) => {
+    const { limits } = seed;
+    const memory = createMemoryServerVault(
+      { files, folders: seed.folders ?? [] },
+      limits === undefined ? {} : { limits },
+    );
+    const { server, state } = cuttable(memory);
+    const cache = memoryCache();
+    /** The vault as a page opens it, and what tells it the server is back. */
+    const load = () => {
+      const events = new EventTarget();
+      const adapter = kushiServerAdapter("筆記", server, { cache, events, now: () => AT });
+      const trash = async (raw: string, expected?: FileVersion) => {
+        const version = expected ?? (await versionOf(adapter.vault, raw));
+        return (adapter.capabilities.trashFile ?? panic("no trashFile"))(notePath(raw), version);
+      };
+      const reconnect = () => {
+        state.reachable = true;
+        events.dispatchEvent(new Event("online"));
+      };
+      return { ...adapter, trash, reconnect };
+    };
+    const opened = load();
+    await opened.vault.listTree();
+    for (const path of Object.keys(files)) await opened.vault.readNote(notePath(path));
+    state.reachable = false;
+    return { ...opened, memory, server, state, load };
+  };
+
+  const versionOf = async (vault: Vault, raw: string) => {
+    const version = await vault.readVersion(notePath(raw));
+    return version._tag === "Ok" ? version.value : panic(`${raw} has no version`, version.error);
+  };
+
+  const write = async (vault: Vault, raw: string, text: string) => {
+    const written = await vault.writeNote(notePath(raw), text, await versionOf(vault, raw));
+    return written._tag === "Ok" ? written.value : panic(`${raw} was not written`, written.error);
+  };
+
+  /** Every path `vault` lists, folders too, sorted. */
+  const listedIn = async (vault: Vault) => {
+    const pathsOf = (entries: readonly VaultEntry[]): string[] =>
+      entries.flatMap((entry) =>
+        entry.kind === "folder" ? [entry.path, ...pathsOf(entry.children)] : [entry.path],
+      );
+    const tree = await vault.listTree();
+    return tree._tag === "Ok" ? pathsOf(tree.value).toSorted() : panic("not listed", tree.error);
+  };
+
+  /** Every path on the server, sorted. */
+  const onServer = async (server: ServerVault) => {
+    const listing = await server.list();
+    return listing._tag === "Ok"
+      ? listing.value.entries.map((entry) => entry.path).toSorted()
+      : panic("the server does not list", listing.error);
+  };
+
+  const textOnServer = async (server: ServerVault, raw: string) => {
+    const read = await server.read(notePath(raw));
+    return read._tag === "Ok" ? new TextDecoder().decode(read.value.content) : read.error._tag;
+  };
+
+  const trashOn = async (server: ServerVault) => {
+    const read = await server.trash();
+    return read._tag === "Ok" ? read.value : panic("the trash does not read", read.error);
+  };
+
+  const trashedPaths = async (server: ServerVault) =>
+    (await trashOn(server)).map((file) => file.path).toSorted();
+
+  /** The text of the only file in the trash that was at `raw`, put back to read it. */
+  const trashedText = async (server: ServerVault, raw: string) => {
+    const [file, ...more] = (await trashOn(server)).filter((each) => each.path === raw);
+    if (file === undefined || more.length > 0) return panic(`not one ${raw} in the trash`);
+    const restored = await server.restoreTrashed(file.id);
+    return restored._tag === "Ok" ? textOnServer(server, restored.value.path) : restored.error;
+  };
+
+  /** What clients reported (回報) of files not synced, oldest first. */
+  const reportsOn = async (server: ServerVault) => {
+    const read = await server.activity();
+    if (read._tag === "Err") return panic("the activity log does not read", read.error);
+    return read.value.entries
+      .map((entry) => entry.event)
+      .filter((event) => event.type === "unsynced" || event.type === "resolved")
+      .toReversed();
+  };
+
+  /** Another device writes `text` over the note at `raw`. */
+  const writeElsewhere = async (memory: MemoryServerVault, raw: string, text: string) => {
+    const phone = memory.asDevice("phone");
+    const read = await phone.read(notePath(raw));
+    if (read._tag === "Err") return panic(`${raw} is not readable`, read.error);
+    return phone.write(notePath(raw), encodeUtf8(text), read.value.version);
+  };
+
+  const allSent = (vault: RemoteVault) =>
+    vi.waitFor(() => {
+      expect(vault.remote.online()).toBe(true);
+      expect(vault.remote.pending()).toBe(0);
+      expect(vault.remote.syncing()).toBe(false);
+    });
+
+  const KEPT = { type: "unsynced", path: "a.md", reason: { _tag: "ChangedElsewhere" } };
+
+  test("takes the file out of the list at once, and into the server's trash once back", async () => {
+    const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一", "b.md": "二" });
+
+    expect((await trash("a.md"))._tag).toBe("Ok");
+
+    expect(await listedIn(vault)).toEqual(["b.md"]);
+    expect((await vault.readNote(notePath("a.md")))._tag).toBe("Err");
+    expect(vault.remote.pending()).toBe(1);
+    expect(await onServer(memory)).toEqual(["a.md", "b.md"]);
+
+    reconnect();
+    await allSent(vault);
+    expect(await trashedPaths(memory)).toEqual(["a.md"]);
+    expect(await listedIn(vault)).toEqual(["b.md"]);
+    expect(await reportsOn(memory)).toEqual([]);
+  });
+
+  test("still waits after the page loads again, and then goes", async () => {
+    const { trash, load, memory } = await openCutOff({ "a.md": "一", "b.md": "二" });
+    await trash("a.md");
+
+    const { vault, reconnect } = load();
+    expect(await listedIn(vault)).toEqual(["b.md"]);
+    expect(vault.remote.pending()).toBe(1);
+
+    reconnect();
+    await allSent(vault);
+    expect(await trashedPaths(memory)).toEqual(["a.md"]);
+  });
+
+  test("keeps a file another device changed meanwhile, and reports it as not synced", async () => {
+    const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
+    await trash("a.md");
+    await writeElsewhere(memory, "a.md", "手機");
+
+    reconnect();
+    await allSent(vault);
+
+    expect(await textOnServer(memory, "a.md")).toBe("手機");
+    expect(await trashedPaths(memory)).toEqual([]);
+    expect(await listedIn(vault)).toEqual(["a.md"]);
+    await vi.waitFor(async () => expect(await reportsOn(memory)).toEqual([KEPT]));
+  });
+
+  test("a file that stays is told to who watches the vault, though its change was pushed while it was off the list", async () => {
+    const { vault, capabilities, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
+    await trash("a.md");
+    const listings: Promise<string[]>[] = [];
+    const stop = capabilities.watch?.(() => listings.push(listedIn(vault))) ?? panic("no watch");
+    await vi.waitFor(() => expect(memory.subscribers()).toBe(1));
+    await writeElsewhere(memory, "a.md", "手機");
+    await vi.waitFor(() => expect(listings).toHaveLength(1));
+    expect(await listings[0]).toEqual([]);
+
+    reconnect();
+
+    await vi.waitFor(() => expect(listings).toHaveLength(2));
+    expect(await listings[1]).toEqual(["a.md"]);
+    stop();
+  });
+
+  test("a file another device deleted meanwhile is gone, with nothing to report", async () => {
+    const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
+    await trash("a.md");
+    const phone = memory.asDevice("phone");
+    const read = await phone.read(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    await phone.deleteFile(notePath("a.md"), read.value.version);
+
+    reconnect();
+    await allSent(vault);
+
+    expect(await listedIn(vault)).toEqual([]);
+    expect(await reportsOn(memory)).toEqual([]);
+    return undefined;
+  });
+
+  test("a note whose links alone the server rewrote meanwhile is deleted all the same", async () => {
+    const { vault, trash, reconnect, memory } = await openCutOff({
+      "a.md": "見 [[b]]",
+      "b.md": "",
+    });
+    await trash("a.md");
+    await memory.asDevice("phone").move(notePath("b.md"), notePath("c.md"), { links: "rewrite" });
+
+    reconnect();
+    await allSent(vault);
+
+    expect(await trashedPaths(memory)).toEqual(["a.md"]);
+    expect(await listedIn(vault)).toEqual(["c.md"]);
+    expect(await reportsOn(memory)).toEqual([]);
+  });
+
+  test("a file not at the version expected, or deleted already, is refused", async () => {
+    const { vault, trash } = await openCutOff({ "a.md": "一" });
+    const old = await versionOf(vault, "a.md");
+    const latest = await write(vault, "a.md", "二");
+
+    const refused = await trash("a.md", old);
+    await trash("a.md", latest);
+    const again = await trash("a.md", latest);
+
+    expect(refused).toMatchObject({ error: { _tag: "ChangedOutside", path: "a.md" } });
+    expect(again).toMatchObject({ error: { _tag: "FileNotFound", path: "a.md" } });
+  });
+
+  describe("together with other changes waiting at the same path", () => {
+    test("a note edited, then deleted: the trash holds what was written last", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
+      await write(vault, "a.md", "離線改的");
+      await trash("a.md");
+      expect(await listedIn(vault)).toEqual([]);
+      expect((await vault.readNote(notePath("a.md")))._tag).toBe("Err");
+
+      reconnect();
+      await allSent(vault);
+
+      expect(await onServer(memory)).toEqual([]);
+      expect(await trashedText(memory, "a.md")).toBe("離線改的");
+      expect(await reportsOn(memory)).toEqual([]);
+    });
+
+    test("cut off between the two, and the page loaded again, the deletion still goes", async () => {
+      const { vault, trash, reconnect, memory, server, state, load } = await openCutOff({
+        "a.md": "一",
+      });
+      await write(vault, "a.md", "離線改的");
+      await trash("a.md");
+      // The connection drops just after the edit went.
+      const { write: send } = server;
+      Object.assign(server, {
+        write: async (...args: Parameters<ServerVault["write"]>) => {
+          const written = await send(...args);
+          state.reachable = false;
+          return written;
+        },
+      });
+      reconnect();
+      await vi.waitFor(() => expect(vault.remote.pending()).toBe(1));
+      expect(await onServer(memory)).toEqual(["a.md"]);
+
+      const reloaded = load();
+      expect(await listedIn(reloaded.vault)).toEqual([]);
+      reloaded.reconnect();
+      await allSent(reloaded.vault);
+
+      expect(await trashedText(memory, "a.md")).toBe("離線改的");
+      expect(await reportsOn(memory)).toEqual([]);
+    });
+
+    test.each([
+      ["edited", "a.md", (vault: Vault) => write(vault, "a.md", "離線改的")],
+      ["created", "新.md", (vault: Vault) => vault.createNote(notePath("新.md"), "離線改的")],
+    ])(
+      "a note %s, then deleted, the server's answer to the first lost: it is deleted, with no copy made",
+      async (_, raw, change) => {
+        const { vault, trash, reconnect, memory, state } = await openCutOff({ "a.md": "一" });
+        await change(vault);
+        await trash(raw);
+        state.loseNextAnswer = true;
+        reconnect();
+        await vi.waitFor(async () => expect(await textOnServer(memory, raw)).toBe("離線改的"));
+        await vi.waitFor(() => expect(vault.remote.online()).toBe(false));
+
+        reconnect();
+        await allSent(vault);
+
+        expect(await onServer(memory)).toEqual(raw === "a.md" ? [] : ["a.md"]);
+        expect(await trashedText(memory, raw)).toBe("離線改的");
+        expect(await reportsOn(memory)).toEqual([]);
+      },
+    );
+
+    test.each([
+      ["edited", "a.md", (vault: Vault) => write(vault, "a.md", "第一次")],
+      ["created", "新.md", (vault: Vault) => vault.createNote(notePath("新.md"), "第一次")],
+    ])(
+      "a note %s, the server's answer lost, edited again, then deleted: the last text is in the trash",
+      async (_, raw, change) => {
+        const { vault, trash, memory, state } = await openCutOff({ "a.md": "一" });
+        state.reachable = true;
+        await vault.listTree();
+        state.loseNextAnswer = true;
+        await change(vault);
+        expect(await textOnServer(memory, raw)).toBe("第一次");
+        await write(vault, raw, "第二次");
+        await trash(raw);
+
+        state.reachable = true;
+        await vault.listTree();
+        await allSent(vault);
+
+        expect(await onServer(memory)).toEqual(raw === "a.md" ? [] : ["a.md"]);
+        expect(await trashedText(memory, raw)).toBe("第二次");
+        expect(await reportsOn(memory)).toEqual([]);
+      },
+    );
+
+    test("a note edited, then deleted, but changed elsewhere: both texts are kept, and reported", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });
+      await write(vault, "a.md", "離線改的");
+      await trash("a.md");
+      await writeElsewhere(memory, "a.md", "手機");
+
+      reconnect();
+      await allSent(vault);
+
+      const copy = "a（Kushi 衝突 12-10 09.05）.md";
+      expect(await listedIn(vault)).toEqual(["a.md", copy].toSorted());
+      expect(await textOnServer(memory, "a.md")).toBe("手機");
+      expect(await textOnServer(memory, copy)).toBe("離線改的");
+      await vi.waitFor(async () => expect(await reportsOn(memory)).toEqual([KEPT]));
+    });
+
+    test("a note created, then deleted, goes through the server into its trash", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({});
+      await vault.createNote(notePath("新.md"), "寫了一點");
+      await trash("新.md");
+      expect(await listedIn(vault)).toEqual([]);
+
+      reconnect();
+      await allSent(vault);
+
+      expect(await onServer(memory)).toEqual([]);
+      expect(await trashedText(memory, "新.md")).toBe("寫了一點");
+    });
+
+    test("a note created, then deleted, where another device made one: that one stays, this one is in the trash", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({});
+      await vault.createNote(notePath("新.md"), "這台的");
+      await trash("新.md");
+      await memory.asDevice("phone").create(notePath("新.md"), encodeUtf8("手機的"));
+
+      reconnect();
+      await allSent(vault);
+
+      expect(await listedIn(vault)).toEqual(["新.md"]);
+      expect(await textOnServer(memory, "新.md")).toBe("手機的");
+      expect(await trashedText(memory, "新（Kushi 衝突 12-10 09.05）.md")).toBe("這台的");
+      expect(await reportsOn(memory)).toEqual([]);
+    });
+
+    test("a note deleted, then a new one at its path, edited: the old one in the trash, the new one there", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "舊的" });
+      await trash("a.md");
+      expect((await vault.createNote(notePath("a.md"), "新的"))._tag).toBe("Ok");
+      await write(vault, "a.md", "新的，改過");
+      const read = await vault.readNote(notePath("a.md"));
+      expect(read._tag === "Ok" ? read.value.text : read).toBe("新的，改過");
+      expect(await listedIn(vault)).toEqual(["a.md"]);
+
+      reconnect();
+      await allSent(vault);
+
+      expect(await textOnServer(memory, "a.md")).toBe("新的，改過");
+      expect(await trashedPaths(memory)).toEqual(["a.md"]);
+      expect(await reportsOn(memory)).toEqual([]);
+    });
+
+    test("a note deleted, a new one at its path deleted too: both are in the trash", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "舊的" });
+      await trash("a.md");
+      await vault.createNote(notePath("a.md"), "新的");
+      await trash("a.md");
+
+      reconnect();
+      await allSent(vault);
+
+      expect(await listedIn(vault)).toEqual([]);
+      expect(await trashedPaths(memory)).toEqual(["a.md", "a.md"]);
+    });
+
+    test("a note deleted but changed elsewhere, with a new one at its path: the new one is a conflict copy", async () => {
+      const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "舊的" });
+      await trash("a.md");
+      await vault.createNote(notePath("a.md"), "新的");
+      await writeElsewhere(memory, "a.md", "手機");
+
+      reconnect();
+      await allSent(vault);
+
+      expect(await textOnServer(memory, "a.md")).toBe("手機");
+      expect(await textOnServer(memory, "a（Kushi 衝突 12-10 09.05）.md")).toBe("新的");
+      await vi.waitFor(async () => expect(await reportsOn(memory)).toEqual([KEPT]));
+    });
+
+    test("a note the server will not take, once deleted, no longer holds up the list", async () => {
+      // The server takes notes of 30 bytes at most; this device does not know it.
+      const { vault, trash, reconnect, memory } = await openCutOff(
+        { "a.md": "一", "b.md": "二" },
+        { limits: { attachment: 1_000, note: 30, unhashedUpload: 1_000 } },
+      );
+      await write(vault, "a.md", "一".repeat(11));
+      await vault.createNote(notePath("新.md"), "一".repeat(11));
+      reconnect();
+      await vi.waitFor(async () => expect(await reportsOn(memory)).toHaveLength(1));
+
+      await trash("a.md");
+      await trash("新.md");
+      await write(vault, "b.md", "改");
+      await allSent(vault);
+
+      expect(await onServer(memory)).toEqual(["b.md"]);
+      expect(await textOnServer(memory, "b.md")).toBe("改");
+      expect(await trashedText(memory, "a.md")).toBe("一");
+      await vi.waitFor(async () =>
+        expect((await reportsOn(memory)).filter(({ path }) => path === "a.md")).toEqual([
+          { type: "unsynced", path: "a.md", reason: { _tag: "TooLarge", size: 33, limit: 30 } },
+          { type: "resolved", path: "a.md", how: "deleted" },
+        ]),
+      );
+    });
+  });
+
+  test("a folder emptied file by file is removed too, with the empty folders in it", async () => {
+    const { vault, trash, reconnect, memory } = await openCutOff(
+      { "工作/a.md": "一", "工作/舊/b.md": "二", "c.md": "三" },
+      { folders: ["工作/空的"] },
+    );
+    await vault.createNote(notePath("工作/新的/d.md"), "四");
+
+    expect(await vault.removeEmptyFolder(notePath("工作/舊"))).toMatchObject({
+      error: { _tag: "FolderNotEmpty" },
+    });
+    for (const file of ["工作/a.md", "工作/舊/b.md", "工作/新的/d.md"]) await trash(file);
+    for (const folder of ["工作/舊", "工作/新的", "工作/空的", "工作"]) {
+      expect((await vault.removeEmptyFolder(notePath(folder)))._tag).toBe("Ok");
+    }
+    expect(await listedIn(vault)).toEqual(["c.md"]);
+
+    reconnect();
+    await allSent(vault);
+
+    expect(await onServer(memory)).toEqual(["c.md"]);
+    expect(await trashedPaths(memory)).toEqual(
+      ["工作/a.md", "工作/新的/d.md", "工作/舊/b.md"].toSorted(),
+    );
+  });
+
+  test("a folder holding a file another device changed or added stays, with that file", async () => {
+    const { vault, trash, reconnect, memory } = await openCutOff({
+      "工作/a.md": "一",
+      "工作/b.md": "二",
+    });
+    await trash("工作/a.md");
+    await trash("工作/b.md");
+    await vault.removeEmptyFolder(notePath("工作"));
+    await writeElsewhere(memory, "工作/b.md", "手機");
+
+    reconnect();
+    await allSent(vault);
+
+    expect(await listedIn(vault)).toEqual(["工作", "工作/b.md"]);
+    expect(await trashedPaths(memory)).toEqual(["工作/a.md"]);
   });
 });
 

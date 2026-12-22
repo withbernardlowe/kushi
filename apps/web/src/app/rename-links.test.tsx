@@ -5,7 +5,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { ChangedOutside, VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
-import { addressOf, renderApp, showFileTreeIn, unmountApps } from "./testing.tsx";
+import { addressOf, renderApp, showFileTreeIn, unmountApps, withHeldReads } from "./testing.tsx";
 
 // These tests work in the file tree, which the sidebar shows once chosen.
 beforeEach(() => showFileTreeIn("筆記庫"));
@@ -22,30 +22,6 @@ const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
 
 const noticeText = () =>
   Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
-
-/** `vault`, with each read of a note, from `hold` on, held until the test lets them all go. */
-const withHeldReads = (vault: MemoryVault) => {
-  const held: (() => void)[] = [];
-  let holding = false;
-  const heldVault: MemoryVault = {
-    ...vault,
-    readNote: async (path) => {
-      if (holding) await new Promise<void>((resolve) => held.push(resolve));
-      return vault.readNote(path);
-    },
-  };
-  return {
-    vault: heldVault,
-    hold: () => {
-      holding = true;
-    },
-    heldReads: () => held.length,
-    releaseReads: () => {
-      holding = false;
-      for (const release of held.splice(0)) release();
-    },
-  };
-};
 
 /** `vault`, with every write to a note of `paths` failing as if access were lost. */
 const withFailingWrites = (vault: MemoryVault, paths: readonly string[]): MemoryVault => ({

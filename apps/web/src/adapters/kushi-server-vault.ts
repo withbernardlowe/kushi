@@ -4,15 +4,17 @@
 // note's text is downloaded when it is opened, or every note's at once when
 // the device's Offline Access (離線存取) keeps them all in the browser, and an
 // attachment's bytes when they are used.
-// Offline, notes are still written, created and folders made or removed:
+// Offline, notes are still written and created, files deleted, and folders
+// made or removed:
 // the changes wait in the pending list (待送清單) and go once the server can
 // be reached. Renaming and moving wait for the connection (ADR 0011). A
 // change the server will not take (too large) holds the list up: it is
 // reported (回報) to the activity log when it starts and once it goes, as
 // the sync engine reports a file it leaves unsynced.
 // Beyond the `Vault` minimum it has the `watch` capability: the server
-// pushes what other devices change (即時推送); and moving a folder in one
-// step and renaming with links, done by the server.
+// pushes what other devices change (即時推送); moving a folder in one step
+// and renaming with links, done by the server; and `trashFile`: deleted
+// files go to the server's trash (垃圾桶), offline too, once it is reached.
 import {
   AlreadyExists,
   ChangedOutside,
@@ -45,6 +47,7 @@ import {
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   type ChangeEvent,
+  type ContentHash,
   conflictCopyPath,
   createRelinkLog,
   type Cursor,
@@ -56,6 +59,7 @@ import {
   writeRedoingRelinks,
   type Unsubscribe,
   type VaultAdapter,
+  type ListedFile,
   type ListEntry,
   type RequestError,
   serverCapabilities,
@@ -79,6 +83,7 @@ import {
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 import { reportQueue } from "./report-queue.ts";
+import { sha256Hex } from "./sha256.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
@@ -208,14 +213,20 @@ const versionGiven = (event: ChangeEvent): string | undefined =>
 
 const moveKey = (from: NotePath, to: NotePath): string => `move:${from}\u0000${to}`;
 const folderKey = (path: NotePath): string => `folder:${path}`;
+const deleteKey = (path: NotePath): string => `delete:${path}`;
 
-/** How a move or a folder created is known among this device's own moves; undefined for other changes. */
-const ownMoveKeyOf = (event: ChangeEvent): string | undefined =>
+/**
+ * How a change without a version (a move, a folder created, a deletion) is
+ * known among this device's own; undefined for other changes.
+ */
+const unversionedKeyOf = (event: ChangeEvent): string | undefined =>
   event.type === "moveFile" || event.type === "moveFolder"
     ? moveKey(event.from, event.to)
-    : event.type === "create" && event.entry.kind === "folder"
-      ? folderKey(event.entry.path)
-      : undefined;
+    : event.type === "delete"
+      ? deleteKey(event.path)
+      : event.type === "create" && event.entry.kind === "folder"
+        ? folderKey(event.entry.path)
+        : undefined;
 
 /** How long to wait before connecting again: longer each time, a minute at most. */
 const backOff = (attempt: number): Promise<void> =>
@@ -311,10 +322,11 @@ export const kushiServerAdapter = (
     return request;
   };
   /**
-   * This device's moves, and the folders above where they went, until the
-   * server pushes them back; a move's entry names its folders.
+   * This device's moves, the folders above where they went, and the files
+   * it deleted, until the server pushes them back; a move's entry names its
+   * folders.
    */
-  const ownMoves = new Map<string, readonly string[]>();
+  const ownUnversioned = new Map<string, readonly string[]>();
   const wrote = (version: string) => {
     ours.add(version);
     return versionOf(version);
@@ -495,6 +507,12 @@ export const kushiServerAdapter = (
     listed = { ...listed, entries: [...others, entry] };
   };
 
+  /** Takes what a request to the server deleted out of the file list, before the next refresh. */
+  const unlistedNow = (path: NotePath) => {
+    if (listed === undefined) return;
+    listed = { ...listed, entries: listed.entries.filter((each) => each.path !== path) };
+  };
+
   /** The file list as this device has it: the server's, with the changes waiting on top. */
   const localEntries = (): Map<NotePath, ListEntry> => {
     const entries = new Map((listed?.entries ?? []).map((entry) => [entry.path, entry]));
@@ -521,6 +539,7 @@ export const kushiServerAdapter = (
           addFolders(change.path);
           entries.set(change.path, { kind: "folder", path: change.path });
           break;
+        case "delete":
         case "removeFolder":
           entries.delete(change.path);
           break;
@@ -552,11 +571,37 @@ export const kushiServerAdapter = (
       : shownVersion(path, entry.version);
   };
 
-  /** The note waiting to be sent at `path`, written or created offline. */
-  const waitingAt = (path: NotePath) =>
+  /** The last change waiting to be sent to the file at `path`. */
+  const lastWaitingAt = (path: NotePath) =>
     pending.findLast(
-      (change) => (change.type === "write" || change.type === "create") && change.path === path,
+      (change) =>
+        (change.type === "write" || change.type === "create" || change.type === "delete") &&
+        change.path === path,
     );
+
+  /** The note waiting to be sent at `path`, written or created offline and not deleted since. */
+  const waitingAt = (path: NotePath) => {
+    const last = lastWaitingAt(path);
+    return last !== undefined && "text" in last ? last : undefined;
+  };
+
+  /**
+   * Deletes the file at `path` on the server, still at `version`, into its
+   * trash (垃圾桶), on its way like a move: what it logs is this device's own.
+   */
+  const deleteOnServer = async (path: NotePath, version: ServerVersion) => {
+    const key = deleteKey(path);
+    ownUnversioned.set(key, []);
+    const deleted = reached(await track(server.deleteFile(path, version)));
+    if (deleted._tag === "Ok") {
+      unlistedNow(path);
+      sentAs.delete(path);
+    } else {
+      // Nothing was logged: nothing comes back.
+      ownUnversioned.delete(key);
+    }
+    return deleted;
+  };
 
   // Sending the pending list ----------------------------------------------
 
@@ -568,31 +613,51 @@ export const kushiServerAdapter = (
   };
   const keepNote = (note: CachedNote) => keepNotes([note]);
 
-  /** Every path on the server: the names a conflict copy must not take. */
-  const takenPaths = (): ReadonlySet<string> => new Set<string>(localEntries().keys());
+  /**
+   * Every path here and on the server, where a file deleted here may still
+   * be: the names a conflict copy must not take.
+   */
+  const takenPaths = (): ReadonlySet<string> =>
+    new Set<string>([
+      ...localEntries().keys(),
+      ...(listed?.entries ?? []).map((entry) => entry.path),
+    ]);
 
   /**
    * Sends one change. "sent" with the server's version of a note when it
-   * has one; "stop" when the server cannot be reached or refuses this
-   * device, so the change stays and the list waits: `tooLarge`, the
-   * server's limit, when the server will not take the note as it is.
+   * has one, or the conflict copy (`copy`) its text went to instead; "stop"
+   * when the server cannot be reached or refuses this device, so the change
+   * stays and the list waits: `tooLarge`, the server's limit, when the
+   * server will not take the note as it is.
    */
   type Sent =
-    | { readonly _tag: "sent"; readonly version?: ServerVersion }
+    | {
+        readonly _tag: "sent";
+        readonly version?: ServerVersion;
+        readonly copy?: { readonly path: NotePath; readonly version: ServerVersion };
+      }
     | { readonly _tag: "stop"; readonly tooLarge?: number };
   const sent = (version?: ServerVersion): Sent =>
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
   const stop: Sent = { _tag: "stop" };
-  // A file too large stays waiting too: the server cannot take it as it is.
-  const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
-    error._tag === "TooLarge"
-      ? { _tag: "stop", tooLarge: error.limit }
-      : unreachableServer(error) ||
-          error._tag === "Unauthenticated" ||
-          error._tag === "Forbidden" ||
-          error._tag === "IncompatibleApiVersion"
-        ? stop
-        : undefined;
+  /**
+   * What an error every request may give does to the change being sent: it
+   * stays waiting, as the server never took it. A file too large does too.
+   */
+  const stopOn = (error: RequestError | TooLarge): Sent => {
+    switch (error._tag) {
+      case "TooLarge":
+        return { _tag: "stop", tooLarge: error.limit };
+      case "Unauthenticated":
+      case "Forbidden":
+      case "IncompatibleApiVersion":
+      case "ServerUnreachable":
+      case "ServerFailed":
+        return stop;
+      default:
+        return unreachable(error);
+    }
+  };
 
   /**
    * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
@@ -609,16 +674,80 @@ export const kushiServerAdapter = (
     const created = reached(await ownCreate(copy, encodeUtf8(text), { conflictOf: of }));
     if (created._tag === "Ok") {
       listedNow({ kind: "file", path: copy, ...created.value });
-      return sent();
+      return { _tag: "sent", copy: { path: copy, version: created.value.version } };
     }
     // A file stands where a folder above should be: the copy goes to the top.
     if (created.error._tag === "FileNotFound" && foldersAbove(path).length > 0) {
       return sendConflictCopy(childPath(undefined, nameOf(path)), text, of);
     }
     const error = created.error;
-    return error._tag === "AlreadyExists" || error._tag === "FileNotFound"
-      ? sent()
-      : (stopOn(error) ?? sent());
+    return error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? sent() : stopOn(error);
+  };
+
+  /**
+   * The hashes of what was sent to each path with no answer: the server may
+   * have taken it all the same.
+   */
+  const unanswered = new Map<NotePath, Set<ContentHash>>();
+  const noAnswer = async (path: NotePath, text: string) => {
+    const hashes = unanswered.get(path) ?? new Set();
+    unanswered.set(path, hashes.add(await sha256Hex(encodeUtf8(text))));
+  };
+
+  /**
+   * The file the server has at `path`, when it is what this device sent
+   * there and no other's change: `text`, being sent again, or an earlier
+   * text whose answer was lost (`current` tells which). Known by its hash;
+   * after the page loads again, only `text` is.
+   */
+  const alreadyTaken = async (
+    path: NotePath,
+    text: string,
+  ): AsyncResult<
+    { readonly entry: ListedFile; readonly current: boolean } | undefined,
+    RequestError
+  > => {
+    const refreshed = await refresh();
+    if (refreshed._tag === "Err") return refreshed;
+    const entry = listed?.entries.find((each) => each.path === path);
+    if (entry?.kind !== "file") return ok(undefined);
+    const current = entry.hash === (await sha256Hex(encodeUtf8(text)));
+    return ok(
+      current || unanswered.get(path)?.has(entry.hash) === true ? { entry, current } : undefined,
+    );
+  };
+
+  /** The note at `path`, waiting as `token`, is on the server as `written`. */
+  const noteSent = async (
+    path: NotePath,
+    text: string,
+    token: string,
+    written: Written,
+  ): Promise<Sent> => {
+    const { version, hash } = written;
+    listedNow({ kind: "file", path, ...written });
+    unanswered.delete(path);
+    sentAs.set(path, { token, server: version });
+    await keepNote({ path, text, version, hash });
+    return sent(version);
+  };
+
+  /**
+   * The server has another file, or version, at `path` than the change
+   * expected. One this device sent before is built on; else `otherwise`.
+   */
+  const settleClash = async (
+    path: NotePath,
+    text: string,
+    token: string,
+    otherwise: () => Promise<Sent>,
+  ): Promise<Sent> => {
+    const taken = await alreadyTaken(path, text);
+    if (taken._tag === "Err") return stopOn(taken.error);
+    if (taken.value === undefined) return otherwise();
+    const { entry, current } = taken.value;
+    if (current) return noteSent(path, text, token, entry);
+    return sendOne({ type: "write", path, text, token, base: entry.version });
   };
 
   const createSent = async (
@@ -630,18 +759,13 @@ export const kushiServerAdapter = (
     const created = reached(
       await ownCreate(path, encodeUtf8(text), conflictOf === undefined ? {} : { conflictOf }),
     );
-    if (created._tag === "Ok") {
-      const { version, hash } = created.value;
-      listedNow({ kind: "file", path, ...created.value });
-      sentAs.set(path, { token, server: version });
-      await keepNote({ path, text, version, hash });
-      return sent(version);
-    }
+    if (created._tag === "Ok") return noteSent(path, text, token, created.value);
     const error = created.error;
-    if (error._tag === "AlreadyExists" || error._tag === "FileNotFound") {
-      return sendConflictCopy(path, text, conflictOf);
-    }
-    return stopOn(error) ?? sent();
+    const copy = () => sendConflictCopy(path, text, conflictOf);
+    if (error._tag === "AlreadyExists") return settleClash(path, text, token, copy);
+    if (error._tag === "FileNotFound") return copy();
+    if (unreachableServer(error)) await noAnswer(path, text);
+    return stopOn(error);
   };
 
   const sendOne = async (change: PendingChange): Promise<Sent> => {
@@ -649,40 +773,96 @@ export const kushiServerAdapter = (
       case "write": {
         const { path, text, base, token } = change;
         const written = reached(await ownWrite(path, text, base));
-        if (written._tag === "Ok") {
-          const { version, hash } = written.value;
-          listedNow({ kind: "file", path, ...written.value });
-          sentAs.set(path, { token, server: version });
-          await keepNote({ path, text, version, hash });
-          return sent(version);
-        }
+        if (written._tag === "Ok") return noteSent(path, text, token, written.value);
         const error = written.error;
         if (error._tag === "VersionConflict") {
-          return sendConflictCopy(path, text);
+          return settleClash(path, text, token, () => sendConflictCopy(path, text));
         }
         // Deleted on the server meanwhile: the note comes back with what was written here.
         if (error._tag === "FileNotFound") return createSent(path, text, token);
-        return stopOn(error) ?? sent();
+        if (unreachableServer(error)) await noAnswer(path, text);
+        return stopOn(error);
       }
       case "create":
         return createSent(change.path, change.text, change.token, change.conflictOf);
+      case "delete": {
+        const { path, base } = change;
+        const deleted = await deleteOnServer(path, base);
+        if (deleted._tag === "Ok") return sent();
+        const error = deleted.error;
+        // Gone from there already, as asked.
+        if (error._tag === "FileNotFound") return sent();
+        if (error._tag !== "VersionConflict") return stopOn(error);
+        const refreshed = await refresh();
+        if (refreshed._tag === "Err") return stopOn(refreshed.error);
+        // Only the server rewrote its links, for a rename: nobody changed it since.
+        if (relinks.between(base, error.current) !== undefined) {
+          return sendOne({ ...change, base: error.current });
+        }
+        reportChangedElsewhere(path);
+        keptFiles.push(path);
+        return sent();
+      }
       case "createFolder": {
         const created = reached(await server.createFolder(change.path));
         if (created._tag === "Ok" || !isRequestError(created.error)) return sent();
-        return stopOn(created.error) ?? sent();
+        return stopOn(created.error);
       }
       case "removeFolder": {
         const removed = reached(await server.deleteFolder(change.path));
         if (removed._tag === "Ok" || !isRequestError(removed.error)) return sent();
-        return stopOn(removed.error) ?? sent();
+        return stopOn(removed.error);
       }
       default:
         return unreachable(change);
     }
   };
 
-  /** Takes `change` off the list once sent; one written again meanwhile now builds on the server's `version`. */
-  const settle = (change: PendingChange, version: ServerVersion | undefined) => {
+  /** Where in the list the deletion of the file as `change` leaves it waits; -1 when there is none. */
+  const deletionOf = (change: PendingChange) =>
+    "token" in change
+      ? pending.findIndex((each) => each.type === "delete" && each.base === change.token)
+      : -1;
+
+  /**
+   * Has the deletion waiting for `change`, now sent, delete what the server
+   * made of it: the note at its new version, or, for a note created where
+   * another device made one, its conflict copy. An edit whose text went to a
+   * conflict copy leaves the deletion as it is: the server refuses it, as the
+   * file changed there.
+   */
+  const settleDeletion = (change: PendingChange, { version, copy }: Sent & { _tag: "sent" }) => {
+    const at = deletionOf(change);
+    if (at === -1) return;
+    if (version !== undefined) pending[at] = { type: "delete", path: change.path, base: version };
+    else if (copy !== undefined && change.type === "create") {
+      pending[at] = { type: "delete", path: copy.path, base: copy.version };
+    }
+  };
+
+  /**
+   * Takes off the list `change`, the first in it, too large for the server,
+   * when the file is deleted after it: only the deletion is left to send, of
+   * the file as the server has it, or nothing for a note never sent.
+   * Whether it did.
+   */
+  const dropDeleted = (change: PendingChange): boolean => {
+    const at = deletionOf(change);
+    if (at === -1 || pending[0] !== change) return false;
+    if (change.type === "write") {
+      pending[at] = { type: "delete", path: change.path, base: change.base };
+    } else {
+      pending.splice(at, 1);
+      reportResolved(change.path, "deleted");
+    }
+    pending.shift();
+    return true;
+  };
+
+  /** Takes `change` off the list once sent; one written again meanwhile now builds on the server's version. */
+  const settle = (change: PendingChange, outcome: Sent & { _tag: "sent" }) => {
+    settleDeletion(change, outcome);
+    const { version } = outcome;
     const index = pending.indexOf(change);
     if (index !== -1) {
       pending.splice(index, 1);
@@ -732,7 +912,8 @@ export const kushiServerAdapter = (
    * Reports the change waiting at `path` as not synced, for `reason`, when
    * it starts to be: once, however often it is tried. Too large is the
    * only reason a change waits for here (a server failing takes the vault
-   * offline), so a reported change never needs reporting anew.
+   * offline, and a deletion refused does not wait), so a reported change
+   * never needs reporting anew.
    */
   const reportUnsynced = (path: NotePath, reason: UnsyncedReason) =>
     void reportsKept.update((reported) =>
@@ -744,13 +925,38 @@ export const kushiServerAdapter = (
           },
     );
 
-  /** Reports the change at `path`, reported as not synced, as gone to the server. */
-  const reportResolved = (path: NotePath) =>
+  /**
+   * Reports that the file at `path`, deleted here while the server could not
+   * be reached, stayed there, as another device changed it. Told once, and
+   * not kept as waiting: the deletion is not tried again.
+   */
+  const reportChangedElsewhere = (path: NotePath) =>
+    void reportsKept.update((reported) => ({
+      reported: reported.filter((each) => each.path !== path),
+      events: [
+        ...(reported.some((each) => each.path === path)
+          ? [{ type: "resolved", path, how: "reasonChanged" } as const]
+          : []),
+        { type: "unsynced", path, reason: { _tag: "ChangedElsewhere" } },
+      ],
+    }));
+
+  /** Who watches the vault (`watch`). */
+  const watchers = new Set<(path: NotePath) => void>();
+  /**
+   * The files whose deletion was dropped, to tell the watchers of once the
+   * list has them again: the change that kept them may have been pushed
+   * while the deletion still hid them.
+   */
+  const keptFiles: NotePath[] = [];
+
+  /** Reports the change at `path`, reported as not synced, as no longer waiting: sent, or deleted. */
+  const reportResolved = (path: NotePath, how: "synced" | "deleted") =>
     void reportsKept.update((reported) =>
       reported.some((each) => each.path === path)
         ? {
             reported: reported.filter((each) => each.path !== path),
-            events: [{ type: "resolved", path, how: "synced" }],
+            events: [{ type: "resolved", path, how }],
           }
         : { reported, events: [] },
     );
@@ -767,14 +973,20 @@ export const kushiServerAdapter = (
         if (change === undefined) break;
         const outcome = await sendOne(change);
         if (outcome._tag === "stop") {
+          if (outcome.tooLarge !== undefined && dropDeleted(change)) {
+            sentAny = true;
+            await savePending();
+            continue;
+          }
           if (outcome.tooLarge !== undefined && "text" in change) {
             const size = encodeUtf8(change.text).byteLength;
             reportUnsynced(change.path, { _tag: "TooLarge", size, limit: outcome.tooLarge });
           }
           return;
         }
-        settle(change, outcome.version);
-        if ("text" in change) reportResolved(change.path);
+        settle(change, outcome);
+        if ("text" in change) reportResolved(change.path, "synced");
+        if (change.type === "delete") reportResolved(change.path, "deleted");
         sentAny = true;
         await savePending();
       }
@@ -785,6 +997,7 @@ export const kushiServerAdapter = (
     })().finally(() => {
       sending = undefined;
       notify();
+      for (const path of keptFiles.splice(0)) for (const tell of watchers) tell(path);
     });
     notify();
     return sending;
@@ -869,6 +1082,7 @@ export const kushiServerAdapter = (
 
   const watch = (onChange: (path: NotePath) => void): Unsubscribe => {
     let stopped = false;
+    watchers.add(onChange);
     let unfollow: Unsubscribe | undefined;
     /**
      * The server no longer knows the cursor: list the vault from scratch,
@@ -902,12 +1116,12 @@ export const kushiServerAdapter = (
             for (const event of changes.changes) {
               const version = versionGiven(event);
               if (version !== undefined && ours.delete(version)) continue;
-              const moveOrFolder = ownMoveKeyOf(event);
-              const mine = moveOrFolder === undefined ? undefined : ownMoves.get(moveOrFolder);
-              if (moveOrFolder !== undefined && mine !== undefined) {
+              const key = unversionedKeyOf(event);
+              const mine = key === undefined ? undefined : ownUnversioned.get(key);
+              if (key !== undefined && mine !== undefined) {
                 // The folders a move made come before it; those it did not make never come.
-                ownMoves.delete(moveOrFolder);
-                for (const folder of mine) ownMoves.delete(folder);
+                ownUnversioned.delete(key);
+                for (const folder of mine) ownUnversioned.delete(folder);
                 continue;
               }
               for (const path of pathsOf(event)) onChange(path);
@@ -924,6 +1138,7 @@ export const kushiServerAdapter = (
     void followFrom().then(follow);
     return () => {
       stopped = true;
+      watchers.delete(onChange);
       unfollow?.();
     };
   };
@@ -935,8 +1150,8 @@ export const kushiServerAdapter = (
   const move = async (from: NotePath, to: NotePath, how: MoveOptions) => {
     const key = moveKey(from, to);
     const folders = foldersAbove(to).map(folderKey);
-    ownMoves.set(key, folders);
-    for (const folder of folders) ownMoves.set(folder, []);
+    ownUnversioned.set(key, folders);
+    for (const folder of folders) ownUnversioned.set(folder, []);
     const moved = reached(
       await track(
         server.move(from, to, how).then((result) => {
@@ -947,7 +1162,7 @@ export const kushiServerAdapter = (
     );
     if (moved._tag === "Err") {
       // Nothing was logged: nothing comes back.
-      for (const each of [key, ...folders]) ownMoves.delete(each);
+      for (const each of [key, ...folders]) ownUnversioned.delete(each);
       return err(moveError(moved.error));
     }
     return moved;
@@ -967,7 +1182,8 @@ export const kushiServerAdapter = (
     },
     readNote: async (path) => {
       await loaded();
-      const waiting = waitingAt(path);
+      const waiting = lastWaitingAt(path);
+      if (waiting?.type === "delete") return err(new FileNotFound(path));
       if (waiting !== undefined && "text" in waiting) {
         return ok({ text: waiting.text, version: versionOf(waiting.token) });
       }
@@ -1002,6 +1218,7 @@ export const kushiServerAdapter = (
           return ok(writtenVersion(written.value));
         }
         if (!unreachableServer(written.error)) return err(writeError(written.error));
+        await noAnswer(path, text);
       }
       const current = localVersion(path);
       if (current === undefined) return err(new FileNotFound(path));
@@ -1009,7 +1226,7 @@ export const kushiServerAdapter = (
       const token = `offline-${crypto.randomUUID()}`;
       const modifiedAt = now().getTime();
       const waiting = waitingAt(path);
-      if (waiting !== undefined && "text" in waiting) {
+      if (waiting !== undefined) {
         pending[pending.indexOf(waiting)] = { ...waiting, text, token, modifiedAt };
         await savePending();
         if (online) void sendPending();
@@ -1038,6 +1255,7 @@ export const kushiServerAdapter = (
           return ok(writtenVersion(created.value));
         }
         if (!unreachableServer(created.error)) return err(createError(created.error));
+        await noAnswer(path, text);
       }
       const entries = localEntries();
       if (entries.has(path)) return err(new AlreadyExists(path));
@@ -1115,9 +1333,7 @@ export const kushiServerAdapter = (
       if (direct()) {
         const removed = reached(await server.deleteFolder(path));
         if (removed._tag === "Ok") {
-          if (listed !== undefined) {
-            listed = { ...listed, entries: listed.entries.filter((each) => each.path !== path) };
-          }
+          unlistedNow(path);
           return ok(undefined);
         }
         const error = removed.error;
@@ -1132,6 +1348,24 @@ export const kushiServerAdapter = (
       await enqueue({ type: "removeFolder", path });
       return ok(undefined);
     },
+  };
+
+  const trashFile = async (
+    path: NotePath,
+    expected: FileVersion,
+  ): AsyncResult<void, ChangedOutside | FileNotFound | VaultAccessFailed> => {
+    await loaded();
+    if (direct()) {
+      const deleted = await deleteOnServer(path, serverVersion(path, expected.token));
+      if (deleted._tag === "Ok") return deleted;
+      if (!unreachableServer(deleted.error)) return err(refusal(deleted.error));
+    }
+    const current = localVersion(path);
+    if (current === undefined) return err(new FileNotFound(path));
+    if (current !== expected.token) return err(new ChangedOutside(path));
+    // A write or create waiting goes first, so the trash holds what was written last.
+    await enqueue({ type: "delete", path, base: serverVersion(path, expected.token) });
+    return ok(undefined);
   };
 
   const remoteVault: RemoteVault = {
@@ -1178,6 +1412,7 @@ export const kushiServerAdapter = (
       // Search and history go to the server as they are; no UI uses them yet (M3).
       ...serverCapabilities(server),
       watch,
+      trashFile,
       moveFolder: async (from, to) => {
         if (!online) return offlineMove();
         const moved = await move(from, to, { links: "keep" });

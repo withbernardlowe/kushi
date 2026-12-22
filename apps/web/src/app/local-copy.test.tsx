@@ -741,6 +741,28 @@ describe("同步到電腦上的目錄", () => {
     ).toEqual([{ type: "conflictCopy", path: copy, from: "a.md" }]);
   });
 
+  test("a note deleted in Kushi goes into the folder's .trash/, and into the server's trash", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolderAndSettle();
+
+    await userEvent.click(page.getByRole("treeitem", { name: "日記", exact: true }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /^刪除/ }));
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "刪除" }));
+
+    await expect.poll(() => textIfThere(device.folder, ".trash/日記/散步.md")).toBe("# 散步\n");
+    expect(await textIfThere(device.folder, "日記/散步.md")).toBeUndefined();
+    const trashed = async () => {
+      const trash = await server.vault("日記本").trash();
+      return trash._tag === "Ok" ? trash.value.map((file) => file.path) : [];
+    };
+    await expect.poll(trashed, SYNCED).toEqual(["日記/散步.md"]);
+    await expect.poll(statusText, SYNCED).toBe("已同步");
+    expect((await pathsOn(server)).filter((path) => path.startsWith(".trash"))).toEqual([]);
+  });
+
   test("a browser without a directory picker does not offer it", async () => {
     const server = newServer();
     const device = await newDevice();
@@ -786,6 +808,34 @@ describe("同步到電腦上的目錄，需要重新許可", () => {
 
     await expect.poll(() => textAt(device.folder, "a.md"), SYNCED).toBe("# 新甲\n");
     await expect.poll(statusText, SYNCED).toBe("已同步");
+  });
+
+  test("waiting for permission, a note deleted goes into the server's trash, in its words; once allowed, it leaves the folder", async () => {
+    const server = newServer();
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolderAndSettle();
+    device.permission.state = "prompt";
+    await comeBack(server, device);
+    await expect.poll(statusText, SYNCED).toBe("同步暫停：需要許可");
+
+    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }), {
+      button: "right",
+    });
+    await userEvent.click(page.getByRole("menuitem", { name: /^刪除/ }));
+    const dialog = page.getByRole("dialog", { name: "刪除「a」？" });
+    await expect.element(dialog).toHaveAccessibleDescription("會移到垃圾桶，30 天內可以還原。");
+    await userEvent.click(dialog.getByRole("button", { name: "刪除" }));
+
+    await expect.poll(() => textOn(server, "a.md")).toBeUndefined();
+    const trash = await server.vault("日記本").trash();
+    expect(trash._tag === "Ok" ? trash.value.map((file) => file.path) : trash).toEqual(["a.md"]);
+    expect(await textAt(device.folder, "a.md")).toBe("# 甲\n");
+
+    await userEvent.click(page.getByRole("button", { name: "同步暫停：需要許可" }));
+    await userEvent.click(page.getByRole("button", { name: "繼續使用「日記本」" }));
+    await expect.poll(() => textIfThere(device.folder, "a.md"), SYNCED).toBeUndefined();
+    expect(await textIfThere(device.folder, ".trash/a.md")).toBeUndefined();
   });
 });
 

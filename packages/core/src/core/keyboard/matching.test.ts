@@ -60,4 +60,15 @@ describe("matches", () => {
       false,
     );
   });
+
+  test("deletes an entry on Delete, and on ⌘⌫ on Apple platforms", () => {
+    const remove = press({ key: "Delete", code: "Delete" });
+    const commandBackspace = press({ key: "Backspace", code: "Backspace", metaKey: true });
+    expect(matches("deleteEntry", remove, "other")).toBe(true);
+    expect(matches("deleteEntry", commandBackspace, "apple")).toBe(true);
+    expect(matches("deleteEntry", press({ key: "Backspace", code: "Backspace" }), "apple")).toBe(
+      false,
+    );
+    expect(matches("deleteEntry", remove, "apple")).toBe(false);
+  });
 });

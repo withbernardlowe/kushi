@@ -424,6 +424,18 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       expect(unwrap(await vault.readNote(notePath("專案/2026/a.md"))).text).toBe("內容");
     });
 
+    test("moving a file into .trash/ creates the folders, keeps its bytes, and the vault does not list it", async () => {
+      const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x0d, 0x0a, 0x20, 0xff, 0x00]);
+      const vault = await open({ name: "v", files: { "日記/圖.png": bytes, "a.md": "" } });
+      const version = unwrap(await vault.readVersion(notePath("日記/圖.png")));
+      const to = notePath(".trash/日記/圖.png");
+      unwrap(await vault.moveFile(notePath("日記/圖.png"), to, version));
+      expect(unwrap(await vault.readBytes(to))).toEqual(bytes);
+      expect(flatten(unwrap(await vault.listTree()))).toEqual(
+        ["folder 日記 日記", "file a.md a.md"].toSorted(),
+      );
+    });
+
     test.each([
       ["a file", "b.md"],
       ["a folder", "日記"],

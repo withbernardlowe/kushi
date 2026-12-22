@@ -595,6 +595,20 @@ describe("the full mirror, whatever both sides do in between", () => {
   });
 });
 
+test("a file moved into .trash/ is deleted on the server, which keeps it in its own trash", async () => {
+  const remote = createMemoryServerVault({ files: { "日記/想法.md": "想法", "a.md": "a" } });
+  const local = createMemoryLocalFolder({});
+  const { base } = await sync(local, remote, EMPTY_MIRROR_BASE);
+
+  await local.rename(path("日記/想法.md"), path(".trash/日記/想法.md"), base.files["日記/想法.md"]);
+  await sync(local, remote, base);
+
+  expect(await serverFiles(remote)).toEqual({ "a.md": "a" });
+  const trash = await remote.trash();
+  expect(trash._tag === "Ok" && trash.value.map((file) => file.path)).toEqual(["日記/想法.md"]);
+  expect(local.files()).toEqual({ "a.md": "a", ".trash/日記/想法.md": "想法" });
+});
+
 test("a sync counts only the files that differ between the two sides", async () => {
   const remote = createMemoryServerVault({ files: { "a.md": "a", "b.md": "b" } });
   const local = createMemoryLocalFolder({});

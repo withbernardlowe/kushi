@@ -12,8 +12,14 @@ import {
 } from "@kushi/core/sync/index.ts";
 import type { ReportEvent } from "@kushi/core/sync/protocol.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import type { Vault, VaultEntry, VaultFile } from "@kushi/core/core/vault/index.ts";
+import {
+  moveToTrash,
+  type Vault,
+  type VaultEntry,
+  type VaultFile,
+} from "@kushi/core/core/vault/index.ts";
 import type { RemoteVault } from "./remote-vault.ts";
+import { fileSystemVault } from "./file-system-vault.ts";
 import { localCopyAdapter } from "./local-copy.ts";
 import { readSyncState, removeLocalState } from "./local-copy-folder.ts";
 import { type RemoteStatus, StopSyncFailed } from "./remote-vault.ts";
@@ -179,6 +185,10 @@ const writeFile = async (folder: FileSystemDirectoryHandle, name: string, text: 
   await writable.close();
 };
 
+/** Resolves once `vault` has synced and no sync is running. */
+const synced = (vault: RemoteVault) =>
+  expect.poll(() => vault.remote.lastSynced() !== undefined && !vault.remote.syncing()).toBe(true);
+
 describe("the modification times (修改時間) a Local Copy lists", () => {
   /** A server whose clock the test sets, far from this device's, and which can be cut off. */
   const serverAt = (files: Record<string, string>) => {
@@ -191,10 +201,6 @@ describe("the modification times (修改時間) a Local Copy lists", () => {
     };
     return { state, memory, server };
   };
-  const synced = (vault: RemoteVault) =>
-    expect
-      .poll(() => vault.remote.lastSynced() !== undefined && !vault.remote.syncing())
-      .toBe(true);
 
   test("are the server's, not those of the files the sync wrote", async () => {
     const { state, memory, server } = serverAt({ "a.md": "甲", "日記/b.md": "乙" });
@@ -267,6 +273,119 @@ describe("the modification times (修改時間) a Local Copy lists", () => {
     expect(await timeOf(vault, "c.md")).toBeGreaterThanOrEqual(before);
     expect(await timeOf(vault, "新/d.md")).toBe(1000);
     return undefined;
+  });
+});
+
+describe("deleting while the first download goes on", () => {
+  /** What is at `raw` in `folder`, as text; undefined when nothing is. */
+  const textIn = async (folder: FileSystemDirectoryHandle, raw: string) => {
+    const read = await fileSystemVault(folder).readNote(notePath(raw));
+    return read._tag === "Ok" ? read.value.text : undefined;
+  };
+
+  const trashOn = async (server: ServerVault) => {
+    const read = await server.trash();
+    return read._tag === "Ok" ? read.value.map((file) => file.path) : panic("no trash", read.error);
+  };
+
+  const onServer = async (server: ServerVault) => {
+    const read = await server.list();
+    return read._tag === "Ok" ? read.value.entries.map((entry) => entry.path) : read.error;
+  };
+
+  /** A server whose `held` file does not come down until `release` lets it, or `cut` ends the sync. */
+  const holding = (files: Record<string, string>, held: string) => {
+    const memory = createMemoryServerVault({ files });
+    const { promise, resolve } = Promise.withResolvers<"go" | "cut">();
+    const state = { reachable: true };
+    const guarded =
+      <A extends unknown[], T>(call: (...args: A) => Promise<T>) =>
+      async (...args: A) =>
+        state.reachable ? call(...args) : err(new ServerUnreachable("offline"));
+    let first = true;
+    const server: ServerVault = {
+      ...memory,
+      list: guarded(memory.list),
+      changesSince: guarded(memory.changesSince),
+      deleteFile: guarded(memory.deleteFile),
+      deleteFolder: guarded(memory.deleteFolder),
+      read: guarded(async (path) => {
+        if (path === held && first) {
+          first = false;
+          if ((await promise) === "cut") return err(new ServerUnreachable("cut off"));
+        }
+        return memory.read(path);
+      }),
+    };
+    return { memory, server, state, release: () => resolve("go"), cut: () => resolve("cut") };
+  };
+
+  test("a file not down yet goes into both trashes, and does not come down", async () => {
+    const { memory, server, release } = holding({ "a.md": "甲", "工作/b.md": "乙" }, "a.md");
+    const folder = await newFolder();
+    const { vault } = open(folder, server);
+    await expect.poll(() => vault.remote.download?.()).toBeDefined();
+
+    expect((await moveToTrash(vault, notePath("工作/b.md")))._tag).toBe("Ok");
+    expect((await vault.removeEmptyFolder(notePath("工作")))._tag).toBe("Ok");
+
+    expect(await textIn(folder, ".trash/工作/b.md")).toBe("乙");
+    expect(await trashOn(memory)).toEqual(["工作/b.md"]);
+    release();
+    await synced(vault);
+    expect(await textIn(folder, "a.md")).toBe("甲");
+    expect(await textIn(folder, "工作/b.md")).toBeUndefined();
+    expect(await onServer(memory)).not.toContain("工作");
+  });
+
+  test("a file down already, the download then cut short, does not come back either", async () => {
+    const { memory, server, cut } = holding({ "a.md": "甲", "b.md": "乙" }, "b.md");
+    const folder = await newFolder();
+    const { vault } = open(folder, server);
+    await expect.poll(() => textIn(folder, "a.md")).toBe("甲");
+    cut();
+    await expect.poll(() => vault.remote.syncing()).toBe(false);
+
+    expect((await moveToTrash(vault, notePath("a.md")))._tag).toBe("Ok");
+
+    await synced(vault);
+    expect(await textIn(folder, "a.md")).toBeUndefined();
+    expect(await textIn(folder, ".trash/a.md")).toBe("甲");
+    expect(await trashOn(memory)).toEqual(["a.md"]);
+  });
+
+  test("with the server out of reach, neither is deleted, and it says so", async () => {
+    const { memory, server, state, cut } = holding({ "a.md": "甲", "b.md": "乙" }, "b.md");
+    const folder = await newFolder();
+    const { vault } = open(folder, server);
+    await expect.poll(() => textIn(folder, "a.md")).toBe("甲");
+    state.reachable = false;
+    cut();
+    await expect.poll(() => vault.remote.syncing()).toBe(false);
+
+    for (const raw of ["a.md", "b.md"]) {
+      expect(await moveToTrash(vault, notePath(raw))).toMatchObject({
+        error: { _tag: "VaultAccessFailed" },
+      });
+    }
+
+    expect(await textIn(folder, "a.md")).toBe("甲");
+    expect(await textIn(folder, ".trash/a.md")).toBeUndefined();
+    expect(await onServer(memory)).toEqual(["a.md", "b.md"]);
+  });
+
+  test("a folder another device put a file in meanwhile is not said to be deleted", async () => {
+    const { memory, server, release } = holding({ "a.md": "甲", "工作/b.md": "乙" }, "a.md");
+    const { vault } = open(await newFolder(), server);
+    await expect.poll(() => vault.remote.download?.()).toBeDefined();
+    await moveToTrash(vault, notePath("工作/b.md"));
+    await memory.create(notePath("工作/c.md"), encodeUtf8("丙"));
+
+    expect(await vault.removeEmptyFolder(notePath("工作"))).toMatchObject({
+      error: { _tag: "FolderNotEmpty" },
+    });
+    release();
+    await synced(vault);
   });
 });
 

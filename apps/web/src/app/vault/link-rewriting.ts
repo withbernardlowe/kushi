@@ -8,7 +8,6 @@
 import { filesAfterMoves, type VaultFiles } from "@kushi/core/core/links/index.ts";
 import {
   type CreateFolderError,
-  type FileVersion,
   isNote,
   type MoveError,
   type MoveFolderError,
@@ -28,52 +27,7 @@ import {
 import { type AsyncResult, err, gen, ok, type Result } from "@kushi/core/lib/result/index.ts";
 import type { ExtendedCapabilities, ServerMoveError } from "@kushi/core/sync/index.ts";
 import type { OpenNote } from "./open-notes.ts";
-
-/** How many notes are read at once: about 1.4 s for a vault of 4,000 notes (docs/research/2026-12-vault-file-discovery.md). */
-const READS_AT_ONCE = 16;
-
-/** A note as read before the move: at its path before the move. */
-type ReadNote = { readonly path: NotePath; readonly text: string; readonly version: FileVersion };
-
-/** The notes of a vault as read before a move. */
-type ReadNotes = {
-  readonly notes: readonly ReadNote[];
-  /** The notes that could not be read for a reason that may hold links (access lost), by path before the move. */
-  readonly unread: readonly NotePath[];
-};
-
-/**
- * Reads every note of `paths`, `READS_AT_ONCE` at a time, calling
- * `onRead` with how many are read so far. A note gone meanwhile has no
- * links left to rewrite, and one that is not UTF-8 is not a note Kushi can
- * open or write: both are left out. One the vault could not read (access
- * lost) is listed as unread, so the person learns its links were not
- * rewritten.
- */
-const readNotes = async (
-  vault: Vault,
-  paths: readonly NotePath[],
-  onRead: (read: number) => void,
-): Promise<ReadNotes> => {
-  const notes: ReadNote[] = [];
-  const unread: NotePath[] = [];
-  let next = 0;
-  let read = 0;
-  const reader = async () => {
-    while (next < paths.length) {
-      const path = paths[next];
-      next += 1;
-      if (path === undefined) continue;
-      const file = await vault.readNote(path);
-      if (file._tag === "Ok") notes.push({ path, ...file.value });
-      else if (file.error._tag === "VaultAccessFailed") unread.push(path);
-      read += 1;
-      onRead(read);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, paths.length) }, reader));
-  return { notes, unread };
-};
+import { type ReadNote, readNotes } from "./reading-notes.ts";
 
 /** How far a move with its links rewritten is: reading the notes, then writing the rewrites. */
 export type LinkProgress = {
@@ -196,7 +150,7 @@ export const moveRewritingLinks = async (
   const reading = (done: number) =>
     linked.onProgress({ stage: "reading", done, total: paths.length });
   reading(0);
-  const { notes, unread } = await readNotes(vault, paths, reading);
+  const { notes, unread } = await readNotes(vault, paths, { onRead: reading });
   const movingEditors = [...moves.keys()].flatMap((from) => {
     const editor = editorAt(from);
     return editor === undefined ? [] : [{ from, editor }];

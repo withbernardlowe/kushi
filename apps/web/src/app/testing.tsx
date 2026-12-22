@@ -5,6 +5,7 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
+import type { MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { createAppRouter } from "./router.tsx";
 import { storeSidebarView } from "./vault/sidebar-view.ts";
@@ -175,3 +176,27 @@ export const paletteRows = (): (string | null)[] =>
     document.querySelectorAll("dialog[open] [role=option] .quick-switcher-name"),
     (name) => name.textContent,
   );
+
+/** `vault`, with each read of a note, from `hold` on, held until the test lets them all go. */
+export const withHeldReads = (vault: MemoryVault) => {
+  const held: (() => void)[] = [];
+  let holding = false;
+  const heldVault: MemoryVault = {
+    ...vault,
+    readNote: async (path) => {
+      if (holding) await new Promise<void>((resolve) => held.push(resolve));
+      return vault.readNote(path);
+    },
+  };
+  return {
+    vault: heldVault,
+    hold: () => {
+      holding = true;
+    },
+    heldReads: () => held.length,
+    releaseReads: () => {
+      holding = false;
+      for (const release of held.splice(0)) release();
+    },
+  };
+};
