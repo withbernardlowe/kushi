@@ -12,8 +12,8 @@ export type MenuActions = {
   readonly newFolder: (folder: NotePath | undefined) => void;
   readonly rename: (path: NotePath) => void;
   readonly move: (path: NotePath) => void;
-  /** Asks before deleting the file at `path`. */
-  readonly deleteFile: (path: NotePath) => void;
+  /** Asks before deleting the file or folder at `path`. */
+  readonly deleteEntry: (path: NotePath) => void;
   /** Why renaming and moving are off now (`renamingOff`); undefined while they are not. */
   readonly renamingOff: string | undefined;
   /** Where the vault makes integration keys; absent when it makes none. */
@@ -24,7 +24,7 @@ export type MenuActions = {
  * The groups of the file tree's menu for `target`, in their fixed order
  * (Menu in docs/design-system.md):
  *
- * - a folder: 新增筆記、新增目錄 / 改名、搬移到…
+ * - a folder: 新增筆記、新增目錄 / 改名、搬移到… / 刪除
  * - a file: 改名、搬移到… / 刪除
  * - the blank space (the root): 新增筆記、新增目錄
  * - and last, on a Kushi server, a folder's or file's integration key.
@@ -49,16 +49,14 @@ export const menuGroups = (target: MenuTarget, actions: MenuActions): MenuGroup[
     { label: "搬移到…", off: actions.renamingOff, choose: () => actions.move(path) },
   ];
   const { newKey } = actions;
-  const deleting: MenuItem[] = folder
-    ? []
-    : [
-        {
-          label: "刪除",
-          shortcut: shortcutLabel("deleteEntry", platform()),
-          danger: true,
-          choose: () => actions.deleteFile(path),
-        },
-      ];
+  const deleting: MenuItem[] = [
+    {
+      label: "刪除",
+      shortcut: shortcutLabel("deleteEntry", platform()),
+      danger: true,
+      choose: () => actions.deleteEntry(path),
+    },
+  ];
   const integration: MenuItem[] =
     newKey === undefined
       ? []

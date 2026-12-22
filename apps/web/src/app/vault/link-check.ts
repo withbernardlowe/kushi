@@ -21,6 +21,8 @@ const findLinking = async (
   targets: ReadonlySet<NotePath>,
   signal: AbortSignal,
 ): Promise<readonly NotePath[]> => {
+  // An empty folder: nothing can link into it.
+  if (targets.size === 0) return [];
   const paths = files.targets
     .map((target) => target.path)
     .filter((path) => isNote(path) && !targets.has(path));
