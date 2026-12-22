@@ -113,6 +113,14 @@ export const recordKind = (body: string): RecordKind | undefined => {
   return kind === "flaky" || kind === "failed" ? kind : undefined;
 };
 
+/**
+ * The marker that opens a local observation (scripts/flaky/observe.ts). Not a
+ * CI record, so recordKind does not know it and it never counts towards the
+ * threshold: locally a failure may come from half-finished work, and one busy
+ * machine can fail the same test many times in an hour.
+ */
+export const LOCAL_MARKER = "<!-- kushi-flaky-record: local -->";
+
 /** How many lines of an error message the summary shows. */
 const MAX_ERROR_LINES = 40;
 
@@ -159,6 +167,9 @@ const record = (kind: RecordKind, tests: readonly RetriedTest[], run: RunInfo): 
  */
 const title = (fullName: string): string => `測試：${fullName} 偶爾失敗`;
 
+const ISSUE_FOOTER =
+  "CI 每遇到一次就在這裡留言記一筆（run 連結、branch、瀏覽器、錯誤訊息與截圖）。處理方式見 `docs/agents/testing.md` 的「測試偶爾失敗」。";
+
 const newIssue = (fullName: string, tests: readonly RetriedTest[], run: RunInfo): Action => ({
   _tag: "OpenIssue",
   title: title(fullName),
@@ -167,11 +178,83 @@ const newIssue = (fullName: string, tests: readonly RetriedTest[], run: RunInfo)
       testMarker(fullName),
       `CI 在 ${run.url} 發現這個測試不穩：第一次失敗，重試後才通過。`,
       `測試：\`${fullName}\``,
-      "CI 每遇到一次就在這裡留言記一筆（run 連結、branch、瀏覽器、錯誤訊息與截圖）。處理方式見 `docs/agents/testing.md` 的「測試偶爾失敗」。",
+      ISSUE_FOOTER,
     ].join("\n\n") + "\n",
   labels: ["needs-triage", "flaky"],
   comment: record("flaky", tests, run),
 });
+
+/**
+ * A test someone saw fail locally, that passed when run again alone.
+ *
+ * - `note`: why it seems unrelated to their change, and any clue they saw.
+ * - `changed`: the files their branch changes, to judge that by.
+ * - `finishedAt`, `load`: when the failing run ended, and the load then.
+ */
+export type Observation = {
+  readonly test: RetriedTest;
+  readonly note: string;
+  readonly branch: string;
+  readonly commit: string;
+  readonly changed: readonly string[];
+  readonly finishedAt: string;
+  readonly load: number | null;
+};
+
+/** How many changed files an observation lists. */
+const MAX_CHANGED = 20;
+
+const observationText = (seen: Observation): string =>
+  [
+    LOCAL_MARKER,
+    "本機遇到一次：`pnpm check` 失敗，單獨重跑後通過。這是開發途中的觀察，沒有深入排查，也不算進門檻。",
+    `> ${seen.note.trim().replaceAll("\n", "\n> ")}`,
+    [
+      `- 時間：${seen.finishedAt}`,
+      `- branch：\`${seen.branch}\``,
+      `- commit：\`${seen.commit}\``,
+      `- ${where(seen.test)}`,
+      `- load average：${seen.load?.toFixed(1) ?? "沒有紀錄"}`,
+      `- 當時改動的檔案：${
+        seen.changed.length === 0
+          ? "沒有"
+          : seen.changed
+              .slice(0, MAX_CHANGED)
+              .map((file) => `\`${file}\``)
+              .join("、") +
+            (seen.changed.length > MAX_CHANGED ? ` 等 ${seen.changed.length} 個` : "")
+      }`,
+    ].join("\n"),
+    codeBlock(seen.test.errors.map(cut).join("\n\n")),
+  ].join("\n\n") + "\n";
+
+/**
+ * Where a local observation goes: a comment on the test's issue, or a new
+ * issue when it has none. A closed issue stays closed and no label changes;
+ * only CI's records do that.
+ */
+export const decideObservation = (
+  seen: Observation,
+  issues: readonly FlakyIssue[],
+): Extract<Action, { _tag: "Comment" | "OpenIssue" }> => {
+  const { fullName } = seen.test;
+  const tracked = issueFor(fullName, issues);
+  if (tracked !== undefined)
+    return { _tag: "Comment", issue: tracked.number, body: observationText(seen) };
+  return {
+    _tag: "OpenIssue",
+    title: title(fullName),
+    body:
+      [
+        testMarker(fullName),
+        "有人在本機發現這個測試不穩：`pnpm check` 失敗，單獨重跑後通過。",
+        `測試：\`${fullName}\``,
+        ISSUE_FOOTER,
+      ].join("\n\n") + "\n",
+    labels: ["needs-triage", "flaky"],
+    comment: observationText(seen),
+  };
+};
 
 /** The tests grouped by full name, in the order they first appear. */
 const byName = (tests: readonly RetriedTest[]): Map<string, RetriedTest[]> => {
