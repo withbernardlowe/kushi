@@ -56,6 +56,8 @@ const groups = () =>
       Array.from(link.children, (part) => part.textContent).join("|"),
     ),
   ]);
+/** 搜尋, above the list: hovered, it takes the pointer off the list. */
+const search = () => page.getByRole("button", { name: /^搜尋/ });
 /** The times that can be seen: one only a screen reader gets is drawn a pixel wide. */
 const timesSeen = () =>
   rows().flatMap((link) => {
@@ -89,19 +91,28 @@ describe("the note list in the sidebar", () => {
   test("a row shows its time only while the pointer is on it", async () => {
     await open("/n/年中.md", vaultWith(EVERY_GROUP));
     await expect.element(row("年中")).toHaveAttribute("aria-current", "page");
-    await userEvent.hover(page.getByRole("button", { name: /^搜尋/ }));
+    await userEvent.hover(search());
     await expect.poll(timesSeen).toEqual([]);
     await userEvent.hover(row("這週"));
     await expect.poll(timesSeen).toEqual(["12/8"]);
-    await userEvent.hover(page.getByRole("button", { name: /^搜尋/ }));
+    await userEvent.hover(search());
+    await expect.poll(timesSeen).toEqual([]);
+  });
+
+  test("a note opened with a click hides its time again once the pointer leaves", async () => {
+    await open("/", vaultWith(EVERY_GROUP));
+    await userEvent.click(row("這週"));
+    await expect.element(row("這週")).toHaveAttribute("aria-current", "page");
+    await expect.poll(timesSeen).toEqual(["12/8"]);
+    await userEvent.hover(search());
     await expect.poll(timesSeen).toEqual([]);
   });
 
   test("a row moved to from the keyboard shows its time", async () => {
     await open("/", vaultWith(EVERY_GROUP));
     await expect.poll(names).toHaveLength(6);
-    await userEvent.hover(page.getByRole("button", { name: /^搜尋/ }));
-    page.getByRole("button", { name: /^搜尋/ }).element().focus();
+    await userEvent.hover(search());
+    search().element().focus();
     await userEvent.keyboard("{Tab}");
     await expect.poll(timesSeen).toEqual(["10 分鐘"]);
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
@@ -288,7 +299,7 @@ describe("the keyboard", () => {
   test("the list is one Tab stop, moved in with ↑ ↓ Home End, Enter opening the note", async () => {
     const { router } = await open("/", vaultWith(EVERY_GROUP));
     await expect.poll(names).toHaveLength(6);
-    page.getByRole("button", { name: /^搜尋/ }).element().focus();
+    search().element().focus();
     await userEvent.keyboard("{Tab}");
     await expect.element(row("導航模式")).toHaveFocus();
     await userEvent.keyboard("{ArrowUp}");

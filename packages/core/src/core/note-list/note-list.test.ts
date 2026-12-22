@@ -109,6 +109,8 @@ describe("the groups", () => {
   test("yesterday on the 1st of a month or a year is the last day of the one before", () => {
     const files = [file("除夕.md", new Date(2026, 11, 31, 0, 0))];
     expect(groupsOf(files, new Date(2027, 0, 1, 9, 0))).toEqual([["昨天", ["除夕.md"]]]);
+    const monthEnd = [file("月底.md", new Date(2026, 10, 30, 0, 0))];
+    expect(groupsOf(monthEnd, new Date(2026, 11, 1, 9, 0))).toEqual([["昨天", ["月底.md"]]]);
   });
 
   test("the past 7 days are the 7 calendar days before today, whatever the time now", () => {
