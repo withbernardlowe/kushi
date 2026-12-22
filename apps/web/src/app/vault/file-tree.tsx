@@ -276,7 +276,11 @@ const NOTHING_LISTED: readonly VaultEntry[] = [];
  * (`VaultListing`), with the `folders` open that the shell keeps while the
  * note list shows instead (`useExpandedFolders`).
  */
-export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
+export const FileTree = (props: {
+  readonly folders: ExpandedFolders;
+  /** `from`, a file or a folder, moved to `to` from the tree, even if it no longer shows by then. */
+  readonly onMoved: (from: NotePath, to: NotePath) => void;
+}) => {
   const { expanded, toggle, expand, moved: foldersMoved } = props.folders;
   const vault = useVault();
   const listing = useVaultListing();
@@ -360,7 +364,10 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
   };
 
   /** Once `from` has moved to `to`: a folder open there stays open, with the folders in it. */
-  const keepOpen = (from: NotePath, to: NotePath) => () => foldersMoved(from, to);
+  const followMove = (from: NotePath, to: NotePath) => {
+    foldersMoved(from, to);
+    props.onMoved(from, to);
+  };
 
   /**
    * Ends renaming `from`: to `name` (undefined to leave it as it is). Ended
@@ -372,7 +379,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
     // Under its new name, the row is on screen once the vault is listed again.
     if (refocus) focusNext.current = to;
     if (to === from) return;
-    void moveEntry(from, to, keepOpen(from, to)).then((moved) => {
+    void moveEntry(from, to, () => followMove(from, to)).then((moved) => {
       if (moved || !refocus) return;
       focusNext.current = undefined;
       focusRow(from);
@@ -448,7 +455,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
    * the folders above it open, so its row is on screen, and focus goes there.
    */
   const revealMoved = (from: NotePath, to: NotePath) => {
-    keepOpen(from, to)();
+    followMove(from, to);
     focusNext.current = to;
     expand(foldersAbove(to));
   };
