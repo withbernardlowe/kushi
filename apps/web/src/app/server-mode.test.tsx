@@ -441,10 +441,11 @@ describe("changes another device makes (即時推送)", () => {
       Array.from(document.querySelectorAll(".note-list-name"), (name) => name.textContent);
     await expect.poll(names).toHaveLength(2);
 
-    await writeOnOtherDevice(server, "a.md", "# 甲\n在手機寫的\n", "清單");
-    await expect.poll(names).toEqual(["a", "b"]);
+    // Listed by name while their times are the same: b goes first, so each write changes the order.
     await writeOnOtherDevice(server, "b.md", "# 乙\n在手機寫的\n", "清單");
     await expect.poll(names).toEqual(["b", "a"]);
+    await writeOnOtherDevice(server, "a.md", "# 甲\n在手機寫的\n", "清單");
+    await expect.poll(names).toEqual(["a", "b"]);
   });
 
   test("the open note shows what another device wrote", async () => {
