@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { type CommandName, commandTitle, shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
@@ -7,8 +7,8 @@ import { MenuList, type MenuListItem } from "./menu-list.tsx";
 import { usePhoneLayout } from "./phone-layout.ts";
 import { useMenuButton } from "./use-menu-button.ts";
 
-/** A command as a menu item. */
-type CommandItem = MenuListItem & { readonly run?: () => void };
+/** A menu item and what it does: a command, or another action. */
+type ActionItem = MenuListItem & { readonly run?: () => void };
 
 /**
  * A menu button: a button and the Menu it opens (docs/design-system.md),
@@ -24,6 +24,10 @@ export const MenuButton = (props: {
   /** The commands listed, in groups, in this order, where they have an action. */
   readonly commands: readonly (readonly CommandName[])[];
   readonly actions: CommandActions;
+  /** Items that are no commands, in a group of their own after the commands. */
+  readonly more?: readonly ActionItem[];
+  /** The button, for who opens something else from an item: the focus goes back to it. */
+  readonly buttonRef?: RefObject<HTMLButtonElement | null>;
   /** The button's class. */
   readonly className: string;
   /** The menu's class, besides `menu`: where it opens, for one. */
@@ -41,13 +45,14 @@ export const MenuButton = (props: {
   const { close, buttonProps, menuProps } = useMenuButton();
   const phone = usePhoneLayout();
   const inSheet = phone && props.sheetTitle !== undefined;
-  const button = useRef<HTMLButtonElement>(null);
+  const ownRef = useRef<HTMLButtonElement>(null);
+  const button = props.buttonRef ?? ownRef;
   const [sheetOpen, setSheetOpen] = useState(false);
   // Out of the phone layout with the sheet open: it is gone, and stays gone when back.
   if (sheetOpen && !inSheet) setSheetOpen(false);
 
   /** The item for `command`; none when it is not there now. */
-  const itemOf = (command: CommandName): CommandItem[] => {
+  const itemOf = (command: CommandName): ActionItem[] => {
     const action = props.actions[command];
     if (action === undefined) return [];
     return [
@@ -59,7 +64,10 @@ export const MenuButton = (props: {
     ];
   };
 
-  const groups = props.commands.map((group) => group.flatMap((command) => itemOf(command)));
+  const groups = [
+    ...props.commands.map((group) => group.flatMap((command) => itemOf(command))),
+    props.more ?? [],
+  ];
   return (
     <>
       <button
