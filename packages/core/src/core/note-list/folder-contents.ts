@@ -8,6 +8,8 @@ export type FolderContentsOptions = {
   readonly folders: readonly NotePath[];
   /** The folder to look in. */
   readonly folder: NotePath;
+  /** How many files to have at most, notes before the others; every file when undefined. */
+  readonly limit?: number | undefined;
 };
 
 /** What is right in a folder, nothing further down. */
@@ -18,6 +20,8 @@ export type FolderContents = {
   readonly notes: readonly NotePath[];
   /** The files that are not notes (images, PDFs), in the file tree's order. */
   readonly otherFiles: readonly NotePath[];
+  /** How many files the limit left out. */
+  readonly leftOut: { readonly notes: number; readonly otherFiles: number };
 };
 
 /**
@@ -29,18 +33,27 @@ export const folderContents = ({
   files,
   folders,
   folder,
+  limit = Number.POSITIVE_INFINITY,
 }: FolderContentsOptions): FolderContents | undefined => {
   if (!folders.includes(folder)) return undefined;
   const here = files.filter(({ path }) => folderOf(path) === folder && !isInDotEntry(path));
+  const notes = here
+    .filter(({ path }) => isNote(path))
+    .toSorted(byLastModified)
+    .map(({ path }) => path);
+  const otherFiles = here
+    .map(({ path }) => path)
+    .filter((path) => !isNote(path))
+    .toSorted(compareNames);
+  const listedNotes = notes.slice(0, limit);
+  const listedOthers = otherFiles.slice(0, limit - listedNotes.length);
   return {
     subfolders: subfoldersOf(folders, folder),
-    notes: here
-      .filter(({ path }) => isNote(path))
-      .toSorted(byLastModified)
-      .map(({ path }) => path),
-    otherFiles: here
-      .map(({ path }) => path)
-      .filter((path) => !isNote(path))
-      .toSorted(compareNames),
+    notes: listedNotes,
+    otherFiles: listedOthers,
+    leftOut: {
+      notes: notes.length - listedNotes.length,
+      otherFiles: otherFiles.length - listedOthers.length,
+    },
   };
 };

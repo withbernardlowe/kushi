@@ -1,16 +1,20 @@
 import { Link } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { folderContents } from "@kushi/core/core/note-list/index.ts";
+import { type FolderContents, folderContents } from "@kushi/core/core/note-list/index.ts";
 import { nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
 
+/** The most notes and other files the menu lists; folders do not count. */
+const MOST_FILES = 30;
+
 /**
  * What the menu of a folder in the breadcrumb shows (Menu in
  * docs/design-system.md): what is right in `folder`, under a line saying so:
  * its folders, its notes, last modified first, then its other files, which
- * cannot be opened. It follows the vault as it is listed again. Rendered
+ * cannot be opened. With more files than it lists, a last row says how many
+ * and goes on to the file tree. It follows the vault as it is listed again. Rendered
  * only while the menu is open.
  */
 export const FolderMenu = (props: {
@@ -19,6 +23,8 @@ export const FolderMenu = (props: {
   readonly current: NotePath;
   /** A note was chosen; its link opens it. */
   readonly onChoose: () => void;
+  /** The last row was chosen: the rest of the files in `folder`, the one listed, are wanted. */
+  readonly onBrowse: (folder: NotePath) => void;
 }) => {
   const { folder } = props;
   const listing = useVaultListing();
@@ -28,7 +34,8 @@ export const FolderMenu = (props: {
   const contents =
     files === undefined || folders === undefined
       ? undefined
-      : folderContents({ files, folders, folder });
+      : folderContents({ files, folders, folder, limit: MOST_FILES });
+  const left = contents === undefined ? undefined : leftOutLabel(contents.leftOut);
   const menu = useRef<HTMLDivElement>(null);
   /** The item that has the focus, or had it when it was taken away. */
   const focused = useRef<Element | undefined>(undefined);
@@ -98,7 +105,23 @@ export const FolderMenu = (props: {
             <FileName name={nameOf(file)} />
           </button>
         ))}
+        {left !== undefined && (
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => props.onBrowse(folder)}
+          >
+            {left}
+          </button>
+        )}
       </div>
     </>
   );
+};
+
+/** What the last row says of the files the menu does not list; undefined when it lists them all. */
+const leftOutLabel = ({ notes, otherFiles }: FolderContents["leftOut"]): string | undefined => {
+  if (otherFiles > 0) return `還有 ${notes + otherFiles} 個檔案`;
+  return notes > 0 ? `還有 ${notes} 篇` : undefined;
 };

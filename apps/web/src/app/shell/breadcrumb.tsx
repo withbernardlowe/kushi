@@ -31,6 +31,7 @@ const BreadcrumbFolder = (props: {
   readonly folder: NotePath;
   /** The note open now. */
   readonly current: NotePath;
+  readonly onBrowse: (folder: NotePath) => void;
 }) => {
   const name = nameOf(props.folder);
   const menuId = useId();
@@ -98,6 +99,11 @@ const BreadcrumbFolder = (props: {
             folder={props.folder}
             current={props.current}
             onChoose={() => menu.current?.hidePopover()}
+            onBrowse={(folder) => {
+              // Closing gives the focus back to the button, so it comes first.
+              menu.current?.hidePopover();
+              props.onBrowse(folder);
+            }}
           />
         )}
       </div>
@@ -119,7 +125,10 @@ const backToStart = (event: FocusEvent<HTMLElement>) => {
  * text. Before a note is picked, the vault's name; on the activity log,
  * 活動紀錄.
  */
-export const Breadcrumb = () => {
+export const Breadcrumb = (props: {
+  /** The rest of what is in a folder is wanted: shows it in the file tree. */
+  readonly onBrowse: (folder: NotePath) => void;
+}) => {
   const vault = useVault();
   const { _splat: raw } = useParams({ strict: false });
   const onActivity = useMatch({ from: "/activity", shouldThrow: false }) !== undefined;
@@ -136,7 +145,7 @@ export const Breadcrumb = () => {
       <ol role="list" className="breadcrumb-path" title={path} onBlur={backToStart}>
         {foldersAbove(path).map((folder) => (
           <li key={folder}>
-            <BreadcrumbFolder folder={folder} current={path} />
+            <BreadcrumbFolder folder={folder} current={path} onBrowse={props.onBrowse} />
             <span className="breadcrumb-separator" aria-hidden="true">
               {" / "}
             </span>
