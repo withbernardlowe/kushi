@@ -31,7 +31,7 @@ export type RemoteView = {
   /** The folder on this computer the vault syncs to, by name; undefined when none. */
   readonly localFolder?: string;
   /** Whether the first sync with that folder is still to be done; renaming waits for it. */
-  readonly firstSync?: boolean;
+  readonly firstSyncPending?: boolean;
   /** How far the first download into that folder has gone, while it goes on. */
   readonly download?: Progress;
   /** How far a sync after the first has gone, while it goes on. */
@@ -98,7 +98,7 @@ export const useRemoteStatus = (vault: Vault): RemoteView | undefined => {
     setOfflineAccess: remote.setOfflineAccess,
     ...(remote.syncToFolder === undefined ? {} : { syncToFolder: remote.syncToFolder }),
     ...(remote.localFolder === undefined ? {} : { localFolder: remote.localFolder }),
-    ...(remote.firstSyncDone?.() === false ? { firstSync: true } : {}),
+    ...(remote.firstSyncDone?.() === false ? { firstSyncPending: true } : {}),
     ...(download === undefined ? {} : { download }),
     ...(transfer === undefined ? {} : { transfer }),
     ...(remote.needsPermission?.() === true ? { needsPermission: true } : {}),
@@ -133,7 +133,7 @@ export const renamingOff = (
 ): string | undefined => {
   if (remote === undefined) return undefined;
   if (!remote.online) return OFFLINE_RENAME;
-  if (remote.firstSync === true) return FIRST_SYNC_RENAME;
+  if (remote.firstSyncPending === true) return FIRST_SYNC_RENAME;
   const at = path?.normalize("NFC");
   const unsynced = (remote.unsynced ?? []).map((file) => file.path);
   if (at === undefined) return undefined;

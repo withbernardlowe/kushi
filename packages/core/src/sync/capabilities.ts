@@ -46,11 +46,15 @@ export type ExtendedCapabilities = {
   /**
    * Renames or moves a note, an attachment or a folder and rewrites the
    * links the move changes in every note (ADR 0009), all on the server in
-   * one transaction (伺服器端改名並改寫連結).
+   * one transaction (伺服器端改名並改寫連結). `beforeMove` is called at most
+   * once, as late as it can be with what it writes still sent before the
+   * move: the editors on what moves stop writing then. A rename refused
+   * right away does not call it.
    */
   readonly renameWithLinks: (
     from: NotePath,
     to: NotePath,
+    beforeMove?: () => Promise<void>,
   ) => AsyncResult<Relinked, ServerMoveError>;
   /**
    * Hands the file at `path` to the vault's own trash (垃圾桶), from which it

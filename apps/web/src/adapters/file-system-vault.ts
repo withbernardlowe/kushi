@@ -154,8 +154,7 @@ const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
     return { file, bytes: new Uint8Array(buffer) };
   });
 
-/** A file's modification time and size in bytes: either changes when something writes it. */
-/** The version of a file last modified at `modified` (ms), `size` bytes long. */
+/** A file's version: its modification time (ms) and size in bytes; either changes when something writes it. */
 export const versionAt = (modified: number, size: number): FileVersion => ({
   token: `${modified}:${size}`,
 });

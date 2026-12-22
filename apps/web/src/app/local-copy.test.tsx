@@ -1192,6 +1192,26 @@ describe("renaming and moving, with a folder on the computer", () => {
       .not.toHaveAttribute("aria-disabled");
   });
 
+  test("a note linking to it unsynced, it is not renamed, the notice naming that note", async () => {
+    const server = newServer(linked(), {
+      limits: { note: 100, attachment: 100, unhashedUpload: 100 },
+    });
+    const device = await newDevice();
+    await signIn(server, device);
+    await syncToFolderAndSettle();
+    await writeAt(device.folder, "長.md", `見 [[a]]\n${"長".repeat(100)}`);
+    await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
+
+    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
+    await userEvent.keyboard("甲{Enter}");
+
+    await expect
+      .poll(noticeText, SYNCED)
+      .toContain("「長」裡有要更新的連結，但還沒同步到伺服器，「a」沒有改名。");
+    expect(await filesOn(server)).toContain("a.md");
+  });
+
   test("an unsynced file, and a folder with one in it, cannot be renamed, saying why; others can", async () => {
     const server = newServer(linked(), {
       limits: { note: 1000, attachment: 5, unhashedUpload: 5 },

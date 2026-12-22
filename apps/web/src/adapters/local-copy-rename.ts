@@ -14,11 +14,13 @@ import {
   type NotePath,
   parseNotePath,
 } from "@kushi/core/core/vault/index.ts";
+import { type AsyncResult, fromPromise, gen } from "@kushi/core/lib/result/index.ts";
 import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   type ContentHash,
   type ListEntry,
+  LOCAL_STATE_FOLDER,
   type LocalFolder,
   redoRelinks,
   type Relink,
@@ -46,6 +48,15 @@ export const spelledAs = (entries: readonly ListEntry[]): ((path: NotePath) => N
   };
   return spell;
 };
+
+/** This computer refuses a file or folder by that name. */
+export class CannotTakeName {
+  readonly _tag = "CannotTakeName";
+  constructor(
+    readonly name: string,
+    readonly cause: unknown,
+  ) {}
+}
 
 /** A move in the folder, its paths in NFC. */
 export type FolderMove = { readonly from: NotePath; readonly to: NotePath };
@@ -91,9 +102,38 @@ export const moveInFolder = async (
   const out = await local.rename(from, aside, hash);
   if (out._tag === "Err") return out;
   const moved = await local.rename(aside, to, hash);
-  if (moved._tag === "Err") await local.rename(aside, from, hash);
-  return moved;
+  if (moved._tag === "Ok") return moved;
+  // Failing to go back too, the file keeps the name in between, which the next sync sends as a new one.
+  const back = await local.rename(aside, from, hash);
+  return back._tag === "Err" ? back : moved;
 };
+
+/**
+ * Whether this computer can have a file or folder named `name`: tried on an
+ * empty file in the folder's own state, as only the browser knows which
+ * names it and the system refuse.
+ */
+export const canHoldName = (
+  folder: FileSystemDirectoryHandle,
+  name: string,
+): AsyncResult<void, CannotTakeName> =>
+  gen(async function* () {
+    const refused = (cause: unknown) => new CannotTakeName(name, cause);
+    const tried = `name-${crypto.randomUUID()}`;
+    const state = yield* await fromPromise(async () => {
+      let at = folder;
+      for (const segment of LOCAL_STATE_FOLDER.split("/")) {
+        at = await at.getDirectoryHandle(segment, { create: true });
+      }
+      return at;
+    }, refused);
+    const made = await fromPromise(async () => {
+      const inside = await state.getDirectoryHandle(tried, { create: true });
+      await inside.getFileHandle(name, { create: true });
+    }, refused);
+    yield* await fromPromise(() => state.removeEntry(tried, { recursive: true }), refused);
+    return yield* made;
+  });
 
 /** Where the note at `after`, its path once `plan` was made, was before. */
 const pathBefore = (plan: MovePlan, after: NotePath): NotePath =>
@@ -146,10 +186,18 @@ const RENAMES_KEPT = 16;
  */
 export type RenamedNotes = {
   /**
-   * Remembers a rename: `plan`, the notes whose links it `rewrote`, and what
-   * each file was before it (`hashes`, by path in NFC).
+   * Remembers a rename: `plan`, the notes whose links the server rewrote
+   * (`rewritten`), those now so in the folder (`rewrote`, by path in NFC),
+   * and what each file was before it (`hashes`). A note the server rewrote
+   * on another device's change is not remembered: a save would write over
+   * that change.
    */
-  readonly remember: (plan: MovePlan, rewrote: readonly RewrittenNote[], hashes: HashCache) => void;
+  readonly remember: (
+    plan: MovePlan,
+    rewritten: readonly RewrittenNote[],
+    rewrote: Readonly<Record<string, ContentHash>>,
+    hashes: HashCache,
+  ) => void;
   /**
    * What the renames made of the note now at `path` since `version`: its
    * content's hash after the last, and their rewrites, oldest first;
@@ -165,11 +213,16 @@ export const createRenamedNotes = (): RenamedNotes => {
   const notes = new Map<string, Renamed>();
   let turn = 0;
   return {
-    remember: (plan, rewrote, hashes) => {
+    remember: (plan, rewritten, rewrote, hashes) => {
       turn += 1;
-      const hashAfter = new Map(rewrote.map(({ path, hash }) => [path, hash]));
+      const paths = rewritten.map(({ path }) => path);
+      const changedThere = new Set(paths.filter((path) => rewrote[nfc(path)] === undefined));
       const before = new Map([...plan.moves].map(([from, to]) => [to, from]));
-      const touched = new Set([...hashAfter.keys(), ...plan.moves.values()].filter(isNote));
+      const touched = new Set(
+        [...paths, ...plan.moves.values()].filter(
+          (path) => isNote(path) && !changedThere.has(path),
+        ),
+      );
       const next = [...touched].flatMap((after): [string, Renamed][] => {
         const path = before.get(after) ?? after;
         const was = hashes.get(nfc(path));
@@ -182,7 +235,7 @@ export const createRenamedNotes = (): RenamedNotes => {
           ),
         );
         since.set(versionAt(was.modified, was.size).token, [relink]);
-        return [[nfc(after), { hash: hashAfter.get(after) ?? was.hash, since, turn }]];
+        return [[nfc(after), { hash: rewrote[nfc(after)] ?? was.hash, since, turn }]];
       });
       for (const from of plan.moves.keys()) notes.delete(nfc(from));
       for (const [path, renamed] of notes) {

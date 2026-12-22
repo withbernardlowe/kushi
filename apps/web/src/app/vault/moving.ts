@@ -9,6 +9,7 @@ import { vaultFilesOf } from "@kushi/core/core/links/index.ts";
 import {
   folderAt,
   folderOf,
+  isWithin,
   type CreateFolderError,
   type MoveError,
   moveFolder,
@@ -23,6 +24,8 @@ import {
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
+import { CannotTakeName } from "../../adapters/local-copy-rename.ts";
+import { NotOnServer } from "../../adapters/local-copy.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import {
   type LinkProgress,
@@ -38,6 +41,16 @@ import { useVaultListing } from "./vault-listing.ts";
 /** A file's or folder's name as notices say it: a note's without `.md`, anything else's whole. */
 export const shownName = (path: NotePath): string => withoutNoteExtension(nameOf(path));
 
+/** Why a Local Copy refused to move `from`, when `cause` says; empty when it does not. */
+const whyRefused = (from: NotePath, cause: unknown): string => {
+  if (cause instanceof CannotTakeName) return "這台電腦不能用這個名稱，";
+  if (!(cause instanceof NotOnServer)) return "";
+  const name = shownName(cause.path);
+  return isWithin(cause.path, from)
+    ? `「${name}」沒有同步到伺服器，`
+    : `「${name}」裡有要更新的連結，但還沒同步到伺服器，`;
+};
+
 /** Says why the file at `from` was not moved to `to`; it stays until closed. */
 const showNotMoved = (
   notices: Notices,
@@ -50,7 +63,7 @@ const showNotMoved = (
     AlreadyExists: (): string => `已經有「${shownName(to)}」，`,
     FileNotFound: () => "它已經不在原來的位置，",
     ChangedOutside: () => "它一直在別的地方被改，",
-    VaultAccessFailed: () => "",
+    VaultAccessFailed: ({ cause }) => whyRefused(from, cause),
   });
   notices.show({
     key,
@@ -209,7 +222,7 @@ export const useMoveEntry = (): ((
         : await moveOnServerRewritingLinks({
             files,
             moves,
-            renameWithLinks: () => renameWithLinks(from, to),
+            renameWithLinks: (beforeMove) => renameWithLinks(from, to, beforeMove),
             editorAt: openNotes.get,
           });
     switch (result._tag) {

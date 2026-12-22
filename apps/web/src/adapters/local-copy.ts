@@ -23,6 +23,7 @@ import {
   isNote,
   isWithin,
   movedAlong,
+  nameOf,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -81,7 +82,9 @@ import { type DeviceSetting, Offline, treeOf } from "./kushi-server-vault.ts";
 import { reportQueue } from "./report-queue.ts";
 import { readHashCache, readSyncState, writeSyncState } from "./local-copy-folder.ts";
 import {
+  canHoldName,
   createRenamedNotes,
+  type FolderMove,
   hashesAfterMove,
   moveInFolder,
   nfc,
@@ -210,9 +213,9 @@ const moveFailed = (
  * has changes that are not: the server cannot rename it, nor rewrite those
  * links, so nothing is renamed.
  */
-class NotOnServer {
+export class NotOnServer {
   readonly _tag = "NotOnServer";
-  constructor(readonly path: string) {}
+  constructor(readonly path: NotePath) {}
 }
 
 /** Every path in `entries`, nested, as a flat list. */
@@ -746,7 +749,7 @@ export const localCopyAdapter = (
     plan: MovePlan,
     from: NotePath,
     report: MirrorReport,
-  ): Promise<string | undefined> => {
+  ): Promise<NotePath | undefined> => {
     const names = namesAMoveChanges(plan);
     const unsent = new Set<string>([
       ...report.unsynced.map((file) => file.path),
@@ -776,12 +779,11 @@ export const localCopyAdapter = (
    */
   const followMove = async (
     opened: LocalFolder,
-    move: { readonly from: NotePath; readonly to: NotePath },
+    move: FolderMove,
     hash: ContentHash | undefined,
     plan: MovePlan,
     rewritten: readonly RewrittenNote[],
   ): Promise<void> => {
-    renamedNotes.remember(plan, rewritten, lastSync.hashes);
     const kept = await readSyncState(folder);
     const moved = await moveInFolder(opened, move, hash);
     if (kept._tag === "Err" || moved._tag === "Err") return;
@@ -791,7 +793,9 @@ export const localCopyAdapter = (
       ...next,
       base: { ...next.base, files: { ...next.base.files, ...rewrote } },
     };
-    await writeSyncState(folder, after);
+    renamedNotes.remember(plan, rewritten, rewrote, lastSync.hashes);
+    // Not kept, the next sync goes by the state from before, and keeps both where it cannot tell.
+    if ((await writeSyncState(folder, after))._tag === "Err") return;
     lastSync = { ...after, hashes: hashesAfterMove(lastSync.hashes, move) };
   };
 
@@ -833,6 +837,10 @@ export const localCopyAdapter = (
       if (unsent !== undefined) {
         return yield* fail(new VaultAccessFailed(new NotOnServer(unsent)));
       }
+      yield* mapError(
+        await canHoldName(folder, nameOf(to)),
+        (error) => new VaultAccessFailed(error),
+      );
       const moved = await server.move(spell(from), spell(to), { links: "rewrite" });
       if (moved._tag === "Err") {
         if (moved.error._tag === "ServerUnreachable") lostServer();
@@ -850,16 +858,23 @@ export const localCopyAdapter = (
 
   /**
    * Renames or moves on the server, and the folder with it (ADR 0011). Takes
-   * the sync's turn: one asked for meanwhile runs after.
+   * the sync's turn: one asked for meanwhile runs after. `beforeMove` is
+   * called once the sync going on, maybe a long one, is over: what it writes
+   * is sent first.
    */
   const renameWithLinks = async (
     from: NotePath,
     to: NotePath,
+    beforeMove?: () => Promise<void>,
   ): AsyncResult<Relinked, ServerMoveError> => {
     // Before waiting for the sync going on: the first may go on for long.
     if (!online || downloading || stopped) return err(new VaultAccessFailed(new Offline()));
     if (running !== undefined) {
       await running;
+      return renameWithLinks(from, to, beforeMove);
+    }
+    if (beforeMove !== undefined) {
+      await beforeMove();
       return renameWithLinks(from, to);
     }
     const { promise: moved, resolve } = Promise.withResolvers<boolean>();

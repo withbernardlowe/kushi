@@ -1,7 +1,7 @@
 // Renaming and moving in a Local Copy (本機副本): the server does it, links
 // rewritten, and the folder follows, over a folder in the origin private
 // file system and a memory server.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
@@ -57,6 +57,8 @@ const open = (
     vault,
     watch: capabilities.watch ?? panic("no watch"),
     rename: (from: string, to: string) => rename(notePath(from), notePath(to)),
+    renameHolding: (from: string, to: string, hold: () => Promise<void>) =>
+      rename(notePath(from), notePath(to), hold),
   };
 };
 
@@ -347,6 +349,63 @@ describe("a note open while it is renamed, or what it links to is", () => {
     expect(await read).toMatchObject({ value: { text: "乙" } });
     expect(await textsIn(folder)).toEqual({ "a.md": "又見 [[c]]\n", "c.md": "乙" });
   });
+
+  test("another device's change just before the server renamed is not written over", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "見 [[b]]\n", "b.md": "乙" } });
+    const server: ServerVault = {
+      ...memory,
+      move: async (...args) => {
+        const read = await memory.read(notePath("a.md"));
+        if (read._tag === "Err") return panic("a.md is not on the server");
+        await memory.write(
+          notePath("a.md"),
+          encodeUtf8("見 [[b]]\n手機加的\n"),
+          read.value.version,
+        );
+        return memory.move(...args);
+      },
+    };
+    const folder = await newFolder();
+    const { vault, rename } = await openSynced(folder, server);
+    const { version } = await readNote(vault, "a.md");
+    expect((await rename("b.md", "c.md"))._tag).toBe("Ok");
+
+    const written = await vault.writeNote(notePath("a.md"), "又見 [[c]]\n", version);
+
+    expect(written).toMatchObject({ error: { _tag: "ChangedOutside" } });
+    expect((await textsIn(folder))["a.md"]).toBe("見 [[c]]\n手機加的\n");
+    return undefined;
+  });
+
+  test("its editor stops writing only once the sync going on is over, and what it had is sent", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const go = Promise.withResolvers<void>();
+    const server: ServerVault = {
+      ...memory,
+      create: async (...args) => {
+        await go.promise;
+        return memory.create(...args);
+      },
+    };
+    const folder = await newFolder();
+    const { vault, renameHolding } = await openSynced(folder, server);
+    const { version } = await readNote(vault, "a.md");
+    await vault.createNote(notePath("大.md"), "很久才送完");
+    vault.remote.retryNow?.();
+    await expect.poll(() => vault.remote.syncing()).toBe(true);
+    let held = false;
+    const renamed = renameHolding("a.md", "b.md", async () => {
+      held = true;
+      await vault.writeNote(notePath("a.md"), "甲，改過", version);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(held).toBe(false);
+    go.resolve();
+
+    expect((await renamed)._tag).toBe("Ok");
+    expect(held).toBe(true);
+    expect((await textsOn(memory))["b.md"]).toBe("甲，改過");
+  });
 });
 
 describe("a rename that cannot be made leaves the folder and the server as they were", () => {
@@ -409,6 +468,29 @@ describe("a rename that cannot be made leaves the folder and the server as they 
     go.resolve();
     await synced(vault);
     expect(vault.remote.firstSyncDone?.()).toBe(true);
+    expect(await textsOn(memory)).toEqual(files);
+  });
+
+  test("a name this computer cannot hold", async () => {
+    const memory = createMemoryServerVault({ files });
+    const folder = await newFolder();
+    const { rename } = await openSynced(folder, memory);
+    // As Chrome refuses a name the system does not allow, outside the origin private file system.
+    // oxlint-disable-next-line typescript/unbound-method -- called below on the handle it is asked of
+    const { getFileHandle } = FileSystemDirectoryHandle.prototype;
+    const spy = vi
+      .spyOn(FileSystemDirectoryHandle.prototype, "getFileHandle")
+      .mockImplementation(async function (this: FileSystemDirectoryHandle, name, options) {
+        return name.includes("?") && options?.create === true
+          ? Promise.reject(new TypeError("Name is not allowed."))
+          : getFileHandle.call(this, name, options);
+      });
+
+    const renamed = await rename("b.md", "真的?.md");
+    spy.mockRestore();
+
+    expect(renamed).toMatchObject({ error: { _tag: "VaultAccessFailed" } });
+    expect(await textsIn(folder)).toEqual(files);
     expect(await textsOn(memory)).toEqual(files);
   });
 
