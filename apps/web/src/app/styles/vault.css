@@ -211,7 +211,7 @@
   }
 }
 
-/* The vault menu stays at the top while the tree below it scrolls. */
+/* The vault menu and 搜尋 stay at the top while the tree below them scrolls. */
 .sidebar-head {
   flex: none;
   padding: var(--space-3) var(--space-2) var(--space-1);
@@ -224,6 +224,56 @@
   padding: 0 var(--space-2) var(--space-3);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* What is done from the bottom of the sidebar, a line above it: ＋ 新增筆記
+   on the left. It stays there while the tree above it scrolls. */
+.sidebar-foot {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+
+/* 搜尋 and ＋ 新增筆記: an icon and a word, a sidebar item like the tree's rows. */
+.sidebar-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: var(--ui-body);
+  color: var(--ink-muted);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+
+  .sidebar-head > & {
+    inline-size: 100%;
+  }
+
+  &:hover {
+    background: var(--label);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  & svg {
+    flex: none;
+    inline-size: 14px;
+    block-size: 14px;
+  }
+}
+
+.sidebar-entry-shortcut {
+  margin-inline-start: auto;
+  color: var(--ink-faint);
 }
 
 /* VaultMenu: the vault's name, a sidebar item that opens the vault menu.

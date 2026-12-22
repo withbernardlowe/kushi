@@ -202,11 +202,12 @@ describe("the file tree from the keyboard", () => {
 
   /**
    * Tabs past the top bar's ☰, and ⋯ when a note is open, and the sidebar's
-   * vault menu, into the tree.
+   * vault menu and 搜尋, into the tree.
    */
   const tabIntoTree = async (noteOpen = false) => {
     await userEvent.tab();
     if (noteOpen) await userEvent.tab();
+    await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
   };

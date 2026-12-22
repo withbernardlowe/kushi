@@ -119,13 +119,14 @@
 
 ### 命令
 
-登記在 `packages/core/src/core/keyboard/commands.ts` 的快速鍵。
+登記在 `packages/core/src/core/keyboard/commands.ts` 的命令中，有快速鍵的，以及挑過鍵但決定不設的。
 
 | 命令         | 命令名稱         | macOS | 其他系統             | 範圍   | Obsidian | 備註                                                               |
 | ------------ | ---------------- | ----- | -------------------- | ------ | -------- | ------------------------------------------------------------------ |
 | 開合側欄     | `toggleSidebar`  | ⌘⇧\   | Ctrl+Shift+\         | 全域   | 無預設鍵 | 命令鍵+\ 是 1Password 的填入鍵                                     |
 | 快速切換     | `quickSwitcher`  | ⌘O    | Ctrl+O               | 全域   | 同       | 取代瀏覽器的「開啟檔案」                                           |
 | 命令面板     | `commandPalette` | ⌘P    | Ctrl+P               | 全域   | 同       | 取代瀏覽器的列印；列印改從 ⋯ 或命令面板的「列印…」                 |
+| 新增筆記     | `newNote`        | 無    | 無                   |        | 命令鍵+N | 瀏覽器保留了命令鍵+N；從側欄底部的「＋ 新增筆記」或命令面板執行    |
 | 快速鍵清單   | `showShortcuts`  | ⌘/    | Ctrl+/               | 全域   | 無預設鍵 | 保留，還沒做                                                       |
 | 復原         | `undo`           | ⌘Z    | Ctrl+Z               | 編輯器 | 同       |                                                                    |
 | 重做         | `redo`           | ⌘⇧Z   | Ctrl+Shift+Z、Ctrl+Y | 編輯器 | 同       |                                                                    |
