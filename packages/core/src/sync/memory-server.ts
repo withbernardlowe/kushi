@@ -64,6 +64,7 @@ type StoredFile = {
   readonly content: Uint8Array<ArrayBuffer>;
   readonly version: ServerVersion;
   readonly hash: ContentHash;
+  readonly modifiedAt: number;
 };
 
 const parsePath = (raw: string): NotePath =>
@@ -102,7 +103,7 @@ export type MemoryServerOptions = {
   readonly device?: string;
   /**
    * The time now, in milliseconds since the epoch, which the activity log,
-   * the trash and the history record; `Date.now` by default.
+   * the trash, the history and the modification times record; `Date.now` by default.
    */
   readonly now?: () => number;
 };
@@ -266,13 +267,15 @@ export const createMemoryServerVault = (
 
   /**
    * Stores `content` at `path` as written by `device`; `fresh` starts a new
-   * history version whatever the rule says.
+   * history version whatever the rule says. `modifiedAt` is now, unless the
+   * write is the server's own and keeps the time the file had.
    */
   const store = (
     path: NotePath,
     content: Uint8Array<ArrayBuffer>,
     device: string,
     fresh = false,
+    modifiedAt = clock(),
   ): StoredFile => {
     lastVersion += 1;
     // Copied, so a caller changing its array later does not change the file.
@@ -280,6 +283,7 @@ export const createMemoryServerVault = (
       content: content.slice(),
       version: String(lastVersion),
       hash: sha256Hex(content),
+      modifiedAt,
     };
     files.set(path, file);
     remember(path, file, device, fresh);
@@ -362,6 +366,7 @@ export const createMemoryServerVault = (
       path,
       version: file.version,
       hash: file.hash,
+      modifiedAt: file.modifiedAt,
     })),
   ];
 
@@ -405,23 +410,23 @@ export const createMemoryServerVault = (
         const file = files.get(path);
         if (file === undefined) return err(new FileNotFound(path));
         if (file.version !== expected) return err(new VersionConflict(path, file.version));
-        const { version, hash } = store(path, content, device);
-        logged({ type: "write", path, version, hash, reason: "edit" }, actor);
-        return ok({ version, hash });
+        const { version, hash, modifiedAt } = store(path, content, device);
+        logged({ type: "write", path, version, hash, modifiedAt, reason: "edit" }, actor);
+        return ok({ version, hash, modifiedAt });
       },
       create: async (path, content, { conflictOf } = {}) =>
         gen(function* () {
           yield* withinLimit(path, content);
           addFolders(yield* placeFor(path), actor);
-          const { version, hash } = store(path, content, device, true);
-          const entry = { kind: "file" as const, path, version, hash };
+          const { version, hash, modifiedAt } = store(path, content, device, true);
+          const entry = { kind: "file" as const, path, version, hash, modifiedAt };
           logged(
             conflictOf === undefined
               ? { type: "create", entry }
               : { type: "create", entry, conflictOf },
             actor,
           );
-          return { version, hash };
+          return { version, hash, modifiedAt };
         }),
       createFolder: async (path) =>
         gen(function* () {
@@ -464,8 +469,10 @@ export const createMemoryServerVault = (
         moveEntries(from, to, folder, actor);
         const rewritten = rewriteLinks(plan, toCheck).map((rewrite): RewrittenNote => {
           const path = plan.moves.get(rewrite.path) ?? rewrite.path;
-          const { version, hash } = store(path, encodeUtf8(rewrite.text), device);
-          logged({ type: "write", path, version, hash, reason: "renameLinks" }, actor);
+          const kept = files.get(path)?.modifiedAt;
+          const content = encodeUtf8(rewrite.text);
+          const { version, hash, modifiedAt } = store(path, content, device, false, kept);
+          logged({ type: "write", path, version, hash, modifiedAt, reason: "renameLinks" }, actor);
           return { path, version, hash };
         });
         return ok({ rewritten });
@@ -510,9 +517,9 @@ export const createMemoryServerVault = (
         const found = history.get(path)?.find((each) => each.id === id);
         if (file === undefined || found === undefined) return err(new FileNotFound(path));
         if (file.version !== expected) return err(new VersionConflict(path, file.version));
-        const { version, hash } = store(path, found.content, device, true);
-        logged({ type: "write", path, version, hash, reason: "edit" }, actor);
-        return ok({ version, hash });
+        const { version, hash, modifiedAt } = store(path, found.content, device, true);
+        logged({ type: "write", path, version, hash, modifiedAt, reason: "edit" }, actor);
+        return ok({ version, hash, modifiedAt });
       },
       trash: async () => {
         purge();
@@ -530,9 +537,10 @@ export const createMemoryServerVault = (
         if (place._tag === "Err") return place;
         addFolders(place.value, actor);
         trash = trash.filter((each) => each !== entry);
-        const { version, hash } = store(entry.path, entry.content, device, true);
-        logged({ type: "create", entry: { kind: "file", path: entry.path, version, hash } }, actor);
-        return ok({ path: entry.path, version, hash });
+        const { path } = entry;
+        const { version, hash, modifiedAt } = store(path, entry.content, device, true);
+        logged({ type: "create", entry: { kind: "file", path, version, hash, modifiedAt } }, actor);
+        return ok({ path, version, hash, modifiedAt });
       },
       activity: async (query = {}) => {
         forgetOldChanges();

@@ -48,3 +48,22 @@ describe("uploads", () => {
     expect(sent[0]?.headers[HASH_HEADER]).toBe("hashed 5 bytes");
   });
 });
+
+describe("the file list", () => {
+  test("of a server that keeps no modification times is read without them", async () => {
+    const entry = { kind: "file", path: "a.md", version: "1", hash: "h" };
+    const server = createHttpServerVault({
+      server: "https://kushi.test",
+      vault: "v",
+      accessToken: async () => "token",
+      fetch: async () => ({
+        status: 200,
+        headers: { get: () => null },
+        arrayBuffer: async () => new ArrayBuffer(0),
+        json: async () => ({ entries: [entry], cursor: "0" }),
+      }),
+    });
+
+    expect(await server.list()).toEqual({ _tag: "Ok", value: { entries: [entry], cursor: "0" } });
+  });
+});
