@@ -7,7 +7,7 @@ export type NoteListFile = {
   readonly modifiedAt?: number | undefined;
 };
 
-export type NoteGroupTitle = "今天" | "過去 7 天" | "本月" | "今年" | "更早";
+export type NoteGroupTitle = "今天" | "昨天" | "過去 7 天" | "本月" | "今年" | "更早";
 
 /** A note as the note list shows it. */
 export type ListedNote = {
@@ -55,6 +55,7 @@ const startOfPastWeek = (now: Date): number => startOfDay(now, 7);
  */
 const groupStarts = (now: Date): readonly (readonly [NoteGroupTitle, number])[] => [
   ["今天", startOfDay(now)],
+  ["昨天", startOfDay(now, 1)],
   ["過去 7 天", startOfPastWeek(now)],
   ["本月", new Date(now.getFullYear(), now.getMonth(), 1).getTime()],
   ["今年", new Date(now.getFullYear(), 0, 1).getTime()],
