@@ -1,12 +1,13 @@
 import { createContext, useContext } from "react";
 import { type VaultFiles, vaultFilesOf } from "@kushi/core/core/links/index.ts";
-import type { NoteListFile } from "@kushi/core/core/note-list/index.ts";
 import {
   filesIn,
+  type FileVersion,
   foldersIn,
   type NotePath,
   type Vault,
   type VaultEntry,
+  type VaultFile,
   visibleTree,
 } from "@kushi/core/core/vault/index.ts";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
@@ -25,8 +26,8 @@ export type VaultListing = {
   readonly tree: () => readonly VaultEntry[] | undefined;
   /** Every file, for the link suggestions; undefined until the vault is first listed. */
   readonly files: () => VaultFiles | undefined;
-  /** Every file with when it was last modified, for the note list; undefined until the vault is first listed. */
-  readonly noteListFiles: () => readonly NoteListFile[] | undefined;
+  /** Every file with when it was last modified and its version, for the note list; undefined until the vault is first listed. */
+  readonly noteListFiles: () => readonly VaultFile[] | undefined;
   /** Every folder, those with no notes included, for the note list; undefined until the vault is first listed. */
   readonly folders: () => readonly NotePath[] | undefined;
   /** Whether the vault could not be listed, and never was yet: there is nothing to show until it is. */
@@ -39,11 +40,12 @@ export type VaultListing = {
    */
   readonly subscribeNoteListFiles: (listener: () => void) => () => void;
   /**
-   * Kushi wrote the note at `path` at `at`, in milliseconds since the epoch: that is its modification time
-   * until a listing started later gives the vault's own. Autosave writes
-   * every second or so while typing, so the vault is not listed again for it.
+   * Kushi wrote the note at `path` at `at`, in milliseconds since the epoch, as `version`: those are its
+   * modification time and version until a listing started later gives the
+   * vault's own. Autosave writes every second or so while typing, so the
+   * vault is not listed again for it.
    */
-  readonly written: (path: NotePath, at: number) => void;
+  readonly written: (path: NotePath, at: number, version: FileVersion) => void;
   /**
    * Lists the vault again: when it opens, when the person comes back, and
    * when Kushi itself added or put back a file. A listing that fails keeps
@@ -58,7 +60,7 @@ export const createVaultListing = (vault: Vault): VaultListing => {
     | {
         readonly tree: readonly VaultEntry[];
         readonly files: VaultFiles;
-        readonly noteListFiles: readonly NoteListFile[];
+        readonly noteListFiles: readonly VaultFile[];
         readonly folders: readonly NotePath[];
       }
     | undefined;
@@ -67,13 +69,16 @@ export const createVaultListing = (vault: Vault): VaultListing => {
   const noteListListeners = new Set<() => void>();
   let started = 0;
   let shown = 0;
-  /** The notes Kushi wrote, each with when, and the last listing started before it. */
-  const writes = new Map<NotePath, { readonly at: number; readonly during: number }>();
-  /** `files` with the times of the writes not listed yet. */
-  const withWrites = (files: readonly NoteListFile[]): readonly NoteListFile[] =>
+  /** The notes Kushi wrote, each with when, its version, and the last listing started before it. */
+  const writes = new Map<
+    NotePath,
+    { readonly at: number; readonly version: FileVersion; readonly during: number }
+  >();
+  /** `files` with the times and versions of the writes not listed yet. */
+  const withWrites = (files: readonly VaultFile[]): readonly VaultFile[] =>
     files.map((file) => {
       const write = writes.get(file.path);
-      return write === undefined ? file : { ...file, modifiedAt: write.at };
+      return write === undefined ? file : { ...file, modifiedAt: write.at, version: write.version };
     });
   const list = async () => {
     started += 1;
@@ -114,8 +119,8 @@ export const createVaultListing = (vault: Vault): VaultListing => {
     failed: () => failed,
     subscribe: addTo(listeners),
     subscribeNoteListFiles: addTo(noteListListeners),
-    written: (path, at) => {
-      writes.set(path, { at, during: started });
+    written: (path, at, version) => {
+      writes.set(path, { at, version, during: started });
       if (listed === undefined) return;
       listed = { ...listed, noteListFiles: withWrites(listed.noteListFiles) };
       for (const listener of noteListListeners) listener();

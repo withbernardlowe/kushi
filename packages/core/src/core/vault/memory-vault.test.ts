@@ -77,7 +77,19 @@ test("a file's modification time is the time the vault's clock gave when it was 
   vault.writeOutside("b.md", "二改");
   const listed = await vault.listTree();
   expect(listed._tag === "Ok" && listed.value).toEqual([
-    { kind: "file", name: "a.md", path: "a.md", modifiedAt: 1000 },
-    { kind: "file", name: "b.md", path: "b.md", modifiedAt: 2000 },
+    {
+      kind: "file",
+      name: "a.md",
+      path: "a.md",
+      modifiedAt: 1000,
+      version: vault.versionOf("a.md"),
+    },
+    {
+      kind: "file",
+      name: "b.md",
+      path: "b.md",
+      modifiedAt: 2000,
+      version: vault.versionOf("b.md"),
+    },
   ]);
 });

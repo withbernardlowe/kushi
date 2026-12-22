@@ -1253,3 +1253,100 @@ describe("the modification times (修改時間) in the file list", () => {
     expect(state.lists).toBe(1);
   });
 });
+
+describe("reading many notes of a vault on a Kushi server (批次讀取)", () => {
+  /** A device on a server holding `files`, listed; `asked` are the paths of each batch read sent. */
+  const openListed = async (files: Readonly<Record<string, string>>) => {
+    const memory = createMemoryServerVault({ files });
+    const state = { reachable: true, beforeAnswer: async () => {} };
+    const asked: string[][] = [];
+    const refused = () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      changesSince: async (cursor) => (state.reachable ? memory.changesSince(cursor) : refused()),
+      readMany: async (paths) => {
+        asked.push([...paths]);
+        if (!state.reachable) return refused();
+        const read = await memory.readMany(paths);
+        await state.beforeAnswer();
+        return read;
+      },
+      read: async (path) => (state.reachable ? memory.read(path) : refused()),
+    };
+    const { vault, capabilities } = kushiServerAdapter("筆記", server);
+    await vault.listTree();
+    const readMany = async (...paths: string[]) => {
+      const read = await (capabilities.readMany ?? panic("no readMany"))(paths.map(notePath));
+      if (read._tag === "Err") return panic("the batch read failed", read.error);
+      return {
+        texts: Object.fromEntries(read.value.notes.map((note) => [note.path, note.text])),
+        notDownloaded: read.value.notDownloaded,
+      };
+    };
+    const opened = async (path: string) => {
+      const read = await vault.readNote(notePath(path));
+      return read._tag === "Ok" ? read.value.text : read.error._tag;
+    };
+    return { memory, vault, state, asked, readMany, opened };
+  };
+
+  const writeElsewhere = async (memory: MemoryServerVault, path: string, text: string) => {
+    const read = await memory.read(notePath(path));
+    if (read._tag === "Err") return panic(`no ${path} on the server`);
+    return memory.write(notePath(path), encodeUtf8(text), read.value.version);
+  };
+
+  test("asks the server only for the notes not held at the version listed", async () => {
+    const { memory, vault, asked, readMany } = await openListed({ "a.md": "一", "b.md": "二" });
+    await readMany("a.md", "b.md");
+    expect((await readMany("a.md", "b.md")).texts).toEqual({ "a.md": "一", "b.md": "二" });
+    await writeElsewhere(memory, "b.md", "二改");
+    await vault.listTree();
+    expect((await readMany("a.md", "b.md")).texts).toEqual({ "a.md": "一", "b.md": "二改" });
+    expect(asked).toEqual([["a.md", "b.md"], ["b.md"]]);
+  });
+
+  test("while the server cannot be reached gives the notes held, and says which are not", async () => {
+    const { memory, vault, state, asked, readMany, opened } = await openListed({
+      "a.md": "一",
+      "b.md": "二",
+      "c.md": "三",
+    });
+    await readMany("a.md", "b.md");
+    await writeElsewhere(memory, "b.md", "二改");
+    await vault.listTree();
+    state.reachable = false;
+    const given = { texts: { "a.md": "一", "b.md": "二" }, notDownloaded: ["c.md"] };
+    // The first finds the server out of reach; the next knows, and does not ask.
+    expect(await readMany("a.md", "b.md", "c.md")).toEqual(given);
+    expect(await readMany("a.md", "b.md", "c.md")).toEqual(given);
+    expect(asked).toHaveLength(2);
+    expect(await opened("a.md")).toBe("一");
+  });
+
+  test("gives a note edited while the server cannot be reached as it was edited", async () => {
+    const { vault, state, readMany } = await openListed({ "a.md": "一" });
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    state.reachable = false;
+    await vault.listTree();
+    const written = await vault.writeNote(notePath("a.md"), "離線改的", read.value.version);
+    expect(written._tag).toBe("Ok");
+    expect((await readMany("a.md")).texts).toEqual({ "a.md": "離線改的" });
+    return undefined;
+  });
+
+  test("answered after the note was written here does not take the note kept back", async () => {
+    const { vault, state, readMany, opened } = await openListed({ "a.md": "一", "b.md": "二" });
+    const version = await vault.readVersion(notePath("a.md"));
+    if (version._tag === "Err") return panic("no version");
+    state.beforeAnswer = async () => {
+      await vault.writeNote(notePath("a.md"), "一改", version.value);
+    };
+    await readMany("a.md", "b.md");
+    state.reachable = false;
+    expect(await opened("a.md")).toBe("一改");
+    expect(await opened("b.md")).toBe("二");
+    return undefined;
+  });
+});

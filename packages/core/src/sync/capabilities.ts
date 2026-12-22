@@ -31,6 +31,16 @@ export type BatchNote = {
   readonly version: FileVersion;
 };
 
+/**
+ * What a batch read gave: the notes read, and those this device does not
+ * hold while the server cannot be reached. A path in neither has no text to
+ * give: no file is there, or it is not UTF-8.
+ */
+export type BatchRead = {
+  readonly notes: readonly BatchNote[];
+  readonly notDownloaded: readonly NotePath[];
+};
+
 /** A note's past version, kept by the server. */
 export type HistoryEntry = { readonly id: string; readonly savedAt: number };
 
@@ -67,10 +77,13 @@ export type ExtendedCapabilities = {
     path: NotePath,
     expected: FileVersion,
   ) => AsyncResult<void, ChangedOutside | FileNotFound | VaultAccessFailed>;
-  /** Reads many notes in one request (批次讀取). */
-  readonly readMany: (
-    paths: readonly NotePath[],
-  ) => AsyncResult<readonly BatchNote[], VaultAccessFailed>;
+  /**
+   * Reads many notes in one request (批次讀取). A note this device holds at
+   * the version last listed is given without asking for it, and one asked
+   * for is kept on this device. While the server cannot be reached, a note
+   * held at an older version is given as it is.
+   */
+  readonly readMany: (paths: readonly NotePath[]) => AsyncResult<BatchRead, VaultAccessFailed>;
   /** Calls `onChange` with each path another device changed, as it happens (即時推送). */
   readonly watch: (onChange: (path: NotePath) => void) => Unsubscribe;
   /** The past versions of a note, newest first, and putting one of them back (歷史和還原). */

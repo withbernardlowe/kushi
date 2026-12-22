@@ -26,6 +26,11 @@ import { VersionPanel } from "../update/version-panel.tsx";
 import { createNotices, type Notices, NoticesContext } from "../notice/notices.ts";
 import { type ComingBack, ComingBackContext, createComingBack } from "../vault/coming-back.ts";
 import { CapabilitiesContext } from "../vault/vault-context.ts";
+import {
+  createNotePreviews,
+  type NotePreviews,
+  NotePreviewsContext,
+} from "../vault/note-previews.ts";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
   createRecentNotes,
@@ -59,6 +64,7 @@ type OpenVault = {
   readonly autosaves: AutosaveGroup;
   readonly notices: Notices;
   readonly listing: VaultListing;
+  readonly previews: NotePreviews;
   readonly comingBack: ComingBack;
   readonly openNotes: OpenNotes;
   readonly recentNotes: RecentNotesStore;
@@ -81,18 +87,22 @@ const openVault = (
   clock: Clock,
   capabilities: Capabilities = {},
   applying?: OfflineAccess,
-): OpenVault => ({
-  _tag: "Ready",
-  ...(applying === undefined ? {} : { applying }),
-  vault,
-  capabilities,
-  autosaves: createAutosaveGroup(),
-  notices: createNotices(clock),
-  listing: createVaultListing(vault),
-  comingBack: createComingBack(),
-  openNotes: createOpenNotes(),
-  recentNotes: createRecentNotes(vault.name),
-});
+): OpenVault => {
+  const listing = createVaultListing(vault);
+  return {
+    _tag: "Ready",
+    ...(applying === undefined ? {} : { applying }),
+    vault,
+    capabilities,
+    autosaves: createAutosaveGroup(),
+    notices: createNotices(clock),
+    listing,
+    previews: createNotePreviews(vault, listing, capabilities),
+    comingBack: createComingBack(),
+    openNotes: createOpenNotes(),
+    recentNotes: createRecentNotes(vault.name),
+  };
+};
 
 /** Where the source starts: the vault opened last time, or the list. */
 const shown = (start: VaultStart, clock: Clock): VaultState =>
@@ -337,19 +347,21 @@ const Workspace = () => {
         <SavingContext value={{ autosaves: state.autosaves, clock, openNotes: state.openNotes }}>
           <NoticesContext value={state.notices}>
             <VaultListingContext value={state.listing}>
-              <ComingBackContext value={state.comingBack}>
-                <RecentNotesContext value={state.recentNotes}>
-                  <CapabilitiesContext value={state.capabilities}>
-                    <VaultShell
-                      key={generation}
-                      vault={state.vault}
-                      onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
-                      onSwitchVault={() => void switchVault()}
-                      {...(state.applying === undefined ? {} : { applying: state.applying })}
-                    />
-                  </CapabilitiesContext>
-                </RecentNotesContext>
-              </ComingBackContext>
+              <NotePreviewsContext value={state.previews}>
+                <ComingBackContext value={state.comingBack}>
+                  <RecentNotesContext value={state.recentNotes}>
+                    <CapabilitiesContext value={state.capabilities}>
+                      <VaultShell
+                        key={generation}
+                        vault={state.vault}
+                        onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
+                        onSwitchVault={() => void switchVault()}
+                        {...(state.applying === undefined ? {} : { applying: state.applying })}
+                      />
+                    </CapabilitiesContext>
+                  </RecentNotesContext>
+                </ComingBackContext>
+              </NotePreviewsContext>
             </VaultListingContext>
           </NoticesContext>
         </SavingContext>

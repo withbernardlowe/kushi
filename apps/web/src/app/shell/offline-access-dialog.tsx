@@ -20,7 +20,7 @@ type Choice = {
 const CHOICES: readonly Choice[] = [
   {
     access: "opened",
-    label: "只存打開過的筆記",
+    label: "只存看過的筆記",
     description: "最省空間。離線時只能打開看過的筆記。",
     action: "套用",
   },

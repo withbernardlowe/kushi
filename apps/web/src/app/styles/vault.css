@@ -582,7 +582,7 @@
 }
 
 /* NoteList: the notes by when they were last modified, in groups; a row is
-   a note's name and, while it is pointed at or moved to, the time at its end. */
+   a note's name, its first line, and its folder and time. */
 .note-list {
   position: relative;
   /* The whole sidebar takes a drop: below the last note too. */
@@ -604,37 +604,54 @@
   list-style: none;
 }
 
+/* Three lines, each as high with nothing on it, so a row never changes its height. */
 .note-list-row {
-  position: relative;
-  display: flex;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: var(--space-2);
   /* Moved to from the keyboard, a group's first row brings its title along. */
   scroll-margin-block-start: var(--space-6);
 }
 
-.note-list-name {
-  flex: 1;
-  min-inline-size: 0;
+.note-list-name,
+.note-list-preview,
+.note-list-folder {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.note-list-name {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.note-list-preview {
+  min-block-size: 1lh;
+  font: var(--ui-section);
+  color: var(--ink-muted);
+
+  /* 沒有內文, 還沒下載: not the note's own words. */
+  &[data-missing] {
+    color: var(--ink-meta);
+  }
+}
+
+/* 「目錄 · 時間」: the folder gives way, never the time. */
+.note-list-where {
+  display: flex;
+  min-block-size: 1lh;
+  font: var(--ui-meta);
+  color: var(--ink-meta);
+  white-space: pre;
+}
+
+.note-list-folder {
+  min-inline-size: 0;
+}
+
 .note-list-time {
   flex: none;
-  color: var(--ink-meta);
-
-  /* On the other rows it is said to screen readers only, as .visually-hidden
-     is, and leaves the whole row to the name. */
-  .note-list-row:not(:hover, :focus-visible) > & {
-    position: absolute;
-    /* allow-px: the smallest box that is still read out. */
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
 }
 
 /* Listing, or nothing to list. */
@@ -671,8 +688,7 @@
 }
 
 .file-tree-drop-target .file-tree-row,
-.file-tree[data-drop-target] .file-tree-row,
-.note-list[data-drop-target] .note-list-name {
+.file-tree[data-drop-target] .file-tree-row {
   color: var(--ink);
 }
 

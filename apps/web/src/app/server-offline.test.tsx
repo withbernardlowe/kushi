@@ -16,6 +16,7 @@ import {
   loggingFetch,
   openCommandPalette,
   paletteRows,
+  previewsShown,
   renderApp,
   showFileTreeIn,
   signInProgress,
@@ -594,13 +595,72 @@ describe("deleting a file of a vault on a Kushi server", () => {
   });
 });
 
+describe("the previews of the note list (預覽)", () => {
+  /** A vault the sidebar shows the note list of. */
+  const listed: Readonly<Record<string, MemoryServerSeed>> = {
+    清單: {
+      files: {
+        "打包清單.md": "書分三箱裝。\n",
+        "展場平面圖.md": "# 展場平面圖\n走道留 1.5 公尺。\n",
+      },
+    },
+  };
+  const READ = { 打包清單: "書分三箱裝。", 展場平面圖: "走道留 1.5 公尺。" };
+  const writeElsewhere = async (server: FakeKushiServer, path: string, text: string) => {
+    const vault = server.vault("清單");
+    const read = await vault.read(notePath(path));
+    if (read._tag === "Err") return panic(`no ${path} on the server`);
+    return vault.write(notePath(path), encodeUtf8(text), read.value.version);
+  };
+
+  test("are read in one request, and kept: read again only for a note another device changes", async () => {
+    const server = fakeKushiServer({ vaults: listed });
+    const device = newDevice();
+    await signIn(server, device);
+    await expect.poll(previewsShown).toEqual(READ);
+    expect(server.batchReads()).toHaveLength(1);
+    await writeElsewhere(server, "打包清單.md", "在手機改的\n");
+    await expect.poll(previewsShown).toEqual({ ...READ, 打包清單: "在手機改的" });
+    expect(server.batchReads().slice(1)).toEqual([["打包清單.md"]]);
+
+    await comeBack(server, device);
+    await expect.poll(previewsShown).toEqual({ ...READ, 打包清單: "在手機改的" });
+    expect(server.batchReads()).toHaveLength(2);
+    expect(server.reads()).toEqual([]);
+  });
+
+  test("offline are those read before, whose notes open; one never downloaded says so until it is", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 60 }, (_, index) => [`第 ${index + 1} 篇.md`, "走道留 1.5 公尺。\n"]),
+    );
+    const server = fakeKushiServer({ vaults: { 清單: { files } } });
+    const device = newDevice();
+    /** The preview of the row at the top of the list, or of the last one, far from the view. */
+    const previewAt = (at: 0 | -1) => Object.values(previewsShown()).at(at);
+    await signIn(server, device);
+    await expect.poll(() => previewAt(0)).toBe("走道留 1.5 公尺。");
+    expect(previewAt(-1)).toBe("");
+
+    server.setOffline(true);
+    await comeBack(server, device);
+    await expect.poll(() => previewAt(0)).toBe("走道留 1.5 公尺。");
+    const rows = page.getByRole("navigation", { name: "筆記清單" }).getByRole("link");
+    await userEvent.click(rows.first());
+    await expect.poll(editorText).toBe("走道留 1.5 公尺。\n");
+    rows.last().element().scrollIntoView();
+    await expect.poll(() => previewAt(-1)).toBe("還沒下載");
+    goOnline(server);
+    await expect.poll(() => previewAt(-1)).toBe("走道留 1.5 公尺。");
+  });
+});
+
 describe("離線存取", () => {
   const twoVaults: Readonly<Record<string, MemoryServerSeed>> = {
     工作: { files: { "a.md": "# 甲\n", "專案/路線圖.md": "# 路線圖\n" } },
     日常: { files: { "b.md": "# 乙\n", "散步.md": "# 散步\n" } },
   };
   const option = (name: string) => page.getByRole("radio", { name: new RegExp(`^${name}`) });
-  const KEEP_OPENED = "只存打開過的筆記";
+  const KEEP_OPENED = "只存看過的筆記";
   const KEEP_ALL = "在這個瀏覽器存下全部筆記";
 
   const openOfflineAccess = async () => {
@@ -620,7 +680,7 @@ describe("離線存取", () => {
     return app;
   };
 
-  test("asks how much of the vault this device keeps, keeping only the notes opened at first", async () => {
+  test("asks how much of the vault this device keeps, keeping only the notes seen at first", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
     await openOfflineAccess();
@@ -644,7 +704,7 @@ describe("離線存取", () => {
     expect(server.batchReads()).toEqual([]);
   });
 
-  test("keeping every note in vault A opens a note of A never opened offline; vault B still keeps only the notes opened", async () => {
+  test("keeping every note in vault A opens a note of A never opened offline; vault B still keeps only the notes seen", async () => {
     const server = fakeKushiServer({ vaults: twoVaults });
     const device = newDevice();
     await signInTo(server, device, "工作");

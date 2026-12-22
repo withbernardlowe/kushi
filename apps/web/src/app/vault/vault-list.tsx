@@ -29,7 +29,7 @@ export type RowAccess =
     };
 
 const OFFLINE_ACCESS_TEXT: Readonly<Record<OfflineAccess, string>> = {
-  opened: "只存打開過的筆記",
+  opened: "只存看過的筆記",
   browser: "瀏覽器裡存全部筆記",
   folder: "同步到電腦上的目錄",
 };
