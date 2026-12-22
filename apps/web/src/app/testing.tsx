@@ -1,6 +1,6 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { expect } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { expect, onTestFinished } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -87,6 +87,47 @@ export const openVaultOf = async (files: readonly string[], path = "/") => {
   const { router } = await renderApp(path, source, { clock });
   return { vault, router };
 };
+
+/**
+ * Makes the window a phone's, 390×844 unless told otherwise, for the rest of
+ * the test: narrow enough for the phone layout. The next test starts on a
+ * computer's window again (test-setup.ts).
+ */
+export const showOnPhone = (width = 390, height = 844): Promise<void> =>
+  page.viewport(width, height);
+
+/** Makes the window as wide as a computer's again, within a test. */
+export const showOnComputer = (): Promise<void> => page.viewport(1280, 800);
+
+/**
+ * Makes the pointer a finger (`pointer: coarse`) for the rest of the test,
+ * for the touch sizes, which do not depend on the width. Chromium only:
+ * mark the test `runIf(inChromium)`.
+ */
+export const emulateTouchScreen = async (): Promise<void> => {
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  });
+};
+
+/** A finger put down at `from`, moved to `to` in steps and lifted. Chromium only. */
+export const touchDrag = async (from: Point, to: Point): Promise<void> => {
+  // The tests run in an iframe; CDP counts from the page around it.
+  const frame = window.frameElement?.getBoundingClientRect();
+  const at = (share: number) => ({
+    x: (frame?.x ?? 0) + from.x + (to.x - from.x) * share,
+    y: (frame?.y ?? 0) + from.y + (to.y - from.y) * share,
+  });
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: Point[]) =>
+    cdp().send("Input.dispatchTouchEvent", { type, touchPoints });
+  await send("touchStart", [at(0)]);
+  for (const share of [0.1, 0.25, 0.5, 0.75, 1]) await send("touchMove", [at(share)]);
+  await send("touchEnd", []);
+};
+
+/** A point in the window, as `getBoundingClientRect` counts. */
+type Point = { readonly x: number; readonly y: number };
 
 /** The text of each element `selector` matches, in the page's order. */
 export const textsOf = (selector: string): (string | null)[] =>

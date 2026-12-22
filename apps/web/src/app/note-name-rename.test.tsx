@@ -291,6 +291,8 @@ describe("moving between the note name and the note's text", () => {
   });
 
   test("↑ on the text's second line stays in the text", async () => {
+    // Narrow enough for the text to wrap.
+    await page.viewport(414, 896);
     await openWalk(walk());
     await userEvent.click(editor());
     await userEvent.keyboard("{Control>}{End}{/Control}{ArrowLeft}{ArrowUp}");
