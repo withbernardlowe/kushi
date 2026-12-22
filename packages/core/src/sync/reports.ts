@@ -71,7 +71,7 @@ export const parseReportState = (value: unknown): ReportState => {
     ? value["reported"].flatMap((entry: unknown): ReportedUnsynced[] => {
         if (!isRecord(entry) || typeof entry["path"] !== "string") return [];
         const reason = entry["reason"];
-        return reason === "TooLarge" || reason === "ServerFailed"
+        return reason === "TooLarge" || reason === "ServerFailed" || reason === "ChangedElsewhere"
           ? [{ path: entry["path"], reason }]
           : [];
       })

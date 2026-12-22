@@ -1664,6 +1664,20 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       ]);
     });
 
+    test("logs a file deleted offline that stayed, being changed elsewhere", async () => {
+      const server = await open({ files: {} });
+      const event = {
+        type: "unsynced",
+        path: notePath("a.md"),
+        reason: { _tag: "ChangedElsewhere" },
+      } as const;
+
+      unwrap(await server.report([{ id: "r1", at: Date.now(), event }]));
+
+      const read = unwrap(await server.activity({ problems: true }));
+      expect(read.entries.map((entry) => entry.event)).toEqual([event]);
+    });
+
     test("logs each way a file can stop being not synced", async () => {
       const server = await open({ files: {} });
       const start = Date.now();

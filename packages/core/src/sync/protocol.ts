@@ -306,7 +306,12 @@ export type UnsyncedReason =
    */
   | { readonly _tag: "TooLarge"; readonly size: number; readonly limit: number }
   /** The server failed on this file (a 5xx answer, `status`); tried again later. */
-  | { readonly _tag: "ServerFailed"; readonly status: number };
+  | { readonly _tag: "ServerFailed"; readonly status: number }
+  /**
+   * Deleted on this device while the server could not be reached, but changed
+   * by another meanwhile: the deletion is dropped and the server's file stays.
+   */
+  | { readonly _tag: "ChangedElsewhere" };
 
 /**
  * How a file reported as not synced stopped being so: it synced, the rules
