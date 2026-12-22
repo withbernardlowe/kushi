@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import { FileTooLarge, NoteTooLarge } from "@kushi/core/core/vault/index.ts";
 import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
-import { err, panic } from "@kushi/core/lib/result/index.ts";
+import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { openForEditing, saveNote } from "@kushi/core/core/saving/index.ts";
 import {
@@ -13,7 +13,7 @@ import {
   Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import { kushiServerAdapter, kushiServerVault } from "./kushi-server-vault.ts";
-import { memoryCache } from "./local-cache.ts";
+import { type LocalCache, memoryCache } from "./local-cache.ts";
 import type { RemoteVault } from "./remote-vault.ts";
 
 describeVaultContract(async (seed) =>
@@ -544,5 +544,130 @@ describe("a change waiting that the server will not take (送不出去的修改)
     await vault.writeNote(notePath("a.md"), "短", larger.value);
     await vi.waitFor(async () => expect(await reportsOn(memory)).toHaveLength(2));
     return undefined;
+  });
+});
+
+/** Each file `vault` lists at the top, with its modification time. */
+const timesIn = async (vault: RemoteVault): Promise<Record<string, number | undefined>> => {
+  const tree = await vault.listTree();
+  if (tree._tag === "Err") return panic("the vault cannot be listed", tree.error);
+  return Object.fromEntries(
+    tree.value.flatMap((entry) => (entry.kind === "file" ? [[entry.path, entry.modifiedAt]] : [])),
+  );
+};
+
+describe("the modification times (修改時間) in the file list", () => {
+  /** A server that can be cut off, its clock set by the test. */
+  const serverAt = (files: Record<string, string>) => {
+    const state = { time: 1000, reachable: true, lists: 0 };
+    const memory = createMemoryServerVault({ files }, { now: () => state.time });
+    const cutOff = () => err(new ServerUnreachable("offline"));
+    const server: ServerVault = {
+      ...memory,
+      list: async () => {
+        state.lists += 1;
+        return state.reachable ? memory.list() : cutOff();
+      },
+      changesSince: async (cursor) =>
+        state.reachable ? memory.changesSince(cursor) : cutOff(),
+      write: async (path, content, expected) =>
+        state.reachable ? memory.write(path, content, expected) : cutOff(),
+      create: async (path, content) =>
+        state.reachable ? memory.create(path, content) : cutOff(),
+    };
+    return { state, memory, server };
+  };
+
+  /** The listing `cache` holds, as kept before the server gave modification times. */
+  const forgetTimes = async (cache: LocalCache) => {
+    const listing = (await cache.readListing()) ?? panic("nothing cached");
+    await cache.writeListing({
+      ...listing,
+      entries: listing.entries.map((entry) =>
+        entry.kind === "file"
+          ? { kind: "file", path: entry.path, version: entry.version, hash: entry.hash }
+          : entry,
+      ),
+    });
+  };
+
+  const open = (server: ServerVault, cache: LocalCache, time: number) =>
+    kushiServerAdapter("筆記", server, {
+      cache,
+      events: new EventTarget(),
+      now: () => new Date(time),
+    }).vault;
+
+  test("are the last ones known while the server cannot be reached, after the page loads again too", async () => {
+    const { state, server } = serverAt({ "a.md": "一" });
+    const cache = memoryCache();
+    await open(server, cache, 0).listTree();
+
+    state.reachable = false;
+
+    expect(await timesIn(open(server, cache, 5000))).toEqual({ "a.md": 1000 });
+  });
+
+  test("of a note written or created offline is when it was, until the server gives its own", async () => {
+    const { state, server } = serverAt({ "a.md": "一", "b.md": "二" });
+    const cache = memoryCache();
+    const vault = open(server, cache, 5000);
+    await vault.listTree();
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+
+    state.reachable = false;
+    await vault.writeNote(notePath("a.md"), "改", read.value.version);
+    await vault.createNote(notePath("新.md"), "");
+
+    const offline = { "a.md": 5000, "b.md": 1000, "新.md": 5000 };
+    expect(await timesIn(vault)).toEqual(offline);
+    const reloaded = open(server, cache, 7000);
+    expect(await timesIn(reloaded)).toEqual(offline);
+
+    state.reachable = true;
+    state.time = 9000;
+    await reloaded.listTree();
+    await vi.waitFor(async () =>
+      expect(await timesIn(reloaded)).toEqual({ "a.md": 9000, "b.md": 1000, "新.md": 9000 }),
+    );
+    return undefined;
+  });
+
+  test("missing from a list kept before the server gave them are asked for", async () => {
+    const { server } = serverAt({ "a.md": "一" });
+    const cache = memoryCache();
+    await open(server, cache, 0).listTree();
+    await forgetTimes(cache);
+
+    expect(await timesIn(open(server, cache, 0))).toEqual({ "a.md": 1000 });
+  });
+
+  test("a server that does not keep them is asked once, not each time", async () => {
+    const { state, server } = serverAt({ "a.md": "一" });
+    const old: ServerVault = {
+      ...server,
+      list: async () => {
+        const listing = await server.list();
+        if (listing._tag === "Err") return listing;
+        return ok({
+          ...listing.value,
+          entries: listing.value.entries.map((entry) =>
+            entry.kind === "file"
+              ? { kind: "file", path: entry.path, version: entry.version, hash: entry.hash }
+              : entry,
+          ),
+        });
+      },
+    };
+    const cache = memoryCache();
+    await open(old, cache, 0).listTree();
+    state.lists = 0;
+
+    const vault = open(old, cache, 0);
+    expect(await timesIn(vault)).toEqual({ "a.md": undefined });
+    await vault.listTree();
+
+    expect(state.lists).toBe(1);
   });
 });

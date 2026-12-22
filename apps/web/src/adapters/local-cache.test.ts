@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { type ReportState, NO_REPORT_STATE } from "@kushi/core/sync/index.ts";
-import { indexedDbCache } from "./local-cache.ts";
+import { type CachedListing, indexedDbCache, type PendingChange } from "./local-cache.ts";
 
 const databases: string[] = [];
 const databaseName = () => {
@@ -70,4 +70,28 @@ describe("the reports a local cache keeps", () => {
     expect(await cache.readReports()).toEqual(REPORTS);
     expect(await cache.readPending()).toEqual([{ type: "createFolder", path: "甲" }]);
   });
+});
+
+test("the modification times of the file list and of the changes waiting are read back after the page loads again", async () => {
+  const name = databaseName();
+  const listing: CachedListing = {
+    entries: [
+      { kind: "file", path: notePath("a.md"), version: "1", hash: "h", modifiedAt: 1_000 },
+      { kind: "file", path: notePath("b.md"), version: "2", hash: "h" },
+    ],
+    cursor: "c",
+  };
+  const waiting = { text: "", token: "t" };
+  const pending: PendingChange[] = [
+    { type: "write", path: notePath("a.md"), base: "1", modifiedAt: 2_000, ...waiting },
+    { type: "create", path: notePath("c.md"), modifiedAt: 3_000, ...waiting },
+    { type: "create", path: notePath("d.md"), ...waiting },
+  ];
+  const cache = indexedDbCache(name, "vault");
+  await cache.writeListing(listing);
+  await cache.writePending(pending);
+
+  const again = indexedDbCache(name, "vault");
+  expect(await again.readListing()).toEqual(listing);
+  expect(await again.readPending()).toEqual(pending);
 });
