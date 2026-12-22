@@ -8,16 +8,17 @@ import {
   FileNotFound,
   moveToTrash,
   type NotePath,
+  retryingChangedOutside,
   type TrashFileError,
   type Vault,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, match } from "@kushi/core/lib/result/index.ts";
+import { type AsyncResult, err, gen, match } from "@kushi/core/lib/result/index.ts";
+import type { ExtendedCapabilities } from "@kushi/core/sync/capabilities.ts";
 import { type Notices, showClosableWarning, useNotices } from "../notice/notices.ts";
 import { shownName } from "./moving.ts";
 import type { OpenNote } from "./open-notes.ts";
-import { useRemoteStatus } from "./remote-status.ts";
 import { useSaving } from "./saving-context.ts";
-import { useVault } from "./vault-context.ts";
+import { useCapabilities, useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** Where the open vault puts what is deleted (垃圾桶), and how the screen says it. */
@@ -37,18 +38,37 @@ const folderTrash = (vault: Vault): Trash => ({
   done: "移到 .trash",
 });
 
+/** How many times a file is put in the server's trash when it keeps changing elsewhere in between. */
+const TRASH_TRIES = 3;
+
 /**
- * The open vault's trash; undefined when it has none, and nothing can be
- * deleted: a vault read and written on a server, where `.trash/` would be a
- * move, impossible offline. So is one whose folder on this computer waits
- * for the browser's permission.
+ * The trash of a vault read and written on a server that has one
+ * (`trashFile`), its files kept for 30 days: offline too, the file going
+ * there once the server is reached.
  */
-export const useTrash = (): Trash | undefined => {
+const serverTrash = (vault: Vault, trashFile: ExtendedCapabilities["trashFile"]): Trash => ({
+  // Deleted as it is now: one changed elsewhere since its version was read goes at its new one.
+  putFile: (path) =>
+    retryingChangedOutside(TRASH_TRIES, () =>
+      gen(async function* () {
+        const version = yield* await vault.readVersion(path);
+        return yield* await trashFile(path, version);
+      }),
+    ),
+  explanation: "會移到垃圾桶，30 天內可以還原。",
+  done: "移到垃圾桶",
+});
+
+/**
+ * The open vault's trash: the server's when the vault offers it
+ * (`trashFile`), else the vault's own `.trash/`. A Local Copy has its
+ * folder's; while that folder waits for the browser's permission, the vault
+ * is read and written on the server and offers the server's.
+ */
+export const useTrash = (): Trash => {
   const vault = useVault();
-  const remote = useRemoteStatus(vault);
-  const inFolder =
-    remote === undefined || (remote.localFolder !== undefined && remote.needsPermission !== true);
-  return inFolder ? folderTrash(vault) : undefined;
+  const { trashFile } = useCapabilities();
+  return trashFile === undefined ? folderTrash(vault) : serverTrash(vault, trashFile);
 };
 
 /** The note is open with changes that could not be saved: deleting it would lose them. */
