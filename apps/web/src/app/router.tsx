@@ -1,12 +1,14 @@
 import { createRouter, type RouterHistory } from "@tanstack/react-router";
 import type { VaultSource } from "../adapters/vault-source.ts";
+import { memoryThumbnailCache, type ThumbnailCache } from "../adapters/thumbnail-cache.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { routeTree } from "./routeTree.gen.ts";
 
-/** What every route can reach: how the app gets its vault, and where time comes from. */
+/** What every route can reach: how the app gets its vault, where time comes from, and what this device keeps. */
 export type AppRouterContext = {
   readonly vaultSource: VaultSource;
   readonly clock: Clock;
+  readonly thumbnailCache: ThumbnailCache;
 };
 
 /** Time from the browser's timers. */
@@ -22,16 +24,22 @@ const browserClock: Clock = {
  * The app's router. Without a history it uses the browser's location;
  * tests pass `createMemoryHistory` so they never touch `window.location`,
  * a fake vault source so they never open a real folder, and a manual clock
- * (`createManualClock`) when they need autosave's timing.
+ * (`createManualClock`) when they need autosave's timing. The thumbnails
+ * (縮圖) are kept in memory unless it is given a cache that outlives the page.
  */
 export const createAppRouter = (options: {
   readonly vaultSource: VaultSource;
   readonly history?: RouterHistory;
   readonly clock?: Clock;
+  readonly thumbnailCache?: ThumbnailCache;
 }) =>
   createRouter({
     routeTree,
-    context: { vaultSource: options.vaultSource, clock: options.clock ?? browserClock },
+    context: {
+      vaultSource: options.vaultSource,
+      clock: options.clock ?? browserClock,
+      thumbnailCache: options.thumbnailCache ?? memoryThumbnailCache(),
+    },
     ...(options.history === undefined ? {} : { history: options.history }),
   });
 

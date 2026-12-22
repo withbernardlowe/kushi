@@ -1,11 +1,19 @@
 /** The previews (預覽) of the notes in the note list, read as their rows come into view. */
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
-import { vaultFilesOf } from "@kushi/core/core/links/index.ts";
+import { type VaultFiles, vaultFilesOf } from "@kushi/core/core/links/index.ts";
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import { previewOf } from "@kushi/core/editor/core/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import type { Capabilities, ExtendedCapabilities } from "@kushi/core/sync/capabilities.ts";
 import { remoteOf } from "../../adapters/remote-vault.ts";
+import type { ThumbnailCache } from "../../adapters/thumbnail-cache.ts";
+import { thumbnailSource } from "../../adapters/thumbnail-source.ts";
+import {
+  createReadsByVersion,
+  type ListedVersions,
+  type ReadAt,
+  UNKNOWN_VERSION,
+} from "./reads-by-version.ts";
 import type { VaultListing } from "./vault-listing.ts";
 
 /** What a note's row shows of its text. */
@@ -18,30 +26,28 @@ export type ShownPreview =
 /**
  * The previews of the open vault's notes. Only notes said to be near the
  * view are read, so a vault of thousands is never read through; each is read
- * once a version, and again once the listing has another.
+ * once a version, and again once the listing has another. So is the
+ * thumbnail of its first image, once a version of the image.
  */
 export type NotePreviews = {
   /** The preview of the note at `path`; undefined until it is read, and while it cannot be. */
   readonly of: (path: NotePath) => ShownPreview | undefined;
-  /** Calls `listener` each time the preview of `path` changes. Returns a function that unsubscribes. */
+  /**
+   * The thumbnail (縮圖) of the first image of the note at `path`, as a URL;
+   * undefined when it has none, and until it is read.
+   */
+  readonly thumbnailOf: (path: NotePath) => string | undefined;
+  /** Calls `listener` each time the preview or the thumbnail of `path` changes. Returns a function that unsubscribes. */
   readonly subscribe: (path: NotePath, listener: () => void) => () => void;
   /** Says whether the row of `path` is in view or about to be scrolled into it. */
   readonly setNear: (path: NotePath, near: boolean) => void;
 };
 
-/** What reading one note gave; undefined when it could not be read now. */
-type Outcome =
-  | { readonly shown: ShownPreview | undefined; readonly version: string | undefined }
-  | undefined;
-
-/** What is known of a note, and what to tell a reading worth trying again by. */
-type Kept = {
+/** What is kept of a note read. */
+type NoteRead = {
   readonly shown: ShownPreview | undefined;
-  /** The version `shown` is of; undefined when it is of none. */
-  readonly version: string | undefined;
-  /** The version listed, and the round, when the note was last asked for. */
-  readonly askedAt: string;
-  readonly round: number;
+  /** The note's text when it may embed an image, to find which among the files as they change. */
+  readonly text: string | undefined;
 };
 
 /** How many notes one batch read asks for: more than the rows near the view, so one is enough. */
@@ -57,41 +63,39 @@ const READS_AT_ONCE = 8;
  */
 const SETTLE_MS = 100;
 
-/** The first line needs none of the vault's files; an image would (`previewOf`). */
+/** The first line needs none of the vault's files; the image is found on its own (`imageNow`). */
 const NO_FILES = vaultFilesOf([]);
 
-/** Not listed with a version: no version read is the same, so it is read again at each listing. */
-const UNKNOWN_VERSION = "";
+const NOT_DOWNLOADED: NoteRead = { shown: { _tag: "NotDownloaded" }, text: undefined };
 
-const readPreview = (path: NotePath, text: string): ShownPreview => ({
-  _tag: "Read",
-  firstLine: previewOf(NO_FILES, { path, text }).firstLine,
+const noteRead = (path: NotePath, text: string): NoteRead => ({
+  shown: { _tag: "Read", firstLine: previewOf(NO_FILES, { path, text }).firstLine },
+  text: text.includes("![") ? text : undefined,
 });
 
 export const createNotePreviews = (
   vault: Vault,
   listing: VaultListing,
-  { readMany }: Capabilities = {},
+  capabilities: Capabilities,
+  thumbnailCache: ThumbnailCache,
 ): NotePreviews => {
+  const { readMany } = capabilities;
   const remote = remoteOf(vault);
-  const kept = new Map<NotePath, Kept>();
   const near = new Set<NotePath>();
   /** Those that came near since the last were read. */
   const arrived = new Set<NotePath>();
   /** Whether `takeArrived` is to run. */
   let settling = false;
-  const reading = new Set<NotePath>();
   const listeners = new Map<NotePath, Set<() => void>>();
-  /** Counts the listings and the times the server came back: what could not be read is tried again after each. */
-  let round = 0;
-  let requests = 0;
+  const tell = (path: NotePath) => {
+    for (const listener of listeners.get(path) ?? []) listener();
+  };
 
-  let versions: { readonly of: unknown; readonly byPath: ReadonlyMap<NotePath, string> } = {
+  let versions: { readonly of: unknown; readonly byPath: ListedVersions } = {
     of: undefined,
     byPath: new Map(),
   };
-  /** The version of each file as last listed or written. */
-  const listedVersions = () => {
+  const listedVersions = (): ListedVersions => {
     const files = listing.noteListFiles();
     if (versions.of !== files) {
       versions = {
@@ -104,93 +108,123 @@ export const createNotePreviews = (
     return versions.byPath;
   };
 
-  const isWanted = (path: NotePath): boolean => {
-    const listed = listedVersions().get(path);
-    if (listed === undefined || reading.has(path)) return false;
-    const last = kept.get(path);
-    if (last === undefined) return true;
-    return last.version !== listed && (last.askedAt !== listed || last.round !== round);
-  };
+  // The notes' texts ------------------------------------------------------
 
   const readBatch = async (
     paths: readonly NotePath[],
-    listed: ReadonlyMap<NotePath, string>,
+    listed: ListedVersions,
     read: ExtendedCapabilities["readMany"],
-  ): Promise<ReadonlyMap<NotePath, Outcome>> => {
+  ): Promise<ReadonlyMap<NotePath, ReadAt<NoteRead>>> => {
     const batch = await read(paths);
     if (batch._tag === "Err") return new Map();
-    const { notes, notDownloaded } = batch.value;
-    return new Map<NotePath, Outcome>([
+    const { notes: found, notDownloaded } = batch.value;
+    return new Map<NotePath, ReadAt<NoteRead>>([
       // Neither read nor to be downloaded: there is no text to show at the version listed.
-      ...paths.map((path) => [path, { shown: undefined, version: listed.get(path) }] as const),
-      ...notes.map(
+      ...paths.map((path) => [path, { value: undefined, version: listed.get(path) }] as const),
+      ...found.map(
         ({ path, text, version }) =>
-          [path, { shown: readPreview(path, text), version: version.token }] as const,
+          [path, { value: noteRead(path, text), version: version.token }] as const,
       ),
       ...notDownloaded.map(
-        (path) => [path, { shown: { _tag: "NotDownloaded" }, version: undefined }] as const,
+        (path) => [path, { value: NOT_DOWNLOADED, version: undefined }] as const,
       ),
     ]);
   };
 
-  const readOne = async (path: NotePath, listed: string | undefined): Promise<Outcome> => {
+  const readOne = async (path: NotePath, listed: string | undefined): Promise<ReadAt<NoteRead>> => {
     const note = await vault.readNote(path);
     if (note._tag === "Ok") {
       const { text, version } = note.value;
-      return { shown: readPreview(path, text), version: version.token };
+      return { value: noteRead(path, text), version: version.token };
     }
     // Not text at the version listed, whenever it is read.
-    if (note.error._tag === "NotUtf8") {
-      return { shown: undefined, version: listed };
-    }
+    if (note.error._tag === "NotUtf8") return { value: undefined, version: listed };
     // A local copy still downloading reads what is not in its folder yet from the server.
     return note.error._tag === "VaultAccessFailed" && remote?.online() === false
-      ? { shown: { _tag: "NotDownloaded" }, version: undefined }
+      ? { value: NOT_DOWNLOADED, version: undefined }
       : undefined;
   };
 
-  /** Reads `paths`, whose versions `listed` has as they are asked for. */
-  const readAll = async (
-    paths: readonly NotePath[],
-    listed: ReadonlyMap<NotePath, string>,
-  ): Promise<ReadonlyMap<NotePath, Outcome>> =>
-    readMany === undefined
-      ? new Map(
-          await Promise.all(
-            paths.map(async (path) => [path, await readOne(path, listed.get(path))] as const),
-          ),
-        )
-      : readBatch(paths, listed, readMany);
+  const notes = createReadsByVersion<NoteRead>({
+    wanted: () => near,
+    listed: listedVersions,
+    ...(readMany === undefined
+      ? {
+          size: 1,
+          atOnce: READS_AT_ONCE,
+          read: async (paths, listed) =>
+            new Map(
+              await Promise.all(
+                paths.map(async (path) => [path, await readOne(path, listed.get(path))] as const),
+              ),
+            ),
+        }
+      : { size: BATCH, atOnce: 1, read: (paths, listed) => readBatch(paths, listed, readMany) }),
+    changed: (paths) => {
+      for (const path of paths) tell(path);
+      readImages();
+    },
+  });
 
-  /** Reads what is near and not read yet, as much at once as the vault takes; the rest follows. */
-  const readNear = () => {
-    const [size, atOnce] = readMany === undefined ? [1, READS_AT_ONCE] : [BATCH, 1];
-    while (requests < atOnce) {
-      const paths = [...near].filter(isWanted).slice(0, size);
-      if (paths.length === 0) return;
-      const asked = { listed: listedVersions(), round };
-      requests += 1;
-      for (const path of paths) reading.add(path);
-      void readAll(paths, asked.listed)
-        .then((outcomes) => {
-          for (const path of paths) {
-            const outcome = outcomes.get(path);
-            kept.set(path, {
-              // What could not be read again stays as it was.
-              shown: outcome === undefined ? kept.get(path)?.shown : outcome.shown,
-              version: outcome?.version,
-              askedAt: asked.listed.get(path) ?? UNKNOWN_VERSION,
-              round: asked.round,
-            });
-            for (const listener of listeners.get(path) ?? []) listener();
-          }
-        })
-        .finally(() => {
-          requests -= 1;
-          for (const path of paths) reading.delete(path);
-          readNear();
-        });
+  // Their images ----------------------------------------------------------
+
+  /** The first image of each note, as found in `note` among the vault's files `among`. */
+  const images = new Map<
+    NotePath,
+    {
+      readonly note: NoteRead | undefined;
+      readonly among: VaultFiles | undefined;
+      readonly image: NotePath | undefined;
     }
+  >();
+  /** The first image of the note at `path` now; found again only when the note or the vault's files changed. */
+  const imageNow = (path: NotePath): NotePath | undefined => {
+    const note = notes.of(path);
+    const among = listing.files();
+    const last = images.get(path);
+    if (last !== undefined && last.note === note && last.among === among) return last.image;
+    const image =
+      note?.text === undefined || among === undefined
+        ? undefined
+        : previewOf(among, { path, text: note.text }).image;
+    images.set(path, { note, among, image });
+    if (last?.image !== image) tell(path);
+    return image;
+  };
+
+  const source = thumbnailSource(vault, capabilities, thumbnailCache);
+  const thumbnails = createReadsByVersion<string>({
+    wanted: () => [...near].map(imageNow).filter((image) => image !== undefined),
+    listed: listedVersions,
+    size: 1,
+    atOnce: source.atOnce,
+    read: async (paths, listed) =>
+      new Map(
+        await Promise.all(
+          paths.map(async (path) => {
+            const version = listed.get(path) ?? UNKNOWN_VERSION;
+            const found = await source.read(path, listed);
+            return [path, found && { value: found.url, version }] as const;
+          }),
+        ),
+      ),
+    changed: (read) => {
+      for (const [path, { image }] of images) {
+        if (image !== undefined && read.includes(image)) tell(path);
+      }
+    },
+  });
+  const readImages = () => thumbnails.readWanted();
+
+  // What has them read ----------------------------------------------------
+
+  const readNear = () => {
+    notes.readWanted();
+    readImages();
+  };
+  const tryAgain = () => {
+    notes.tryAgain();
+    thumbnails.tryAgain();
   };
 
   const takeArrived = () => {
@@ -202,9 +236,7 @@ export const createNotePreviews = (
     setTimeout(takeArrived, SETTLE_MS);
   };
 
-  listing.subscribe(() => {
-    round += 1;
-  });
+  listing.subscribe(tryAgain);
   // Told after `subscribe`'s of a listing, and of a write alone.
   listing.subscribeNoteListFiles(readNear);
   let online = remote?.online();
@@ -213,12 +245,16 @@ export const createNotePreviews = (
     if (now === online) return;
     online = now;
     if (!now) return;
-    round += 1;
+    tryAgain();
     readNear();
   });
 
   return {
-    of: (path) => kept.get(path)?.shown,
+    of: (path) => notes.of(path)?.shown,
+    thumbnailOf: (path) => {
+      const image = images.get(path)?.image;
+      return image === undefined ? undefined : thumbnails.of(image);
+    },
     subscribe: (path, listener) => {
       const ofPath = listeners.get(path) ?? new Set();
       listeners.set(path, ofPath.add(listener));
@@ -248,12 +284,20 @@ export const NotePreviewsContext = createContext<NotePreviews | undefined>(undef
 export const useNotePreviews = (): NotePreviews =>
   useContext(NotePreviewsContext) ?? panic("useNotePreviews outside an open vault");
 
-/** The preview of the note at `path`, kept current; undefined until it is read. */
-export const useNotePreview = (path: NotePath): ShownPreview | undefined => {
+/** What `of` gives for the note at `path`, kept current. */
+const useOfNote = <T>(path: NotePath, of: (previews: NotePreviews) => T): T => {
   const previews = useNotePreviews();
   const subscribe = useCallback(
     (listener: () => void) => previews.subscribe(path, listener),
     [previews, path],
   );
-  return useSyncExternalStore(subscribe, () => previews.of(path));
+  return useSyncExternalStore(subscribe, () => of(previews));
 };
+
+/** The preview of the note at `path`, kept current; undefined until it is read. */
+export const useNotePreview = (path: NotePath): ShownPreview | undefined =>
+  useOfNote(path, (previews) => previews.of(path));
+
+/** The thumbnail (縮圖) of the first image of the note at `path`, as a URL, kept current; undefined while it has none. */
+export const useNoteThumbnail = (path: NotePath): string | undefined =>
+  useOfNote(path, (previews) => previews.thumbnailOf(path));

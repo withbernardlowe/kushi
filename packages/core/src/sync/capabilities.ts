@@ -7,6 +7,7 @@
 // implements one may refine its signature; what stays is that each is
 // optional and looked up by name.
 import type { AsyncResult } from "../lib/result/index.ts";
+import type { NoThumbnail, Thumbnail } from "./protocol.ts";
 import type { SearchHit } from "./search.ts";
 import type {
   AlreadyExists,
@@ -84,6 +85,15 @@ export type ExtendedCapabilities = {
    * held at an older version is given as it is.
    */
   readonly readMany: (paths: readonly NotePath[]) => AsyncResult<BatchRead, VaultAccessFailed>;
+  /**
+   * The thumbnail (縮圖) of the image at `path`, made by the server (see
+   * `ServerVault.thumbnail`). NoThumbnail: that content never has one, or,
+   * without a `hash`, the server is too old to make any. VaultAccessFailed:
+   * it cannot be had now; the same request later may work.
+   */
+  readonly thumbnail: (
+    path: NotePath,
+  ) => AsyncResult<Thumbnail, NoThumbnail | FileNotFound | VaultAccessFailed>;
   /** Calls `onChange` with each path another device changed, as it happens (即時推送). */
   readonly watch: (onChange: (path: NotePath) => void) => Unsubscribe;
   /** The past versions of a note, newest first, and putting one of them back (歷史和還原). */

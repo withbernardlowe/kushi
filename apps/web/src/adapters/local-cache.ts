@@ -18,6 +18,7 @@ import {
 } from "@kushi/core/sync/index.ts";
 import { parseReportState } from "@kushi/core/sync/reports.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
+import { done, settled } from "./indexed-db.ts";
 
 /** A note as last downloaded or sent: its text, and the server's version of it. */
 export type CachedNote = {
@@ -119,19 +120,6 @@ const PENDING = "pending";
 const REPORTS = "reports";
 /** The note store's index of its vault, to list one vault's notes. */
 const BY_VAULT = "byVault";
-
-const settled = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    request.addEventListener("success", () => resolve(request.result));
-    request.addEventListener("error", () => reject(request.error));
-  });
-
-const done = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((resolve, reject) => {
-    transaction.addEventListener("complete", () => resolve());
-    transaction.addEventListener("error", () => reject(transaction.error));
-    transaction.addEventListener("abort", () => reject(transaction.error));
-  });
 
 /** The browser refused the cache: it is used as if empty. */
 class CacheUnavailable {

@@ -1350,3 +1350,50 @@ describe("reading many notes of a vault on a Kushi server (批次讀取)", () =>
     return undefined;
   });
 });
+
+describe("the thumbnail of an image (縮圖)", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const openWith = (answer?: ServerVault["thumbnail"]) => {
+    const memory = createMemoryServerVault({ files: { "a.png": PNG, "b.svg": "<svg/>" } });
+    const asked: string[] = [];
+    const { vault, capabilities } = kushiServerAdapter("筆記", {
+      ...memory,
+      thumbnail: (path) => {
+        asked.push(path);
+        return (answer ?? memory.thumbnail)(path);
+      },
+    });
+    const thumbnail = (path: string) =>
+      (capabilities.thumbnail ?? panic("no thumbnail"))(notePath(path));
+    return { vault, asked, thumbnail };
+  };
+
+  test("is the server's, with the hash of the image; one that has none says so", async () => {
+    const { vault, thumbnail } = openWith();
+    await vault.listTree();
+    const hashes = vault.remote.hashes?.();
+    expect(await thumbnail("a.png")).toMatchObject({
+      _tag: "Ok",
+      value: { hash: hashes?.get(notePath("a.png")) },
+    });
+    expect(await thumbnail("b.svg")).toMatchObject({
+      _tag: "Err",
+      error: { _tag: "NoThumbnail", hash: hashes?.get(notePath("b.svg")) },
+    });
+    expect(await thumbnail("c.png")).toMatchObject({ error: { _tag: "FileNotFound" } });
+  });
+
+  test("a server that fails on one image is still online", async () => {
+    const { vault, thumbnail } = openWith(async () => err(new ServerFailed(503)));
+    expect(await thumbnail("a.png")).toMatchObject({ error: { _tag: "VaultAccessFailed" } });
+    expect(vault.remote.online()).toBe(true);
+  });
+
+  test("is not asked for while the server cannot be reached", async () => {
+    const { vault, asked, thumbnail } = openWith(async () => err(new ServerUnreachable("offline")));
+    expect(await thumbnail("a.png")).toMatchObject({ error: { _tag: "VaultAccessFailed" } });
+    expect(vault.remote.online()).toBe(false);
+    expect(await thumbnail("a.png")).toMatchObject({ error: { _tag: "VaultAccessFailed" } });
+    expect(asked).toHaveLength(1);
+  });
+});
