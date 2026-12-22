@@ -178,17 +178,12 @@ const SAMPLE_FILES: readonly (readonly [
  */
 export const createSampleVault = (now: () => number = Date.now): MemoryVault => {
   const opened = new Date(now());
-  let seeding: number | undefined;
-  const vault = createMemoryVault(
-    { name: "我的筆記", files: {}, folders: ["收件匣"] },
-    () => seeding ?? now(),
-  );
+  const vault = createMemoryVault({ name: "我的筆記", files: {}, folders: ["收件匣"] }, now);
   for (const [path, content, days, minutes] of SAMPLE_FILES) {
     const at = new Date(opened);
     at.setDate(at.getDate() - days);
-    seeding = at.getTime() - minutes * MINUTE_MS;
-    vault.writeOutside(path, content);
+    at.setTime(at.getTime() - minutes * MINUTE_MS);
+    vault.writeOutside(path, content, at);
   }
-  seeding = undefined;
   return vault;
 };
