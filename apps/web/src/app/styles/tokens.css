@@ -141,6 +141,9 @@
   --figure-failed-height: 3em;
   --touch-target: 44px;
   --compact-width: 720px;
+  /* What can be seen above a phone's keyboard; useVisibleArea keeps them. */
+  --visible-height: 100dvh;
+  --visible-top: 0px;
   --duration-focus: 100ms;
   --duration-reveal: 120ms;
   --duration-bar-in: 150ms;

@@ -36,7 +36,9 @@ import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
+import { useBackCloses } from "./back-closes.ts";
 import { availableCommands, type CommandActions, runnable } from "./commands.ts";
+import { usePhoneLayout } from "./phone-layout.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
 const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
@@ -146,6 +148,12 @@ const MODES = {
 const modeOf = (query: string): QuickSwitcherMode =>
   query.startsWith(COMMAND_PREFIX) ? "commands" : "notes";
 
+/** Has the system's back close it, for as long as this is rendered. */
+const BackCloses = (props: { readonly close: () => void }) => {
+  useBackCloses(props.close);
+  return null;
+};
+
 /** The commands the command palette lists: those that can run now, but itself. */
 const listedCommands = (actions: CommandActions): readonly CommandName[] =>
   availableCommands(actions).filter((command) => command !== "commandPalette");
@@ -181,10 +189,14 @@ type QuickSwitcherProps = {
  * matches the titles of the commands that can run now, by the same rules,
  * each with its shortcut; Enter or a click closes it and runs the command.
  * Deleting the `>` goes back to notes, typing one goes to commands.
+ *
+ * In the phone layout it is search (搜尋), over the whole window above the
+ * keyboard: 取消 at the box's right and the system's back close it too.
  */
 export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const { opening, commands, onClose } = props;
   const open = opening !== undefined;
+  const phone = usePhoneLayout();
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLInputElement>(null);
   const ids = useId();
@@ -325,48 +337,56 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
         else close();
       }}
     >
-      <input
-        ref={box}
-        className="text-field quick-switcher-box"
-        role="combobox"
-        aria-label={MODES[mode].box}
-        aria-expanded
-        aria-controls={`${ids}-list`}
-        aria-autocomplete="list"
-        aria-activedescendant={chosen === undefined ? undefined : optionId(chosen)}
-        aria-describedby={problem === undefined ? undefined : problemId}
-        placeholder="輸入筆記名稱，或打 > 找命令"
-        value={typed}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(event) => {
-          setTyped(event.currentTarget.value);
-          if (composing.current) return;
-          setQuery(event.currentTarget.value);
-          setActive(0);
-        }}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={(event) => {
-          composing.current = false;
-          setQuery(event.currentTarget.value);
-          setActive(0);
-        }}
-        onKeyDown={(event) => {
-          // An input method's keys pick its candidates; they do not choose a note.
-          if (composing.current || isCompositionEvent(event.nativeEvent)) return;
-          const keys: Record<string, (() => void) | undefined> = {
-            ArrowDown: () => step(1),
-            ArrowUp: () => step(-1),
-            Enter: () => choose(chosen),
-          };
-          const action = keys[event.key];
-          if (action === undefined) return;
-          event.preventDefault();
-          action();
-        }}
-      />
+      {open && phone && <BackCloses close={close} />}
+      <div className="quick-switcher-head">
+        <input
+          ref={box}
+          className="text-field quick-switcher-box"
+          role="combobox"
+          aria-label={MODES[mode].box}
+          aria-expanded
+          aria-controls={`${ids}-list`}
+          aria-autocomplete="list"
+          aria-activedescendant={chosen === undefined ? undefined : optionId(chosen)}
+          aria-describedby={problem === undefined ? undefined : problemId}
+          placeholder="輸入筆記名稱，或打 > 找命令"
+          value={typed}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => {
+            setTyped(event.currentTarget.value);
+            if (composing.current) return;
+            setQuery(event.currentTarget.value);
+            setActive(0);
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            setQuery(event.currentTarget.value);
+            setActive(0);
+          }}
+          onKeyDown={(event) => {
+            // An input method's keys pick its candidates; they do not choose a note.
+            if (composing.current || isCompositionEvent(event.nativeEvent)) return;
+            const keys: Record<string, (() => void) | undefined> = {
+              ArrowDown: () => step(1),
+              ArrowUp: () => step(-1),
+              Enter: () => choose(chosen),
+            };
+            const action = keys[event.key];
+            if (action === undefined) return;
+            event.preventDefault();
+            action();
+          }}
+        />
+        {phone && (
+          <button type="button" className="quick-switcher-cancel" onClick={() => close()}>
+            取消
+          </button>
+        )}
+      </div>
       <ul
         id={`${ids}-list`}
         role="listbox"
