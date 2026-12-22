@@ -1,12 +1,5 @@
 import { useMatch, useParams } from "@tanstack/react-router";
-import {
-  type FocusEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type FocusEvent, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import {
   foldersAbove,
   isInDotEntry,
@@ -16,17 +9,15 @@ import {
   splitExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
-import { isCompositionEvent } from "../../editor/view/index.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { FolderMenu } from "./folder-menu.tsx";
-import { itemsIn } from "./menu.ts";
+import { useMenuButton } from "./use-menu-button.ts";
 
 /**
  * A folder in the breadcrumb: a button and the menu it opens, with what is
- * in the folder. As with every menu button, a click opens the menu with the
- * focus left on the button; Enter, Space or ↓ go into it. A folder no
- * longer in the vault opens none, and closes the one open.
+ * in the folder. A folder no longer in the vault opens none, and closes the
+ * one open.
  */
 const BreadcrumbFolder = (props: {
   readonly folder: NotePath;
@@ -35,20 +26,17 @@ const BreadcrumbFolder = (props: {
   readonly onBrowse: (folder: NotePath) => void;
 }) => {
   const name = nameOf(props.folder);
-  const menuId = useId();
   const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const byPointer = useRef(false);
   const listing = useVaultListing();
   const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
   const gone = folders !== undefined && !folders.includes(props.folder);
+  const { open, close, buttonProps, menuProps } = useMenuButton({ canOpen: !gone });
   useLayoutEffect(() => {
     if (!open || !gone) return;
-    menu.current?.hidePopover();
+    close();
     // The item that had the focus is gone with the folder.
     if (document.activeElement === document.body) button.current?.focus();
-  }, [open, gone]);
+  }, [open, gone, close]);
   return (
     <>
       <button
@@ -56,53 +44,24 @@ const BreadcrumbFolder = (props: {
         type="button"
         className="breadcrumb-folder"
         aria-label={`打開${name}的選單`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        commandfor={menuId}
-        command="toggle-popover"
-        onClick={(event) => {
-          // A click made by a key counts no presses.
-          byPointer.current = event.detail > 0;
-        }}
-        onKeyDown={(event) => {
-          const composing = isCompositionEvent(event.nativeEvent);
-          if (event.key !== "ArrowDown" && !composing) return;
-          event.preventDefault();
-          if (composing) return;
-          byPointer.current = false;
-          if (open) itemsIn(menu.current)[0]?.focus();
-          else menu.current?.showPopover({ source: event.currentTarget });
-        }}
+        {...buttonProps}
       >
         {name}
       </button>
       <div
-        id={menuId}
-        ref={menu}
+        {...menuProps}
         className="menu folder-menu"
-        popover="auto"
         // Or the breadcrumb's own would show over the menu.
         title=""
-        // Listed by the time it is on screen; taken away only once it is
-        // closed, for the focus in it to go back to the button.
-        onBeforeToggle={(event) => {
-          if (event.newState !== "open") return;
-          if (gone) event.preventDefault();
-          else setOpen(true);
-        }}
-        onToggle={(event) => {
-          if (event.newState === "closed") setOpen(false);
-          else if (!byPointer.current) itemsIn(menu.current)[0]?.focus();
-        }}
       >
         {open && (
           <FolderMenu
             folder={props.folder}
             current={props.current}
-            onChoose={() => menu.current?.hidePopover()}
+            onChoose={close}
             onBrowse={(folder) => {
               // Closing gives the focus back to the button, so it comes first.
-              menu.current?.hidePopover();
+              close();
               props.onBrowse(folder);
             }}
           />

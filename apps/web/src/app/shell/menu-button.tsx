@@ -1,9 +1,9 @@
-import { type ReactNode, type ToggleEvent, useId, useRef, useState } from "react";
+import { type ReactNode, useId } from "react";
 import { type CommandName, commandTitle, shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
 import type { CommandActions } from "./commands.ts";
-import { itemsIn } from "./menu.ts";
 import { MenuList, type MenuListItem } from "./menu-list.tsx";
+import { useMenuButton } from "./use-menu-button.ts";
 
 /** A command as a menu item. */
 type CommandItem = MenuListItem & { readonly run?: () => void };
@@ -33,18 +33,7 @@ export const MenuButton = (props: {
   readonly children: ReactNode;
 }) => {
   const triggerId = useId();
-  const menuId = useId();
-  const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  // A click opens the menu with focus on the button; Enter, Space or ↓ go into it.
-  const byPointer = useRef(false);
-
-  const onToggle = (event: ToggleEvent<HTMLDivElement>) => {
-    const opened = event.newState === "open";
-    setOpen(opened);
-    if (opened && !byPointer.current) itemsIn(menu.current)[0]?.focus();
-    byPointer.current = false;
-  };
+  const { close, buttonProps, menuProps } = useMenuButton();
 
   /** The item for `command`; none when it is not there now. */
   const itemOf = (command: CommandName): CommandItem[] => {
@@ -67,28 +56,13 @@ export const MenuButton = (props: {
         className={props.className}
         aria-label={props.label}
         title={props.title}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        commandfor={menuId}
-        command="toggle-popover"
-        onPointerDown={() => {
-          byPointer.current = true;
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown") return;
-          event.preventDefault();
-          if (open) itemsIn(menu.current)[0]?.focus();
-          else menu.current?.showPopover({ source: event.currentTarget });
-        }}
+        {...buttonProps}
       >
         {props.children}
       </button>
       <div
-        id={menuId}
-        ref={menu}
+        {...menuProps}
         className={props.menuClassName === undefined ? "menu" : `menu ${props.menuClassName}`}
-        popover="auto"
-        onToggle={onToggle}
       >
         <MenuList
           groups={props.commands.map((group) => group.flatMap((command) => itemOf(command)))}
@@ -96,7 +70,7 @@ export const MenuButton = (props: {
           onChoose={(item) => {
             // The action runs inside the click: opening a folder needs the user's gesture.
             item.run?.();
-            menu.current?.hidePopover();
+            close();
           }}
         />
       </div>
