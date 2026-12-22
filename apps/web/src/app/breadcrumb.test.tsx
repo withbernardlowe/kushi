@@ -353,6 +353,13 @@ describe("the breadcrumb", () => {
     expect(textsOf(".breadcrumb button")).toEqual([]);
   });
 
+  test("has only text for a dot folder and what is in it, which are not listed", async () => {
+    await openVaultOf([...FILES, "專案/.草稿/子/x.md"], "/n/專案/.草稿/子/x.md");
+    await expect.element(breadcrumb()).toHaveTextContent("專案 / .草稿 / 子 / x.md");
+    expect(textsOf(".breadcrumb button")).toEqual(["專案"]);
+    expect(breadcrumb().getByRole("listitem").elements()).toHaveLength(4);
+  });
+
   test("has its folders on the same line as the note's name", async () => {
     await openVaultOf(FILES, "/n/專案/Kushi/設計.md");
     await expect.element(segment("專案")).toBeVisible();

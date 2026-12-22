@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   foldersAbove,
+  isInDotEntry,
   nameOf,
   type NotePath,
   parseNotePath,
@@ -122,7 +123,7 @@ const inPlaceOf = (folder: NotePath, from: NotePath, to: NotePath): NotePath | u
   return after.at(before.indexOf(folder) - before.length) ?? after[0];
 };
 
-/** The folders above the note at `path`, each a button, then its name. */
+/** The folders above the note at `path`, each a button unless in a dot folder, then its name. */
 const PathToNote = (props: {
   readonly path: NotePath;
   readonly onBrowse: (folder: NotePath) => void;
@@ -166,7 +167,12 @@ const PathToNote = (props: {
             focused.current = folder;
           }}
         >
-          <BreadcrumbFolder folder={folder} current={path} onBrowse={props.onBrowse} />
+          {isInDotEntry(folder) ? (
+            // Never listed, so a menu would have nothing to show.
+            <span className="breadcrumb-dot-folder">{nameOf(folder)}</span>
+          ) : (
+            <BreadcrumbFolder folder={folder} current={path} onBrowse={props.onBrowse} />
+          )}
           <span className="breadcrumb-separator" aria-hidden="true">
             {" / "}
           </span>
@@ -182,9 +188,9 @@ const PathToNote = (props: {
 
 /**
  * Where the open note is (AppShell in docs/design-system.md): its folders,
- * each a button for a menu of what is in it, then its name, which is only
- * text. Before a note is picked, the vault's name; on the activity log,
- * 活動紀錄.
+ * each a button for a menu of what is in it (only text in a dot folder, which
+ * is never listed), then its name, which is only text. Before a note is
+ * picked, the vault's name; on the activity log, 活動紀錄.
  */
 export const Breadcrumb = (props: {
   /** The rest of what is in a folder is wanted: shows it in the file tree. */
