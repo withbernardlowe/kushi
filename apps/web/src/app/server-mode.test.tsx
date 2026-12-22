@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -10,7 +10,13 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  loggingFetch,
+  renderApp,
+  showFileTreeIn,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 /**
  * Each device's local cache, an IndexedDB database of its own, by the
@@ -25,6 +31,9 @@ const cacheOf = (settings: SettingStore): string => {
   caches.set(settings, name);
   return name;
 };
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本", "工作", "筆記庫", "我的筆記"));
 
 afterEach(async () => {
   unmountApps();
@@ -126,8 +135,13 @@ const diary: Readonly<Record<string, MemoryServerSeed>> = {
 };
 
 /** Writes `text` to the note at `path` on the server, as another device would. */
-const writeOnOtherDevice = async (server: FakeKushiServer, path: string, text: string) => {
-  const vault = server.vault("日記本");
+const writeOnOtherDevice = async (
+  server: FakeKushiServer,
+  path: string,
+  text: string,
+  name = "日記本",
+) => {
+  const vault = server.vault(name);
   const read = await vault.read(notePath(path));
   const version = read._tag === "Ok" ? read.value.version : panic(`no ${path} on the server`);
   const written = await vault.write(notePath(path), encodeUtf8(text), version);
@@ -359,6 +373,21 @@ describe("changes another device makes (即時推送)", () => {
     await server.vault("日記本").create(notePath("手機上寫的.md"), encodeUtf8("# 手機\n"));
 
     await expect.element(row("手機上寫的.md")).toBeVisible();
+  });
+
+  test("a note another device writes goes to the top of the note list", async () => {
+    const server = fakeKushiServer({
+      vaults: { 清單: { files: { "a.md": "# 甲\n", "b.md": "# 乙\n" } } },
+    });
+    await signIn(server);
+    const names = () =>
+      Array.from(document.querySelectorAll(".note-list-name"), (name) => name.textContent);
+    await expect.poll(names).toHaveLength(2);
+
+    await writeOnOtherDevice(server, "a.md", "# 甲\n在手機寫的\n", "清單");
+    await expect.poll(names).toEqual(["a", "b"]);
+    await writeOnOtherDevice(server, "b.md", "# 乙\n在手機寫的\n", "清單");
+    await expect.poll(names).toEqual(["b", "a"]);
   });
 
   test("the open note shows what another device wrote", async () => {

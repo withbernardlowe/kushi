@@ -2,7 +2,7 @@
 // real files in a folder on this computer, synced while Kushi is open. The
 // folder is a folder in the origin private file system, handed to the app
 // by a directory picker that answers at once.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -34,7 +34,13 @@ import {
   TooLarge,
 } from "@kushi/core/sync/index.ts";
 import { mouse } from "../editor/view/testing.ts";
-import { chooseInVaultMenu, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import {
+  chooseInVaultMenu,
+  renderApp,
+  showFileTreeIn,
+  signInProgress,
+  unmountApps,
+} from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const SCRATCH = "local-copy-tests";
@@ -46,6 +52,9 @@ const deleteDatabase = (name: string) =>
   new Promise((resolve) => {
     indexedDB.deleteDatabase(name).onsuccess = resolve;
   });
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本"));
 
 afterEach(async () => {
   unmountApps();

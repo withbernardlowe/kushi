@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeKushiServer, type FakeKushiServer } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -11,11 +11,12 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   addressOf,
-  loggingFetch,
   chooseInVaultMenu,
+  loggingFetch,
   openCommandPalette,
   paletteRows,
   renderApp,
+  showFileTreeIn,
   signInProgress,
   unmountApps,
 } from "./testing.tsx";
@@ -27,6 +28,9 @@ const deleteCache = (name: string) =>
   new Promise((resolve) => {
     indexedDB.deleteDatabase(name).onsuccess = resolve;
   });
+
+// These tests work in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本", "工作", "日常"));
 
 afterEach(async () => {
   unmountApps();

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
@@ -9,9 +9,21 @@ import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { createMemoryServerVault, type MemoryServerVault } from "@kushi/core/sync/index.ts";
 import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
-import { addressOf, asksToConfirmLeaving, renderApp, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  asksToConfirmLeaving,
+  renderApp,
+  showFileTreeIn,
+  unmountApps,
+} from "./testing.tsx";
 
-afterEach(unmountApps);
+// Some of these look for files in the file tree, which the sidebar shows once chosen.
+beforeEach(() => showFileTreeIn("日記本"));
+
+afterEach(() => {
+  unmountApps();
+  localStorage.clear();
+});
 
 const diary = () =>
   createMemoryVault({

@@ -1,4 +1,4 @@
-import { createMemoryVault, type MemoryVault } from "./memory-vault.ts";
+import { createMemoryVault, type FileContent, type MemoryVault } from "./memory-vault.ts";
 import { COFFEE_BEANS_JPG, COFFEE_CUP_PNG, STEAM_GIF } from "./sample-images.ts";
 
 /**
@@ -143,30 +143,52 @@ rsync -av --delete ~/notes/ /Volumes/backup/notes/ --exclude ".DS_Store" --exclu
 /** Where the sample note sits in the sample vault. */
 export const SAMPLE_NOTE_PATH = "在咖啡店寫字的一年.md";
 
+const MINUTE_MS = 60_000;
+
+/** The sample vault's files, each with how many days, then minutes, before it is opened it was last modified. */
+const SAMPLE_FILES: readonly (readonly [
+  path: string,
+  content: FileContent,
+  days: number,
+  minutes: number,
+])[] = [
+  [SAMPLE_NOTE_PATH, SAMPLE_NOTE, 0, 10],
+  ["日記/2026-12-9.md", "# 2026-12-9\n\n週二，下雨。\n", 2, 0],
+  ["日記/2026-12-10.md", "# 2026-12-10\n\n今天把側欄做出來了。\n", 1, 0],
+  ["日記/2026-12-11.md", "# 2026-12-11\n", 0, 0],
+  ["專案/Kushi/設計.md", "# 設計\n\n一切從筆記出發。\n", 4, 0],
+  ["專案/Kushi/白板.canvas", "{}", 4, 0],
+  ["專案/讀書會/第 2 次.md", "# 第 2 次\n", 200, 0],
+  ["專案/讀書會/第 10 次.md", "# 第 10 次\n", 10, 0],
+  ["附件/咖啡豆.jpg", COFFEE_BEANS_JPG, 1, 0],
+  ["附件/咖啡杯.png", COFFEE_CUP_PNG, 1, 0],
+  ["附件/蒸氣.gif", STEAM_GIF, 1, 0],
+  ["一個名字很長很長很長很長很長很長的筆記，長到側欄放不下.md", "# 長名字\n", 6, 0],
+  ["README.md", "# 我的筆記\n", 800, 0],
+  [".obsidian/app.json", "{}", 1, 0],
+];
+
 /**
  * A small vault to open the app on without a real folder: the sample note,
  * nested folders, files that are not notes (real images among them, one the
  * sample note embeds), a hidden `.obsidian`, an empty folder, numbered names
- * that sort by value, and a long name.
+ * that sort by value, a long name, and notes last modified from just now to
+ * years ago. What is written once it is open gets the time `now` gives, in
+ * milliseconds.
  */
-export const createSampleVault = (): MemoryVault =>
-  createMemoryVault({
-    name: "我的筆記",
-    files: {
-      [SAMPLE_NOTE_PATH]: SAMPLE_NOTE,
-      "日記/2026-12-9.md": "# 2026-12-9\n\n週二，下雨。\n",
-      "日記/2026-12-10.md": "# 2026-12-10\n\n今天把側欄做出來了。\n",
-      "日記/2026-12-11.md": "# 2026-12-11\n",
-      "專案/Kushi/設計.md": "# 設計\n\n一切從筆記出發。\n",
-      "專案/Kushi/白板.canvas": "{}",
-      "專案/讀書會/第 2 次.md": "# 第 2 次\n",
-      "專案/讀書會/第 10 次.md": "# 第 10 次\n",
-      "附件/咖啡豆.jpg": COFFEE_BEANS_JPG,
-      "附件/咖啡杯.png": COFFEE_CUP_PNG,
-      "附件/蒸氣.gif": STEAM_GIF,
-      "一個名字很長很長很長很長很長很長的筆記，長到側欄放不下.md": "# 長名字\n",
-      "README.md": "# 我的筆記\n",
-      ".obsidian/app.json": "{}",
-    },
-    folders: ["收件匣"],
-  });
+export const createSampleVault = (now: () => number = Date.now): MemoryVault => {
+  const opened = new Date(now());
+  let seeding: number | undefined;
+  const vault = createMemoryVault(
+    { name: "我的筆記", files: {}, folders: ["收件匣"] },
+    () => seeding ?? now(),
+  );
+  for (const [path, content, days, minutes] of SAMPLE_FILES) {
+    const at = new Date(opened);
+    at.setDate(at.getDate() - days);
+    seeding = at.getTime() - minutes * MINUTE_MS;
+    vault.writeOutside(path, content);
+  }
+  seeding = undefined;
+  return vault;
+};
