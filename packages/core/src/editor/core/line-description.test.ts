@@ -171,15 +171,51 @@ describe("describing a line for rendering", () => {
     expect(describeNote("一段文字\n===").map((line) => line.kind)).toEqual(["body", "body"]);
   });
 
-  test("**text** is strong; its ** stay as faint marks", () => {
+  test("**text** is strong; its ** are inline marks that know the range they delimit", () => {
+    const styled = { from: 0, to: 6 };
     expect(describeLine("**粗體**")).toEqual({
       kind: "body",
       spans: [
-        { from: 0, to: 2, role: "mark", styles: ["strong"] },
+        { from: 0, to: 2, role: "inline-mark", styles: ["strong"], styled },
         { from: 2, to: 4, role: "text", styles: ["strong"] },
-        { from: 4, to: 6, role: "mark", styles: ["strong"] },
+        { from: 4, to: 6, role: "inline-mark", styles: ["strong"], styled },
       ],
     });
+  });
+
+  test("each pair of nested inline marks knows its own range", () => {
+    const marksOf = (text: string) =>
+      describeLine(text).spans.flatMap(({ from, to, role, styled }) =>
+        role === "inline-mark"
+          ? [[text.slice(from, to), text.slice(styled?.from, styled?.to)]]
+          : [],
+      );
+    expect(marksOf("甲**粗==亮==**乙")).toEqual([
+      ["**", "**粗==亮==**"],
+      ["==", "==亮=="],
+      ["==", "==亮=="],
+      ["**", "**粗==亮==**"],
+    ]);
+    expect(marksOf("***都***")).toEqual([
+      ["*", "***都***"],
+      ["**", "**都**"],
+      ["**", "**都**"],
+      ["*", "***都***"],
+    ]);
+    expect(marksOf("[~~刪~~`碼`](https://a.b)")).toEqual([
+      ["~~", "~~刪~~"],
+      ["~~", "~~刪~~"],
+      ["`", "`碼`"],
+      ["`", "`碼`"],
+    ]);
+  });
+
+  test("source that always shows is no inline mark: a divider, a table's |, a heading's closing #s, an embed", () => {
+    const texts = ["---", "| 甲 | 乙 |", "|---|---|", "# 標題 #", "圖 ![[a.png]]", "**未閉合"];
+    const withInlineMark = texts.filter((text) =>
+      describeLine(text).spans.some((span) => span.role === "inline-mark"),
+    );
+    expect(withInlineMark).toEqual([]);
   });
 
   describe("inline styles, by CommonMark's delimiter rules (CJK-friendly) on one line", () => {
@@ -191,20 +227,21 @@ describe("describing a line for rendering", () => {
       describeLine(text)
         .spans.map((span) => {
           const raw = text.slice(span.from, span.to);
-          if (span.role === "mark") return `[${raw}]`;
+          if (span.role === "mark" || span.role === "inline-mark") return `[${raw}]`;
           if (span.role === "heading-mark") return `(${raw})`;
           return span.styles.length === 0 ? raw : `{${span.styles.join("+")}:${raw}}`;
         })
         .join("");
 
-    test("*text* is em and `text` is code, their delimiters faint marks", () => {
+    test("*text* is em and `text` is code, their delimiters marks", () => {
       expect(shape("*斜體*")).toBe("[*]{em:斜體}[*]");
       expect(shape("用 `git log` 看")).toBe("用 [`]{code:git log}[`] 看");
       expect(describeLine("`x`").spans[0]).toEqual({
         from: 0,
         to: 1,
-        role: "mark",
+        role: "inline-mark",
         styles: ["code"],
+        styled: { from: 0, to: 3 },
       });
     });
 
@@ -279,12 +316,12 @@ describe("describing a line for rendering", () => {
       expect(shape("\\`a`")).toBe("\\`a`");
     });
 
-    test("==text== is highlight; its == stay as faint marks", () => {
+    test("==text== is highlight; its == are marks", () => {
       expect(shape("這是==重點==喔")).toBe("這是[==]{highlight:重點}[==]喔");
       expect(shape("==highlight== this")).toBe("[==]{highlight:highlight}[==] this");
     });
 
-    test("~~text~~ is strike; its ~~ stay as faint marks", () => {
+    test("~~text~~ is strike; its ~~ are marks", () => {
       expect(shape("~~刪掉~~了")).toBe("[~~]{strike:刪掉}[~~]了");
     });
 
@@ -413,9 +450,9 @@ describe("describing a line for rendering", () => {
 
     test("an item's text carries inline styles", () => {
       expect(describeLine("- **粗** 字").spans.slice(2)).toEqual([
-        { from: 2, to: 4, role: "mark", styles: ["strong"] },
+        { from: 2, to: 4, role: "inline-mark", styles: ["strong"], styled: { from: 2, to: 7 } },
         { from: 4, to: 5, role: "text", styles: ["strong"] },
-        { from: 5, to: 7, role: "mark", styles: ["strong"] },
+        { from: 5, to: 7, role: "inline-mark", styles: ["strong"], styled: { from: 2, to: 7 } },
         { from: 7, to: 9, role: "text", styles: [] },
       ]);
     });
@@ -547,9 +584,9 @@ describe("describing a line for rendering", () => {
 
     test("a task's text carries inline styles", () => {
       expect(describeLine("- [ ] *斜*").spans.slice(2)).toEqual([
-        { from: 6, to: 7, role: "mark", styles: ["em"] },
+        { from: 6, to: 7, role: "inline-mark", styles: ["em"], styled: { from: 6, to: 9 } },
         { from: 7, to: 8, role: "text", styles: ["em"] },
-        { from: 8, to: 9, role: "mark", styles: ["em"] },
+        { from: 8, to: 9, role: "inline-mark", styles: ["em"], styled: { from: 6, to: 9 } },
       ]);
     });
   });

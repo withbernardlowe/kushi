@@ -23,6 +23,7 @@ describe("snapshotOf", () => {
           { from: 3, to: 5, role: "text", styles: [] },
         ],
         links: [],
+        inlineMarks: [],
         embeds: [],
       },
     ]);
@@ -79,9 +80,9 @@ describe("snapshotOf", () => {
     expect(line?.kind).toEqual({ kind: "body" });
     expect(line?.spans).toEqual([
       plain(0, 2),
-      { from: 2, to: 4, role: "mark", styles: ["strong"] },
+      { from: 2, to: 4, role: "inline-mark", styles: ["strong"] },
       { from: 4, to: 5, role: "text", styles: ["strong"] },
-      { from: 5, to: 7, role: "mark", styles: ["strong"] },
+      { from: 5, to: 7, role: "inline-mark", styles: ["strong"] },
       plain(7, 10),
       { from: 10, to: 11, role: "link-mark", styles: ["link"] },
       { from: 11, to: 13, role: "text", styles: ["link"] },
@@ -178,8 +179,8 @@ describe("checkConsistency", () => {
     expect(checkConsistency(mountForTest(NOTE))).toEqual([]);
   });
 
-  test.each(["# 標題\n\n內文", "[連結](https://example.com)\n\n內文"])(
-    "finds nothing on an editor never focused, which shows no source and no link expanded yet: %j",
+  test.each(["# 標題\n\n內文", "[連結](https://example.com)\n\n內文", "**粗**\n\n內文"])(
+    "finds nothing on an editor never focused, which shows no source and nothing expanded yet: %j",
     (text) => {
       const host = document.body.appendChild(document.createElement("div"));
       const view = mountEditor(host, text);
@@ -187,6 +188,7 @@ describe("checkConsistency", () => {
         const [first] = snapshotOf(view).lines;
         expect(first?.showsSource).toBe(false);
         expect(first?.links.some((link) => link.expanded)).toBe(false);
+        expect(first?.inlineMarks.some((mark) => mark.expanded)).toBe(false);
         expect(checkConsistency(view)).toEqual([]);
       } finally {
         view.destroy();
@@ -226,11 +228,18 @@ describe("checkConsistency", () => {
 
   test("reports a span drawn as the wrong role", async () => {
     const view = mountForTest(NOTE);
-    const mark = lineAt(view, 2).querySelector(".kushi-mark") ?? panic("no mark");
-    mark.classList.remove("kushi-mark");
-    const [mismatch] = checkConsistency(view);
+    const mark = lineAt(view, 2).querySelector(".kushi-inline-mark") ?? panic("no mark");
+    mark.classList.remove("kushi-inline-mark");
+    const [mismatch, ...others] = checkConsistency(view);
+    // Nor is it found among the line's inline marks.
+    expect(others).toMatchObject([{ line: 2, item: "inlineMarks" }]);
     expect(mismatch).toMatchObject({ line: 2, item: "spans" });
-    expect(mismatch?.expected).toContainEqual({ from: 2, to: 4, role: "mark", styles: ["strong"] });
+    expect(mismatch?.expected).toContainEqual({
+      from: 2,
+      to: 4,
+      role: "inline-mark",
+      styles: ["strong"],
+    });
     expect(mismatch?.actual).toContainEqual({ from: 2, to: 5, role: "text", styles: ["strong"] });
     // The screen was broken on purpose; the end-of-test check sees it too.
     await expect(unmountAll()).rejects.toThrow("disagrees with its model");
@@ -305,6 +314,39 @@ describe("checkConsistency", () => {
         expected: [{ from: 1, to: 18, expanded: false }],
         actual: [{ from: 1, to: 18, expanded: true }],
       },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+  });
+
+  test("reports an inline mark collapsed that the selection touches", async () => {
+    const view = mountForTest("看**粗**\n二");
+    await placeCaret(view, 0, 1);
+    lineAt(view, 0).querySelector(".kushi-inline-mark")?.removeAttribute("data-expanded");
+    expect(checkConsistency(view)).toEqual([
+      {
+        line: 0,
+        item: "inlineMarks",
+        expected: [
+          { from: 1, to: 6, expanded: true },
+          { from: 1, to: 6, expanded: true },
+        ],
+        actual: [
+          { from: 1, to: 6, expanded: false },
+          { from: 1, to: 6, expanded: true },
+        ],
+      },
+    ]);
+    // The screen was broken on purpose; the end-of-test check sees it too.
+    await expect(unmountAll()).rejects.toThrow("disagrees with its model");
+  });
+
+  test("checks a line with an inline mark expanded on screen whatever lines are given", async () => {
+    const view = mountForTest("看**粗**\n二\n三");
+    await placeCaret(view, 1, 1);
+    lineAt(view, 0).querySelector(".kushi-inline-mark")?.setAttribute("data-expanded", "");
+    expect(checkConsistency(view, { lines: [2] })).toMatchObject([
+      { line: 0, item: "inlineMarks" },
     ]);
     // The screen was broken on purpose; the end-of-test check sees it too.
     await expect(unmountAll()).rejects.toThrow("disagrees with its model");

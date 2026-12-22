@@ -6,6 +6,8 @@ export {
   type EditorState,
   indentsItems,
   type LineChange,
+  positionAfter,
+  positionBefore,
   selectAll,
   selectedText,
   setSelection,

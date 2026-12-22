@@ -13,7 +13,7 @@ const shape = (text: string): string =>
       const raw = text.slice(span.from, span.to);
       if (span.role === "link-mark") return `<${raw}>`;
       if (span.role === "link-separator") return `<<${raw}>>`;
-      if (span.role === "mark") return `[${raw}]`;
+      if (span.role === "mark" || span.role === "inline-mark") return `[${raw}]`;
       return span.styles.length === 0 ? raw : `{${span.styles.join("+")}:${raw}}`;
     })
     .join("");

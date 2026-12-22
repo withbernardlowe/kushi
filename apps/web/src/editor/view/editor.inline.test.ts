@@ -53,7 +53,7 @@ const tokenColor = (view: EditorView, token: string): string => {
 };
 
 describe("inline styles", () => {
-  test("**bold** is weight 700 and its ** stay, faint", () => {
+  test("**bold** is weight 700; its ** are faint", () => {
     const view = mount("一段**粗體**文字");
     expect(lineOf(view, 0).text).toBe("一段**粗體**文字");
     expect(styleAt(view, 0, 4).fontWeight).toBe("700");
@@ -62,7 +62,7 @@ describe("inline styles", () => {
     expect(styleAt(view, 0, 4).color).toBe(INK);
   });
 
-  test("*em* is upright with a dotted ink-muted underline; * stays faint", () => {
+  test("*em* is upright with a dotted ink-muted underline; its * are faint", () => {
     const view = mount("*強調 emphasis*");
     const style = styleAt(view, 0, 1);
     expect(style.fontStyle).toBe("normal");
@@ -126,7 +126,7 @@ describe("inline styles", () => {
     expect(styleAt(view, 0, 10).color).toBe(INK_FAINT);
   });
 
-  test("==highlight== has the highlight background; its == stay, faint", () => {
+  test("==highlight== has the highlight background; its == are faint", () => {
     const view = mount("一段==螢光==文字");
     const box = lineAt(view, 0).querySelector(".kushi-highlight") ?? panic("no highlight element");
     expect(box.textContent).toBe("==螢光==");
@@ -135,7 +135,7 @@ describe("inline styles", () => {
     for (const column of [2, 3, 6, 7]) expect(styleAt(view, 0, column).color).toBe(INK_FAINT);
   });
 
-  test("~~strike~~ is ink-meta with an ink-faint line through it; its ~~ stay, faint", () => {
+  test("~~strike~~ is ink-meta with an ink-faint line through it; its ~~ are faint", () => {
     const view = mount("一段~~刪除~~文字");
     const text = styleAt(view, 0, 4);
     expect(text.color).toBe(INK_META);
@@ -215,7 +215,7 @@ describe("the layout does not jump", () => {
   // 17 presses, each checked before the next, so one call to the browser
   // each (see ONE_CALL_AT_A_TIME_TIMEOUT_MS).
   test(
-    "moving the caret into and out of every inline style, a divider and a table moves nothing",
+    "moving the caret anywhere outside styled text, a divider and a table included, moves nothing",
     async ({ signal }) => {
       const view = mount(NOTE);
       await placeCaret(view, 8, 0);
@@ -223,12 +223,17 @@ describe("the layout does not jump", () => {
       await document.fonts.ready;
       const before = measureLayout(view.element);
       for (const [line, text] of NOTE.split("\n").entries()) {
-        for (const column of whileRunning(signal, text.length + 1)) {
+        // Everywhere but in styled text or right at its edges, where its marks show.
+        const styled = lineOf(view, line).inlineMarks;
+        const outside = Array.from({ length: text.length + 1 }, (_, column) => column).filter(
+          (column) => !styled.some(({ from, to }) => from <= column && column <= to),
+        );
+        for (const column of whileRunning(signal, outside)) {
           await placeCaret(view, line, column);
           expect(measureLayout(view.element), `at ${line}:${column}`).toEqual(before);
         }
       }
-      await placeCaret(view, 1, 0);
+      await placeCaret(view, 4, 0);
       for (const key of whileRunning(signal, [
         ...Array<string>(12).fill("{ArrowRight}"),
         "{ArrowDown}",

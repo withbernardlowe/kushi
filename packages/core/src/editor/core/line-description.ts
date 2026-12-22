@@ -17,11 +17,14 @@ export type { Embed, ImageSize, InlineStyle, Link, TextRange } from "./inline.ts
  * - `text`: content.
  * - `heading-mark`: a heading's opening `#`s with the indent before and the
  *   spaces after them. Drawn as the hanging level marker, not inline.
- * - `mark`: an inline delimiter (`**`, `*`, `==`, `~~`, `` ` ``) of a closed
- *   pair, a heading's closing `#`s, a divider's `---`, a table row's `|`
- *   and a table's delimiter row, a code block's or frontmatter's opening and
- *   closing lines, or a frontmatter property's name. Always drawn, faint,
- *   so the layout never changes as the caret moves.
+ * - `inline-mark`: an inline delimiter (`**`, `*`, `==`, `~~`, `` ` ``) of a
+ *   closed pair. Hidden, taking no room, until the selection touches the
+ *   styled range it delimits (`Span.styled`), then drawn faint.
+ * - `mark`: a heading's closing `#`s, a divider's `---`, a table row's `|`
+ *   and a table's delimiter row, an embed's source, a code block's or
+ *   frontmatter's opening and closing lines, or a frontmatter property's
+ *   name. Always drawn, faint, so the layout does not change as the caret
+ *   moves.
  * - `line-mark`: an ordered list item's marker (`1.`) with the indent before
  *   it, or a quote's `>`. Drawn faint, hanging outside the text, its right
  *   edge `marker-gap` left of where the text starts.
@@ -44,6 +47,7 @@ export type { Embed, ImageSize, InlineStyle, Link, TextRange } from "./inline.ts
 export type SpanRole =
   | "text"
   | "heading-mark"
+  | "inline-mark"
   | "mark"
   | "line-mark"
   | "bullet-mark"
@@ -62,6 +66,11 @@ export type Span = TextRange & {
   readonly role: SpanRole;
   readonly styles: readonly InlineStyle[];
   readonly link?: Link;
+  /**
+   * For an `inline-mark`: the styled range it delimits, both delimiters
+   * included. Each pair of nested styles has its own.
+   */
+  readonly styled?: TextRange;
   /** The embed this span is the whole source of: a faint `mark`, its image drawn below the line. */
   readonly embed?: Embed;
   /**
@@ -379,9 +388,9 @@ const inlineSpans = (text: string, from: number, to: number, found: FileEmbeds):
   const inEmbed = (bar: TextRange) =>
     embeds.some((embed) => embed.from <= bar.from && bar.to <= embed.to);
   const bars = tableBars(text, ranges).filter((bar) => !inLinkSource(bar) && !inEmbed(bar));
-  const marks = [...parsed.marks, ...bars, ...embeds];
+  const marks = [...bars, ...embeds];
   const cuts = new Set([from, to]);
-  for (const range of [...ranges, ...marks]) cuts.add(range.from).add(range.to);
+  for (const range of [...ranges, ...parsed.marks, ...marks]) cuts.add(range.from).add(range.to);
   const separators = links.flatMap((link) => (link.kind === "internal" ? link.separators : []));
   for (const range of [...links.map((link) => link.text), ...separators]) {
     cuts.add(range.from).add(range.to);
@@ -395,6 +404,13 @@ const inlineSpans = (text: string, from: number, to: number, found: FileEmbeds):
     const styles = new Set(outermostFirst.filter(inside).map((range) => range.style));
     const link = links.find(inside);
     const embed = embeds.find(inside);
+    const inlineMark = parsed.marks.find(inside);
+    if (inlineMark !== undefined) {
+      const { styled } = inlineMark;
+      const span: Span = { from: start, to: end, role: "inline-mark", styles: [...styles], styled };
+      spans.push(link === undefined ? span : { ...span, link });
+      continue;
+    }
     const role = marks.some(inside)
       ? "mark"
       : link !== undefined && !inside(link.text)

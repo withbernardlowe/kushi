@@ -332,7 +332,7 @@ const boundaries = (text: string): number[] => [
 ];
 
 /** One grapheme back, or the end of the previous line from a line's start. */
-const positionBefore = (note: NoteText, position: Position): Position => {
+export const positionBefore = (note: NoteText, position: Position): Position => {
   if (position.column > 0) {
     const text = lineAt(note, position.line).text;
     const column = boundaries(text).findLast((boundary) => boundary < position.column) ?? 0;
@@ -343,7 +343,7 @@ const positionBefore = (note: NoteText, position: Position): Position => {
 };
 
 /** One grapheme forward, or the start of the next line from a line's end. */
-const positionAfter = (note: NoteText, position: Position): Position => {
+export const positionAfter = (note: NoteText, position: Position): Position => {
   const text = lineAt(note, position.line).text;
   if (position.column < text.length) {
     const column = boundaries(text).find((boundary) => boundary > position.column) ?? text.length;
