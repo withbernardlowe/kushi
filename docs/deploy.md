@@ -78,6 +78,17 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡寫的是 kushi repo 自己的資源：KV namespace `kushi-oauth-kv` 的 id 和 R2 bucket `kushi-attachments`，由 CI 設定精靈（`scripts/setup-cloudflare.sh storage`，見下面「CI 的第一次設定」）建立並寫入；擁有者在合進 `main` 之前執行它。wrangler 4.172 起，binding 沒寫 id 時 `wrangler deploy` 預設會自己建立資源（auto provisioning），我們不依賴這個行為：資源由精靈建立，名稱固定、正式版與預覽分開。自架時部署精靈建立你自己的，把 id 寫進 `wrangler.self-host.json`，蓋掉 repo 的。CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
 - `wrangler preview` 不會自動建立資源，PR 預覽要的 KV（`kushi-preview-oauth-kv`）和 R2（`kushi-preview-attachments`）由同一個精靈建立，寫進 `wrangler.jsonc` 的 `previews` 區塊。在那之前，預覽上的 OAuth 和 API 用不了。
 
+### 縮圖與 Cloudflare Images
+
+圖片的縮圖（Thumbnail）由 Worker 用 Cloudflare Images 的 binding（`IMAGES`）產生。第一次有人要某張圖的縮圖時才做，做好存進 `ATTACHMENTS` 這個 R2 bucket 的 `thumbnails/` 底下，key 由縮圖規格和原圖的 SHA-256 組成，之後直接讀，不再轉換。
+
+- binding 寫在 `wrangler.jsonc` 的頂層與 `previews` 區塊。它不需要建立資源，所以部署精靈沒有多一步，自架的人升級時自動帶上（重跑精靈或用 GitHub Action 都一樣），也不必改 `kushi.deploy.json`。
+- CI 的 API token 不用多加權限：部署帶有 binding 的 Worker 只要那個 Worker 的 Editor（[Workers 的權限](https://developers.cloudflare.com/workers/authorization/workers/#bindings)）。Images 的權限是給直接呼叫 Images API 用的。
+- **免費額度**：每個月不重複的轉換 5,000 次內免費，一張圖算一次（[Images 價格](https://developers.cloudflare.com/images/pricing/)）。
+- **超過時**：沒有買 Images Paid 時，新的轉換失敗（錯誤 9422），不會收費。伺服器對還沒做過的縮圖回 503，清單照常，只是沒有新的縮圖；做過的仍然讀得到，下個月額度恢復後再補上。買了 Images Paid 則是每 1,000 次 0.5 美元。
+- 超過 20 MB、SVG、AVIF（要 Cloudflare 的企業方案）、壞掉的圖片沒有縮圖。
+- `wrangler dev` 用本機的模擬，不連 Cloudflare Images，也不算額度。
+
 ### PR 預覽：Worker Previews
 
 PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>.kushi-preview.yurenju.me`：`kushi-preview.yurenju.me` 這個 Custom Domain 關掉正式版（`enabled: false`）、打開預覽（`previews_enabled: true`），本身不回應，每個 Preview 掛在它底下的子網域。CI 用 PR 編號組出這個網址留言在 PR 上。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。

@@ -43,6 +43,7 @@ import { answer, badRequest, refuse, refusal } from "./answers.ts";
 import { namedActivity } from "./activity.ts";
 import { appendToNote } from "./append.ts";
 import { contentResponse, storeUpload } from "./files.ts";
+import { thumbnailResponse } from "./thumbnails.ts";
 
 /** Whether the client speaks a protocol version this server does. */
 const speaksOurVersion = (request: Request): boolean => {
@@ -51,7 +52,7 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|folders|live|move|notes|history|version|trash|append|activity|reports)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|thumbnail|folders|live|move|notes|history|version|trash|append|activity|reports)$/;
 
 /**
  * What a request needs: reading, appending, or changing something. A ticket
@@ -86,6 +87,7 @@ const KEY_ROUTES: ReadonlySet<string> = new Set([
 /** The routes about one file or folder, named by `?path=`. */
 const PATH_RESOURCES: ReadonlySet<string> = new Set([
   "files",
+  "thumbnail",
   "folders",
   "history",
   "version",
@@ -144,7 +146,7 @@ class Api {
 
     const route = VAULT_ROUTE.exec(url.pathname);
     if (route?.[1] === undefined || route[2] === undefined) {
-      return reply(404, { error: "no_such_route" });
+      return refuse(404, { error: "no_such_route" });
     }
     const vaultId = decodeURIComponent(route[1]);
     const resource = route[2];
@@ -370,6 +372,10 @@ class Api {
           [VERSION_HEADER]: file.value.version,
           [HASH_HEADER]: file.value.hash,
         });
+      }
+      case "GET thumbnail": {
+        const file = await vault.read(path);
+        return file._tag === "Err" ? refusal(file.error) : thumbnailResponse(this.env, file.value);
       }
       case "PUT files": {
         if (!createOnly && ifMatch === null) {

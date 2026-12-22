@@ -94,6 +94,7 @@ export {
   type HistoryVersion,
   type Moved,
   type MoveOptions,
+  NoThumbnail,
   NotInTrash,
   type ReadFile,
   type ReadNote,
@@ -103,6 +104,7 @@ export {
   ServerUnreachable,
   type ServerVault,
   type ServerVersion,
+  type Thumbnail,
   TooLarge,
   type TrashedFile,
   Unauthenticated,
@@ -111,6 +113,7 @@ export {
   type VersionContent,
   type Written,
 } from "./protocol.ts";
+export { THUMBNAIL_SIZE } from "./thumbnails.ts";
 export {
   exceededLimit,
   MAX_ATTACHMENT_BYTES,

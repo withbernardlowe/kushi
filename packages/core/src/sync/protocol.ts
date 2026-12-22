@@ -159,6 +159,30 @@ export class TooLarge {
   ) {}
 }
 
+/**
+ * An image's thumbnail (縮圖): a WebP of `THUMBNAIL_SIZE` pixels square, the
+ * image cropped to fill it, an animation's first frame.
+ */
+export type Thumbnail = {
+  readonly content: Uint8Array<ArrayBuffer>;
+  /** The hash of the image it was made from, not of the thumbnail. */
+  readonly hash: ContentHash;
+};
+
+/**
+ * The file at `path` has no thumbnail. `hash` is that of its content, which
+ * never will have one: too large, an SVG, an AVIF, a broken image, or no
+ * image. Absent when the server is from before thumbnails: it makes none for
+ * any file until it is upgraded, so it says nothing about this content.
+ */
+export class NoThumbnail {
+  readonly _tag = "NoThumbnail";
+  constructor(
+    readonly path: NotePath,
+    readonly hash?: ContentHash,
+  ) {}
+}
+
 /** Nothing in the trash has this ID: never there, put back, or kept past 30 days. */
 export class NotInTrash {
   readonly _tag = "NotInTrash";
@@ -490,6 +514,9 @@ export type ErrorCode =
   | "already_exists"
   | "not_found"
   | "not_in_trash"
+  /** The server is from before this request was in the protocol. */
+  | "no_such_route"
+  | "no_thumbnail"
   | "folder_not_empty"
   | "forbidden"
   | "incompatible_api_version"
@@ -520,6 +547,16 @@ export interface ServerVault {
   ) => AsyncResult<Unsubscribe, CursorExpired | RequestError>;
   /** The bytes, version and hash of the file at `path`. FileNotFound: no file is there. */
   readonly read: (path: NotePath) => AsyncResult<ReadFile, FileNotFound | RequestError>;
+  /**
+   * The thumbnail (縮圖) of the image at `path`, made the first time any
+   * device asks for that content. NoThumbnail: that file has none;
+   * FileNotFound: no file is there. A server that cannot make it now (its
+   * quota is used up, or Cloudflare Images fails) is ServerFailed (503): the
+   * same request later may work. An integration key is Forbidden.
+   */
+  readonly thumbnail: (
+    path: NotePath,
+  ) => AsyncResult<Thumbnail, NoThumbnail | FileNotFound | RequestError>;
   /**
    * The text of each note at `paths` (批次讀取), in any order. What is not a
    * note there (nothing, a folder, an attachment, a note that is not UTF-8)

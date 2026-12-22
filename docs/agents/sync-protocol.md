@@ -16,6 +16,7 @@
 - **新欄位一律選填，舊 client 要能忽略它。** client 的 parser 只取它認得的欄位，多出來的欄位不會出錯，例如 `create` 事件的 `conflictOf`。檔案的修改時間（modification time，`modifiedAt`）也是這樣加的：舊伺服器的清單和升級前記下的變更事件沒有它，client 要當成「不知道」，不能假設一定有；`applyChange` 遇到沒有它的 `write` 會留著上次知道的時間。
 - **不要在 `ChangeEvent` 加新的 `type`。** `parseChanges` 只要有一個事件不認得，整批變更就當成「不是協定」丟掉，舊 client 會一直接不下去。活動紀錄（`parseActivityPage`）不一樣，它會略過不認得的那一筆，所以新種類的活動或回報可以加。
 - **伺服器不認得的東西要略過，不是拒絕。** 新 client 送給舊伺服器的回報，如果種類不認得就略過（`report` 的說明寫了這條，`protocol.test.ts` 也有測）；舊伺服器回傳時沒有新欄位，client 要給預設值（例如 `ActivityPage.problems` 沒有時當 0）。
+- **舊伺服器沒有新的操作時，它回 404 `no_such_route`。** client 要決定這代表什麼：縮圖（Thumbnail，`thumbnail`）當成 `NoThumbnail`，而且不帶 `hash`，client 才不會把「伺服器太舊」記成「這個內容沒有縮圖」。沒有特別處理的操作會得到 `ServerUnreachable`。
 - **伺服器的規則寫進合約測試**（見第 8 步），不要只寫在其中一邊的測試。
 
 ## 要改的地方，依序
@@ -34,11 +35,13 @@
 
 - 每個寫入操作記下是誰做的；`asDevice`、`asIntegrationKey` 會用另一個身分開同一個筆記庫，新操作在那裡也要分得出身分（例如整合金鑰不能 `report`）。
 - 檔案的內容都由 `store` 存，修改時間也在那裡記：預設是現在，也就是把這次當成 client 的寫入。伺服器自己改寫內容（`renameLinks`）時要傳入檔案原本的時間。Worker 的 `storeFile` 是同一條規則。
+- 縮圖不真的縮小圖片，回一張顏色由內容 hash 決定的 160×160 WebP（`plainThumbnail`）。哪些檔案沒有縮圖，由兩個實作共用的 `canHaveThumbnail`（`thumbnails.ts`）決定。
 - 時間要用 `now` 選項給的時鐘（`clock()`），不要直接呼叫 `Date.now()`：app 和同步核心的測試用 `now` 把時間固定住。
 
 ### 3. HTTP client 與它的 parser：`packages/core/src/sync/http-server-vault.ts`
 
 - 在 `apiPaths` 加路徑，並寫出 method 和回應。Worker 的測試也用 `apiPaths` 組網址。
+- 新的錯誤代碼加進 `ErrorCode`（`protocol.ts`）和 `ERROR_CODES`；`moveError`、Worker 的 `STATUS_OF`（`answers.ts`）與 MCP 的 `refusal`（`mcp/notes.ts`）窮舉每一種，漏掉時型別檢查會報錯。
 - 回應用 parser 讀（例如 `parseActivityPage`），遵守上面的相容規則。伺服器也要解析的請求內容，parser 放在這裡並 export（例如 `parseReport`），Worker 的路由 import 它，兩邊看到的格式才會一樣。
 - 在變更事件加欄位時，`parseChangeEvent` 要讀它；`apiPaths.file` 這類網址參數也要帶上（`conflictOf` 是 query string）。
 
@@ -59,6 +62,8 @@
 - `PATH_RESOURCES`：資源用 `?path=` 指定單一檔案或目錄時才加，憑證的範圍會照那個路徑檢查。內容裡帶路徑的請求（例如回報）不會經過這個檢查，要在處理函式裡用 `this.reaches(vaultId, path)` 自己過濾（`report` 用 `reportedPaths`）。
 - 每個改變筆記庫的呼叫都要把 `this.actor()` 傳給 Durable Object，活動紀錄才知道是誰做的；漏傳不會報錯，只會記成沒有人做。
 - 從 Durable Object 拿到的資料需要帳號層級的資訊時（例如把 grant ID 換成裝置名稱），在路由這一層補上（`apps/server/src/api/activity.ts` 的 `namedActivity`），Durable Object 只知道一個筆記庫。
+
+縮圖（`apps/server/src/api/thumbnails.ts`）由路由這一層做，Durable Object 只回答路徑上是哪個內容。Cloudflare Images 失敗時要分清楚兩種：和圖片本身有關的回 404 `no_thumbnail`，client 會記住；額度用完、逾時和不認得的錯誤回 503，之後再試。binding 把沒有代碼的錯誤回應也標成 9523（圖片解不開的代碼），所以 9523 還要看訊息。
 
 MCP 的工具（`apps/server/src/mcp/`）不走 HTTP，直接呼叫 Durable Object。Durable Object 的方法簽名改了（例如多了 `actor`），這裡也要跟著改，並傳 `actorOf(grant.credential)`。
 
@@ -83,7 +88,7 @@ MCP 的工具（`apps/server/src/mcp/`）不走 HTTP，直接呼叫 Durable Obje
 
 ### 9. 只有 HTTP 才測得到的：`apps/server/src/api/protocol.test.ts`
 
-`describe("over HTTP", …)` 底下放合約碰不到的事：範圍與能力（筆記庫沒授權、整合金鑰、只能讀的 token）、伺服器略過不認得的內容、migration 前的舊資料、`purge` 的清理。
+`describe("over HTTP", …)` 底下（縮圖在自己的 `describe`）放合約碰不到的事：範圍與能力（筆記庫沒授權、整合金鑰、只能讀的 token）、伺服器略過不認得的內容、migration 前的舊資料、`purge` 的清理。
 
 ## 然後才是 client
 
