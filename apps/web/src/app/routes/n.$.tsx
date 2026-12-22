@@ -446,7 +446,7 @@ const editAndSave = (
   // Through the editor, an edit from outside is saved like typing, with what is not yet written.
   const thisNote: OpenNote = {
     text: () => view.text(),
-    replace: (replacementsFor) => {
+    rewriteLinks: (replacementsFor) => {
       const onlyRelinks = view.text() === (relinked ?? saved.text);
       view.replace(replacementsFor);
       if (onlyRelinks) relinked = view.text();

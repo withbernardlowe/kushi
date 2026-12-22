@@ -9,7 +9,7 @@ const editorCounting = () => {
   let focused = 0;
   const note: OpenNote = {
     text: () => "",
-    replace: () => undefined,
+    rewriteLinks: () => undefined,
     hold: async () => () => undefined,
     movedTo: () => undefined,
     focusAtStart: () => {
