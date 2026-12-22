@@ -21,6 +21,8 @@ const moveInRow = (event: KeyboardEvent<HTMLElement>): void => {
   if (index === -1 || next === undefined) return;
   event.preventDefault();
   chips[next]?.focus();
+  // Firefox takes a chip that is partly in view as it is.
+  chips[next]?.scrollIntoView({ block: "nearest" });
 };
 
 /**
@@ -49,6 +51,8 @@ const ChipRow = (props: {
       role="list"
       className={props.className}
       aria-labelledby={props.labelledBy}
+      // Firefox has a list that scrolls be a Tab stop of its own; only its chips are.
+      tabIndex={-1}
       onKeyDown={moveInRow}
     >
       {chips.map((chip) => (
