@@ -5,6 +5,8 @@ import type { Platform } from "./shortcuts.ts";
 /** How a key not a letter is written, by its code; any other code is written as it is (F2). */
 const codeLabels: Readonly<Record<string, string>> = {
   Backslash: "\\",
+  // Only bound on Apple platforms, whose keycap and menus show ⌫.
+  Backspace: "⌫",
   Slash: "/",
   Space: "Space",
 };

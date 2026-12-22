@@ -67,3 +67,4 @@ export {
   planFolderMove,
 } from "./moving.ts";
 export { retryingChangedOutside } from "./retrying.ts";
+export { moveToTrash, type TrashFileError } from "./trash.ts";

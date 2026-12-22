@@ -104,6 +104,13 @@ export const commands = {
       keys: { apple: [{ code: "F2" }], other: [{ code: "F2" }] },
     },
   },
+  deleteEntry: {
+    title: "目錄樹：刪除",
+    shortcut: {
+      scope: { component: "fileTree" },
+      keys: { apple: [{ command: true, code: "Backspace" }], other: [{ code: "Delete" }] },
+    },
+  },
 } as const satisfies Record<string, Command>;
 
 export type CommandName = keyof typeof commands;
