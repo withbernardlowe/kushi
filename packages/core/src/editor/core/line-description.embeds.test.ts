@@ -10,7 +10,7 @@ const shape = (text: string): string =>
     .spans.map((span) => {
       const raw = text.slice(span.from, span.to);
       if (span.embed !== undefined) return `<!${raw}>`;
-      if (span.role === "mark") return `[${raw}]`;
+      if (span.role === "mark" || span.role === "inline-mark") return `[${raw}]`;
       return span.styles.length === 0 ? raw : `{${span.styles.join("+")}:${raw}}`;
     })
     .join("");

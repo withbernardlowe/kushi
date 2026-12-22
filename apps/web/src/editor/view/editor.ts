@@ -19,6 +19,8 @@ import {
   isCollapsed,
   lineText,
   type Position,
+  positionAfter,
+  positionBefore,
   recordEdit,
   redo,
   type Replacement,
@@ -38,7 +40,9 @@ import {
   LINE_CLASS,
   lineElementsOf,
   onSameRow,
+  outsideHiddenSource,
   readDomSelection,
+  touchesHiddenSource,
   writeDomSelection,
 } from "./dom-position.ts";
 import { attachEmbedImages, type ImageSource } from "./embed-images.ts";
@@ -51,8 +55,8 @@ import {
   renderChange,
   renderNote,
   revealFocusInCodeBlock,
+  showInlineSource,
   showLineMarks,
-  showLinkSource,
 } from "./render.ts";
 
 export type EditorView = {
@@ -84,12 +88,19 @@ export type EditorView = {
   readonly composing: () => boolean;
   /**
    * Whether the editor draws its selection's source: the lines that show
-   * their source and the links that are expanded. Not until the selection
-   * is first shown (the editor focused, a selection given, an edit made):
-   * a note just opened draws every line as rendered, whatever its model
-   * selection. Once shown, they follow the selection, focused or not.
+   * their source and the links and inline marks that are expanded. Not until
+   * the selection is first shown (the editor focused, a selection given, an
+   * edit made): a note just opened draws every line as rendered, whatever its
+   * model selection. Once shown, they follow the selection, focused or not.
    */
   readonly showsSelectionSource: () => boolean;
+  /**
+   * Whether the mouse button is held on the note's text, placing the caret
+   * or dragging a selection. Links and inline marks then stay as they were
+   * when it went down, whatever the selection reaches, so the text does not
+   * move under the pointer; they follow the selection once it is released.
+   */
+  readonly pressing: () => boolean;
   /**
    * Resolves once the editor has handled the input given so far: no
    * composition is in progress (one that ended has reached the model), the
@@ -172,10 +183,18 @@ export const mountEditor = (
   /** Runs the dev check on the lines an input drew, once the editor has handled it. */
   const checkAfterInput = (lines: readonly number[]) => options.checkAfterInput?.(view, lines);
 
-  const select = (selection: Selection) => {
+  /** See `EditorView.pressing`. An edit or a selection set meanwhile ends it early. */
+  let pressing = false;
+
+  const moveSelection = (selection: Selection) => {
     state = setSelection(state, selection);
     showSelection();
     checkAfterInput([]);
+  };
+
+  const select = (selection: Selection) => {
+    pressing = false;
+    moveSelection(selection);
   };
 
   /** Whether `showSource` has run yet (see `EditorView.showsSelectionSource`). */
@@ -185,7 +204,7 @@ export const mountEditor = (
   const showSource = () => {
     selectionSourceShown = true;
     showLineMarks(element, state.note, state.selection);
-    showLinkSource(element, state.selection);
+    if (!pressing) showInlineSource(element, state.selection);
   };
 
   /** The browser moved the DOM selection; the model already has it. */
@@ -197,8 +216,30 @@ export const mountEditor = (
   };
 
   /**
-   * Shows the model's selection. Links expand before the DOM selection is
-   * written, so it is never put in a collapsed link's hidden source.
+   * The browser moved the selection, and the source it reaches is still
+   * hidden: takes the ends of the selection that are at a line's start or
+   * end on screen out over the hidden source there.
+   */
+  const settleSelection = () => {
+    const { anchor, focus } = state.selection;
+    const outside: Selection = {
+      anchor: outsideHiddenSource(element, anchor),
+      focus: outsideHiddenSource(element, focus),
+    };
+    if (
+      comparePositions(anchor, outside.anchor) === 0 &&
+      comparePositions(focus, outside.focus) === 0
+    ) {
+      selectionMoved();
+      return;
+    }
+    state = setSelection(state, outside);
+    showSelection();
+  };
+
+  /**
+   * Shows the model's selection. Links and inline marks expand before the DOM
+   * selection is written, so it is never put in hidden source.
    */
   const showSelection = () => {
     showSource();
@@ -222,6 +263,7 @@ export const mountEditor = (
    * Every edit is drawn through here, so none goes unchecked.
    */
   const drawChange = (change: LineChange, show: () => void = showSelection) => {
+    pressing = false;
     const drawn = renderChange(element, state.note, change);
     images.sync();
     show();
@@ -321,8 +363,10 @@ export const mountEditor = (
 
   /**
    * Where a caret move ends when the editor makes it itself: into or inside
-   * the opening mark of a heading, task or list item, where every column is one stop,
-   * and Home on its first visual row. Undefined leaves the move to the browser.
+   * the opening mark of a heading, task or list item, where every column is one stop;
+   * Home on its first visual row, and one character left or right to the
+   * edge of source that is still hidden, where the browser would skip or stop
+   * short of it. Undefined leaves the move to the browser.
    */
   const motionTarget = (motion: Motion, selection: Selection): Position | undefined => {
     const { focus } = selection;
@@ -335,7 +379,11 @@ export const mountEditor = (
       const column = openingMarkLineStart(state.note, focus);
       return column === undefined ? undefined : { ...focus, column };
     }
-    return stepInOpeningMark(state.note, focus, motion === "left" ? "backward" : "forward");
+    const backward = motion === "left";
+    const inMark = stepInOpeningMark(state.note, focus, backward ? "backward" : "forward");
+    if (inMark !== undefined) return inMark;
+    const next = backward ? positionBefore(state.note, focus) : positionAfter(state.note, focus);
+    return touchesHiddenSource(element, next) ? next : undefined;
   };
 
   /** Whether ↑ from `selection` leaves the editor: a caret on the note's first visual row. */
@@ -381,7 +429,20 @@ export const mountEditor = (
     onDragPastHanging: (position) => {
       const { anchor, focus } = syncedState().selection;
       if (focus.line === position.line && focus.column === position.column) return;
-      select({ anchor, focus: position });
+      moveSelection({ anchor, focus: position });
+    },
+    onPressStart: () => {
+      pressing = true;
+    },
+    onPressEnd: () => {
+      if (!pressing) return;
+      pressing = false;
+      // A press that was taken over (Cmd+click on a link) may leave the
+      // selection outside the editor: then there is nothing to show.
+      if (composition !== undefined || readDomSelection(element) === undefined) return;
+      state = syncedState();
+      settleSelection();
+      checkAfterInput([]);
     },
     onMarkerPress: (position, extend) => {
       // A task's box only checks or unchecks it: the caret and the focus stay where they are.
@@ -394,10 +455,12 @@ export const mountEditor = (
       select(extend ? { anchor, focus: position } : caretAt(position.line, position.column));
     },
     onHistory: moveInHistory,
-    onSelectionChange: () => {
+    onSelectionChange: (vertical) => {
       if (composition === undefined) {
         state = syncedState();
-        selectionMoved();
+        // Setting the selection would lose the column ↑ and ↓ come back to.
+        if (vertical || pressing) selectionMoved();
+        else settleSelection();
         checkAfterInput([]);
       } else {
         caret.update();
@@ -405,6 +468,7 @@ export const mountEditor = (
       handled();
     },
     onCompositionStart: () => {
+      pressing = false;
       state = syncedState();
       selectionMoved();
       composition = startComposition(state);
@@ -495,6 +559,7 @@ export const mountEditor = (
     },
     composing: () => composition !== undefined,
     showsSelectionSource: () => selectionSourceShown,
+    pressing: () => pressing,
     settled,
     destroy: () => {
       destroyed = true;

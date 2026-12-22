@@ -19,6 +19,9 @@ export type TextRange = { readonly from: number; readonly to: number };
 /** A styled range, its delimiters included. */
 export type StyledRange = TextRange & { readonly style: InlineStyle };
 
+/** A delimiter of a closed pair, and the styled range the pair makes, its delimiters included. */
+export type InlineMark = TextRange & { readonly styled: TextRange };
+
 /**
  * A link. `from` and `to` cover all of it. What is neither its text nor
  * inside it is its source, drawn only while the link is expanded.
@@ -101,7 +104,7 @@ export type ImageSize = { readonly width: number; readonly height?: number };
 /** What inline parsing found: the styled ranges, their delimiters, the links and the embeds. */
 export type Inline = {
   readonly ranges: readonly StyledRange[];
-  readonly marks: readonly TextRange[];
+  readonly marks: readonly InlineMark[];
   readonly links: readonly Link[];
   readonly embeds: readonly Embed[];
   /**
@@ -315,7 +318,7 @@ const codeSpanEnd = (text: string, from: number, length: number): number | undef
 const matchEmphasis = (
   delimiters: Delimiter[],
   ranges: StyledRange[],
-  marks: TextRange[],
+  marks: InlineMark[],
 ): void => {
   const openersBottom = new Map<string, number>();
   for (let closerIndex = 0; closerIndex < delimiters.length;) {
@@ -356,12 +359,13 @@ const matchEmphasis = (
     }
     const used = opener.length >= 2 && closer.length >= 2 ? 2 : 1;
     const openEnd = opener.from + opener.length;
+    const styled = { from: openEnd - used, to: closer.from + used };
     marks.push(
-      { from: openEnd - used, to: openEnd },
-      { from: closer.from, to: closer.from + used },
+      { from: openEnd - used, to: openEnd, styled },
+      { from: closer.from, to: closer.from + used, styled },
     );
     const style = closer.char === "*" ? (used === 2 ? "strong" : "em") : PAIRED_STYLES[closer.char];
-    ranges.push({ from: openEnd - used, to: closer.from + used, style });
+    ranges.push({ ...styled, style });
     for (let between = openerIndex + 1; between < closerIndex; between += 1) {
       const skipped = delimiters[between];
       if (skipped !== undefined) skipped.removed = true;
@@ -607,7 +611,7 @@ const markdownEmbed = (text: string, from: number, to: number): Embed | undefine
 /** Finds the code spans, links, embeds and emphasis in `text[from, to)`. */
 export const parseInline = (text: string, from: number, to: number): Inline => {
   const ranges: StyledRange[] = [];
-  const marks: TextRange[] = [];
+  const marks: InlineMark[] = [];
   const links: Link[] = [];
   const embeds: Embed[] = [];
   const fileEmbeds: Embed[] = [];
@@ -626,8 +630,12 @@ export const parseInline = (text: string, from: number, to: number): Inline => {
         index = openEnd;
       } else {
         const length = openEnd - index;
-        ranges.push({ from: index, to: closeEnd, style: "code" });
-        marks.push({ from: index, to: openEnd }, { from: closeEnd - length, to: closeEnd });
+        const styled = { from: index, to: closeEnd };
+        ranges.push({ ...styled, style: "code" });
+        marks.push(
+          { from: index, to: openEnd, styled },
+          { from: closeEnd - length, to: closeEnd, styled },
+        );
         index = closeEnd;
       }
     } else if (char === "*") {

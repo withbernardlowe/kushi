@@ -331,12 +331,22 @@
   display: none;
 }
 
-/*
- * Inline styles. Their marks (**, *, `) always show, faint, so moving the
- * caret in and out never changes the layout.
- */
+/* Source that always shows, faint: a divider's ---, a table's |, a fence. */
 .kushi-mark {
   color: var(--ink-faint);
+}
+
+/*
+ * Inline styles. Their marks (**, *, ==, ~~, `) take no room until the
+ * selection touches the styled text, its marks included (data-expanded);
+ * then they show inline, faint, as a link's source does.
+ */
+.kushi-inline-mark {
+  color: var(--ink-faint);
+}
+
+.kushi-inline-mark:not([data-expanded]) {
+  display: none;
 }
 
 .kushi-strong {
@@ -357,7 +367,7 @@
   text-underline-offset: 0.3em;
 }
 
-/* Inline code: mono at .88em on code-bg, backticks included. */
+/* Inline code: mono at .88em on code-bg, backticks included while they show. */
 .kushi-code {
   border-radius: var(--radius-sm);
   background: var(--code-bg);
@@ -417,7 +427,7 @@
 /*
  * Links: only the text shows, in the link colour, without an underline.
  * While the selection touches the link (data-expanded), its source shows
- * too, faint like other marks. In a done task the link fades with the line.
+ * too, faint. In a done task the link fades with the line.
  */
 .kushi-link-text {
   color: var(--link);
@@ -561,7 +571,7 @@
   color: var(--ink-muted);
 }
 
-/* Highlight: the highlight tint behind the text and its ==, never yellow. */
+/* Highlight: the highlight tint behind the text, and its == while they show; never yellow. */
 .kushi-highlight {
   border-radius: var(--radius-xs);
   background: var(--highlight);
@@ -573,8 +583,8 @@
   text-decoration: line-through var(--ink-faint);
 }
 
-.kushi-strike.kushi-mark,
-.kushi-strike .kushi-mark {
+.kushi-strike.kushi-inline-mark,
+.kushi-strike :is(.kushi-inline-mark, .kushi-mark) {
   color: var(--ink-faint);
 }
 

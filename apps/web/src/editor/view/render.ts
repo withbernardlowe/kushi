@@ -83,8 +83,15 @@ export const LINE_MARK_CLASS = "kushi-line-mark";
 /** Holds the whitespace right before a line's text, hanging just left of it, unseen. */
 export const HANGING_SPACE_CLASS = "kushi-hanging-space";
 
-/** Holds an inline delimiter (`**`, `*`, `==`, `~~`, `` ` ``), always drawn faint. */
+/** Holds source always drawn faint, such as a divider's `---` or a table's `|`. */
 export const MARK_CLASS = "kushi-mark";
+
+/**
+ * Holds an inline delimiter (`**`, `*`, `==`, `~~`, `` ` ``), shown only
+ * while it is expanded. Its `data-from` and `data-to` are the styled range
+ * it delimits in the line, both delimiters included.
+ */
+export const INLINE_MARK_CLASS = "kushi-inline-mark";
 
 /**
  * Styles drawn on one element around all of a styled range, delimiters
@@ -163,7 +170,7 @@ const renderFigures = (embeds: readonly Embed[]): HTMLElement => {
   return area;
 };
 
-/** Set on a link element while the selection touches it: its source shows. */
+/** Set on a link or an inline mark while the selection touches its range: its source shows. */
 export const EXPANDED_ATTRIBUTE = "data-expanded";
 
 export const STYLE_CLASSES: Readonly<Record<Exclude<InlineStyle, BoxStyle | "link">, string>> = {
@@ -184,6 +191,12 @@ const wrap = (raw: string, classes: readonly string[]): Node => {
   element.className = classes.join(" ");
   element.append(raw);
   return element;
+};
+
+/** Records on `element` the range of the line that expands it (see `showInlineSource`). */
+const setRange = (element: HTMLElement, range: TextRange): void => {
+  element.dataset["from"] = String(range.from);
+  element.dataset["to"] = String(range.to);
 };
 
 /** `raw` in an element of `className` that is drawn outside the line's text flow. */
@@ -219,6 +232,13 @@ const renderSpan = (text: string, span: Span, inCode: boolean): Node => {
       return wrap(raw, classes);
     case "mark":
       return wrap(raw, [...classes, MARK_CLASS]);
+    case "inline-mark": {
+      const element = document.createElement("span");
+      element.className = [...classes, INLINE_MARK_CLASS].join(" ");
+      setRange(element, span.styled ?? panic("an inline mark delimits no styled range"));
+      element.append(raw);
+      return element;
+    }
     case "link-mark":
       return wrap(raw, [...classes, LINK_MARK_CLASS]);
     case "link-separator": {
@@ -262,8 +282,7 @@ const renderSpans = (text: string, spans: readonly Span[]): Node[] => {
     }
     const element = document.createElement("span");
     element.className = LINK_CLASS;
-    element.dataset["from"] = String(link.from);
-    element.dataset["to"] = String(link.to);
+    setRange(element, link);
     if (link.kind === "external") {
       element.dataset["url"] = link.url;
       element.dataset["urlEnd"] = String(link.urlEnd);
@@ -557,26 +576,33 @@ export const revealFocusInCodeBlock = (root: HTMLElement): void => {
   else if (rect.left < view.left + padding) scroller.scrollLeft -= view.left + padding - rect.left;
 };
 
+/** Every element that expands while the selection touches its range. */
+const EXPANDING = `.${LINK_CLASS}, .${INLINE_MARK_CLASS}`;
+
 /**
- * Expands every link the selection touches (the caret anywhere from before
- * its `[` to after its `)`, or a selection over it) and collapses the rest.
- * The only caret move that changes the layout, on purpose.
+ * Expands every link and every inline mark whose range the selection
+ * touches (the caret anywhere from before its opening source to after its
+ * closing source, or a selection over any part of it) and collapses the
+ * rest. Nested ranges each go by their own. The only caret move that changes
+ * the layout, on purpose.
  */
-export const showLinkSource = (root: HTMLElement, selection: Selection): void => {
+export const showInlineSource = (root: HTMLElement, selection: Selection): void => {
   const { start, end } = orderedRange(selection);
   const lineElements = lineElementsOf(root);
   const expand = new Set<Element>();
   for (let line = start.line; line <= end.line; line++) {
-    for (const link of lineElements[line]?.querySelectorAll<HTMLElement>(`.${LINK_CLASS}`) ?? []) {
+    for (const element of lineElements[line]?.querySelectorAll<HTMLElement>(EXPANDING) ?? []) {
       const range: TextRange = {
-        from: Number(link.dataset["from"]),
-        to: Number(link.dataset["to"]),
+        from: Number(element.dataset["from"]),
+        to: Number(element.dataset["to"]),
       };
-      if (selectionTouches(selection, line, range)) expand.add(link);
+      if (selectionTouches(selection, line, range)) expand.add(element);
     }
   }
   for (const shown of root.querySelectorAll(`[${EXPANDED_ATTRIBUTE}]`)) {
     if (!expand.has(shown)) shown.removeAttribute(EXPANDED_ATTRIBUTE);
   }
-  for (const link of expand) link.setAttribute(EXPANDED_ATTRIBUTE, "");
+  for (const element of expand) {
+    if (!element.hasAttribute(EXPANDED_ATTRIBUTE)) element.setAttribute(EXPANDED_ATTRIBUTE, "");
+  }
 };

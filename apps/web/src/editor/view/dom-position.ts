@@ -128,21 +128,98 @@ export const writeDomSelection = (root: HTMLElement, selection: Selection): void
   document.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
 };
 
+/** One text node of a line: the columns it holds, and how it is drawn. */
+type DrawnText = {
+  readonly node: Text;
+  readonly from: number;
+  readonly to: number;
+  /** False for the source of a collapsed link or inline style, which takes no room. */
+  readonly shown: boolean;
+  /** Drawn outside the line's text flow (see `HANGING_ATTRIBUTE`). */
+  readonly hanging: boolean;
+};
+
+const drawnTextsOf = (lineElement: Element): DrawnText[] => {
+  let at = 0;
+  return textNodesOf(lineElement).map((node) => {
+    const from = at;
+    at += node.length;
+    const shown = node.parentElement?.checkVisibility() === true;
+    return { node, from, to: at, shown, hanging: isHanging(node) };
+  });
+};
+
+const drawnTextsAt = (root: HTMLElement, line: number): DrawnText[] =>
+  drawnTextsOf(lineElementsOf(root)[line] ?? panic(`the editor has no line ${line}`));
+
+/**
+ * Whether `position` is in collapsed source or right at its edge. There the
+ * browser draws several columns at one place and picks one of them itself,
+ * so a caret move that ends here has to be the editor's.
+ */
+export const touchesHiddenSource = (root: HTMLElement, { line, column }: Position): boolean =>
+  drawnTextsAt(root, line).some((text) => !text.shown && text.from <= column && column <= text.to);
+
+/**
+ * `position`, moved out over collapsed source that is all there is between
+ * it and the end of the line, or the start of the line's text. The browser
+ * puts a caret at the end of a line that ends in bold before the hidden
+ * `**`; what is typed at the end of a line belongs after them.
+ */
+export const outsideHiddenSource = (root: HTMLElement, position: Position): Position => {
+  const { line, column } = position;
+  const texts = drawnTextsAt(root, line);
+  const after = texts.filter((text) => text.to > column);
+  if (after.length > 0 && after.every((text) => !text.shown)) {
+    return { line, column: after.at(-1)?.to ?? column };
+  }
+  const before = texts.filter((text) => text.from < column);
+  const hidden = before.filter((text) => !text.shown);
+  if (hidden.length > 0 && before.every((text) => !text.shown || text.hanging)) {
+    return { line, column: hidden[0]?.from ?? column };
+  }
+  return position;
+};
+
+/**
+ * The range from `start` to `end` without the collapsed source at its ends.
+ * Next to it, a browser may start or end a word it deletes on the far side,
+ * which would break up a pair of marks nobody sees.
+ */
+export const withoutHiddenEnds = (
+  root: HTMLElement,
+  start: Position,
+  end: Position,
+): { start: Position; end: Position } => {
+  let from = start.column;
+  for (const text of drawnTextsAt(root, start.line)) {
+    if (!text.shown && text.from <= from && from < text.to) from = text.to;
+  }
+  let to = end.column;
+  for (const text of drawnTextsAt(root, end.line).toReversed()) {
+    if (!text.shown && text.from < to && to <= text.to) to = text.from;
+  }
+  // Nothing but hidden source: leave the range as the browser gave it.
+  if (start.line === end.line && from >= to) return { start, end };
+  return { start: { ...start, column: from }, end: { ...end, column: to } };
+};
+
 /**
  * The box of the character after `position`, or before it at the end of the
- * line. A collapsed range at a soft wrap could be drawn at the end of one row
- * or the start of the next; a character is drawn on exactly one row.
+ * line, passing over collapsed source, which has no box. A collapsed range
+ * at a soft wrap could be drawn at the end of one row or the start of the
+ * next; a character is drawn on exactly one row.
  */
 export const characterBox = (root: HTMLElement, position: Position): DOMRect => {
   const lineElement =
     lineElementsOf(root)[position.line] ?? panic(`the editor has no line ${position.line}`);
-  const from = Math.min(position.column, lineTextOf(lineElement).length - 1);
-  if (from < 0) return lineElement.getBoundingClientRect();
-  const start = domFromPosition(root, { line: position.line, column: from });
-  const end = domFromPosition(root, { line: position.line, column: from + 1 });
+  const shown = drawnTextsOf(lineElement).filter((text) => text.shown && text.to > text.from);
+  const text = shown.find(({ to }) => to > position.column) ?? shown.at(-1);
+  if (text === undefined) return lineElement.getBoundingClientRect();
+  const offset = Math.min(Math.max(position.column - text.from, 0), text.node.length - 1);
   const character = document.createRange();
-  character.setStart(start.node, start.offset);
-  character.setEnd(end.node, end.offset);
+  character.setStart(text.node, offset);
+  character.setEnd(text.node, offset + 1);
   return character.getBoundingClientRect();
 };
 

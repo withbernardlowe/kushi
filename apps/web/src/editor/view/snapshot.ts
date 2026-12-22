@@ -43,6 +43,7 @@ import {
   FIGURES_CLASS,
   HANGING_SPACE_CLASS,
   HEADING_MARK_CLASS,
+  INLINE_MARK_CLASS,
   LINE_MARK_CLASS,
   LINK_CLASS,
   LINK_MARK_CLASS,
@@ -96,6 +97,16 @@ export type LinkSnapshot = {
   readonly expanded: boolean;
 };
 
+/**
+ * An inline mark (one `**` of a pair) on a line: the styled range it
+ * delimits, both marks included, and whether it shows.
+ */
+export type InlineMarkSnapshot = {
+  readonly from: number;
+  readonly to: number;
+  readonly expanded: boolean;
+};
+
 /** One line as drawn. */
 export type LineSnapshot = {
   /** The raw text the line element holds. */
@@ -109,6 +120,8 @@ export type LineSnapshot = {
   readonly spans: readonly SpanSnapshot[];
   /** The line's links, in order. */
   readonly links: readonly LinkSnapshot[];
+  /** The line's inline marks, in order, so each closed pair is here twice. */
+  readonly inlineMarks: readonly InlineMarkSnapshot[];
   /** The target of each embed whose image is drawn below the line, in order. */
   readonly embeds: readonly string[];
 };
@@ -174,16 +187,21 @@ const linkSuggestionsOf = (view: EditorView): LinkSuggestionsSnapshot => {
   };
 };
 
+/** The links or inline marks (by their class) in a line, each with its range and whether it shows. */
+const expandingIn = (line: HTMLElement, className: string) =>
+  Array.from(line.querySelectorAll<HTMLElement>(`.${className}`), (element) => ({
+    from: Number(element.dataset["from"]),
+    to: Number(element.dataset["to"]),
+    expanded: element.hasAttribute(EXPANDED_ATTRIBUTE),
+  }));
+
 const lineSnapshotOf = (element: HTMLElement): LineSnapshot => ({
   text: lineTextOf(element),
   kind: kindOf(element),
   showsSource: element.hasAttribute(SOURCE_ATTRIBUTE),
   spans: spansOf(element),
-  links: Array.from(element.querySelectorAll<HTMLElement>(`.${LINK_CLASS}`), (link) => ({
-    from: Number(link.dataset["from"]),
-    to: Number(link.dataset["to"]),
-    expanded: link.hasAttribute(EXPANDED_ATTRIBUTE),
-  })),
+  links: expandingIn(element, LINK_CLASS),
+  inlineMarks: expandingIn(element, INLINE_MARK_CLASS),
   embeds: embedsBelow(element),
 });
 
@@ -265,6 +283,7 @@ const kindOf = (element: HTMLElement): LineKind => {
 const ROLE_CLASSES: readonly (readonly [string, SpanRole])[] = [
   [LINK_SEPARATOR_CLASS, "link-separator"],
   [LINK_MARK_CLASS, "link-mark"],
+  [INLINE_MARK_CLASS, "inline-mark"],
   [MARK_CLASS, "mark"],
   [HEADING_MARK_CLASS, "heading-mark"],
   [LINE_MARK_CLASS, "line-mark"],
@@ -387,7 +406,7 @@ const expectedKind = (description: LineDescription): KnownLineKind =>
   });
 
 /**
- * The links among `spans`, each once, expanded as `showLinkSource` expands
+ * The links among `spans`, each once, expanded as `showInlineSource` expands
  * them for `selection`; none expanded when the editor draws no selection yet.
  */
 const expectedLinks = (
@@ -404,6 +423,18 @@ const expectedLinks = (
   return [...links.values()];
 };
 
+/** The inline marks among `spans`, expanded for `selection` as `expectedLinks` has it. */
+const expectedInlineMarks = (
+  spans: readonly Span[],
+  selection: Selection | undefined,
+  index: number,
+): InlineMarkSnapshot[] =>
+  spans.flatMap(({ styled }) => {
+    if (styled === undefined) return [];
+    const expanded = selection !== undefined && selectionTouches(selection, index, styled);
+    return [{ from: styled.from, to: styled.to, expanded }];
+  });
+
 /**
  * What line `index` of the view's note should look like on screen, worked
  * out from the model; `showingSource` are the lines that show their source.
@@ -415,16 +446,14 @@ const expectedLine = (
 ): LineSnapshot => {
   const { note, selection } = view.state();
   const description = describeNoteLine(note, index);
+  const shownFor = view.showsSelectionSource() ? selection : undefined;
   return {
     text: note.lines[index]?.text ?? "",
     kind: expectedKind(description),
     showsSource: showingSource.has(index),
     spans: expectedSpans(description.spans),
-    links: expectedLinks(
-      description.spans,
-      view.showsSelectionSource() ? selection : undefined,
-      index,
-    ),
+    links: expectedLinks(description.spans, shownFor, index),
+    inlineMarks: expectedInlineMarks(description.spans, shownFor, index),
     embeds: embedsOf(description).map((embed) => embed.target),
   };
 };
@@ -438,10 +467,19 @@ export type MismatchItem =
   | "showsSource"
   | "spans"
   | "links"
+  | "inlineMarks"
   | "embeds";
 
 /** The items of a line a check compares, in the order it reports them. */
-const LINE_ITEMS = ["text", "kind", "showsSource", "spans", "links", "embeds"] as const;
+const LINE_ITEMS = [
+  "text",
+  "kind",
+  "showsSource",
+  "spans",
+  "links",
+  "inlineMarks",
+  "embeds",
+] as const;
 
 /** One way the screen disagrees with the model. */
 export type Mismatch = {
@@ -458,13 +496,16 @@ export type Mismatch = {
 /**
  * Which part of the note to check: all of it, or only some lines (by the
  * model's numbering). Only some lines always takes in, too, the lines the
- * selection is on and the lines that show their source or have a link
- * expanded, on screen or by the model, since moving the selection changes those.
+ * selection is on and the lines that show their source or have a link or
+ * an inline mark expanded, on screen or by the model, since moving the selection changes those.
  */
 export type CheckScope = "whole" | { readonly lines: readonly number[] };
 
 /** The items of a composing line the browser edits itself until the composition ends. */
-const BROWSER_OWNED_ITEMS: ReadonlySet<MismatchItem> = new Set(["text", "spans"]);
+const BROWSER_OWNED_ITEMS: ReadonlySet<MismatchItem> = new Set(["text", "spans", "inlineMarks"]);
+
+/** The items that wait for the mouse button to be released (see `EditorView.pressing`). */
+const PRESS_HELD_ITEMS: ReadonlySet<MismatchItem> = new Set(["links", "inlineMarks"]);
 
 /**
  * The model's lines an IME composition in progress is on, if one is: the
@@ -484,8 +525,8 @@ const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.st
 
 /**
  * The lines whose look depends on where the selection is: the ones it is
- * on, and the ones that show their source or have a link expanded, by the
- * model (`showingSource`) or on screen.
+ * on, and the ones that show their source or have a link or an inline mark
+ * expanded, by the model (`showingSource`) or on screen.
  */
 const linesTheSelectionShapes = (
   view: EditorView,
@@ -508,11 +549,12 @@ const linesTheSelectionShapes = (
  * not in the editor (the model keeps it for when the focus comes back); and,
  * for each line in `scope`, its text, its kind, its spans and its embeds
  * with what `describeLine` says, and whether it shows its source and which
- * of its links are expanded with what the model's selection makes them
+ * of its links and inline marks are expanded with what the model's selection makes them
  * (`linesShowingSource`, `selectionTouches`), or none of either before the
  * editor first shows its selection (`showsSelectionSource`). The text and
- * spans of the lines a composition is on are the browser's until it ends,
- * so they are not compared meanwhile. A mismatch is an expected
+ * spans of the lines a composition is on, inline marks included, are the
+ * browser's until it ends, so they are not compared meanwhile; nor is what
+ * is expanded while the mouse button is held (`pressing`). A mismatch is an expected
  * outcome, not a defect, so it is returned, not raised.
  *
  * When a line is missing or extra on screen, the lines before and after it
@@ -571,6 +613,7 @@ export const checkConsistency = (view: EditorView, scope: CheckScope = "whole"):
     const actual = lineSnapshotOf(element);
     for (const item of LINE_ITEMS) {
       if (browserOwns?.has(index) === true && BROWSER_OWNED_ITEMS.has(item)) continue;
+      if (view.pressing() && PRESS_HELD_ITEMS.has(item)) continue;
       if (!equal(expected[item], actual[item])) {
         mismatches.push({ line: index, item, expected: expected[item], actual: actual[item] });
       }
