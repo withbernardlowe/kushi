@@ -560,6 +560,52 @@ describe("deleting a file of a vault on a Kushi server", () => {
     expect(await textOn(server, "a.md")).toBe("手機寫的");
     expect(await trashedOn(server)).toEqual([]);
   });
+
+  /** 日記 with an empty folder in it, beside a.md. */
+  const diaryWithEmpty = () =>
+    fakeKushiServer({
+      vaults: {
+        日記本: {
+          files: { "a.md": "# 甲\n", "日記/散步.md": "# 散步\n", "日記/b.md": "# 乙\n" },
+          folders: ["日記/空的/更裡面"],
+        },
+      },
+    });
+
+  test("a folder: every file in it is in the server's trash, the folder gone, empty ones too", async () => {
+    const server = diaryWithEmpty();
+    await signIn(server, newDevice());
+    await askToDelete("日記");
+    await expect
+      .element(page.getByRole("dialog", { name: "刪除目錄「日記」和裡面的 2 個檔案？" }))
+      .toBeVisible();
+    await expect.element(dialog()).toHaveAccessibleDescription(/^會移到垃圾桶，30 天內可以還原。/u);
+
+    await userEvent.click(confirmButton());
+
+    await expect.poll(noticeText).toBe("已把「日記」移到垃圾桶。");
+    expect((await trashedOn(server)).toSorted()).toEqual(["日記/b.md", "日記/散步.md"]);
+    expect(await foldersOn(server)).toEqual([]);
+    expect(row("日記").query()).toBeNull();
+    expect(await textOn(server, "a.md")).toBe("# 甲\n");
+  });
+
+  test("a folder offline: it goes off the tree at once, and on the server once back", async () => {
+    const server = diaryWithEmpty();
+    await signIn(server, newDevice());
+    await expect.element(row("日記")).toBeVisible();
+    goOffline(server);
+    await deleteFile("日記");
+    await expect.poll(noticeText).toBe("已把「日記」移到垃圾桶。");
+    expect(row("日記").query()).toBeNull();
+    expect(await trashedOn(server)).toEqual([]);
+
+    goOnline(server);
+
+    await expect.poll(() => foldersOn(server)).toEqual([]);
+    expect((await trashedOn(server)).toSorted()).toEqual(["日記/b.md", "日記/散步.md"]);
+    expect(row("日記").query()).toBeNull();
+  });
 });
 
 describe("離線存取", () => {

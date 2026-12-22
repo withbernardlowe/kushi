@@ -11,8 +11,10 @@ import {
 import {
   childPath,
   folderOf,
+  folderAt,
   foldersAbove,
   isNote,
+  isWithin,
   nameOf,
   type NotePath,
   parseNotePath,
@@ -26,8 +28,8 @@ import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
 import { DeleteDialog } from "./delete-dialog.tsx";
-import { aboutFile } from "./delete-question.ts";
-import { type Trash, useDeleteFile, useTrash } from "./deleting.ts";
+import { aboutFile, aboutFolder, type DeleteQuestion } from "./delete-question.ts";
+import { type DeleteTarget, type Trash, useDeleteEntry, useTrash } from "./deleting.ts";
 import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
 import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
@@ -273,8 +275,8 @@ const NOTHING_LISTED: readonly VaultEntry[] = [];
  * open on click or Enter; other files are only listed. Any file or folder
  * is renamed in place, from F2 or its menu (右鍵選單), and moved to another
  * folder from its menu (搬移到…), a folder with everything in it and
- * staying open if it was. A file is deleted from its menu or with Delete
- * (⌘⌫ on Apple platforms), once confirmed. A folder is made from the menu of a folder or
+ * staying open if it was. Either is deleted from its menu or with Delete
+ * (⌘⌫ on Apple platforms), once confirmed, a folder with everything in it. A folder is made from the menu of a folder or
  * of the blank space (新增目錄), named in place first. It shows the vault as last
  * listed (`VaultListing`), with the `folders` open that the shell keeps
  * while the note list shows instead (`useExpandedFolders`).
@@ -467,29 +469,36 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
   };
 
   const trash = useTrash();
-  const deleteFile = useDeleteFile();
-  /** The file the dialog asks about before deleting it. */
-  const [deleting, setDeleting] = useState<NotePath | undefined>(undefined);
-
-  const canDelete = (entry: VaultEntry) => entry.kind === "file";
+  const deleteEntry = useDeleteEntry();
+  /** What the dialog asks about before deleting it, as it was when the dialog opened. */
+  const [deleting, setDeleting] = useState<
+    { readonly target: DeleteTarget; readonly question: DeleteQuestion } | undefined
+  >(undefined);
 
   const startDeleting = (path: NotePath) => {
     setMenu(undefined);
-    setDeleting(path);
+    const folder = folderAt(entries, path);
+    setDeleting(
+      folder === undefined
+        ? { target: { kind: "file", path }, question: aboutFile(path) }
+        : { target: { kind: "folder", path }, question: aboutFolder(folder) },
+    );
   };
 
   /**
-   * Ends the dialog for the file at `path`, focus back on its row. Confirmed
+   * Ends the dialog about `target`, focus back on its row. Confirmed
    * (`confirmed`, the trash it goes to), deletes it; once it is off the
-   * tree, focus goes to the row after it, or before it when it was the last.
+   * tree, focus goes to the row after it and what is in it, or before it
+   * when there is none.
    */
-  const endDeleting = (path: NotePath, confirmed: Trash | undefined) => {
+  const endDeleting = (target: DeleteTarget, confirmed: Trash | undefined) => {
     setDeleting(undefined);
-    focusRow(path);
+    focusRow(target.path);
     if (confirmed === undefined) return;
-    const index = rows.findIndex((row) => row.entry.path === path);
-    const next = rows[index + 1] ?? rows[index - 1];
-    void deleteFile(confirmed, path, () => {
+    const index = rows.findIndex((row) => row.entry.path === target.path);
+    const after = rows.slice(index).find((row) => !isWithin(row.entry.path, target.path));
+    const next = after ?? rows[index - 1];
+    void deleteEntry(confirmed, target, () => {
       focusNext.current = next?.entry.path;
     });
   };
@@ -521,7 +530,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       newFolder: startNewFolder,
       rename: startRenaming,
       move: startMoving,
-      deleteFile: startDeleting,
+      deleteEntry: startDeleting,
       renamingOff: renamingOff(remoteView),
       newKey,
     });
@@ -586,7 +595,7 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
     };
     const shortcut = isShortcut("renameEntry", event.nativeEvent)
       ? () => startRenaming(entry.path)
-      : isShortcut("deleteEntry", event.nativeEvent) && canDelete(entry)
+      : isShortcut("deleteEntry", event.nativeEvent)
         ? () => startDeleting(entry.path)
         : undefined;
     const action = shortcut ?? keys[event.key];
@@ -667,10 +676,10 @@ export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
       />
       {deleting !== undefined && (
         <DeleteDialog
-          question={aboutFile(deleting)}
+          question={deleting.question}
           explanation={trash.explanation}
-          onDelete={() => endDeleting(deleting, trash)}
-          onCancel={() => endDeleting(deleting, undefined)}
+          onDelete={() => endDeleting(deleting.target, trash)}
+          onCancel={() => endDeleting(deleting.target, undefined)}
         />
       )}
     </nav>

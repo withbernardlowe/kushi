@@ -1,4 +1,4 @@
-import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { filesIn, type NotePath, type VaultFolder } from "@kushi/core/core/vault/index.ts";
 import { shownName } from "./moving.ts";
 
 /** What the delete dialog asks about: the files that would go, and how it words that. */
@@ -19,3 +19,15 @@ export const aboutFile = (path: NotePath): DeleteQuestion => ({
   linkedFrom: (count) => `有 ${count} 篇筆記連到它，刪除後這些連結會找不到筆記：`,
   notLinked: "沒有筆記連到它。",
 });
+
+/** Asks about deleting `folder`, as listed now, with every file in it. */
+export const aboutFolder = (folder: VaultFolder): DeleteQuestion => {
+  const targets = filesIn(folder.children).map((file) => file.path);
+  const files = targets.length === 0 ? "" : `和裡面的 ${targets.length} 個檔案`;
+  return {
+    targets,
+    title: `刪除目錄「${folder.name}」${files}？`,
+    linkedFrom: (count) => `目錄外有 ${count} 篇筆記連到裡面的檔案：`,
+    notLinked: "目錄外沒有筆記連到裡面的檔案。",
+  };
+};

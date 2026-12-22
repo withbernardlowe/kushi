@@ -1,18 +1,28 @@
 /**
  * Deleting (刪除) in the open vault: a file goes to the trash (垃圾桶) of
- * where the vault is kept, never away for good (ADR 0018). No link to it is
- * rewritten: they work again once it is put back.
+ * where the vault is kept, never away for good (ADR 0018), and a folder's
+ * files go there one by one. No link to them is rewritten: they work again
+ * once the files are put back.
  */
 import { useRouter } from "@tanstack/react-router";
 import {
   FileNotFound,
+  filesIn,
+  folderAt,
+  type FolderNotEmpty,
+  isWithin,
   moveToTrash,
+  nameOf,
   type NotePath,
+  parseNotePath,
   retryingChangedOutside,
   type TrashFileError,
   type Vault,
+  type VaultAccessFailed,
+  type VaultFolder,
+  visibleTree,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, gen, match } from "@kushi/core/lib/result/index.ts";
+import { type AsyncResult, err, gen, match, ok } from "@kushi/core/lib/result/index.ts";
 import type { ExtendedCapabilities } from "@kushi/core/sync/capabilities.ts";
 import { type Notices, showClosableWarning, useNotices } from "../notice/notices.ts";
 import { shownName } from "./moving.ts";
@@ -79,21 +89,23 @@ export class NotSaved {
 
 export type DeleteFileError = NotSaved | TrashFileError;
 
+/** What deleting works with. */
+type Deleting = {
+  readonly vault: Vault;
+  readonly trash: Trash;
+  /** The editor on the note at a path, if one is open. */
+  readonly editorAt: (path: NotePath) => OpenNote | undefined;
+  /** Called as each file goes to the trash. */
+  readonly onDeleted: (path: NotePath) => void;
+};
+
 /**
  * Deletes one file: puts it in `trash`, for its editor, if one is open
  * (`editorAt`), to write nothing more. Every change typed is to be written
  * before (`AutosaveGroup.flush`); a note that still has some is not deleted.
  */
-export const deleteOneFile = async (
-  {
-    vault,
-    trash,
-    editorAt,
-  }: {
-    readonly vault: Vault;
-    readonly trash: Trash;
-    readonly editorAt: (path: NotePath) => OpenNote | undefined;
-  },
+const deleteOneFile = async (
+  { vault, trash, editorAt, onDeleted }: Deleting,
   path: NotePath,
 ): AsyncResult<void, DeleteFileError> => {
   const editor = editorAt(path);
@@ -107,33 +119,119 @@ export const deleteOneFile = async (
   const put = await trash.putFile(path);
   if (put._tag === "Ok") editor?.deleted();
   resume?.();
+  if (put._tag === "Ok") onDeleted(path);
   return put;
 };
 
-/** Says why the file at `path` was not deleted; it stays until closed. */
-const showNotDeleted = (notices: Notices, path: NotePath, error: DeleteFileError) => {
-  const name = shownName(path);
+/** A folder's delete stopped, or left something of it: what went before stays in the trash. */
+class FolderNotDeleted {
+  readonly _tag = "FolderNotDeleted";
+  constructor(
+    /** Whether any of it was deleted. */
+    readonly partly: boolean,
+    /** The file or folder in it (or itself) that is still there. */
+    readonly failed: NotePath,
+    readonly error: Exclude<DeleteFileError, FileNotFound> | FolderNotEmpty,
+  ) {}
+}
+
+/** FileNotFound: no folder is at the path. VaultAccessFailed: what is in it cannot be listed. */
+type DeleteFolderError = FileNotFound | FolderNotDeleted | VaultAccessFailed;
+
+/** `folder` and every folder in it, each after the folders in it. */
+const foldersDeepestFirst = (folder: VaultFolder): readonly NotePath[] => [
+  ...folder.children.flatMap((entry) =>
+    entry.kind === "folder" ? foldersDeepestFirst(entry) : [],
+  ),
+  folder.path,
+];
+
+/**
+ * Deletes the folder at `path` as it is now, whatever the last listing
+ * showed: each file in it goes to the trash, those gone outside meanwhile
+ * skipped, then the folders left are removed, deepest first. Notes open in
+ * an editor go first, right after their changes were written: one that
+ * cannot be saved stops it before anything is deleted. A file that fails
+ * stops it there. A folder with something in it again, or with a dot entry
+ * the vault does not list (`.DS_Store`), stays, the others removed.
+ */
+const deleteFolder = async (
+  deleting: Deleting,
+  path: NotePath,
+): AsyncResult<void, DeleteFolderError> => {
+  const { vault, editorAt } = deleting;
+  const listed = await vault.listTree();
+  if (listed._tag === "Err") return listed;
+  const folder = folderAt(visibleTree(listed.value), path);
+  if (folder === undefined) return err(new FileNotFound(path));
+  const files = filesIn(folder.children).map((file) => file.path);
+  const isOpen = (file: NotePath) => editorAt(file) !== undefined;
+  let partly = false;
+  for (const file of [...files.filter(isOpen), ...files.filter((each) => !isOpen(each))]) {
+    const deleted = await deleteOneFile(deleting, file);
+    if (deleted._tag === "Ok") partly = true;
+    else if (deleted.error._tag !== "FileNotFound") {
+      return err(new FolderNotDeleted(partly, file, deleted.error));
+    }
+  }
+  let notEmpty: FolderNotEmpty | undefined;
+  for (const each of foldersDeepestFirst(folder)) {
+    const removed = await vault.removeEmptyFolder(each);
+    if (removed._tag === "Ok") {
+      partly = true;
+      continue;
+    }
+    const { error } = removed;
+    if (error._tag === "VaultAccessFailed") return err(new FolderNotDeleted(partly, each, error));
+    if (error._tag === "FolderNotEmpty") notEmpty ??= error;
+    // Moved away whole, just after it was listed.
+    else if (each === path && !partly) return err(error);
+  }
+  return notEmpty === undefined
+    ? ok(undefined)
+    : err(new FolderNotDeleted(partly, notEmpty.path, notEmpty));
+};
+
+/** What the file tree deletes: the file or the folder at `path`. */
+export type DeleteTarget = { readonly kind: "file" | "folder"; readonly path: NotePath };
+
+/** Says why `target` was not deleted, or not all of it; it stays until closed. */
+const showNotDeleted = (
+  notices: Notices,
+  { kind, path }: DeleteTarget,
+  error: DeleteFileError | DeleteFolderError,
+) => {
+  const name = kind === "folder" ? nameOf(path) : shownName(path);
   const text = match(error, {
     FileNotFound: (): string => `「${name}」已經不在原來的位置，沒有刪除。`,
     ChangedOutside: () => `「${name}」一直在別的地方被改，沒有刪除。`,
     NotSaved: () => `「${name}」還有沒存進去的修改，沒有刪除。`,
     VaultAccessFailed: () => `「${name}」沒有刪除。`,
+    FolderNotDeleted: ({ partly, failed, error: cause }) => {
+      const why = match(cause, {
+        ChangedOutside: (): string => `「${shownName(failed)}」一直在別的地方被改`,
+        NotSaved: () => `「${shownName(failed)}」還有沒存進去的修改`,
+        VaultAccessFailed: () => `「${shownName(failed)}」刪不掉`,
+        FolderNotEmpty: () => "裡面還有 Kushi 沒列出或剛放進去的檔案",
+      });
+      return `「${name}」${partly ? "只刪了一部分" : "沒有刪除"}：${why}。`;
+    },
   });
   showClosableWarning(notices, `not-deleted:${path}`, text);
 };
 
 /**
- * Deletes a file of the open vault into `trash`, for the file tree. First
- * every change typed is written, so what goes is the latest; the note open
- * deleted, the main area goes back to 「從左邊選一篇筆記。」. The vault is
- * listed again either way, which takes the file off the tree, the note
- * list, the link suggestions and the recent notes, and a notice says how it
- * went. `onGone` is called before the listing once nothing is at `path`:
- * deleted, or found gone outside Kushi.
+ * Deletes a file or a folder of the open vault into `trash`, for the file
+ * tree. First every change typed is written, so what goes is the latest;
+ * the note open deleted, the main area goes back to 「從左邊選一篇筆記。」.
+ * The vault is listed again either way, which takes what went off the tree,
+ * the note list, the link suggestions and the recent notes, and a notice
+ * says how it went. `onGone` is called before the listing once nothing is
+ * at the target's path: deleted, or found gone outside Kushi.
  */
-export const useDeleteFile = (): ((
+export const useDeleteEntry = (): ((
   trash: Trash,
-  path: NotePath,
+  target: DeleteTarget,
   onGone?: () => void,
 ) => Promise<void>) => {
   const vault = useVault();
@@ -141,16 +239,37 @@ export const useDeleteFile = (): ((
   const listing = useVaultListing();
   const notices = useNotices();
   const router = useRouter();
-  return async (trash, path, onGone) => {
+  /** The path of the note open now: the person may have opened another meanwhile. */
+  const current = (): NotePath | undefined => {
+    const matched = router.matchRoute({ to: "/n/$" });
+    if (matched === false) return undefined;
+    const { _splat: raw } = matched;
+    const path = parseNotePath(raw ?? "");
+    return path._tag === "Ok" ? path.value : undefined;
+  };
+  const showNoNote = () => void router.navigate({ to: "/", replace: true });
+  return async (trash, target, onGone) => {
+    const { kind, path } = target;
     await autosaves.flush();
-    const deleted = await deleteOneFile({ vault, trash, editorAt: openNotes.get }, path);
+    const deleting: Deleting = {
+      vault,
+      trash,
+      editorAt: openNotes.get,
+      // At once, not when a whole folder is done: nothing typed there is written any more.
+      onDeleted: (file) => {
+        if (current() === file) showNoNote();
+      },
+    };
+    const deleted = await (kind === "folder" ? deleteFolder : deleteOneFile)(deleting, path);
     if (deleted._tag === "Ok" || deleted.error._tag === "FileNotFound") onGone?.();
-    // Whether it is open is asked now: the person may have opened another note meanwhile.
-    if (
-      deleted._tag === "Ok" &&
-      router.matchRoute({ to: "/n/$", params: { _splat: path } }) !== false
-    ) {
-      void router.navigate({ to: "/", replace: true });
+    if (deleted._tag === "Ok") {
+      // A note of the folder gone outside before its turn: its page closes too, unless changes are left in it.
+      const open = current();
+      const editor = open === undefined ? undefined : openNotes.get(open);
+      if (open !== undefined && isWithin(open, path) && editor?.pending() !== true) {
+        editor?.deleted();
+        showNoNote();
+      }
     }
     await listing.list();
     match(deleted, {
@@ -159,10 +278,10 @@ export const useDeleteFile = (): ((
         notices.show({
           key: `deleted:${path}`,
           tone: "info",
-          text: `已把「${shownName(path)}」${trash.done}。`,
+          text: `已把「${kind === "folder" ? nameOf(path) : shownName(path)}」${trash.done}。`,
         });
       },
-      Err: ({ error }) => showNotDeleted(notices, path, error),
+      Err: ({ error }) => showNotDeleted(notices, target, error),
     });
   };
 };

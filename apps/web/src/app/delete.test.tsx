@@ -93,17 +93,6 @@ describe("asking before a file is deleted", () => {
     expect(vault.textOf("想法.md")).toBe("# 想法\r\n沒有結尾換行");
   });
 
-  test("a folder's menu does not have it, and the key does nothing there", async () => {
-    await renderApp("/", ready(notes()));
-    await openMenu("日記");
-    await expect.element(page.getByRole("menuitem", { name: /改名/u })).toBeVisible();
-    expect(deleteItem().query()).toBeNull();
-    await userEvent.keyboard("{Escape}");
-    row("日記").element().focus();
-    await pressDelete();
-    expect(dialog().query()).toBeNull();
-  });
-
   test("Delete, or ⌘⌫ on Apple platforms, asks about the focused file", async () => {
     await renderApp("/", ready(notes()));
     await expect.element(row("想法.md")).toBeVisible();
