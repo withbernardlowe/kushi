@@ -48,6 +48,7 @@ import {
   type ResolvedHow,
   type WithModifiedAt,
   type Moved,
+  NoThumbnail,
   NotInTrash,
   type RequestError,
   ServerFailed,
@@ -86,6 +87,8 @@ export type ErrorBody = {
   readonly path?: string;
   /** forbidden, within reach: the ability (能力) the credential lacks. */
   readonly missing?: "read" | "append" | "write";
+  /** no_thumbnail: the hash of the file's content. */
+  readonly hash?: string;
   /** too_large: the most the server takes, in bytes. */
   readonly limit?: number;
   /** Why, in words, for whoever reads the response: too_large of an upload without a hash. */
@@ -146,6 +149,13 @@ export const apiPaths = {
    */
   file: (vault: string, path: string, conflictOf?: string) =>
     `${vaultPath(vault)}/files?path=${encodeURIComponent(path)}${conflictOf === undefined ? "" : `&conflictOf=${encodeURIComponent(conflictOf)}`}`,
+  /**
+   * GET: the thumbnail (縮圖) of the image at `path`, a WebP, with the image's
+   * hash in `HASH_HEADER`; 404 no_thumbnail, with the hash of the file's
+   * content, when it has none, and 503 when it cannot be made now.
+   */
+  thumbnail: (vault: string, path: string) =>
+    `${vaultPath(vault)}/thumbnail?path=${encodeURIComponent(path)}`,
   folder: (vault: string, path: string) =>
     `${vaultPath(vault)}/folders?path=${encodeURIComponent(path)}`,
   /**
@@ -698,6 +708,8 @@ const ERROR_CODES: readonly ErrorCode[] = [
   "already_exists",
   "not_found",
   "not_in_trash",
+  "no_such_route",
+  "no_thumbnail",
   "folder_not_empty",
   "forbidden",
   "incompatible_api_version",
@@ -713,12 +725,14 @@ const parseErrorBody = (value: unknown): ErrorBody | undefined => {
   const current = stringAt(value, "current");
   const server = value["server"];
   const path = stringAt(value, "path");
+  const hash = stringAt(value, "hash");
   const limit = value["limit"];
   return {
     error: value["error"],
     ...(current === undefined ? {} : { current }),
     ...(typeof server === "number" ? { server } : {}),
     ...(path === undefined ? {} : { path }),
+    ...(hash === undefined ? {} : { hash }),
     ...(typeof limit === "number" ? { limit } : {}),
   };
 };
@@ -750,6 +764,12 @@ const unexpected = (body: ErrorBody) => new ServerUnreachable(`Unexpected error:
 // What an error body stands for, request by request, for the file or folder at `path`.
 const readError = (path: NotePath, body: ErrorBody) =>
   body.error === "not_found" ? new FileNotFound(path) : unexpected(body);
+/** A server from before thumbnails has no such route: that is no thumbnail, not a failure. */
+const thumbnailError = (path: NotePath, body: ErrorBody) => {
+  if (body.error === "no_such_route") return new NoThumbnail(path);
+  if (body.error !== "no_thumbnail") return readError(path, body);
+  return body.hash === undefined ? unexpected(body) : new NoThumbnail(path, body.hash);
+};
 const writeError = (path: NotePath, body: ErrorBody) =>
   body.error === "version_conflict"
     ? new VersionConflict(path, body.current ?? "")
@@ -783,6 +803,8 @@ const moveError = (from: NotePath, body: ErrorBody) => {
     case "already_exists":
       return new AlreadyExists(path);
     case "not_in_trash":
+    case "no_such_route":
+    case "no_thumbnail":
     case "folder_not_empty":
     case "forbidden":
     case "incompatible_api_version":
@@ -981,6 +1003,17 @@ export const createHttpServerVault = (options: HttpServerVaultOptions): ServerVa
       );
       if (bytes._tag === "Err") return bytes;
       return ok({ content: new Uint8Array(bytes.value), version, hash });
+    },
+    thumbnail: async (path) => {
+      const response = await send("GET", apiPaths.thumbnail(vault, path), path, thumbnailError);
+      if (response._tag === "Err") return response;
+      const hash = response.value.headers.get(HASH_HEADER);
+      if (hash === null) return err(new ServerUnreachable("A thumbnail came without a hash."));
+      const bytes = await fromPromise(
+        () => response.value.arrayBuffer(),
+        (cause) => new ServerUnreachable(cause),
+      );
+      return bytes._tag === "Err" ? bytes : ok({ content: new Uint8Array(bytes.value), hash });
     },
     readMany: async (paths) => {
       const response = plain(

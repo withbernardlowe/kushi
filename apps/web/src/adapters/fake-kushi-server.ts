@@ -195,6 +195,7 @@ export const fakeKushiServer = (options: {
         reads.push(path);
         return inner.read(path);
       }),
+      thumbnail: guarded(inner.thumbnail),
       readMany: guarded(async (paths: readonly NotePath[]) => {
         batchReads.push(paths);
         return inner.readMany(paths);

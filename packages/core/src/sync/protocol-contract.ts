@@ -105,6 +105,34 @@ const failure = (result: { _tag: "Ok" } | { _tag: "Err"; error: unknown }): unkn
 const HASH_OF_EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const HASH_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+const fromHex = (hex: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(hex.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
+
+/** PNGs of one colour, 8 by 4 pixels, which `sharp` made. */
+export const RED_PNG = fromHex(
+  "89504e470d0a1a0a0000000d49484452000000080000000408020000003cafe9a70000000970485973000003e8000003e801b57b526b0000001249444154089963f8cfc080156117254b02005a5e1fe12384fcec0000000049454e44ae426082",
+);
+export const BLUE_PNG = fromHex(
+  "89504e470d0a1a0a0000000d49484452000000080000000408020000003cafe9a70000000970485973000003e8000003e801b57b526b00000010494441540899636060f88f03514d02001a9e1fe1edcd81e90000000049454e44ae426082",
+);
+
+/** The width and height of a WebP of one still image; undefined for anything else. */
+const webpSize = (content: Uint8Array): readonly [number, number] | undefined => {
+  const ascii = (from: number, to: number) => String.fromCharCode(...content.subarray(from, to));
+  if (ascii(0, 4) !== "RIFF" || ascii(8, 12) !== "WEBP") return undefined;
+  const at = (offset: number) => content[offset] ?? 0;
+  switch (ascii(12, 16)) {
+    case "VP8 ":
+      return [(at(26) | (at(27) << 8)) & 0x3fff, (at(28) | (at(29) << 8)) & 0x3fff];
+    case "VP8L": {
+      const bits = at(21) | (at(22) << 8) | (at(23) << 16) | (at(24) << 24);
+      return [(bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1];
+    }
+    default:
+      return undefined;
+  }
+};
+
 /**
  * The behaviour every implementation of the sync protocol shares. Call it
  * with a way to open a server vault: the in-memory server in Node, and an
@@ -569,6 +597,69 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
           expect(unwrap(await server.search(query)).map((hit) => hit.path)).toEqual(["a.md"]);
         },
       );
+    });
+
+    describe("thumbnails (縮圖)", () => {
+      test("an image's thumbnail is a WebP 160 pixels square, with the hash of the image", async () => {
+        const server = await open({ files: { "附件/a.png": RED_PNG } });
+
+        const thumbnail = unwrap(await server.thumbnail(notePath("附件/a.png")));
+
+        expect(webpSize(thumbnail.content)).toEqual([160, 160]);
+        const listed = await listedAt(server, "附件/a.png");
+        expect(listed).toEqual(expect.objectContaining({ hash: thumbnail.hash }));
+      });
+
+      test("an image that gets other content gets another thumbnail", async () => {
+        const server = await open({ files: { "a.png": RED_PNG } });
+        const path = notePath("a.png");
+        const before = unwrap(await server.thumbnail(path));
+
+        const written = unwrap(
+          await server.write(path, BLUE_PNG, await versionAt(server, "a.png")),
+        );
+        const after = unwrap(await server.thumbnail(path));
+
+        expect(after.hash).toBe(written.hash);
+        expect(after.content).not.toEqual(before.content);
+      });
+
+      test.each([
+        ["a file that is not there", "missing.png"],
+        ["a folder", "附件"],
+      ])("the thumbnail of %s fails with FileNotFound", async (_, raw) => {
+        const server = await open({ files: { "附件/a.png": RED_PNG } });
+        expect(failure(await server.thumbnail(notePath(raw)))).toEqual(
+          expect.objectContaining({ _tag: "FileNotFound", path: raw }),
+        );
+      });
+
+      test.each([
+        ["a note", "a.md", "abc"],
+        ["an attachment that is not an image", "a.pdf", "%PDF-1.7"],
+        ["text named as an image", "a.png", "abc"],
+        ["an empty file named as an image", "空的.png", ""],
+        ["an SVG", "a.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'],
+        ["an AVIF", "a.avif", fromHex("0000001c667479706176696600000000617669666d6966316d696166")],
+      ])("%s has none, which NoThumbnail says of its content", async (_, raw, content) => {
+        const server = await open({ files: { [raw]: content } });
+        const listed = await listedAt(server, raw);
+
+        expect(failure(await server.thumbnail(notePath(raw)))).toEqual(
+          expect.objectContaining({
+            _tag: "NoThumbnail",
+            path: raw,
+            hash: listed?.kind === "file" ? listed.hash : "a file",
+          }),
+        );
+      });
+
+      test("an integration key gets none: it is Forbidden", async () => {
+        const server = await open({ files: { "a.png": RED_PNG } });
+        const key = await hooks.integrationKey(server, "排程");
+
+        expect(failure(await key.thumbnail(notePath("a.png")))).toEqual(new Forbidden());
+      });
     });
   });
 

@@ -54,6 +54,9 @@
   // (docs/deploy.md).
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "322f2c2cf83e4923b69e0562cdedbf30" }],
   "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-attachments" }],
+  // Cloudflare Images makes the thumbnails (縮圖) of the images in R2. It needs
+  // no resource of its own: a self-hosted deploy takes this binding as it is.
+  "images": { "binding": "IMAGES" },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["VaultObject"] },
     { "tag": "v2", "new_sqlite_classes": ["AccountObject"] },
@@ -75,6 +78,7 @@
     // production ones. Written by scripts/setup-cloudflare.sh storage.
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "306c1a1b6ef1406a934b48009f8a8b6d" }],
     "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
+    "images": { "binding": "IMAGES" },
     // Previews do not inherit it from production either.
     "observability": { "enabled": true },
   },
