@@ -141,6 +141,9 @@ export type RemoveEmptyFolderError = FolderNotEmpty | FileNotFound | VaultAccess
  */
 export const isDotEntry = (name: string): boolean => name.startsWith(".");
 
+/** Whether the file or folder at `path` is a dot entry or inside one, so it is left out of the vault. */
+export const isInDotEntry = (path: NotePath): boolean => path.split("/").some(isDotEntry);
+
 /**
  * A vault as an adapter (轉接器) offers it. `listTree` leaves out dot entries
  * and never walks into them, so a vault under git is not listed through

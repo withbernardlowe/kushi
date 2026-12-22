@@ -1,4 +1,4 @@
-import { compareNames, isDotEntry, isNote, type NotePath } from "../vault/index.ts";
+import { compareNames, isInDotEntry, isNote, type NotePath } from "../vault/index.ts";
 
 /** A file of the vault as the note list reads it; a `VaultFile` is one. */
 export type NoteListFile = {
@@ -39,8 +39,7 @@ const byLastModified = (a: NoteListFile, b: NoteListFile): number => {
   return aTime === bTime ? compareNames(a.path, b.path) : aTime > bTime ? -1 : 1;
 };
 
-const isListed = ({ path }: NoteListFile): boolean =>
-  isNote(path) && !path.split("/").some(isDotEntry);
+const isListed = ({ path }: NoteListFile): boolean => isNote(path) && !isInDotEntry(path);
 
 /** When the day `daysBack` days before `now`'s starts, in local time. */
 const startOfDay = (now: Date, daysBack = 0): number =>

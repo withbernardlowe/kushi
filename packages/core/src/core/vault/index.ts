@@ -47,6 +47,7 @@ export {
   type ReadVersionError,
   type RemoveEmptyFolderError,
   isDotEntry,
+  isInDotEntry,
   sameVersion,
   type Vault,
   VaultAccessFailed,

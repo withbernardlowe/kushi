@@ -52,6 +52,7 @@ import {
   type UnsyncedFile,
   type VaultAdapter,
   type VersionConflict,
+  withModifiedAt,
 } from "@kushi/core/sync/index.ts";
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/local-state.ts";
 import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
@@ -161,7 +162,7 @@ const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
             path: entry.path,
             version: "",
             hash: "",
-            ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt }),
+            ...withModifiedAt(entry.modifiedAt),
           },
         ],
   );
