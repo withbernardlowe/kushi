@@ -17,6 +17,7 @@ import { useNotices } from "../notice/notices.ts";
 import { DropImport } from "../vault/drop-import.tsx";
 import { useExpandedFolders } from "../vault/expanded-folders.ts";
 import { FileTree } from "../vault/file-tree.tsx";
+import { useFilterFolder } from "../vault/filter-folder.ts";
 import {
   createImportRun,
   ImportRunContext,
@@ -77,6 +78,8 @@ export const VaultShell = (props: {
     flushSync(() => setSidebarView(view));
     switchView.current?.focus();
   };
+  /** The filter folder (篩選目錄) the note list is narrowed to; undefined for the whole vault (全部). */
+  const { filterFolder, choose, followMove } = useFilterFolder(props.vault.name);
   /** How the quick switcher is open: matching notes, or commands (the command palette). */
   const [switching, setSwitching] = useState<QuickSwitcherOpening | undefined>(undefined);
   const openSwitcher = useCallback(() => setSwitching({ mode: "notes" }), []);
@@ -185,8 +188,12 @@ export const VaultShell = (props: {
     };
   };
   const makeNote = useNewNote(props.vault);
-  /** 新增筆記, always at the root of the vault, whichever note is open. */
-  const newNote = () => void makeNote(undefined);
+  /**
+   * 新增筆記, whichever note is open: in the filter folder while the sidebar
+   * is on the note list, closed or not; at the root while it is on the file
+   * tree, where the filter folder cannot be seen.
+   */
+  const newNote = () => void makeNote(sidebarView === "notes" ? filterFolder : undefined);
   /** What each command does here; one left out cannot run now (commands.ts). */
   const actions: CommandActions = {
     toggleSidebar,
@@ -237,10 +244,13 @@ export const VaultShell = (props: {
                   <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />
                 )}
               </div>
-              {/* Made again for each view, so that it starts at the top. */}
-              <div key={sidebarView} className="sidebar-body">
-                {sidebarView === "folders" ? <FileTree folders={expandedFolders} /> : <NoteList />}
-              </div>
+              {sidebarView === "folders" ? (
+                <div className="sidebar-body">
+                  <FileTree folders={expandedFolders} onMoved={followMove} />
+                </div>
+              ) : (
+                <NoteList filterFolder={filterFolder} onFilter={choose} />
+              )}
               <div className="sidebar-foot">
                 <NewNoteEntry onNewNote={newNote} />
                 {sidebarView === "notes" && (

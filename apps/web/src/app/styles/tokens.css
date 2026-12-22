@@ -128,11 +128,15 @@
   --radius-item: 5px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  --radius-chip: 12px;
   --radius-full: 999px;
   --measure: 46em;
   --sidebar-width: 240px;
   --topbar-height: 40px;
   --control-height: 32px;
+  --chip-padding-block: 3px;
+  --chip-padding-inline: 10px;
+  --chip-gap: 6px;
   --figure-failed-height: 3em;
   --touch-target: 44px;
   --compact-width: 720px;

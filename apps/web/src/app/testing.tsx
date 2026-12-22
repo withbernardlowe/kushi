@@ -3,9 +3,11 @@ import { expect } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
-import type { MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
+import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { createAppRouter } from "./router.tsx";
 import { storeSidebarView } from "./vault/sidebar-view.ts";
@@ -68,6 +70,35 @@ export const renderApp = async (
   });
   return { container, router };
 };
+
+/**
+ * Renders the app at `path` with a vault of these files (筆記庫) open, the
+ * first the last modified, all of them today.
+ */
+export const openVaultOf = async (files: readonly string[], path = "/") => {
+  const clock = createManualClock(new Date(2026, 11, 10, 22, 0));
+  const vault = createMemoryVault({ name: "筆記庫", files: {} }, () => clock.now().getTime());
+  for (const [index, file] of files.entries()) {
+    vault.writeOutside(file, "原本的\n", new Date(2026, 11, 10, 21, -index));
+  }
+  const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
+  const { router } = await renderApp(path, source, { clock });
+  return { vault, router };
+};
+
+/** The text of each element `selector` matches, in the page's order. */
+export const textsOf = (selector: string): (string | null)[] =>
+  Array.from(document.querySelectorAll(selector), (element) => element.textContent);
+
+/** The names on the path to the filter folder (篩選目錄), 全部 first. */
+export const filterPathShown = () => textsOf('nav[aria-label="目前所在"] button');
+
+/** The row of filter chips (篩選鈕) that go down to a subfolder. */
+export const subfolderChips = () => page.getByRole("list", { name: /^(第一層|往下一層)$/ });
+
+/** The filter chip that goes down to the subfolder `name`. */
+export const subfolderChip = (name: string) =>
+  subfolderChips().getByRole("button", { name, exact: true });
 
 /**
  * Has the sidebar show the file tree (目錄樹) in the vaults of these names, as

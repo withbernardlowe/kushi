@@ -403,6 +403,184 @@
   }
 }
 
+/* Above the note list, and there as it scrolls: the filter chips, then the
+   count. In line with the text of the rows below. */
+.note-list-head {
+  flex: none;
+  padding: var(--space-2) var(--space-2) 0;
+}
+
+/* FilterChips: the path to the filter folder, then the folders right in it. */
+.filter-chips-path,
+.filter-chips-subfolders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0 var(--space-2);
+  list-style: none;
+  font: var(--ui-section);
+
+  & > li {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+}
+
+/* Each segment but the last leads on to the next with a ›, which stays with
+   it when the path wraps and is not read out. */
+.filter-chips-path > li:not(:last-child) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+
+  &::after {
+    content: "›" / "";
+    color: var(--ink-faint);
+  }
+}
+
+/* Two rows of chips and, when there are more, two thirds of the third: it
+   fades out from under the second, so that the cut reads as "scroll for
+   more" and its names can still be made out. */
+.filter-chips-subfolders {
+  /* allow-px: the chips' borders. */
+  --chip-size: calc(1lh + 2 * var(--chip-padding-block) + 2px);
+  --peek: calc(var(--chip-gap) + var(--chip-size) * 2 / 3);
+
+  gap: var(--chip-gap);
+  max-block-size: calc(2 * var(--chip-size) + var(--chip-gap) + var(--peek));
+  overflow-y: auto;
+  /* It comes to rest with two whole rows at the top or, at its end, at the
+     bottom; a chip moved to from the keyboard is never left in the cut row. */
+  scroll-snap-type: y mandatory;
+  scroll-padding-block-end: var(--peek);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+  /* All of it but a band at each end; the bands leave the scrollbar alone. */
+  mask:
+    linear-gradient(black, black) subtract,
+    linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-start) no-repeat
+      content-box,
+    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat
+      content-box;
+
+  /* The cut row is at the bottom until the end, then at the top: the last
+     of the scrolling is what that row lacks of a whole one. With nothing to
+     scroll the timeline is inactive, and nothing fades. Nor does anything
+     without support, where the animation would be over at once and leave
+     the first row faded. */
+  @supports (animation-timeline: scroll()) {
+    animation: filter-chips-fade linear both;
+    animation-timeline: scroll(self block);
+    animation-range: calc(100% - var(--chip-size) / 3) 100%;
+  }
+
+  & > li {
+    scroll-snap-align: start;
+  }
+}
+
+/* Registered: a chip's height is worked out once, where its line height is
+   known, and the fades are animated by length. */
+@property --chip-size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes filter-chips-fade {
+  from {
+    --fade-start: 0px;
+    --fade-end: var(--peek);
+  }
+
+  to {
+    --fade-start: var(--peek);
+    --fade-end: 0px;
+  }
+}
+
+.filter-chips-caption {
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}
+
+.filter-chip {
+  display: block;
+  max-inline-size: 100%;
+  padding: var(--chip-padding-block) var(--chip-padding-inline);
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  background: none;
+  font: inherit;
+  color: var(--ink-muted);
+  text-align: start;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--label);
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  /* A folder to go down to: outlined, on one line. */
+  .filter-chips-subfolders & {
+    border-color: var(--line-strong);
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* On the path a long name wraps: where the list is now is never cut. */
+  .filter-chips-path & {
+    overflow-wrap: anywhere;
+  }
+
+  /* The filter folder: the end of the path, solid. */
+  &[aria-current] {
+    background: var(--ink);
+    color: var(--paper);
+    cursor: default;
+
+    /* Outside it: the ring does not show on the solid chip. */
+    &:focus-visible {
+      /* allow-px: a hairline between the chip and its ring. */
+      outline-offset: 1px;
+    }
+  }
+}
+
+/* What the list covers, and how many notes that is. */
+.note-list-count {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3) var(--space-2) 0;
+  font: var(--ui-section);
+  color: var(--ink-meta);
+}
+
 /* NoteList: the notes by when they were last modified, in groups; a row is
    a note's name and, while it is pointed at or moved to, the time at its end. */
 .note-list {

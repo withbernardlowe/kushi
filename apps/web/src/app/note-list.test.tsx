@@ -113,7 +113,8 @@ describe("the note list in the sidebar", () => {
     await expect.poll(names).toHaveLength(6);
     await userEvent.hover(search());
     search().element().focus();
-    await userEvent.keyboard("{Tab}");
+    // Past the two rows of filter chips.
+    await userEvent.keyboard("{Tab>3/}");
     await expect.poll(timesSeen).toEqual(["10 分鐘"]);
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await expect.poll(timesSeen).toEqual(["12/8"]);
@@ -300,7 +301,8 @@ describe("the keyboard", () => {
     const { router } = await open("/", vaultWith(EVERY_GROUP));
     await expect.poll(names).toHaveLength(6);
     search().element().focus();
-    await userEvent.keyboard("{Tab}");
+    // Past the two rows of filter chips.
+    await userEvent.keyboard("{Tab>3/}");
     await expect.element(row("導航模式")).toHaveFocus();
     await userEvent.keyboard("{ArrowUp}");
     await expect.element(row("導航模式")).toHaveFocus();

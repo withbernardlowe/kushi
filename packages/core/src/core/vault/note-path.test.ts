@@ -2,8 +2,10 @@ import { describe, expect, test } from "vitest";
 import {
   folderOf,
   foldersAbove,
+  foldersTo,
   isNote,
   isWithin,
+  pathInside,
   movedAlong,
   nameOf,
   type NotePath,
@@ -83,7 +85,7 @@ describe("a note's path from outside", () => {
   });
 });
 
-describe("a path moving along with a folder", () => {
+describe("a path and the folders it is in", () => {
   const path = (raw: string): NotePath => {
     const parsed = parseNotePath(raw);
     return parsed._tag === "Ok" ? parsed.value : panic(`"${raw}" is not a note path`);
@@ -100,5 +102,17 @@ describe("a path moving along with a folder", () => {
     expect(movedAlong(path("專案/草稿/a.md"), from, to)).toBe("封存/專案/草稿/a.md");
     expect(movedAlong(path("專案"), from, to)).toBe("封存/專案");
     expect(movedAlong(path("專案二/a.md"), from, to)).toBe("專案二/a.md");
+  });
+
+  test("the folders to a folder are those above it and then itself", () => {
+    expect(foldersTo(path("專案/Kushi/草稿"))).toEqual(["專案", "專案/Kushi", "專案/Kushi/草稿"]);
+    expect(foldersTo(path("專案"))).toEqual(["專案"]);
+  });
+
+  test("the path inside a folder leaves out the way to it; what is not inside keeps its own", () => {
+    expect(pathInside(path("專案/草稿/a.md"), path("專案"))).toBe("草稿/a.md");
+    expect(pathInside(path("專案/草稿/a.md"), path("專案/草稿"))).toBe("a.md");
+    expect(pathInside(path("專案二/a.md"), path("專案"))).toBe("專案二/a.md");
+    expect(pathInside(path("專案"), path("專案"))).toBe("專案");
   });
 });

@@ -3,6 +3,7 @@ import { type VaultFiles, vaultFilesOf } from "@kushi/core/core/links/index.ts";
 import type { NoteListFile } from "@kushi/core/core/note-list/index.ts";
 import {
   filesIn,
+  foldersIn,
   type NotePath,
   type Vault,
   type VaultEntry,
@@ -26,12 +27,14 @@ export type VaultListing = {
   readonly files: () => VaultFiles | undefined;
   /** Every file with when it was last modified, for the note list; undefined until the vault is first listed. */
   readonly noteListFiles: () => readonly NoteListFile[] | undefined;
+  /** Every folder, those with no notes included, for the note list; undefined until the vault is first listed. */
+  readonly folders: () => readonly NotePath[] | undefined;
   /** Whether the vault could not be listed, and never was yet: there is nothing to show until it is. */
   readonly failed: () => boolean;
   /** Calls `listener` each time a listing is done. Returns a function that unsubscribes. */
   readonly subscribe: (listener: () => void) => () => void;
   /**
-   * Calls `listener` each time `noteListFiles` or `failed` changes: a listing
+   * Calls `listener` each time `noteListFiles`, `folders` or `failed` changes: a listing
    * is done, the first one failed, or Kushi wrote a note. Returns a function that unsubscribes.
    */
   readonly subscribeNoteListFiles: (listener: () => void) => () => void;
@@ -56,6 +59,7 @@ export const createVaultListing = (vault: Vault): VaultListing => {
         readonly tree: readonly VaultEntry[];
         readonly files: VaultFiles;
         readonly noteListFiles: readonly NoteListFile[];
+        readonly folders: readonly NotePath[];
       }
     | undefined;
   let failed = false;
@@ -82,7 +86,12 @@ export const createVaultListing = (vault: Vault): VaultListing => {
         failed = false;
         for (const [path, { during }] of writes) if (during < listing) writes.delete(path);
         const tree = visibleTree(value);
-        listed = { tree, files: vaultFilesOf(value), noteListFiles: withWrites(filesIn(tree)) };
+        listed = {
+          tree,
+          files: vaultFilesOf(value),
+          noteListFiles: withWrites(filesIn(tree)),
+          folders: foldersIn(tree),
+        };
         for (const listener of [...listeners, ...noteListListeners]) listener();
       },
       // Nothing to list now; the last listing stays, if there is one.
@@ -101,6 +110,7 @@ export const createVaultListing = (vault: Vault): VaultListing => {
     tree: () => listed?.tree,
     files: () => listed?.files,
     noteListFiles: () => listed?.noteListFiles,
+    folders: () => listed?.folders,
     failed: () => failed,
     subscribe: addTo(listeners),
     subscribeNoteListFiles: addTo(noteListListeners),

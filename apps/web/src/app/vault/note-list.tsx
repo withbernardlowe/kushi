@@ -19,10 +19,12 @@ import {
   nameOf,
   type NotePath,
   notePathOf,
+  pathInside,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { DropLabel, useDropTarget } from "./drop-import.tsx";
+import { FilterChips } from "./filter-chips.tsx";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -31,8 +33,9 @@ const BATCH = 60;
 
 const MINUTE_MS = 60_000;
 
-/** What the list shows until the vault is first listed. */
-const NOTHING_LISTED: readonly NoteListFile[] = [];
+/** What the list is made from until the vault is first listed. */
+const NO_FILES: readonly NoteListFile[] = [];
+const NO_FOLDERS: readonly NotePath[] = [];
 
 /**
  * The time now, for `files`: read again whenever they change, and as each
@@ -66,8 +69,13 @@ const firstNotes = (groups: readonly NoteGroup[], count: number): readonly NoteG
   });
 };
 
+/** Where the note at `path` is, as seen from the filter folder it is under. */
+const placeIn = (path: NotePath, filterFolder: NotePath | undefined): string =>
+  withoutNoteExtension(filterFolder === undefined ? path : pathInside(path, filterFolder));
+
 const NoteRow = (props: {
   readonly note: ListedNote;
+  readonly filterFolder: NotePath | undefined;
   readonly current: boolean;
   readonly tabStop: boolean;
 }) => {
@@ -78,7 +86,7 @@ const NoteRow = (props: {
       params={{ _splat: path }}
       className="note-list-row"
       data-note-path={path}
-      title={withoutNoteExtension(path)}
+      title={placeIn(path, props.filterFolder)}
       tabIndex={props.tabStop ? 0 : -1}
       aria-current={props.current ? "page" : undefined}
     >
@@ -104,21 +112,20 @@ const ListEnd = (props: { readonly onReached: () => void }) => {
 };
 
 /**
- * The note list (筆記清單) in the sidebar: the vault's notes, last modified
- * first, in groups by when that was. A click or Enter opens a note. It is
- * one Tab stop, moved in with ↑ ↓ Home End. Only a first batch of rows is
- * drawn; the next is added as the list is scrolled to its end. Files
- * dragged in from the computer are imported into the root.
+ * The notes of the note list, in their groups. A click or Enter opens a
+ * note. They are one Tab stop, moved in with ↑ ↓ Home End. Only a first
+ * batch of rows is drawn; the next is added as the list is scrolled to its
+ * end. Files dragged in from the computer are imported into the root.
  */
-export const NoteList = () => {
-  const listing = useVaultListing();
-  const { clock } = useSaving();
+const Notes = (props: {
+  readonly groups: readonly NoteGroup[];
+  readonly filterFolder: NotePath | undefined;
+  /** What to say in place of the notes, when there are none to show. */
+  readonly status: string | undefined;
+}) => {
+  const { groups } = props;
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw ?? "");
-  const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
-  const failed = useSyncExternalStore(listing.subscribeNoteListFiles, listing.failed);
-  const now = useNow(clock, files);
-  const groups = useMemo(() => noteList({ files: files ?? NOTHING_LISTED, now }), [files, now]);
   const paths = groups.flatMap((group) => group.notes.map((note) => note.path));
   const [count, setCount] = useState(BATCH);
   /** The row last focused: the Tab stop while it is listed. */
@@ -196,12 +203,7 @@ export const NoteList = () => {
       }}
     >
       {dropAt !== undefined && <DropLabel at={dropAt} />}
-      {files === undefined && (
-        <p className="note-list-status">{failed ? "沒辦法列出筆記。" : "正在列出筆記…"}</p>
-      )}
-      {files !== undefined && paths.length === 0 && (
-        <p className="note-list-status">還沒有筆記。</p>
-      )}
+      {props.status !== undefined && <p className="note-list-status">{props.status}</p>}
       {firstNotes(groups, count).map((group, index) => (
         <section key={group.title} aria-labelledby={`${idPrefix}-${index}`}>
           <h2 id={`${idPrefix}-${index}`} className="note-list-heading">
@@ -212,6 +214,7 @@ export const NoteList = () => {
               <li key={note.path}>
                 <NoteRow
                   note={note}
+                  filterFolder={props.filterFolder}
                   current={note.path === current}
                   tabStop={note.path === (tabStop ?? listed[0])}
                 />
@@ -225,5 +228,50 @@ export const NoteList = () => {
         <ListEnd key={count} onReached={() => setCount((shown) => shown + BATCH)} />
       )}
     </nav>
+  );
+};
+
+/**
+ * The note list (筆記清單) in the sidebar: the notes under the filter folder,
+ * last modified first, in groups by when that was. The filter chips that
+ * choose the folder and the count of notes stay above it as it scrolls.
+ */
+export const NoteList = (props: {
+  /** The filter folder (篩選目錄); undefined for the whole vault. */
+  readonly filterFolder: NotePath | undefined;
+  readonly onFilter: (folder: NotePath | undefined) => void;
+}) => {
+  const { filterFolder } = props;
+  const listing = useVaultListing();
+  const { clock } = useSaving();
+  const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
+  const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
+  const failed = useSyncExternalStore(listing.subscribeNoteListFiles, listing.failed);
+  const now = useNow(clock, files);
+  const { groups, count, path, subfolders } = useMemo(
+    () => noteList({ files: files ?? NO_FILES, folders: folders ?? NO_FOLDERS, filterFolder, now }),
+    [files, folders, filterFolder, now],
+  );
+  const statusOf = (): string | undefined => {
+    if (files === undefined) return failed ? "沒辦法列出筆記。" : "正在列出筆記…";
+    if (count > 0) return undefined;
+    return filterFolder === undefined ? "還沒有筆記。" : "這裡沒有筆記。";
+  };
+  return (
+    <>
+      <div className="note-list-head">
+        <FilterChips path={path} subfolders={subfolders} onFilter={props.onFilter} />
+        {files !== undefined && (
+          <p className="note-list-count">
+            <span>{filterFolder === undefined ? "整個筆記庫" : "含子目錄"}</span>
+            <span>{count} 篇</span>
+          </p>
+        )}
+      </div>
+      {/* Made again for each filter folder, so that it starts at the top with its first batch. */}
+      <div key={filterFolder ?? ""} className="sidebar-body">
+        <Notes groups={groups} filterFolder={filterFolder} status={statusOf()} />
+      </div>
+    </>
   );
 };
