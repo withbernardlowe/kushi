@@ -1,7 +1,7 @@
 import {
   compareNames,
   folderOf,
-  foldersAbove,
+  foldersTo,
   isInDotEntry,
   isNote,
   isWithin,
@@ -124,7 +124,7 @@ const timeText = (modifiedAt: number | undefined, now: Date): string | undefined
 };
 
 const pathTo = (filterFolder: NotePath | undefined): readonly FilterPathSegment[] => {
-  const folders = filterFolder === undefined ? [] : [...foldersAbove(filterFolder), filterFolder];
+  const folders = filterFolder === undefined ? [] : foldersTo(filterFolder);
   return [
     { name: "全部", folder: undefined },
     ...folders.map((folder) => ({ name: nameOf(folder), folder })),
