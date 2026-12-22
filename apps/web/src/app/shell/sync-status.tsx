@@ -1,11 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, type ToggleEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type ToggleEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
 import type { ReadActivity } from "@kushi/core/sync/protocol.ts";
 import { latestSummary } from "../activity/activity-view.ts";
 import { useImportProgress } from "../vault/import-progress.ts";
 import { OFFLINE_RENAME, type RemoteView } from "../vault/remote-status.ts";
+import { BottomSheet } from "./bottom-sheet.tsx";
 import {
   agoLabel,
   reasonLabel,
@@ -15,12 +24,14 @@ import {
   syncStateOf,
   syncTone,
 } from "./sync-state.ts";
+import { useSheetButton } from "./use-sheet-button.ts";
 
 /**
  * The top bar's sync status (SyncStatus in docs/design-system.md): a dot
  * and a word left of ⋯, for a vault on a server. A vault on this computer
  * (no `remote`) shows it only while an import runs. Quiet states fade with
- * the top bar; `warn` ones stay while immersed. Clicked, it opens the details.
+ * the top bar; `warn` ones stay while immersed. Clicked, it opens the details,
+ * in the phone layout as a Bottom Sheet.
  */
 export const SyncStatus = (props: {
   readonly vaultName: string;
@@ -37,6 +48,12 @@ export const SyncStatus = (props: {
   const detailsId = useId();
   const details = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // Taken away while open, as when the window narrows to the phone layout, it tells of no toggle.
+  const detailsRef = useCallback((element: HTMLDivElement | null) => {
+    details.current = element;
+    if (element === null) setOpen(false);
+  }, []);
+  const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
   // Read when the details open, so 上次同步 is current each time.
   const [openedAt, setOpenedAt] = useState(() => new Date());
 
@@ -54,16 +71,44 @@ export const SyncStatus = (props: {
         : { _tag: "Importing", ...importing };
   if (state === undefined) return null;
   const tone = syncTone(state);
+  /** What the details say; `close` closes what they are shown in. */
+  const contents = (close: () => void) =>
+    state._tag === "Importing" ? (
+      <ImportDetails state={state} />
+    ) : (
+      props.remote !== undefined && (
+        <SyncDetails
+          state={state}
+          vaultName={props.vaultName}
+          remote={props.remote}
+          now={openedAt}
+          {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
+          {...(props.activity === undefined ? {} : { activity: props.activity })}
+          onClose={close}
+          onOpenFile={(path) => {
+            close();
+            props.onOpenFile?.(path);
+          }}
+        />
+      )
+    );
   return (
     <>
       <button
+        ref={button}
         type="button"
         className="sync-status"
         data-state={state._tag}
         data-tone={tone}
-        aria-expanded={open}
-        commandfor={detailsId}
-        command="toggle-popover"
+        {...(inSheet
+          ? {
+              ...sheetButtonProps,
+              onClick: () => {
+                setOpenedAt(new Date());
+                sheetButtonProps.onClick();
+              },
+            }
+          : { "aria-expanded": open, commandfor: detailsId, command: "toggle-popover" })}
       >
         {state._tag === "Importing" || (state._tag === "Downloading" && state.up === true) ? (
           <ImportIcon />
@@ -74,32 +119,25 @@ export const SyncStatus = (props: {
         )}
         {syncLabel(state)}
       </button>
-      <div
-        id={detailsId}
-        ref={details}
-        className="sync-details"
-        popover="auto"
-        role="dialog"
-        aria-label="同步狀態"
-        onToggle={onToggle}
-      >
-        {open && state._tag === "Importing" && <ImportDetails state={state} />}
-        {open && state._tag !== "Importing" && props.remote !== undefined && (
-          <SyncDetails
-            state={state}
-            vaultName={props.vaultName}
-            remote={props.remote}
-            now={openedAt}
-            {...(props.onAllowFolder === undefined ? {} : { onAllowFolder: props.onAllowFolder })}
-            {...(props.activity === undefined ? {} : { activity: props.activity })}
-            onClose={() => details.current?.hidePopover()}
-            onOpenFile={(path) => {
-              details.current?.hidePopover();
-              props.onOpenFile?.(path);
-            }}
-          />
-        )}
-      </div>
+      {inSheet ? (
+        sheetOpen && (
+          <BottomSheet {...sheetProps} label="同步狀態">
+            {(close) => <div className="sync-details-sheet">{contents(close)}</div>}
+          </BottomSheet>
+        )
+      ) : (
+        <div
+          id={detailsId}
+          ref={detailsRef}
+          className="sync-details"
+          popover="auto"
+          role="dialog"
+          aria-label="同步狀態"
+          onToggle={onToggle}
+        >
+          {open && contents(() => details.current?.hidePopover())}
+        </div>
+      )}
     </>
   );
 };
