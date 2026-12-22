@@ -283,7 +283,7 @@ export const kushiServerVault = (name: string, server: ServerVault): RemoteVault
  * device wrote itself is left out. `renameWithLinks` and `moveFolder` move
  * on the server in one step. A write that finds the note changed only by
  * the server rewriting its links for a rename makes the same rewrites and
- * is sent again (衝突時重做改寫連結).
+ * is sent again (衝突時重做改寫連結), unless it then has nothing of its own.
  */
 export const kushiServerAdapter = (
   name: string,
@@ -430,7 +430,8 @@ export const kushiServerAdapter = (
       askedForTimes = true;
       listed = { entries: listing.value.entries, cursor: listing.value.cursor };
     } else {
-      const changes = reached(await server.changesSince(listed.cursor));
+      const from = listed.cursor;
+      const changes = reached(await server.changesSince(from));
       if (changes._tag === "Err") {
         const error = changes.error;
         if (error._tag !== "CursorExpired") return err(error);
@@ -438,6 +439,8 @@ export const kushiServerAdapter = (
         listed = undefined;
         return refreshList();
       }
+      // Another refresh took these changes meanwhile: they are followed once, the rest from there.
+      if (listed?.cursor !== from) return refreshList();
       listed = {
         entries: relinks.follow(listed.entries, changes.value.changes),
         cursor: changes.value.cursor,

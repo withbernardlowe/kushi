@@ -14,9 +14,10 @@ import { match, panic } from "@kushi/core/lib/result/index.ts";
  * The open vault as last listed, shared by everything that needs to know
  * what files it holds: the note list, the file tree and the link
  * suggestions (ADR 0006).
- * It is listed when the vault opens, whenever Kushi adds a file, and
- * whenever the person comes back to Kushi; nothing else lists it, and
- * reading it never reaches the adapter.
+ * It is listed when the vault opens, whenever Kushi adds a file or saves a
+ * note only for the links a move rewrote, and whenever the person comes
+ * back to Kushi; nothing else lists it, and reading it never reaches the
+ * adapter.
  */
 export type VaultListing = {
   /** The tree as the file tree shows it; undefined until the vault is first listed. */

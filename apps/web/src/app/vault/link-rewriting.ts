@@ -247,7 +247,8 @@ export type ServerLinkedMove = {
  * step (ADR 0011): nothing is read here. A note open in an editor gets the
  * same rewrites in its text, with what is not yet written, so its next
  * save carries them; the server's copy has them already, and the save that
- * meets it is sent again on it (`writeRedoingRelinks`), not kept twice.
+ * meets it is sent again on it (`writeRedoingRelinks`), not kept twice, or
+ * not at all when the rewrites are all it has: a rename is no modification.
  * One that moves stops writing during the move and goes on at its new path.
  */
 export const moveOnServerRewritingLinks = async (

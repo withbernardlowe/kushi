@@ -333,6 +333,63 @@ describe("renaming on a Kushi server", () => {
     expect(server.reads()).toEqual([]);
   });
 
+  test("a note open while what it links to is renamed keeps its modification time, having had no edit of its own", async () => {
+    const server = fakeKushiServer({ vaults: linked });
+    const timeOf = async (path: string) => {
+      const listed = await server.vault("筆記庫").list();
+      const entry =
+        listed._tag === "Ok" ? listed.value.entries.find((each) => each.path === path) : undefined;
+      return entry?.kind === "file" ? entry.modifiedAt : panic(`no ${path} on the server`);
+    };
+    const { clock } = await signIn(server, memorySettings(), "/n/a.md");
+    await expect.poll(editorText).toBe("見 [[想法]]\n");
+    const before = await timeOf("a.md");
+
+    await renameFromMenu("想法.md");
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.poll(editorText).toBe("見 [[靈感]]\n");
+    // A rename first waits for every save, so the one of the first rename's rewrite is done.
+    await expect.element(row("靈感.md")).toBeVisible();
+    await renameFromMenu("靈感.md");
+    await userEvent.keyboard("點子{Enter}");
+    await expect.poll(editorText).toBe("見 [[點子]]\n");
+    expect(await timeOf("a.md")).toBe(before);
+
+    await userEvent.click(editor());
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}新");
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "筆記庫", "a.md")).toBe("見 [[點子]]\n新");
+    expect(await timeOf("a.md")).toBeGreaterThan(before ?? panic("no time"));
+    expect((await pathsOn(server)).filter((path) => path.includes("衝突"))).toEqual([]);
+  });
+
+  test("an open note whose links a rename changes keeps its place in the note list", async () => {
+    const server = fakeKushiServer({
+      vaults: { 清單: { files: { "想法.md": "", "b.md": "# 乙\n", "c.md": "# 丙\n" } } },
+    });
+    await signIn(server, memorySettings(), "/n/想法.md");
+    const names = () =>
+      Array.from(document.querySelectorAll(".note-list-name"), (name) => name.textContent);
+    await expect.poll(names).toHaveLength(3);
+    // A note that links to itself, so renaming it from its own menu rewrites it in the editor.
+    await writeOnOtherDevice(server, "想法.md", "見 [[想法]]\n", "清單");
+    await expect.poll(names).toEqual(["想法", "b", "c"]);
+    await expect.poll(editorText).toBe("見 [[想法]]\n");
+    await writeOnOtherDevice(server, "b.md", "# 乙二\n", "清單");
+    await expect.poll(names).toEqual(["b", "想法", "c"]);
+
+    await userEvent.click(page.getByRole("button", { name: "這篇筆記的選單" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "改名", exact: true }));
+    await expect.element(page.getByRole("textbox", { name: "筆記名稱" })).toHaveFocus();
+    await userEvent.keyboard("靈感{Enter}");
+    await expect.poll(editorText).toBe("見 [[靈感]]\n");
+    await expect.poll(names).toEqual(["b", "靈感", "c"]);
+    // Another note opens only once the one left is saved.
+    await userEvent.click(page.getByRole("link", { name: /^c / }));
+    await expect.poll(editorText).toBe("# 丙\n");
+    expect(names()).toEqual(["b", "靈感", "c"]);
+  });
+
   test("an edit not yet sent, to a note another device's rename rewrote, is sent with the rewrite, not kept twice", async () => {
     const server = fakeKushiServer({ vaults: linked });
     const { clock } = await signIn(server, memorySettings(), "/n/a.md");
