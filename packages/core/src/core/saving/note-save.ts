@@ -7,6 +7,7 @@ import {
   type NoteTooLarge,
   type Vault,
   VaultAccessFailed,
+  type WrittenVersion,
 } from "../vault/vault.ts";
 import { conflictCopyName } from "./conflict-copy.ts";
 
@@ -52,8 +53,15 @@ export const decideSave = (saved: SavedNote, text: string): SaveDecision =>
 
 /** What a save did. */
 export type SaveOutcome =
-  /** The editor's text is in the file now, or it already was. */
-  | { readonly _tag: "Saved"; readonly saved: SavedNote }
+  /**
+   * The editor's text is in the file now, or it already was. `modifiedAt`:
+   * the modification time the write gave it, when the vault said.
+   */
+  | {
+      readonly _tag: "Saved";
+      readonly saved: SavedNote;
+      readonly modifiedAt?: number | undefined;
+    }
   /**
    * The file had changed outside Kushi. The note keeps the outside version,
    * which `saved` now holds and the editor should show; the editor's text
@@ -61,6 +69,17 @@ export type SaveOutcome =
    * holds, so text typed since can still be saved there.
    */
   | { readonly _tag: "KeptBoth"; readonly saved: SavedNote; readonly copy: SavedNote };
+
+/** The editor's `text` was written over `saved`, as `written`. */
+const savedAs = (
+  saved: SavedNote,
+  text: string,
+  { token, modifiedAt }: WrittenVersion,
+): SaveOutcome => ({
+  _tag: "Saved",
+  saved: { ...saved, text, version: { token } },
+  modifiedAt,
+});
 
 /** Nothing was saved: the note is gone, too large for the vault, or the vault refused or failed. */
 export type SaveError = FileNotFound | NoteTooLarge | VaultAccessFailed;
@@ -131,8 +150,7 @@ export const saveNote = async (
   if (decision._tag === "Unchanged") return ok({ _tag: "Saved", saved });
   const written = await vault.writeNote(saved.path, decision.text, saved.version);
   return match(written, {
-    Ok: async ({ value: version }): AsyncResult<SaveOutcome, SaveError> =>
-      ok({ _tag: "Saved", saved: { ...saved, text, version } }),
+    Ok: async ({ value }): AsyncResult<SaveOutcome, SaveError> => ok(savedAs(saved, text, value)),
     Err: async ({ error }): AsyncResult<SaveOutcome, SaveError> =>
       match(error, {
         ChangedOutside: () => keepBoth(vault, saved, text, decision.text, at),
@@ -157,8 +175,7 @@ export const restoreNote = async (
 ): AsyncResult<SaveOutcome, SaveError> => {
   const fileText = asFileText(saved, text);
   return match(await vault.createNote(saved.path, fileText), {
-    Ok: async ({ value: version }): AsyncResult<SaveOutcome, SaveError> =>
-      ok({ _tag: "Saved", saved: { ...saved, text, version } }),
+    Ok: async ({ value }): AsyncResult<SaveOutcome, SaveError> => ok(savedAs(saved, text, value)),
     Err: async ({ error }): AsyncResult<SaveOutcome, SaveError> =>
       match(error, {
         AlreadyExists: () => keepBoth(vault, saved, text, fileText, at),

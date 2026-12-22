@@ -625,6 +625,22 @@ describe("the modification times (修改時間) in the file list", () => {
     expect(await timesIn(open(server, cache, 5000))).toEqual({ "a.md": 1000 });
   });
 
+  test("a note written or created comes with the time the server gave it, whatever this device's clock", async () => {
+    const { state, server } = serverAt({ "a.md": "一" });
+    const vault = open(server, memoryCache(), 5);
+    const read = await vault.readNote(notePath("a.md"));
+    if (read._tag === "Err") return panic("a.md is not readable");
+    state.time = 2000;
+
+    expect(await vault.writeNote(notePath("a.md"), "一改", read.value.version)).toMatchObject({
+      value: { modifiedAt: 2000 },
+    });
+    expect(await vault.createNote(notePath("b.md"), "二")).toMatchObject({
+      value: { modifiedAt: 2000 },
+    });
+    return undefined;
+  });
+
   test("of a note written or created offline is when it was, until the server gives its own", async () => {
     const { state, server } = serverAt({ "a.md": "一", "b.md": "二" });
     const cache = memoryCache();

@@ -33,6 +33,7 @@ import {
   VaultAccessFailed,
   type VaultEntry,
   type VaultFolder,
+  type WrittenVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
@@ -126,6 +127,12 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
 };
 
 const versionOf = (token: string): FileVersion => ({ token });
+
+/** What the server wrote, as the vault gives it. */
+const writtenVersion = ({ version, modifiedAt }: Written): WrittenVersion => ({
+  ...versionOf(version),
+  ...withModifiedAt(modifiedAt),
+});
 
 /** A refusal a write and a move share, as the vault names it. */
 const refusal = (error: VersionConflict | FileNotFound | RequestError) => {
@@ -992,7 +999,7 @@ export const kushiServerAdapter = (
           listedNow({ kind: "file", path, ...written.value });
           sentAs.delete(path);
           await keepNote({ path, text, version, hash });
-          return ok(versionOf(version));
+          return ok(writtenVersion(written.value));
         }
         if (!unreachableServer(written.error)) return err(writeError(written.error));
       }
@@ -1028,7 +1035,7 @@ export const kushiServerAdapter = (
           const { version, hash } = created.value;
           listedNow({ kind: "file", path, ...created.value });
           await keepNote({ path, text, version, hash });
-          return ok(versionOf(version));
+          return ok(writtenVersion(created.value));
         }
         if (!unreachableServer(created.error)) return err(createError(created.error));
       }

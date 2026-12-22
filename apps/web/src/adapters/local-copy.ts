@@ -14,7 +14,6 @@
 import {
   ChangedOutside,
   FileNotFound,
-  type FileVersion,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -23,6 +22,7 @@ import {
   VaultAccessFailed,
   type VaultEntry,
   type VaultFile,
+  type WrittenVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
@@ -610,7 +610,10 @@ export const localCopyAdapter = (
       if (written._tag === "Err") return written;
       fromServer.set(path, written.value.version);
       schedule(syncDelay);
-      return ok<FileVersion>({ token: written.value.version });
+      return ok<WrittenVersion>({
+        token: written.value.version,
+        ...withModifiedAt(written.value.modifiedAt),
+      });
     },
     createNote: async (path, text, createOptions) => {
       const of = createOptions?.conflictOf;

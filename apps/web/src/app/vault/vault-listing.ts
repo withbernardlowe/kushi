@@ -26,19 +26,21 @@ export type VaultListing = {
   readonly files: () => VaultFiles | undefined;
   /** Every file with when it was last modified, for the note list; undefined until the vault is first listed. */
   readonly noteListFiles: () => readonly NoteListFile[] | undefined;
+  /** Whether the vault could not be listed, and never was yet: there is nothing to show until it is. */
+  readonly failed: () => boolean;
   /** Calls `listener` each time a listing is done. Returns a function that unsubscribes. */
   readonly subscribe: (listener: () => void) => () => void;
   /**
-   * Calls `listener` each time `noteListFiles` changes: a listing is done, or
-   * Kushi wrote a note. Returns a function that unsubscribes.
+   * Calls `listener` each time `noteListFiles` or `failed` changes: a listing
+   * is done, the first one failed, or Kushi wrote a note. Returns a function that unsubscribes.
    */
   readonly subscribeNoteListFiles: (listener: () => void) => () => void;
   /**
-   * Kushi wrote the note at `path` at `at`: that is its modification time
+   * Kushi wrote the note at `path` at `at`, in milliseconds since the epoch: that is its modification time
    * until a listing started later gives the vault's own. Autosave writes
    * every second or so while typing, so the vault is not listed again for it.
    */
-  readonly written: (path: NotePath, at: Date) => void;
+  readonly written: (path: NotePath, at: number) => void;
   /**
    * Lists the vault again: when it opens, when the person comes back, and
    * when Kushi itself added or put back a file. A listing that fails keeps
@@ -56,6 +58,7 @@ export const createVaultListing = (vault: Vault): VaultListing => {
         readonly noteListFiles: readonly NoteListFile[];
       }
     | undefined;
+  let failed = false;
   const listeners = new Set<() => void>();
   const noteListListeners = new Set<() => void>();
   let started = 0;
@@ -76,13 +79,18 @@ export const createVaultListing = (vault: Vault): VaultListing => {
     match(result, {
       Ok: ({ value }) => {
         shown = listing;
+        failed = false;
         for (const [path, { during }] of writes) if (during < listing) writes.delete(path);
         const tree = visibleTree(value);
         listed = { tree, files: vaultFilesOf(value), noteListFiles: withWrites(filesIn(tree)) };
         for (const listener of [...listeners, ...noteListListeners]) listener();
       },
-      // Nothing to list now; the last listing stays.
-      Err: () => undefined,
+      // Nothing to list now; the last listing stays, if there is one.
+      Err: () => {
+        if (listed !== undefined || failed) return;
+        failed = true;
+        for (const listener of noteListListeners) listener();
+      },
     });
   };
   const addTo = (set: Set<() => void>) => (listener: () => void) => {
@@ -93,10 +101,11 @@ export const createVaultListing = (vault: Vault): VaultListing => {
     tree: () => listed?.tree,
     files: () => listed?.files,
     noteListFiles: () => listed?.noteListFiles,
+    failed: () => failed,
     subscribe: addTo(listeners),
     subscribeNoteListFiles: addTo(noteListListeners),
     written: (path, at) => {
-      writes.set(path, { at: at.getTime(), during: started });
+      writes.set(path, { at, during: started });
       if (listed === undefined) return;
       listed = { ...listed, noteListFiles: withWrites(listed.noteListFiles) };
       for (const listener of noteListListeners) listener();

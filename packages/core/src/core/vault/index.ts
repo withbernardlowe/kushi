@@ -55,6 +55,7 @@ export {
   type VaultFile,
   type VaultFolder,
   type WriteNoteError,
+  type WrittenVersion,
 } from "./vault.ts";
 export {
   type FolderMove,
