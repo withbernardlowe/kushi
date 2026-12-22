@@ -15,6 +15,7 @@ import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
 import { DropImport } from "../vault/drop-import.tsx";
+import { useExpandedFolders } from "../vault/expanded-folders.ts";
 import { FileTree } from "../vault/file-tree.tsx";
 import {
   createImportRun,
@@ -68,6 +69,7 @@ export const VaultShell = (props: {
   // The shell is made again for each vault, so this is the open vault's.
   const [sidebarView, setSidebarView] = useState(() => loadSidebarView(props.vault.name));
   /** The button that switches what the sidebar shows: 瀏覽目錄… or 最近修改, whichever is there. */
+  const expandedFolders = useExpandedFolders(props.vault, sidebarView === "folders");
   const switchView = useRef<HTMLButtonElement>(null);
   /** Shows `view` in the sidebar from now on; the button pressed goes, so the focus is put on the one back. */
   const showInSidebar = (view: SidebarView) => {
@@ -237,7 +239,7 @@ export const VaultShell = (props: {
               </div>
               {/* Made again for each view, so that it starts at the top. */}
               <div key={sidebarView} className="sidebar-body">
-                {sidebarView === "folders" ? <FileTree /> : <NoteList />}
+                {sidebarView === "folders" ? <FileTree folders={expandedFolders} /> : <NoteList />}
               </div>
               <div className="sidebar-foot">
                 <NewNoteEntry onNewNote={newNote} />

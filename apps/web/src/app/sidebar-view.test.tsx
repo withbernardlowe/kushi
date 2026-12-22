@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import type { DroppedEntry } from "../adapters/dropped-entries.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { dragEvent, drop, droppedFile, noteListElement } from "./drop-testing.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
@@ -10,10 +12,25 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/** A file named `name` dropped from the computer whose content cannot be read before `ready`. */
+const slowFile = (name: string, ready: Promise<void>): DroppedEntry => {
+  const file = droppedFile(name, "新的");
+  return {
+    isFile: true,
+    isDirectory: false,
+    name,
+    file: (success, failure) => {
+      void ready.then(() => {
+        if (file.isFile) file.file(success, failure);
+      });
+    },
+  };
+};
+
 const vaultNamed = (name: string) =>
   createMemoryVault({ name, files: { "專案/路線圖.md": "# 路線圖\n", "收件匣.md": "" } });
 
-const open = (vault = vaultNamed("工作"), path = "/") =>
+const open = (vault: Vault = vaultNamed("工作"), path = "/") =>
   renderApp(path, fakeVaultSource({ start: { _tag: "Ready", vault } }));
 
 const list = () => page.getByRole("navigation", { name: "筆記清單" });
@@ -80,6 +97,86 @@ describe("switching the sidebar between the note list and the file tree", () => 
   });
 });
 
+describe("the folders open in the file tree (展開狀態), switched to the note list and back", () => {
+  const folder = (name: string) => page.getByRole("treeitem", { name, exact: true });
+  const expanded = (value: "true" | "false") => ["aria-expanded", value] as const;
+
+  test("a folder above the open note closed by hand stays closed", async () => {
+    await open(undefined, "/n/專案/路線圖.md");
+    await userEvent.click(browseFolders());
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("true"));
+    await userEvent.click(folder("專案"));
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("false"));
+
+    await userEvent.click(recentlyModified());
+    await expect.element(list()).toBeVisible();
+    await userEvent.click(browseFolders());
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("false"));
+  });
+
+  test("a note opened from the list has the folders above it open, opened before or not", async () => {
+    const { router } = await open(undefined, "/n/專案/路線圖.md");
+    await userEvent.click(browseFolders());
+    await userEvent.click(folder("專案"));
+    await userEvent.click(recentlyModified());
+
+    await userEvent.click(list().getByRole("link", { name: /^收件匣/ }));
+    await expect.poll(() => addressOf(router)).toBe("/n/收件匣.md");
+    await userEvent.click(list().getByRole("link", { name: /^路線圖/ }));
+    await expect.poll(() => addressOf(router)).toBe("/n/專案/路線圖.md");
+    await userEvent.click(browseFolders());
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("true"));
+  });
+
+  test("notes opened from the list open no folder until the file tree shows", async () => {
+    const { router } = await open(undefined, "/n/專案/路線圖.md");
+    await userEvent.click(list().getByRole("link", { name: /^收件匣/ }));
+    await expect.poll(() => addressOf(router)).toBe("/n/收件匣.md");
+    await userEvent.click(browseFolders());
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("false"));
+  });
+
+  test("a folder renamed while the list shows stays open under its new name", async () => {
+    const vault = vaultNamed("工作");
+    const gate = Promise.withResolvers<void>();
+    const held: Vault = {
+      ...vault,
+      moveFile: async (...move) => {
+        await gate.promise;
+        return vault.moveFile(...move);
+      },
+    };
+    await open(held);
+    await userEvent.click(browseFolders());
+    await userEvent.click(folder("專案"));
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("true"));
+    folder("專案").element().focus();
+    await userEvent.keyboard("{F2}作品{Enter}");
+    await userEvent.click(recentlyModified());
+    gate.resolve();
+    await expect
+      .element(list().getByRole("link", { name: /^路線圖/ }))
+      .toHaveAttribute("title", "作品/路線圖");
+    await userEvent.click(browseFolders());
+    await expect.element(folder("作品")).toHaveAttribute(...expanded("true"));
+  });
+
+  test("a folder imported into while the list shows is open", async () => {
+    await open();
+    await userEvent.click(browseFolders());
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("false"));
+    const ready = Promise.withResolvers<void>();
+    drop(folder("專案").element(), [slowFile("新.md", ready.promise)]);
+    await userEvent.click(recentlyModified());
+    await expect.element(list()).toBeVisible();
+    ready.resolve();
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "匯入" }));
+    await expect.element(list().getByRole("link", { name: /^新 / })).toBeVisible();
+    await userEvent.click(browseFolders());
+    await expect.element(folder("專案")).toHaveAttribute(...expanded("true"));
+  });
+});
+
 describe("importing by dropping files on the note list", () => {
   const label = () => page.getByText("匯入到「工作」");
 
@@ -143,19 +240,7 @@ describe("importing by dropping files on the note list", () => {
     await open();
     await expect.element(list()).toBeVisible();
     const given = Promise.withResolvers<void>();
-    const slow = droppedFile("新.md", "新的");
-    drop(noteListElement(), [
-      {
-        isFile: true,
-        isDirectory: false,
-        name: "新.md",
-        file: (success, failure) => {
-          void given.promise.then(() => {
-            if (slow.isFile) slow.file(success, failure);
-          });
-        },
-      },
-    ]);
+    drop(noteListElement(), [slowFile("新.md", given.promise)]);
     await userEvent.click(browseFolders());
     await expect.element(tree()).toBeVisible();
     given.resolve();
