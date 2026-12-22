@@ -81,7 +81,7 @@ export const useTrash = (): Trash => {
   return trashFile === undefined ? folderTrash(vault) : serverTrash(vault, trashFile);
 };
 
-/** The note is open with changes that could not be saved: deleting it would lose them. */
+/** The note, open or closed, has changes that could not be saved: deleting it would lose them. */
 export class NotSaved {
   readonly _tag = "NotSaved";
   constructor(readonly path: NotePath) {}
@@ -95,21 +95,26 @@ type Deleting = {
   readonly trash: Trash;
   /** The editor on the note at a path, if one is open. */
   readonly editorAt: (path: NotePath) => OpenNote | undefined;
-  /** Called as each file goes to the trash. */
+  /** Whether the note at a path was closed with changes that could not be written. */
+  readonly closedUnwritten: (path: NotePath) => boolean;
+  /** Called as each file goes to the trash, no text of it left in an editor. */
   readonly onDeleted: (path: NotePath) => void;
 };
 
 /**
  * Deletes one file: puts it in `trash`, for its editor, if one is open
  * (`editorAt`), to write nothing more. Every change typed is to be written
- * before (`AutosaveGroup.flush`); a note that still has some is not deleted.
+ * before (`AutosaveGroup.flush`); a note that still has some, open or
+ * closed, is not deleted. Text typed while the file moves is not in the
+ * trash: the note then stays open, and writing it finds the file gone, which
+ * asks whether to put it back (存回原處), as for one deleted outside Kushi.
  */
 const deleteOneFile = async (
-  { vault, trash, editorAt, onDeleted }: Deleting,
+  { vault, trash, editorAt, closedUnwritten, onDeleted }: Deleting,
   path: NotePath,
 ): AsyncResult<void, DeleteFileError> => {
   const editor = editorAt(path);
-  if (editor?.pending() === true) {
+  if (editor?.pending() === true || closedUnwritten(path)) {
     // Changes to a note gone outside cannot be saved either: say it is gone.
     const there = await vault.readVersion(path);
     const gone = there._tag === "Err" && there.error._tag === "FileNotFound";
@@ -117,9 +122,12 @@ const deleteOneFile = async (
   }
   const resume = await editor?.hold();
   const put = await trash.putFile(path);
-  if (put._tag === "Ok") editor?.deleted();
+  const typedMeanwhile = editor?.pending() === true;
+  if (put._tag === "Ok" && !typedMeanwhile) {
+    editor?.deleted();
+    onDeleted(path);
+  }
   resume?.();
-  if (put._tag === "Ok") onDeleted(path);
   return put;
 };
 
@@ -149,9 +157,10 @@ const foldersDeepestFirst = (folder: VaultFolder): readonly NotePath[] => [
 /**
  * Deletes the folder at `path` as it is now, whatever the last listing
  * showed: each file in it goes to the trash, those gone outside meanwhile
- * skipped, then the folders left are removed, deepest first. Notes open in
- * an editor go first, right after their changes were written: one that
- * cannot be saved stops it before anything is deleted. A file that fails
+ * skipped, then the folders left are removed, deepest first. Notes with
+ * changes that could not be written go first, then those open in an editor,
+ * right after their changes were written: one that cannot be saved stops it
+ * before anything is deleted. A file that fails
  * stops it there. A folder with something in it again, or with a dot entry
  * the vault does not list (`.DS_Store`), stays, the others removed.
  */
@@ -159,15 +168,16 @@ const deleteFolder = async (
   deleting: Deleting,
   path: NotePath,
 ): AsyncResult<void, DeleteFolderError> => {
-  const { vault, editorAt } = deleting;
+  const { vault, editorAt, closedUnwritten } = deleting;
   const listed = await vault.listTree();
   if (listed._tag === "Err") return listed;
   const folder = folderAt(visibleTree(listed.value), path);
   if (folder === undefined) return err(new FileNotFound(path));
   const files = filesIn(folder.children).map((file) => file.path);
-  const isOpen = (file: NotePath) => editorAt(file) !== undefined;
+  const turn = (file: NotePath) =>
+    closedUnwritten(file) ? 0 : editorAt(file) !== undefined ? 1 : 2;
   let partly = false;
-  for (const file of [...files.filter(isOpen), ...files.filter((each) => !isOpen(each))]) {
+  for (const file of files.toSorted((a, b) => turn(a) - turn(b))) {
     const deleted = await deleteOneFile(deleting, file);
     if (deleted._tag === "Ok") partly = true;
     else if (deleted.error._tag !== "FileNotFound") {
@@ -181,11 +191,17 @@ const deleteFolder = async (
       partly = true;
       continue;
     }
-    const { error } = removed;
-    if (error._tag === "VaultAccessFailed") return err(new FolderNotDeleted(partly, each, error));
-    if (error._tag === "FolderNotEmpty") notEmpty ??= error;
-    // Moved away whole, just after it was listed.
-    else if (each === path && !partly) return err(error);
+    const stopped = match(removed.error, {
+      VaultAccessFailed: (error): DeleteFolderError | undefined =>
+        new FolderNotDeleted(partly, each, error),
+      FolderNotEmpty: (error) => {
+        notEmpty ??= error;
+        return undefined;
+      },
+      // The folder itself: moved away whole, just after it was listed.
+      FileNotFound: (error) => (each === path && !partly ? error : undefined),
+    });
+    if (stopped !== undefined) return err(stopped);
   }
   return notEmpty === undefined
     ? ok(undefined)
@@ -255,6 +271,7 @@ export const useDeleteEntry = (): ((
       vault,
       trash,
       editorAt: openNotes.get,
+      closedUnwritten: openNotes.hasUnwritten,
       // At once, not when a whole folder is done: nothing typed there is written any more.
       onDeleted: (file) => {
         if (current() === file) showNoNote();

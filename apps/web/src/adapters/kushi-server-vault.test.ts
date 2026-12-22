@@ -119,21 +119,35 @@ describe("trashing a file of a vault on a Kushi server", () => {
 describe("trashing files while the server cannot be reached (離線時刪除)", () => {
   const AT = new Date(2026, 11, 10, 9, 5);
 
-  /** `memory`, which `state.reachable` takes off the network and back. */
+  /**
+   * `memory`, which `state.reachable` takes off the network and back. With
+   * `state.loseNextAnswer` it goes off just after the server takes the next
+   * write or create, the answer lost.
+   */
   const cuttable = (memory: ServerVault) => {
-    const state = { reachable: true };
+    const state = { reachable: true, loseNextAnswer: false };
     const guarded =
       <A extends unknown[], T>(call: (...args: A) => Promise<T>) =>
       async (...args: A) =>
         state.reachable ? call(...args) : err(new ServerUnreachable("offline"));
+    const losable =
+      <A extends unknown[], T extends { readonly _tag: string }>(
+        call: (...args: A) => Promise<T>,
+      ) =>
+      async (...args: A) => {
+        const answer = await call(...args);
+        if (!state.loseNextAnswer || answer._tag === "Err") return answer;
+        Object.assign(state, { reachable: false, loseNextAnswer: false });
+        return err(new ServerUnreachable("the answer was lost"));
+      };
     const server: ServerVault = {
       ...memory,
       apiVersion: guarded(memory.apiVersion),
       list: guarded(memory.list),
       changesSince: guarded(memory.changesSince),
       read: guarded(memory.read),
-      write: guarded(memory.write),
-      create: guarded(memory.create),
+      write: guarded(losable(memory.write)),
+      create: guarded(losable(memory.create)),
       createFolder: guarded(memory.createFolder),
       deleteFile: guarded(memory.deleteFile),
       deleteFolder: guarded(memory.deleteFolder),
@@ -400,6 +414,54 @@ describe("trashing files while the server cannot be reached (離線時刪除)", 
       expect(await trashedText(memory, "a.md")).toBe("離線改的");
       expect(await reportsOn(memory)).toEqual([]);
     });
+
+    test.each([
+      ["edited", "a.md", (vault: Vault) => write(vault, "a.md", "離線改的")],
+      ["created", "新.md", (vault: Vault) => vault.createNote(notePath("新.md"), "離線改的")],
+    ])(
+      "a note %s, then deleted, the server's answer to the first lost: it is deleted, with no copy made",
+      async (_, raw, change) => {
+        const { vault, trash, reconnect, memory, state } = await openCutOff({ "a.md": "一" });
+        await change(vault);
+        await trash(raw);
+        state.loseNextAnswer = true;
+        reconnect();
+        await vi.waitFor(async () => expect(await textOnServer(memory, raw)).toBe("離線改的"));
+        await vi.waitFor(() => expect(vault.remote.online()).toBe(false));
+
+        reconnect();
+        await allSent(vault);
+
+        expect(await onServer(memory)).toEqual(raw === "a.md" ? [] : ["a.md"]);
+        expect(await trashedText(memory, raw)).toBe("離線改的");
+        expect(await reportsOn(memory)).toEqual([]);
+      },
+    );
+
+    test.each([
+      ["edited", "a.md", (vault: Vault) => write(vault, "a.md", "第一次")],
+      ["created", "新.md", (vault: Vault) => vault.createNote(notePath("新.md"), "第一次")],
+    ])(
+      "a note %s, the server's answer lost, edited again, then deleted: the last text is in the trash",
+      async (_, raw, change) => {
+        const { vault, trash, memory, state } = await openCutOff({ "a.md": "一" });
+        state.reachable = true;
+        await vault.listTree();
+        state.loseNextAnswer = true;
+        await change(vault);
+        expect(await textOnServer(memory, raw)).toBe("第一次");
+        await write(vault, raw, "第二次");
+        await trash(raw);
+
+        state.reachable = true;
+        await vault.listTree();
+        await allSent(vault);
+
+        expect(await onServer(memory)).toEqual(raw === "a.md" ? [] : ["a.md"]);
+        expect(await trashedText(memory, raw)).toBe("第二次");
+        expect(await reportsOn(memory)).toEqual([]);
+      },
+    );
 
     test("a note edited, then deleted, but changed elsewhere: both texts are kept, and reported", async () => {
       const { vault, trash, reconnect, memory } = await openCutOff({ "a.md": "一" });

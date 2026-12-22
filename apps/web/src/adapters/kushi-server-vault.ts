@@ -47,6 +47,7 @@ import {
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   type ChangeEvent,
+  type ContentHash,
   conflictCopyPath,
   createRelinkLog,
   type Cursor,
@@ -58,6 +59,7 @@ import {
   writeRedoingRelinks,
   type Unsubscribe,
   type VaultAdapter,
+  type ListedFile,
   type ListEntry,
   type RequestError,
   serverCapabilities,
@@ -81,6 +83,7 @@ import {
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 import { reportQueue } from "./report-queue.ts";
+import { sha256Hex } from "./sha256.ts";
 
 /** A request that could not be made or was refused: the vault cannot be reached. */
 const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(error);
@@ -637,16 +640,24 @@ export const kushiServerAdapter = (
   const sent = (version?: ServerVersion): Sent =>
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
   const stop: Sent = { _tag: "stop" };
-  // A file too large stays waiting too: the server cannot take it as it is.
-  const stopOn = (error: RequestError | TooLarge): Sent | undefined =>
-    error._tag === "TooLarge"
-      ? { _tag: "stop", tooLarge: error.limit }
-      : unreachableServer(error) ||
-          error._tag === "Unauthenticated" ||
-          error._tag === "Forbidden" ||
-          error._tag === "IncompatibleApiVersion"
-        ? stop
-        : undefined;
+  /**
+   * What an error every request may give does to the change being sent: it
+   * stays waiting, as the server never took it. A file too large does too.
+   */
+  const stopOn = (error: RequestError | TooLarge): Sent => {
+    switch (error._tag) {
+      case "TooLarge":
+        return { _tag: "stop", tooLarge: error.limit };
+      case "Unauthenticated":
+      case "Forbidden":
+      case "IncompatibleApiVersion":
+      case "ServerUnreachable":
+      case "ServerFailed":
+        return stop;
+      default:
+        return unreachable(error);
+    }
+  };
 
   /**
    * Puts `text` in a conflict copy (衝突副本) beside `path`, the change made
@@ -670,9 +681,73 @@ export const kushiServerAdapter = (
       return sendConflictCopy(childPath(undefined, nameOf(path)), text, of);
     }
     const error = created.error;
-    return error._tag === "AlreadyExists" || error._tag === "FileNotFound"
-      ? sent()
-      : (stopOn(error) ?? sent());
+    return error._tag === "AlreadyExists" || error._tag === "FileNotFound" ? sent() : stopOn(error);
+  };
+
+  /**
+   * The hashes of what was sent to each path with no answer: the server may
+   * have taken it all the same.
+   */
+  const unanswered = new Map<NotePath, Set<ContentHash>>();
+  const noAnswer = async (path: NotePath, text: string) => {
+    const hashes = unanswered.get(path) ?? new Set();
+    unanswered.set(path, hashes.add(await sha256Hex(encodeUtf8(text))));
+  };
+
+  /**
+   * The file the server has at `path`, when it is what this device sent
+   * there and no other's change: `text`, being sent again, or an earlier
+   * text whose answer was lost (`current` tells which). Known by its hash;
+   * after the page loads again, only `text` is.
+   */
+  const alreadyTaken = async (
+    path: NotePath,
+    text: string,
+  ): AsyncResult<
+    { readonly entry: ListedFile; readonly current: boolean } | undefined,
+    RequestError
+  > => {
+    const refreshed = await refresh();
+    if (refreshed._tag === "Err") return refreshed;
+    const entry = listed?.entries.find((each) => each.path === path);
+    if (entry?.kind !== "file") return ok(undefined);
+    const current = entry.hash === (await sha256Hex(encodeUtf8(text)));
+    return ok(
+      current || unanswered.get(path)?.has(entry.hash) === true ? { entry, current } : undefined,
+    );
+  };
+
+  /** The note at `path`, waiting as `token`, is on the server as `written`. */
+  const noteSent = async (
+    path: NotePath,
+    text: string,
+    token: string,
+    written: Written,
+  ): Promise<Sent> => {
+    const { version, hash } = written;
+    listedNow({ kind: "file", path, ...written });
+    unanswered.delete(path);
+    sentAs.set(path, { token, server: version });
+    await keepNote({ path, text, version, hash });
+    return sent(version);
+  };
+
+  /**
+   * The server has another file, or version, at `path` than the change
+   * expected. One this device sent before is built on; else `otherwise`.
+   */
+  const settleClash = async (
+    path: NotePath,
+    text: string,
+    token: string,
+    otherwise: () => Promise<Sent>,
+  ): Promise<Sent> => {
+    const taken = await alreadyTaken(path, text);
+    if (taken._tag === "Err") return stopOn(taken.error);
+    if (taken.value === undefined) return otherwise();
+    const { entry, current } = taken.value;
+    if (current) return noteSent(path, text, token, entry);
+    return sendOne({ type: "write", path, text, token, base: entry.version });
   };
 
   const createSent = async (
@@ -684,18 +759,13 @@ export const kushiServerAdapter = (
     const created = reached(
       await ownCreate(path, encodeUtf8(text), conflictOf === undefined ? {} : { conflictOf }),
     );
-    if (created._tag === "Ok") {
-      const { version, hash } = created.value;
-      listedNow({ kind: "file", path, ...created.value });
-      sentAs.set(path, { token, server: version });
-      await keepNote({ path, text, version, hash });
-      return sent(version);
-    }
+    if (created._tag === "Ok") return noteSent(path, text, token, created.value);
     const error = created.error;
-    if (error._tag === "AlreadyExists" || error._tag === "FileNotFound") {
-      return sendConflictCopy(path, text, conflictOf);
-    }
-    return stopOn(error) ?? sent();
+    const copy = () => sendConflictCopy(path, text, conflictOf);
+    if (error._tag === "AlreadyExists") return settleClash(path, text, token, copy);
+    if (error._tag === "FileNotFound") return copy();
+    if (unreachableServer(error)) await noAnswer(path, text);
+    return stopOn(error);
   };
 
   const sendOne = async (change: PendingChange): Promise<Sent> => {
@@ -703,20 +773,15 @@ export const kushiServerAdapter = (
       case "write": {
         const { path, text, base, token } = change;
         const written = reached(await ownWrite(path, text, base));
-        if (written._tag === "Ok") {
-          const { version, hash } = written.value;
-          listedNow({ kind: "file", path, ...written.value });
-          sentAs.set(path, { token, server: version });
-          await keepNote({ path, text, version, hash });
-          return sent(version);
-        }
+        if (written._tag === "Ok") return noteSent(path, text, token, written.value);
         const error = written.error;
         if (error._tag === "VersionConflict") {
-          return sendConflictCopy(path, text);
+          return settleClash(path, text, token, () => sendConflictCopy(path, text));
         }
         // Deleted on the server meanwhile: the note comes back with what was written here.
         if (error._tag === "FileNotFound") return createSent(path, text, token);
-        return stopOn(error) ?? sent();
+        if (unreachableServer(error)) await noAnswer(path, text);
+        return stopOn(error);
       }
       case "create":
         return createSent(change.path, change.text, change.token, change.conflictOf);
@@ -727,26 +792,26 @@ export const kushiServerAdapter = (
         const error = deleted.error;
         // Gone from there already, as asked.
         if (error._tag === "FileNotFound") return sent();
-        if (error._tag !== "VersionConflict") return stopOn(error) ?? sent();
+        if (error._tag !== "VersionConflict") return stopOn(error);
         const refreshed = await refresh();
-        if (refreshed._tag === "Err") return stopOn(refreshed.error) ?? stop;
+        if (refreshed._tag === "Err") return stopOn(refreshed.error);
         // Only the server rewrote its links, for a rename: nobody changed it since.
         if (relinks.between(base, error.current) !== undefined) {
           return sendOne({ ...change, base: error.current });
         }
         reportChangedElsewhere(path);
-        stayed.push(path);
+        keptFiles.push(path);
         return sent();
       }
       case "createFolder": {
         const created = reached(await server.createFolder(change.path));
         if (created._tag === "Ok" || !isRequestError(created.error)) return sent();
-        return stopOn(created.error) ?? sent();
+        return stopOn(created.error);
       }
       case "removeFolder": {
         const removed = reached(await server.deleteFolder(change.path));
         if (removed._tag === "Ok" || !isRequestError(removed.error)) return sent();
-        return stopOn(removed.error) ?? sent();
+        return stopOn(removed.error);
       }
       default:
         return unreachable(change);
@@ -883,7 +948,7 @@ export const kushiServerAdapter = (
    * list has them again: the change that kept them may have been pushed
    * while the deletion still hid them.
    */
-  const stayed: NotePath[] = [];
+  const keptFiles: NotePath[] = [];
 
   /** Reports the change at `path`, reported as not synced, as no longer waiting: sent, or deleted. */
   const reportResolved = (path: NotePath, how: "synced" | "deleted") =>
@@ -932,7 +997,7 @@ export const kushiServerAdapter = (
     })().finally(() => {
       sending = undefined;
       notify();
-      for (const path of stayed.splice(0)) for (const tell of watchers) tell(path);
+      for (const path of keptFiles.splice(0)) for (const tell of watchers) tell(path);
     });
     notify();
     return sending;
@@ -1153,6 +1218,7 @@ export const kushiServerAdapter = (
           return ok(writtenVersion(written.value));
         }
         if (!unreachableServer(written.error)) return err(writeError(written.error));
+        await noAnswer(path, text);
       }
       const current = localVersion(path);
       if (current === undefined) return err(new FileNotFound(path));
@@ -1189,6 +1255,7 @@ export const kushiServerAdapter = (
           return ok(writtenVersion(created.value));
         }
         if (!unreachableServer(created.error)) return err(createError(created.error));
+        await noAnswer(path, text);
       }
       const entries = localEntries();
       if (entries.has(path)) return err(new AlreadyExists(path));

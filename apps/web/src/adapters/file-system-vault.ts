@@ -4,8 +4,10 @@ import {
   childPath,
   FileNotFound,
   FolderNotEmpty,
+  folderOf,
   isDotEntry,
   type FileVersion,
+  nameOf,
   type NotePath,
   NotUtf8,
   sameVersion,
@@ -116,6 +118,27 @@ const holds = async (folder: FileSystemDirectoryHandle, name: string): Promise<b
   return false;
 };
 
+/** A name as macOS and Windows tell names apart: not by case, nor, on macOS, by Unicode form. */
+const nameKey = (name: string): string => name.normalize("NFC").toLowerCase();
+
+/**
+ * Whether a file put in `folder` as `name` could write over one there: a
+ * name that differs only in case is the same file on macOS and Windows, and
+ * File System Access does not say which kind of file system it is on. Not
+ * counted: `except`, the name in `folder` of the file being moved, so a
+ * rename may change the case alone.
+ */
+const wouldOverwrite = async (
+  folder: FileSystemDirectoryHandle,
+  name: string,
+  except?: string,
+): Promise<boolean> => {
+  for await (const key of folder.keys()) {
+    if (key === name || (key !== except && nameKey(key) === nameKey(name))) return true;
+  }
+  return false;
+};
+
 /** The file at `path` as it is now. */
 const fileAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
   gen(async function* () {
@@ -135,7 +158,7 @@ const contentAt = (root: FileSystemDirectoryHandle, path: NotePath) =>
 const versionOf = (file: File): FileVersion => ({ token: `${file.lastModified}:${file.size}` });
 
 /** Ok when the file is still at the version a write was based on. */
-const unchangedSince = (
+export const unchangedSince = (
   path: NotePath,
   current: FileVersion,
   expected: FileVersion,
@@ -220,7 +243,7 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   createNote: (path, text) =>
     gen(async function* () {
       const { folder, name } = yield* await parentOf(root, path, { create: true });
-      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      const taken = yield* await fromPromise(() => wouldOverwrite(folder, name), accessFailed);
       yield* nothingAt(path, taken);
       const handle = yield* await fromPromise(
         () => folder.getFileHandle(name, { create: true }),
@@ -235,7 +258,10 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
   createFile: (path, bytes) =>
     gen(async function* () {
       const { folder, name } = yield* await parentOf(root, path, { create: true });
-      yield* nothingAt(path, yield* await fromPromise(() => holds(folder, name), accessFailed));
+      yield* nothingAt(
+        path,
+        yield* await fromPromise(() => wouldOverwrite(folder, name), accessFailed),
+      );
       // Written whole under a dot name the vault does not list, then renamed:
       // an import cut short never leaves a partial file at `path`.
       const temporary = `.${name}.kushi-${crypto.randomUUID()}`;
@@ -246,7 +272,10 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
       const moved = await gen(async function* () {
         yield* await fromPromise(() => replaceBytes(handle, bytes), accessFailed);
         // `move` may write over a file, so the name is checked again right before.
-        yield* nothingAt(path, yield* await fromPromise(() => holds(folder, name), accessFailed));
+        yield* nothingAt(
+          path,
+          yield* await fromPromise(() => wouldOverwrite(folder, name), accessFailed),
+        );
         yield* await fromPromise(() => handle.move(folder, name), accessFailed);
         return undefined;
       });
@@ -269,7 +298,11 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
       );
       yield* unchangedSince(from, current, expected);
       const { folder, name } = yield* await parentOf(root, to, { create: true });
-      const taken = yield* await fromPromise(() => holds(folder, name), accessFailed);
+      const renamed = folderOf(from) === folderOf(to) ? nameOf(from) : undefined;
+      const taken = yield* await fromPromise(
+        () => wouldOverwrite(folder, name, renamed),
+        accessFailed,
+      );
       yield* nothingAt(to, taken);
       yield* await fromPromise(() => handle.move(folder, name), missingOrFailed(from));
       return undefined;

@@ -9,7 +9,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { platform } from "../editor/view/index.ts";
+import { askToDelete, deleteEntry, dialog, dialogButton, pressDelete } from "./delete-testing.ts";
 import {
   addressOf,
   chooseInVaultMenu,
@@ -391,20 +391,6 @@ describe("offline on a Kushi server", () => {
 });
 
 describe("deleting a file of a vault on a Kushi server", () => {
-  const dialog = () => page.getByRole("dialog");
-  const confirmButton = () => dialog().getByRole("button", { name: "刪除", exact: true });
-
-  const askToDelete = async (name: string) => {
-    await userEvent.click(row(name), { button: "right" });
-    await userEvent.click(page.getByRole("menuitem", { name: /^刪除/u }));
-    await expect.element(dialog()).toBeVisible();
-  };
-
-  const deleteFile = async (name: string) => {
-    await askToDelete(name);
-    await userEvent.click(confirmButton());
-  };
-
   /** The files in the server's trash, by the path each was at. */
   const trashOn = async (server: FakeKushiServer) => {
     const trash = await server.vault("日記本").trash();
@@ -450,7 +436,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await expect.element(page.getByRole("dialog", { name: "刪除「a」？" })).toBeVisible();
     await expect.element(dialog()).toHaveAccessibleDescription("會移到垃圾桶，30 天內可以還原。");
 
-    await userEvent.click(confirmButton());
+    await userEvent.click(dialogButton("刪除"));
 
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     expect(await trashedOn(server)).toEqual(["a.md"]);
@@ -464,7 +450,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await signIn(server, newDevice());
     await askToDelete("a.md");
     server.beforeNextDelete(() => writeElsewhere(server, "手機寫的"));
-    await userEvent.click(confirmButton());
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     expect(await trashedText(server)).toBe("手機寫的");
   });
@@ -475,7 +461,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await askToDelete("a.md");
     const phone = server.vault("日記本").asDevice("手機");
     await phone.move(notePath("a.md"), notePath("甲.md"), { links: "keep" });
-    await userEvent.click(confirmButton());
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toContain("「a」已經不在原來的位置，沒有刪除。");
     expect(await trashedOn(server)).toEqual([]);
     expect(await textOn(server, "甲.md")).toBe("# 甲\n");
@@ -485,7 +471,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     const server = fakeKushiServer({ vaults: diary });
     const { router } = await signIn(server, newDevice(), "/n/a.md");
     await typeInOpenNote();
-    await deleteFile("a.md");
+    await deleteEntry("a.md");
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     await expect.poll(() => addressOf(router)).toBe("/");
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
@@ -503,8 +489,8 @@ describe("deleting a file of a vault on a Kushi server", () => {
     goOffline(server);
     // The key asks as the menu does.
     row("a.md").element().focus();
-    await userEvent.keyboard(platform() === "apple" ? "{Meta>}{Backspace}{/Meta}" : "{Delete}");
-    await userEvent.click(confirmButton());
+    await pressDelete();
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     expect(row("a.md").query()).toBeNull();
     expect(await textOn(server, "a.md")).toBe("# 甲\n");
@@ -527,7 +513,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await expect.poll(editorText).toBe("# 甲\n");
     goOffline(server);
     await typeInOpenNote();
-    await deleteFile("a.md");
+    await deleteEntry("a.md");
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     await expect.poll(() => addressOf(router)).toBe("/");
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
@@ -543,7 +529,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await signIn(server, newDevice());
     await expect.element(row("a.md")).toBeVisible();
     goOffline(server);
-    await deleteFile("a.md");
+    await deleteEntry("a.md");
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     await writeElsewhere(server, "手機寫的");
 
@@ -581,7 +567,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
       .toBeVisible();
     await expect.element(dialog()).toHaveAccessibleDescription(/^會移到垃圾桶，30 天內可以還原。/u);
 
-    await userEvent.click(confirmButton());
+    await userEvent.click(dialogButton("刪除"));
 
     await expect.poll(noticeText).toBe("已把「日記」移到垃圾桶。");
     expect((await trashedOn(server)).toSorted()).toEqual(["日記/b.md", "日記/散步.md"]);
@@ -595,7 +581,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await signIn(server, newDevice());
     await expect.element(row("日記")).toBeVisible();
     goOffline(server);
-    await deleteFile("日記");
+    await deleteEntry("日記");
     await expect.poll(noticeText).toBe("已把「日記」移到垃圾桶。");
     expect(row("日記").query()).toBeNull();
     expect(await trashedOn(server)).toEqual([]);
@@ -638,12 +624,12 @@ describe("離線存取", () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
     await openOfflineAccess();
-    const dialog = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
-    await expect.element(dialog).toBeVisible();
+    const offlineAccess = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
+    await expect.element(offlineAccess).toBeVisible();
     await expect.element(option(KEEP_OPENED)).toBeChecked();
     await expect.element(option(KEEP_ALL)).not.toBeChecked();
     await userEvent.click(page.getByRole("button", { name: "取消" }));
-    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(offlineAccess).not.toBeInTheDocument();
     expect(server.batchReads()).toEqual([]);
   });
 
