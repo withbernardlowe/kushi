@@ -73,16 +73,42 @@ const problemText = (problem: NameProblem): string =>
   });
 
 /** `text`, what matched in it bold. */
-const Marked = (props: { readonly text: string; readonly ranges: readonly MatchRange[] }) =>
-  markedPieces(props.text, props.ranges).map((piece, index) =>
-    piece.matched ? (
+const Marked = (props: {
+  readonly text: string;
+  readonly ranges: readonly MatchRange[];
+  /** How each piece is written, when not as it is in `text`. */
+  readonly write?: (piece: string) => string;
+}) =>
+  markedPieces(props.text, props.ranges).map(({ text, matched }, index) => {
+    const written = props.write?.(text) ?? text;
+    return matched ? (
       <mark key={index} className={MATCH_CLASS}>
-        {piece.text}
+        {written}
       </mark>
     ) : (
-      piece.text
-    ),
+      written
+    );
+  });
+
+/** A row's folder; on its own line in the phone layout, `專案 / 搬家` as the note list has it. */
+const Folder = (props: {
+  readonly path: NotePath;
+  readonly ranges?: readonly MatchRange[];
+  readonly spaced: boolean;
+}) => {
+  const shown = shownFolder(props.path);
+  return (
+    <span className="quick-switcher-folder">
+      <Marked
+        text={shown}
+        ranges={props.ranges ?? []}
+        {...(props.spaced && shown !== "/"
+          ? { write: (piece: string) => piece.replaceAll("/", " / ") }
+          : {})}
+      />
+    </span>
   );
+};
 
 /** What the quick switcher lists: nothing yet while the vault is first listed, then the notes found. */
 type Shown =
@@ -426,9 +452,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             <span className="quick-switcher-name">
               <Marked text={note.name.text} ranges={note.nameMatches} />
             </span>
-            <span className="quick-switcher-folder">
-              <Marked text={shownFolder(note.target.path)} ranges={note.folderMatches} />
-            </span>
+            <Folder path={note.target.path} ranges={note.folderMatches} spaced={phone} />
           </li>
         ))}
         {creating !== undefined && (
@@ -442,9 +466,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             onClick={() => choose(notes.length)}
           >
             <span className="quick-switcher-name">建立〈{creating.name}〉</span>
-            {creatable !== undefined && (
-              <span className="quick-switcher-folder">{shownFolder(creatable)}</span>
-            )}
+            {creatable !== undefined && <Folder path={creatable} spaced={phone} />}
           </li>
         )}
       </ul>

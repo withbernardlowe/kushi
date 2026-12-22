@@ -54,8 +54,8 @@ describe("search in the phone layout", () => {
       );
     }
     expect(options().map((option) => part(option, "folder").textContent)).toEqual([
-      "專案/搬家",
-      "專案/露營",
+      "專案 / 搬家",
+      "專案 / 露營",
       "/",
     ]);
   });
