@@ -135,7 +135,8 @@ describe("the filter folder (篩選目錄), the vault opened again", () => {
 
   test("without storage, still chosen, only not remembered", async () => {
     const blocked = () => {
-      throw new DOMException("site data is blocked", "SecurityError");
+      // oxlint-disable-next-line kushi/no-throw -- simulates blocked site data
+      throw new DOMException("blocked", "SecurityError");
     };
     for (const method of ["getItem", "setItem", "removeItem"] as const) {
       vi.spyOn(Storage.prototype, method).mockImplementation(blocked);
