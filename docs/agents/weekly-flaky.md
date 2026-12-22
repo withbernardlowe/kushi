@@ -70,6 +70,7 @@ gh api --paginate "repos/yurenju/kushi/issues/<N>/comments?per_page=100" \
 
 - 內文裡的 `<!-- kushi-flaky-test: … -->` 標記是這個 issue 追的測試全名（測試檔路徑 `>` describe `>` 測試名稱）。
 - CI 的紀錄留言列出每次發生的 run 連結、branch、瀏覽器、錯誤訊息與截圖 artifact。看哪個瀏覽器最常出現、錯誤訊息是否都一樣、`failed`（重試後仍失敗）的紀錄有幾筆。
+- 開頭是 `<!-- kushi-flaky-record: local -->` 的留言是本機觀察：有人做別的事時遇到，沒有深入排查。裡面的線索可以當假設的起點，但要自己驗證；它不算一輪診斷，也不算 CI 紀錄。
 - 人寫的留言（包括前幾輪排程 agent 的留言）記著已經排除的可能、加過的診斷與剩下的假設。數一數已經做過幾輪診斷：一輪是一次「重現不出來就加診斷、在 issue 留言」，不論是人還是 agent 做的。
 - 記得不穩也可能是 app 本身的 race condition，不只是測試寫得不好；把它列進假設。
 

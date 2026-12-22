@@ -1,13 +1,16 @@
-// The Vitest reporter CI adds next to the usual one: after the run it writes
-// the tests that needed a retry to the results file (scripts/flaky/results.ts),
-// for the CI step after the tests (scripts/flaky/record.ts). It prints
-// nothing. In CI a failed test gets one retry (scripts/test-projects.ts).
+// The Vitest reporter `pnpm check` adds next to the usual one: after the run it
+// writes the tests that failed a try to the results file
+// (scripts/flaky/results.ts), for the CI step after the tests
+// (scripts/flaky/record.ts) and, locally, `pnpm flaky:observe`. It prints
+// nothing. Only in CI a failed test gets one retry (scripts/test-projects.ts).
+// KUSHI_FLAKY_RESULTS writes the file elsewhere.
 import { mkdir, writeFile } from "node:fs/promises";
+import { loadavg } from "node:os";
 import { dirname, relative } from "node:path";
 import type { Reporter, TestCase, TestModule, Vitest } from "vitest/node";
 import { RESULTS_FILE, type ResultsFile, type RetriedTest } from "./results.ts";
 
-/** The test as the results file has it, or undefined when it needed no retry. */
+/** The test as the results file has it, or undefined when it passed the first time. */
 const retried = (root: string, test: TestCase): RetriedTest | undefined => {
   const result = test.result();
   const outcome =
@@ -48,8 +51,14 @@ export default class RetriedTestsReporter implements Reporter {
         return found === undefined ? [] : [found];
       }),
     );
-    const file: ResultsFile = { version: 1, tests };
-    await mkdir(dirname(RESULTS_FILE), { recursive: true });
-    await writeFile(RESULTS_FILE, `${JSON.stringify(file, null, 2)}\n`);
+    const file: ResultsFile = {
+      version: 1,
+      finishedAt: new Date().toISOString(),
+      load: process.platform === "win32" ? null : (loadavg()[0] ?? null),
+      tests,
+    };
+    const path = process.env["KUSHI_FLAKY_RESULTS"] ?? RESULTS_FILE;
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, `${JSON.stringify(file, null, 2)}\n`);
   }
 }

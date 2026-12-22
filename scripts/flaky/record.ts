@@ -4,9 +4,7 @@
 // (scripts/flaky/decide.ts), writes the job summary and carries out the
 // actions with `gh`. It only warns when something goes wrong: recording a
 // flaky test must never turn the job red itself.
-import { spawn } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
-import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 import {
   type Action,
   decide,
@@ -15,6 +13,7 @@ import {
   markedTests,
   type RunInfo,
 } from "./decide.ts";
+import { comment, createIssue, fetchIssues, gh } from "./github.ts";
 import { parseResults, RESULTS_FILE, type RetriedTest } from "./results.ts";
 
 const env = (name: string): string | undefined => {
@@ -35,88 +34,6 @@ const runInfo = (): RunInfo => ({
 
 const warn = (message: string): void => {
   process.stdout.write(`::warning title=Flaky tests::${message}\n`);
-};
-
-/** Runs `gh` with the given stdin, resolving to its stdout; rejects when it fails. */
-const gh = (args: readonly string[], input?: string): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const repo = env("GITHUB_REPOSITORY");
-    const child = spawn("gh", repo === undefined ? args : [...args, "--repo", repo], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve(stdout);
-      else reject(new Error(`gh ${args[0]} ${args[1]} exited with ${code}: ${stderr.trim()}`));
-    });
-    child.stdin.end(input ?? "");
-  });
-
-const strings = (value: unknown, field: string): string[] =>
-  Array.isArray(value)
-    ? value.flatMap((item) => {
-        const text: unknown = isRecord(item) ? item[field] : undefined;
-        return typeof text === "string" ? [text] : [];
-      })
-    : [];
-
-/** An issue as `gh issue list --json` prints it, or undefined when it is not one. */
-const parseIssue = (value: unknown): FlakyIssue | undefined => {
-  if (!isRecord(value)) return undefined;
-  const { number, state, body, labels, closedAt, comments } = value;
-  if (typeof number !== "number" || typeof body !== "string") return undefined;
-  return {
-    number,
-    state: state === "OPEN" ? "open" : "closed",
-    body,
-    labels: strings(labels, "name"),
-    closedAt: typeof closedAt === "string" && closedAt !== "" ? new Date(closedAt) : null,
-    comments: Array.isArray(comments)
-      ? comments.flatMap((comment: unknown) => {
-          if (!isRecord(comment)) return [];
-          const { body: text, createdAt } = comment;
-          if (typeof text !== "string" || typeof createdAt !== "string") return [];
-          return [{ body: text, createdAt: new Date(createdAt) }];
-        })
-      : [],
-  };
-};
-
-/**
- * Every issue labelled `flaky`, open and closed. `gh` returns the first 100
- * comments of each, which is more than a flaky issue gathers before it is
- * fixed. Past that the newest records go uncounted, but an issue still
- * waiting for triage with 100 comments has long reached the threshold for
- * `ready-for-agent`, unless a person put `needs-triage` back on purpose.
- */
-const fetchIssues = async (): Promise<FlakyIssue[]> => {
-  const json = await gh([
-    "issue",
-    "list",
-    "--label",
-    "flaky",
-    "--state",
-    "all",
-    "--limit",
-    "500",
-    "--json",
-    "number,state,body,labels,closedAt,comments",
-  ]);
-  const list: unknown = JSON.parse(json);
-  if (!Array.isArray(list)) throw new Error("gh issue list printed no list");
-  return list.map((item: unknown, index) => {
-    const issue = parseIssue(item);
-    if (issue === undefined) throw new Error(`gh issue list: item ${index} is not an issue`);
-    return issue;
-  });
-};
-
-const comment = async (issue: number, body: string): Promise<void> => {
-  await gh(["issue", "comment", String(issue), "--body-file", "-"], body);
 };
 
 /** What carrying out an action needs to know beyond the action itself. */
@@ -144,20 +61,14 @@ const openIssue = async (
       await carryOut(next, context);
     return;
   }
-  const labels = action.labels.flatMap((label) => ["--label", label]);
-  const url = await gh(
-    ["issue", "create", "--title", action.title, "--body-file", "-", ...labels],
-    action.body,
-  );
-  const number = /\/issues\/(\d+)\s*$/.exec(url)?.[1];
-  if (number === undefined) throw new Error(`gh issue create printed no issue URL: ${url}`);
-  await comment(Number(number), action.comment);
+  await createIssue(action);
 };
 
 const carryOut = async (action: Action, context: Context): Promise<void> => {
   switch (action._tag) {
     case "Comment":
-      return comment(action.issue, action.body);
+      await comment(action.issue, action.body);
+      return;
     case "OpenIssue":
       return openIssue(action, context);
     case "Reopen":
@@ -194,7 +105,7 @@ const main = async (): Promise<void> => {
     warn(`${RESULTS_FILE} is unreadable: ${parsed.reason}`);
     return;
   }
-  if (parsed.tests.length === 0) return;
+  if (parsed.file.tests.length === 0) return;
   let issues: FlakyIssue[] | undefined;
   try {
     issues = await fetchIssues();
@@ -203,7 +114,7 @@ const main = async (): Promise<void> => {
     // to match against, CI would open duplicates of the issues it has.
     warn(`Fetching the flaky issues failed, so nothing is recorded on them: ${String(error)}`);
   }
-  const context: Context = { tests: parsed.tests, run: runInfo() };
+  const context: Context = { tests: parsed.file.tests, run: runInfo() };
   const { actions, summary } = decide({ ...context, issues: issues ?? [] });
   if (summary !== "") {
     const summaryFile = env("GITHUB_STEP_SUMMARY");

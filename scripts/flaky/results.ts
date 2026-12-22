@@ -1,6 +1,7 @@
-// The results file: what scripts/flaky/reporter.ts writes after a CI test run
-// and scripts/flaky/record.ts reads in the next step. It lists only the tests
-// that needed a retry; a run where none did writes an empty list.
+// The results file: what scripts/flaky/reporter.ts writes after `pnpm check`
+// ran the tests. In CI scripts/flaky/record.ts reads it in the next step;
+// locally `pnpm flaky:observe` does (scripts/flaky/observe.ts). It lists only
+// the tests that failed a try; a run where none did writes an empty list.
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 
@@ -10,9 +11,10 @@ export const RESULTS_FILE = fileURLToPath(
 );
 
 /**
- * A test that failed its first try in CI.
+ * A test that failed its first try.
  *
- * - `outcome`: `flaky` when the retry passed, `failed` when it failed too.
+ * - `outcome`: `flaky` when the retry passed, `failed` when it failed too, or
+ *   when there was none: only CI retries.
  * - `fullName`: what flaky issues match on. The test file from the repo root,
  *   then the describe blocks and the test's name, joined with ` > `; never
  *   the browser, so the same test in Chromium and Firefox is one name.
@@ -28,9 +30,17 @@ export type RetriedTest = {
   readonly errors: readonly string[];
 };
 
-/** The whole file. `version` changes when the shape of a test does. */
+/**
+ * The whole file. `version` changes when the shape of a test does.
+ *
+ * - `finishedAt`: when the run ended, as an ISO date.
+ * - `load`: the machine's one-minute load average then; many flaky tests
+ *   fail only on a busy machine. Null on Windows, which has none.
+ */
 export type ResultsFile = {
   readonly version: 1;
+  readonly finishedAt: string;
+  readonly load: number | null;
   readonly tests: readonly RetriedTest[];
 };
 
@@ -48,13 +58,13 @@ const parseTest = (value: unknown): RetriedTest | undefined => {
 };
 
 /**
- * The tests in a results file's text, or a message saying why it is not one.
- * The file comes from an earlier CI step, so a bad one is an expected error.
+ * A results file's text, parsed, or a message saying why it is not one.
+ * The file comes from an earlier command, so a bad one is an expected error.
  */
 export const parseResults = (
   text: string,
 ):
-  | { readonly ok: true; readonly tests: readonly RetriedTest[] }
+  | { readonly ok: true; readonly file: ResultsFile }
   | { readonly ok: false; readonly reason: string } => {
   let json: unknown;
   try {
@@ -65,11 +75,15 @@ export const parseResults = (
   if (!isRecord(json) || json["version"] !== 1 || !Array.isArray(json["tests"])) {
     return { ok: false, reason: "not a version 1 results file" };
   }
+  const { finishedAt, load } = json;
+  if (typeof finishedAt !== "string" || (load !== null && typeof load !== "number")) {
+    return { ok: false, reason: "no finishedAt or load" };
+  }
   const tests: RetriedTest[] = [];
   for (const [index, item] of json["tests"].entries()) {
     const test = parseTest(item);
     if (test === undefined) return { ok: false, reason: `tests[${index}] is not a retried test` };
     tests.push(test);
   }
-  return { ok: true, tests };
+  return { ok: true, file: { version: 1, finishedAt, load, tests } };
 };
