@@ -2,16 +2,21 @@
 // (AppShell and Menu in docs/design-system.md).
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { mouse } from "../editor/view/testing.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import {
   addressOf,
   comeBack,
   filterPathShown,
   openVaultOf,
+  renderApp,
   segment,
+  showFileTreeIn,
   textsOf,
   unmountApps,
+  withHeldReads,
 } from "./testing.tsx";
 
 // Other test files leave theirs behind.
@@ -235,6 +240,99 @@ describe("the menu of a folder, the vault listed again while it is open", () => 
     await userEvent.keyboard("{Enter}{ArrowDown}");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(document.querySelector(":popover-open")).toBeNull();
+  });
+});
+
+describe("a folder above the open note renamed or moved in Kushi, the move ending later", () => {
+  const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+
+  /**
+   * 專案/Kushi/設計.md open, the sidebar on the file tree, and `start` run
+   * with the move it starts held until `finish`.
+   */
+  const moving = async (start: () => Promise<void>) => {
+    showFileTreeIn("筆記庫");
+    const held = withHeldReads(
+      createMemoryVault({
+        name: "筆記庫",
+        files: { "專案/Kushi/設計.md": "# 設計\n", "專案/a.md": "", "收件匣.md": "" },
+        folders: ["封存"],
+      }),
+    );
+    const source = fakeVaultSource({ start: { _tag: "Ready", vault: held.vault } });
+    const { router } = await renderApp("/n/專案/Kushi/設計.md", source);
+    await expect.element(row("專案")).toBeVisible();
+    await expect.poll(() => document.querySelector(".kushi-line")).not.toBeNull();
+    held.hold();
+    await start();
+    await expect.poll(held.heldReads).toBeGreaterThan(0);
+    const finish = async (path: string) => {
+      held.releaseReads();
+      await expect.poll(() => addressOf(router)).toBe(`/n/${path}`);
+      // The file tree has it once the vault is listed again.
+      const folder = path.split("/").at(-2) ?? panic("no folder");
+      await expect.element(row(folder)).toBeVisible();
+    };
+    return { finish };
+  };
+
+  const rename = (from: string, to: string) => async () => {
+    row(from).element().focus();
+    await userEvent.keyboard(`{F2}${to}{Enter}`);
+  };
+
+  const moveTo = (name: string, to: string) => async () => {
+    await userEvent.click(row(name), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "搬移到…" }));
+    await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard(`${to}{Enter}`);
+  };
+
+  const openByKey = async (name: string) => {
+    segment(name).element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(menu().getByRole("menuitem").first()).toHaveFocus();
+  };
+
+  test.each([
+    ["renamed", "專案", rename("專案", "工作"), "工作/Kushi/設計.md", "工作"],
+    [
+      "with the one above it renamed",
+      "Kushi",
+      rename("專案", "工作"),
+      "工作/Kushi/設計.md",
+      "Kushi",
+    ],
+    ["moved further down", "專案", moveTo("專案", "封存"), "封存/專案/Kushi/設計.md", "專案"],
+    ["moved further up", "Kushi", moveTo("Kushi", "/"), "Kushi/設計.md", "Kushi"],
+    ["left by the one moved", "專案", moveTo("Kushi", "/"), "Kushi/設計.md", "Kushi"],
+  ])(
+    "closes the menu of a folder %s, the focus on the breadcrumb",
+    async (_, open, start, path, focused) => {
+      const { finish } = await moving(start);
+      await openByKey(open);
+      await finish(path);
+      await expect.element(segment(focused)).toHaveFocus();
+      await expect.element(menu()).not.toBeInTheDocument();
+    },
+  );
+
+  test("keeps the focus on the folder's button, its menu closed", async () => {
+    const { finish } = await moving(rename("專案", "工作"));
+    segment("專案").element().focus();
+    await finish("工作/Kushi/設計.md");
+    await expect.element(segment("工作")).toHaveFocus();
+  });
+
+  test("leaves the focus alone once it has left the breadcrumb", async () => {
+    const { finish } = await moving(rename("專案", "工作"));
+    await openByKey("專案");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(segment("專案")).toHaveFocus();
+    const search = page.getByRole("button", { name: /^搜尋/ });
+    search.element().focus();
+    await finish("工作/Kushi/設計.md");
+    await expect.element(search).toHaveFocus();
   });
 });
 
