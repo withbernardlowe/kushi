@@ -396,6 +396,8 @@ const parseUnsyncedReason = (value: unknown): UnsyncedReason | undefined => {
       const status = countAt(value, "status");
       return status === undefined ? undefined : { _tag: "ServerFailed", status };
     }
+    case "ChangedElsewhere":
+      return { _tag: "ChangedElsewhere" };
     default:
       return undefined;
   }

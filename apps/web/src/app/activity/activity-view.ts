@@ -12,6 +12,7 @@ import type {
   ImportFailedReason,
   ReportEvent,
   ResolvedHow,
+  UnsyncedReason,
 } from "@kushi/core/sync/protocol.ts";
 
 /** A piece of an entry's sentence: text, or a path that opens its file. */
@@ -148,6 +149,12 @@ const reported = (
           detail: `伺服器出錯（${reason.status}），之後會自動再試。`,
         };
       }
+      if (reason._tag === "ChangedElsewhere") {
+        return {
+          sentence: [file(event.path), text(" 沒有刪除")],
+          detail: "離線時刪除了它，但別的裝置在那之後改過，所以留著。",
+        };
+      }
       const kept = keptIn === undefined ? "" : `留在電腦上的「${keptIn}」目錄裡。`;
       return {
         sentence: [file(event.path), text(" 沒同步")],
@@ -267,6 +274,20 @@ const counted = (kind: "file" | "folder", path: NotePath): string => {
   return path.endsWith(".md") ? "1 篇筆記" : "1 個檔案";
 };
 
+/** How a report of a file not synced is summed up after what it was about. */
+const unsyncedSummed = (reason: UnsyncedReason): string => {
+  switch (reason._tag) {
+    case "TooLarge":
+      return "沒同步";
+    case "ServerFailed":
+      return "同步失敗";
+    case "ChangedElsewhere":
+      return "沒有刪除";
+    default:
+      return unreachable(reason);
+  }
+};
+
 /** How a resolved report is summed up after what it was about. */
 const resolvedSummed = (how: ResolvedHow): string => {
   switch (how) {
@@ -299,7 +320,7 @@ const summed = (entry: ActivityEntry): string => {
     case "conflictCopy":
       return "另存 1 份衝突副本";
     case "unsynced":
-      return `${counted("file", event.path)}${event.reason._tag === "TooLarge" ? "沒同步" : "同步失敗"}`;
+      return `${counted("file", event.path)}${unsyncedSummed(event.reason)}`;
     case "resolved":
       return `${counted("file", event.path)}${resolvedSummed(event.how)}`;
     case "imported":

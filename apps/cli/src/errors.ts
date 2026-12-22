@@ -321,6 +321,8 @@ const describeReason = (reason: UnsyncedReason): string => {
       return tooLargeLabel(reason.size, reason.limit);
     case "ServerFailed":
       return "伺服器出錯，下次同步再試";
+    case "ChangedElsewhere":
+      return "別的裝置改過，沒有刪除";
     default:
       return unreachable(reason);
   }

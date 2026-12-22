@@ -100,6 +100,21 @@ describe("a report (回報) of a file that did not sync", () => {
     });
   });
 
+  test("deleted offline but changed elsewhere: says the file was not deleted, and why; a problem", () => {
+    const event = {
+      type: "unsynced",
+      path: notePath("a.md"),
+      reason: { _tag: "ChangedElsewhere" },
+    } as const;
+
+    expect(shown(event)).toEqual({
+      sentence: "〈a.md〉 沒有刪除",
+      detail: "離線時刪除了它，但別的裝置在那之後改過，所以留著。",
+      problem: true,
+    });
+    expect(summary(event)).toBe("最近：09:12 1 篇筆記沒有刪除");
+  });
+
   test("resolved: says how, and is no problem", () => {
     const resolved = (how: ResolvedHow) =>
       shown({ type: "resolved", path: notePath("附件/講座錄影.mp4"), how });
