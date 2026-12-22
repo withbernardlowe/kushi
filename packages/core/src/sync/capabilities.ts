@@ -52,6 +52,17 @@ export type ExtendedCapabilities = {
     from: NotePath,
     to: NotePath,
   ) => AsyncResult<Relinked, ServerMoveError>;
+  /**
+   * Hands the file at `path` to the vault's own trash (垃圾桶), from which it
+   * can be put back, only if it is still at `expected`. A vault without it
+   * keeps deleted files in a folder of its own, by moving them there. Offline
+   * the file goes at once and the server is told later; should the file have
+   * changed there meanwhile it stays, reported (回報) as not synced.
+   */
+  readonly trashFile: (
+    path: NotePath,
+    expected: FileVersion,
+  ) => AsyncResult<void, ChangedOutside | FileNotFound | VaultAccessFailed>;
   /** Reads many notes in one request (批次讀取). */
   readonly readMany: (
     paths: readonly NotePath[],

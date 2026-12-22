@@ -35,8 +35,10 @@ export type CachedListing = {
 
 /**
  * A change made while the server could not be reached, waiting to be sent
- * (待送清單): a write based on a version, a create only where nothing is, or
- * a folder made or removed. `token` is the version Kushi was given for it,
+ * (待送清單): a write based on a version, a create only where nothing is, a
+ * file deleted into the server's trash (垃圾桶), or a folder made or removed.
+ * A deletion's `base` is the server's version it was made on, or, while a
+ * write or create of the file waits before it, that change's `token`. `token` is the version Kushi was given for it,
  * and `modifiedAt` when it was made (ms); one kept by an older Kushi has none.
  */
 export type PendingChange =
@@ -57,6 +59,7 @@ export type PendingChange =
       /** The note is a conflict copy (衝突副本) of the note at this path. */
       readonly conflictOf?: NotePath;
     }
+  | { readonly type: "delete"; readonly path: NotePath; readonly base: string }
   | { readonly type: "createFolder"; readonly path: NotePath }
   | { readonly type: "removeFolder"; readonly path: NotePath };
 
@@ -191,6 +194,10 @@ const parsePendingChange = (value: unknown): PendingChange | undefined => {
       return conflictOf === undefined
         ? { type: "create", path, text, token, ...modified }
         : { type: "create", path, text, token, ...modified, conflictOf };
+    }
+    case "delete": {
+      const base = stringOf(value["base"]);
+      return base === undefined ? undefined : { type: "delete", path, base };
     }
     case "createFolder":
     case "removeFolder":
