@@ -1,11 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { folderContents } from "@kushi/core/core/note-list/index.ts";
+import { type FolderContents, folderContents } from "@kushi/core/core/note-list/index.ts";
 import { folderOf, nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
+
+/** The most notes and other files the menu lists; folders do not count. */
+const MOST_FILES = 30;
 
 /** `folder`, or the nearest above it still in the vault, no further up than `top`. */
 const nearestThere = (
@@ -21,10 +24,11 @@ const nearestThere = (
  * What the menu of a folder in the breadcrumb shows (Menu in
  * docs/design-system.md): what is right in `folder`, under a line saying so:
  * its folders, its notes, last modified first, then its other files, which
- * cannot be opened. A folder chosen takes its place, and the line at the top
- * then goes back up, as ← does, as far as `folder`. It follows the vault as
- * it is listed again. Rendered only while the menu is open, so it always
- * opens at `folder`.
+ * cannot be opened. With more files than it lists, a last row says how many
+ * and goes on to the file tree. A folder chosen takes the place of the one
+ * shown, and the line at the top then goes back up, as ← does, as far as
+ * `folder`. It follows the vault as it is listed again. Rendered only while
+ * the menu is open, so it always opens at `folder`.
  */
 export const FolderMenu = (props: {
   readonly folder: NotePath;
@@ -32,11 +36,13 @@ export const FolderMenu = (props: {
   readonly current: NotePath;
   /** A note was chosen; its link opens it. */
   readonly onChoose: () => void;
+  /** The last row was chosen: the rest of the files in `folder`, the one listed, are wanted. */
+  readonly onBrowse: (folder: NotePath) => void;
 }) => {
   /** The folder shown, and the one in it just gone up from. */
-  const [{ folder, left }, setShown] = useState<{
+  const [{ folder, from }, setShown] = useState<{
     readonly folder: NotePath;
-    readonly left?: NotePath;
+    readonly from?: NotePath;
   }>({ folder: props.folder });
   /** Where going up leads; the breadcrumb's own folder is as far as it goes. */
   const parent = folder === props.folder ? undefined : folderOf(folder);
@@ -52,13 +58,14 @@ export const FolderMenu = (props: {
   const contents =
     files === undefined || folders === undefined
       ? undefined
-      : folderContents({ files, folders, folder });
+      : folderContents({ files, folders, folder, limit: MOST_FILES });
+  const left = contents === undefined ? undefined : leftOutLabel(contents.leftOut);
   const empty =
     contents !== undefined &&
     contents.subfolders.length + contents.notes.length + contents.otherFiles.length === 0;
   const menu = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const leftItem = useRef<HTMLButtonElement>(null);
+  const fromItem = useRef<HTMLButtonElement>(null);
   /** The first of what is in the folder; in an empty one, the line that goes back up. */
   const firstItem = () =>
     itemsIn(menu.current).find((item) => item !== back.current) ?? back.current;
@@ -66,12 +73,12 @@ export const FolderMenu = (props: {
   const focused = useRef<Element | undefined>(undefined);
   /** Another folder was asked for, and the focus is to go into it. */
   const moving = useRef(false);
-  const show = (next: NotePath, from?: NotePath) => {
+  const show = (next: { readonly folder: NotePath; readonly from?: NotePath }) => {
     moving.current = true;
-    setShown(from === undefined ? { folder: next } : { folder: next, left: from });
+    setShown(next);
   };
   const goUp = () => {
-    if (parent !== undefined) show(parent, folder);
+    if (parent !== undefined) show({ folder: parent, from: folder });
   };
   const drawn = useRef(folder);
   useLayoutEffect(() => {
@@ -81,7 +88,7 @@ export const FolderMenu = (props: {
     menu.current?.parentElement?.scrollTo(0, 0);
     if (!moving.current) return;
     moving.current = false;
-    (leftItem.current ?? firstItem())?.focus();
+    (fromItem.current ?? firstItem())?.focus();
   });
   // An item taken away leaves the focus on the page's body.
   useLayoutEffect(() => {
@@ -136,12 +143,12 @@ export const FolderMenu = (props: {
         {contents?.subfolders.map((subfolder) => (
           <button
             key={subfolder.folder}
-            ref={subfolder.folder === left ? leftItem : undefined}
+            ref={subfolder.folder === from ? fromItem : undefined}
             type="button"
             className="menu-item"
             role="menuitem"
             title={subfolder.name}
-            onClick={() => show(subfolder.folder)}
+            onClick={() => show({ folder: subfolder.folder })}
           >
             <span className="folder-menu-mark" aria-hidden="true">
               ▸
@@ -176,6 +183,16 @@ export const FolderMenu = (props: {
             <FileName name={nameOf(file)} />
           </button>
         ))}
+        {left !== undefined && (
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => props.onBrowse(folder)}
+          >
+            {left}
+          </button>
+        )}
       </div>
       {empty && (
         <p id={emptyId} className="folder-menu-empty">
@@ -184,4 +201,10 @@ export const FolderMenu = (props: {
       )}
     </>
   );
+};
+
+/** What the last row says of the files the menu does not list; undefined when it lists them all. */
+const leftOutLabel = ({ notes, otherFiles }: FolderContents["leftOut"]): string | undefined => {
+  if (otherFiles > 0) return `還有 ${notes + otherFiles} 個檔案`;
+  return notes > 0 ? `還有 ${notes} 篇` : undefined;
 };

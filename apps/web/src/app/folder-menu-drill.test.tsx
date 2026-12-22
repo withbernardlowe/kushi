@@ -243,6 +243,17 @@ describe("the menu, once gone down in", () => {
     await closed();
     expect(filterPathShown()).toEqual(["全部"]);
   });
+
+  test("its last row goes on to the folder gone down to in the file tree", async () => {
+    const many = Array.from({ length: 31 }, (_, index) => `專案/Kushi/${index + 1}.md`);
+    await openVaultOf(["專案/企劃.md", ...many], "/n/專案/企劃.md");
+    await goIntoKushi();
+    await userEvent.click(item("還有 1 篇"));
+    await closed();
+    const row = page.getByRole("treeitem", { name: "Kushi", exact: true });
+    await expect.element(row).toHaveFocus();
+    await expect.element(row).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("the folder gone down to, gone from the vault", () => {
