@@ -22,7 +22,7 @@ import {
   type FileVersion,
   FolderNotEmpty,
   foldersAbove,
-  isDotEntry,
+  isInDotEntry,
   isNote,
   isWithin,
   nameOf,
@@ -33,6 +33,7 @@ import {
   VaultAccessFailed,
   type VaultEntry,
   type VaultFolder,
+  type WrittenVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
@@ -66,6 +67,8 @@ import {
   type TooLarge,
   type VersionConflict,
   type Written,
+  modifiedAtAfter,
+  withModifiedAt,
 } from "@kushi/core/sync/index.ts";
 import {
   type CachedListing,
@@ -84,9 +87,6 @@ const accessFailed = (error: RequestError | TooLarge) => new VaultAccessFailed(e
 export class Offline {
   readonly _tag = "Offline";
 }
-
-/** Whether `path` is a dot entry or inside one, so the vault leaves it out. */
-const isHidden = (path: NotePath): boolean => path.split("/").some(isDotEntry);
 
 type MutableFolder = { readonly entry: VaultFolder; readonly children: VaultEntry[] };
 
@@ -111,7 +111,7 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
     return folder;
   };
   for (const entry of entries) {
-    if (isHidden(entry.path)) continue;
+    if (isInDotEntry(entry.path)) continue;
     if (entry.kind === "folder") folderAt(entry.path);
     else {
       const { path, modifiedAt } = entry;
@@ -119,7 +119,7 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
         kind: "file",
         name: nameOf(path),
         path,
-        ...(modifiedAt === undefined ? {} : { modifiedAt }),
+        ...withModifiedAt(modifiedAt),
       });
     }
   }
@@ -127,6 +127,12 @@ export const treeOf = (entries: readonly ListEntry[]): VaultEntry[] => {
 };
 
 const versionOf = (token: string): FileVersion => ({ token });
+
+/** What the server wrote, as the vault gives it. */
+const writtenVersion = ({ version, modifiedAt }: Written): WrittenVersion => ({
+  ...versionOf(version),
+  ...withModifiedAt(modifiedAt),
+});
 
 /** A refusal a write and a move share, as the vault names it. */
 const refusal = (error: VersionConflict | FileNotFound | RequestError) => {
@@ -502,15 +508,12 @@ export const kushiServerAdapter = (
         case "write":
         case "create": {
           addFolders(change.path);
-          const before = entries.get(change.path);
-          const modifiedAt =
-            change.modifiedAt ?? (before?.kind === "file" ? before.modifiedAt : undefined);
           entries.set(change.path, {
             kind: "file",
             path: change.path,
             version: change.token,
             hash: "",
-            ...(modifiedAt === undefined ? {} : { modifiedAt }),
+            ...modifiedAtAfter(change, entries.get(change.path)),
           });
           break;
         }
@@ -691,7 +694,7 @@ export const kushiServerAdapter = (
     );
     const replaced = pending[later];
     if (replaced === undefined || !("text" in replaced)) return;
-    const modified = replaced.modifiedAt === undefined ? {} : { modifiedAt: replaced.modifiedAt };
+    const modified = withModifiedAt(replaced.modifiedAt);
     pending[later] =
       version === undefined
         ? {
@@ -996,7 +999,7 @@ export const kushiServerAdapter = (
           listedNow({ kind: "file", path, ...written.value });
           sentAs.delete(path);
           await keepNote({ path, text, version, hash });
-          return ok(versionOf(version));
+          return ok(writtenVersion(written.value));
         }
         if (!unreachableServer(written.error)) return err(writeError(written.error));
       }
@@ -1032,7 +1035,7 @@ export const kushiServerAdapter = (
           const { version, hash } = created.value;
           listedNow({ kind: "file", path, ...created.value });
           await keepNote({ path, text, version, hash });
-          return ok(versionOf(version));
+          return ok(writtenVersion(created.value));
         }
         if (!unreachableServer(created.error)) return err(createError(created.error));
       }

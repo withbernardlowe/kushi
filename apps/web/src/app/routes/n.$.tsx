@@ -89,10 +89,10 @@ type VaultServices = {
   readonly autosaves: AutosaveGroup;
   readonly clock: Clock;
   readonly notices: Notices;
-  /** Lists the vault again, for the file tree and the link suggestions alike. */
+  /** Lists the vault again, for the note list, the file tree and the link suggestions alike. */
   readonly relistVault: () => void;
-  /** The note at `path` was written now: the note list has it first. */
-  readonly noteWritten: (path: NotePath) => void;
+  /** The note at `path` was written, at `modifiedAt` when the vault said, or now: the note list has it first. */
+  readonly noteWritten: (path: NotePath, modifiedAt: number | undefined) => void;
   /** The vault's files as last listed, for the editor's link suggestions. */
   readonly linkFiles: LinkFiles;
   /** Adds the note's check for when the person comes back to Kushi; returns a function that removes it. */
@@ -388,12 +388,12 @@ const editAndSave = (
           relistVault();
         }
         return match(value, {
-          Saved: ({ saved: now }) => {
+          Saved: ({ saved: now, modifiedAt }) => {
             // The same when there was nothing to write.
             if (now !== saved) {
               // Whether rewritten links alone change the modification time is the vault's to say.
               if (now.text === relinked) relistVault();
-              else noteWritten(path);
+              else noteWritten(path, modifiedAt);
               relinked = undefined;
             }
             saved = now;
@@ -446,7 +446,7 @@ const editAndSave = (
   // Through the editor, an edit from outside is saved like typing, with what is not yet written.
   const thisNote: OpenNote = {
     text: () => view.text(),
-    replace: (replacementsFor) => {
+    rewriteLinks: (replacementsFor) => {
       const onlyRelinks = view.text() === (relinked ?? saved.text);
       view.replace(replacementsFor);
       if (onlyRelinks) relinked = view.text();
@@ -510,7 +510,7 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         clock,
         notices,
         relistVault: () => void listing.list(),
-        noteWritten: (at) => listing.written(at, clock.now()),
+        noteWritten: (at, modifiedAt = clock.now().getTime()) => listing.written(at, modifiedAt),
         linkFiles: { current: listing.files, onChange: listing.subscribe },
         checkOnComingBack: comingBack.checkNote,
         leave: () => void router.navigate({ to: "/" }),

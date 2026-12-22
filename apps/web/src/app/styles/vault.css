@@ -237,11 +237,13 @@
   border-block-start: 1px solid var(--line);
 }
 
-/* 搜尋, ‹ 最近修改, ＋ 新增筆記, 瀏覽目錄…: a sidebar item like the tree's rows. */
-.sidebar-entry {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+/* A row or button of the sidebar: the vault's name, 搜尋 and the like, a
+   note in the list, a file or folder in the tree. Each adds its layout and
+   what sets it apart in its own rule, all of them below this one. */
+.vault-menu-button,
+.sidebar-entry,
+.note-list-row,
+.file-tree-row {
   padding: var(--space-1) var(--space-2);
   border: none;
   border-radius: var(--radius-item);
@@ -249,20 +251,34 @@
   font: var(--ui-body);
   color: var(--ink-muted);
   text-align: start;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-
-  .sidebar-head > & {
-    inline-size: 100%;
-  }
 
   &:hover {
     background: var(--label);
   }
 
+  /* The note open now. */
+  &[aria-current="page"] {
+    background: var(--label);
+    color: var(--ink);
+  }
+
   &:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
+  }
+}
+
+/* 搜尋, ‹ 最近修改, ＋ 新增筆記, 瀏覽目錄…: a sidebar item like the tree's rows. */
+.sidebar-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+
+  .sidebar-head > & {
+    inline-size: 100%;
   }
 
   & svg {
@@ -284,24 +300,11 @@
   align-items: center;
   gap: var(--space-1);
   inline-size: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-radius: var(--radius-item);
-  background: none;
-  font: var(--ui-body);
   font-weight: 600;
   color: var(--ink);
-  text-align: start;
-  cursor: pointer;
 
-  &:hover,
   &[aria-expanded="true"] {
     background: var(--label);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
   }
 
   & svg {
@@ -426,26 +429,8 @@
 .note-list-row {
   display: flex;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-item);
-  color: inherit;
-  text-decoration: none;
   /* Moved to from the keyboard, a group's first row brings its title along. */
   scroll-margin-block-start: var(--space-6);
-
-  &:hover {
-    background: var(--label);
-  }
-
-  &[aria-current="page"] {
-    background: var(--label);
-    color: var(--ink);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
-  }
 }
 
 .note-list-name {
@@ -532,33 +517,8 @@
   display: block;
   box-sizing: border-box;
   inline-size: 100%;
-  padding-block: var(--space-1);
-  padding-inline-end: var(--space-2);
-  border: none;
-  border-radius: var(--radius-item);
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-align: start;
-  text-decoration: none;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--label);
-  }
-
-  &[aria-current="page"] {
-    background: var(--label);
-    color: var(--ink);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
-  }
 }
 
 /* A name keeps its extension, faint, so `.md` reads as a quiet suffix. */

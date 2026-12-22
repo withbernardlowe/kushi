@@ -35,6 +35,12 @@ export type FileVersion = {
   readonly token: string;
 };
 
+/**
+ * The version a write gave a file and, when the vault says, the
+ * modification time (修改時間) it gave it, by the vault's own clock.
+ */
+export type WrittenVersion = FileVersion & { readonly modifiedAt?: number };
+
 /** Whether two versions are the same version of a file. */
 export const sameVersion = (a: FileVersion, b: FileVersion): boolean => a.token === b.token;
 
@@ -141,6 +147,9 @@ export type RemoveEmptyFolderError = FolderNotEmpty | FileNotFound | VaultAccess
  */
 export const isDotEntry = (name: string): boolean => name.startsWith(".");
 
+/** Whether the file or folder at `path` is a dot entry or inside one, so it is left out of the vault. */
+export const isInDotEntry = (path: NotePath): boolean => path.split("/").some(isDotEntry);
+
 /**
  * A vault as an adapter (轉接器) offers it. `listTree` leaves out dot entries
  * and never walks into them, so a vault under git is not listed through
@@ -166,7 +175,7 @@ export interface Vault {
     path: NotePath,
     text: string,
     expected: FileVersion,
-  ) => AsyncResult<FileVersion, WriteNoteError>;
+  ) => AsyncResult<WrittenVersion, WriteNoteError>;
   /**
    * Creates a file at `path` holding `text`, stored like `writeNote` does,
    * along with the folders above it that are missing. Never writes over
@@ -178,7 +187,7 @@ export interface Vault {
     path: NotePath,
     text: string,
     options?: CreateNoteOptions,
-  ) => AsyncResult<FileVersion, CreateNoteError>;
+  ) => AsyncResult<WrittenVersion, CreateNoteError>;
   /**
    * Creates a file at `path` holding `bytes` as they are, any kind of file
    * (an image, a note imported), along with the folders above it that are

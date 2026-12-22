@@ -46,7 +46,7 @@ import {
   type Report,
   type ReportEvent,
   type ResolvedHow,
-  type Modified,
+  type WithModifiedAt,
   type Moved,
   NotInTrash,
   type RequestError,
@@ -281,7 +281,7 @@ const pathAt = (record: Record<string, unknown>, key: string): NotePath | undefi
 };
 
 /** The modification time in `record`, when it has one: a server from before it sends none. */
-const modifiedIn = (record: Record<string, unknown>): Modified => {
+const modifiedIn = (record: Record<string, unknown>): WithModifiedAt => {
   const modifiedAt = record["modifiedAt"];
   return typeof modifiedAt === "number" ? { modifiedAt } : {};
 };

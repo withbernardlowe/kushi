@@ -39,7 +39,7 @@ test("a note written shows its new time without listing the vault, telling only 
   const told: string[] = [];
   listing.subscribe(() => told.push("listed"));
   listing.subscribeNoteListFiles(() => told.push("files"));
-  listing.written(PATH, new Date(5));
+  listing.written(PATH, 5);
   expect(listing.noteListFiles()).toEqual([
     { kind: "file", name: "a.md", path: "a.md", modifiedAt: 5 },
   ]);
@@ -51,7 +51,7 @@ test("a listing under way when a note is written does not take its time back", a
   await listing.list();
   const release = hold();
   const under = listing.list();
-  listing.written(PATH, new Date(5));
+  listing.written(PATH, 5);
   release();
   await under;
   expect(modifiedAt()).toEqual([5]);
@@ -60,7 +60,7 @@ test("a listing under way when a note is written does not take its time back", a
 test("a listing started after a note is written gives the vault's own time", async () => {
   const { listing, modifiedAt } = listingOfOne();
   await listing.list();
-  listing.written(PATH, new Date(5));
+  listing.written(PATH, 5);
   await listing.list();
   expect(modifiedAt()).toEqual([1]);
 });

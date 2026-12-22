@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock, type ManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import type { Vault } from "@kushi/core/core/vault/index.ts";
+import { type Vault, VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import { addressOf, renderApp, unmountApps } from "./testing.tsx";
 
 afterEach(() => {
@@ -20,15 +20,10 @@ const vaultWith = (
   files: Readonly<Record<string, Date>>,
   clock: ManualClock = createManualClock(),
 ): { readonly vault: MemoryVault; readonly clock: ManualClock } => {
-  let seeding: Date | undefined;
-  const vault = createMemoryVault({ name: "筆記庫", files: {} }, () =>
-    (seeding ?? clock.now()).getTime(),
-  );
+  const vault = createMemoryVault({ name: "筆記庫", files: {} }, () => clock.now().getTime());
   for (const [path, modified] of Object.entries(files)) {
-    seeding = modified;
-    vault.writeOutside(path, "原本的\n");
+    vault.writeOutside(path, "原本的\n", modified);
   }
-  seeding = undefined;
   return { vault, clock };
 };
 
@@ -108,6 +103,22 @@ describe("the note list in the sidebar", () => {
     await expect.element(list()).toHaveTextContent("還沒有筆記。");
     expect(list().element().textContent).toBe("還沒有筆記。");
   });
+
+  test("says the notes could not be listed when the first listing fails, until one does not", async () => {
+    const { vault, clock } = vaultWith({ "a.md": new Date(2026, 11, 1) });
+    let reachable = false;
+    const failing: Vault = {
+      ...vault,
+      listTree: async () => (reachable ? vault.listTree() : err(new VaultAccessFailed("no"))),
+    };
+    await open("/", { vault: failing, clock });
+    await expect.element(list()).toHaveTextContent("沒辦法列出筆記。");
+    expect(list().element().textContent).toBe("沒辦法列出筆記。");
+    reachable = true;
+    comeBack();
+    await expect.poll(names).toEqual(["a"]);
+    await expect.element(list()).not.toHaveTextContent("沒辦法列出筆記。");
+  });
 });
 
 describe("a change to the vault", () => {
@@ -122,6 +133,28 @@ describe("a change to the vault", () => {
     opened.clock.advance(1000);
     await expect.poll(() => groups()[0]).toEqual(["今天", "很久以前|剛剛", "導航模式|10 分鐘"]);
     expect(names()).toHaveLength(6);
+  });
+
+  test("a note saved goes to the top though this device's clock runs behind the vault's", async () => {
+    const { vault, clock } = vaultWith({
+      "a.md": new Date(2026, 11, 10, 9, 0),
+      "b.md": new Date(2026, 11, 10, 10, 0),
+    });
+    const serverTime = new Date(2026, 11, 10, 10, 5).getTime();
+    const ahead: Vault = {
+      ...vault,
+      writeNote: async (...write) => {
+        const written = await vault.writeNote(...write);
+        return written._tag === "Ok" ? ok({ ...written.value, modifiedAt: serverTime }) : written;
+      },
+    };
+    await open("/n/a.md", { vault: ahead, clock });
+    await expect.poll(names).toEqual(["b", "a"]);
+    await expect.poll(() => document.querySelector(".kushi-editor-text")).not.toBeNull();
+    await userEvent.click(editor());
+    await userEvent.keyboard("新");
+    clock.advance(1000);
+    await expect.poll(names).toEqual(["a", "b"]);
   });
 
   test("a note opened and left as it was stays where it is", async () => {

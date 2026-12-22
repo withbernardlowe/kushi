@@ -116,6 +116,7 @@ export const NoteList = () => {
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw ?? "");
   const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
+  const failed = useSyncExternalStore(listing.subscribeNoteListFiles, listing.failed);
   const now = useNow(clock, files);
   const groups = useMemo(() => noteList({ files: files ?? NOTHING_LISTED, now }), [files, now]);
   const paths = groups.flatMap((group) => group.notes.map((note) => note.path));
@@ -195,7 +196,9 @@ export const NoteList = () => {
       }}
     >
       {dropAt !== undefined && <DropLabel at={dropAt} />}
-      {files === undefined && <p className="note-list-status">正在列出筆記…</p>}
+      {files === undefined && (
+        <p className="note-list-status">{failed ? "沒辦法列出筆記。" : "正在列出筆記…"}</p>
+      )}
       {files !== undefined && paths.length === 0 && (
         <p className="note-list-status">還沒有筆記。</p>
       )}

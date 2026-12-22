@@ -13,12 +13,10 @@ import {
   folderOf,
   foldersAbove,
   isNote,
-  movedAlong,
   nameOf,
   type NotePath,
   parseNotePath,
   splitExtension,
-  type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isShortcut } from "../../editor/view/index.ts";
@@ -28,7 +26,7 @@ import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
 import { DropLabel, type DropPlace, useDropTarget } from "./drop-import.tsx";
-import { loadExpandedFolders, storeExpandedFolders } from "./expanded-folders.ts";
+import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
 import { showClosableWarning, useNotices } from "../notice/notices.ts";
@@ -43,53 +41,6 @@ import {
 import { RenameBox } from "./rename-box.tsx";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
-
-/** Whether `path` is listed anywhere in `entries`. */
-const isListed = (entries: readonly VaultEntry[], path: NotePath): boolean =>
-  entries.some(
-    (entry) => entry.path === path || (entry.kind === "folder" && isListed(entry.children, path)),
-  );
-
-/** The path of every folder in `entries`, at every level. */
-const folderPaths = (entries: readonly VaultEntry[]): NotePath[] =>
-  entries.flatMap((entry) =>
-    entry.kind === "folder" ? [entry.path, ...folderPaths(entry.children)] : [],
-  );
-
-/**
- * Forgets the open folders that are no longer in the vault (`there`):
- * moved or renamed outside Kushi, a folder is one gone and one added, and
- * the added one starts closed. When the open note's folders went, the note
- * is no longer revealed, so its folders open again once it is listed again.
- */
-const forgetGoneFolders = (state: Opened, there: ReadonlySet<string>): Opened => {
-  if ([...state.folders].every((path) => there.has(path))) return state;
-  const revealedThere =
-    state.revealed !== undefined && foldersAbove(state.revealed).every((path) => there.has(path));
-  return {
-    ...state,
-    folders: new Set([...state.folders].filter((path) => there.has(path))),
-    revealed: revealedThere ? state.revealed : undefined,
-  };
-};
-
-/**
- * The open folders once the folder `from` is at `to`: it and the folders in
- * it stay open under their new paths.
- */
-const movedFolders = (
-  folders: ReadonlySet<string>,
-  from: NotePath,
-  to: NotePath,
-): ReadonlySet<string> =>
-  new Set(
-    [...folders].map((path) =>
-      match(parseNotePath(path), {
-        Ok: ({ value }): string => movedAlong(value, from, to),
-        Err: () => path,
-      }),
-    ),
-  );
 
 /** A row on screen: an entry whose folders above are all open. */
 type Row = {
@@ -313,15 +264,6 @@ const EntryRows = (props: LevelProps) =>
 /** What the tree shows until the vault is first listed. */
 const NOTHING_LISTED: readonly VaultEntry[] = [];
 
-/** The folders open in a vault, and the note whose folders were last opened for it. */
-type Opened = {
-  readonly vault: Vault;
-  readonly folders: ReadonlySet<string>;
-  readonly revealed: NotePath | undefined;
-  /** The listing whose gone folders were last forgotten. */
-  readonly checked: readonly VaultEntry[] | undefined;
-};
-
 /**
  * The file tree (目錄樹) in the sidebar, an ARIA tree: folders open and close
  * on click or with the arrow keys and are remembered for each vault; notes
@@ -330,10 +272,11 @@ type Opened = {
  * folder from its menu (搬移到…), a folder with everything in it and
  * staying open if it was. A folder is made from the menu of a folder or
  * of the blank space (新增目錄), named in place first. It shows the vault as last
- * listed (`VaultListing`); an open folder no longer in the vault is
- * forgotten then.
+ * listed (`VaultListing`), with the `folders` open that the shell keeps
+ * while the note list shows instead (`useExpandedFolders`).
  */
-export const FileTree = () => {
+export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
+  const { expanded, toggle, expand, moved: foldersMoved } = props.folders;
   const vault = useVault();
   const listing = useVaultListing();
   const { _splat: raw } = useParams({ strict: false });
@@ -344,34 +287,6 @@ export const FileTree = () => {
   const listed = useSyncExternalStore(listing.subscribe, listing.tree);
   const entries = listed ?? NOTHING_LISTED;
   const [active, setActive] = useState<string | undefined>(undefined);
-  const [opened, setOpened] = useState<Opened>(() => ({
-    vault,
-    folders: loadExpandedFolders(vault.name),
-    revealed: undefined,
-    checked: undefined,
-  }));
-  if (opened.vault !== vault) {
-    setOpened({
-      vault,
-      folders: loadExpandedFolders(vault.name),
-      revealed: undefined,
-      checked: undefined,
-    });
-  }
-  // Each listing forgets the open folders no longer in the vault.
-  if (listed !== undefined && listed !== opened.checked) {
-    setOpened({ ...forgetGoneFolders(opened, new Set(folderPaths(listed))), checked: listed });
-  }
-  // Opening a file, from the tree, an address or the sync details, opens the folders above it,
-  // once: closing one of them afterwards keeps it closed.
-  if (current !== undefined && current !== opened.revealed && isListed(entries, current)) {
-    setOpened({
-      ...opened,
-      folders: new Set([...opened.folders, ...foldersAbove(current)]),
-      revealed: current,
-    });
-  }
-  const expanded = opened.folders;
   const remoteView = useRemoteStatus(vault);
   const unsynced = new Map(
     (remoteView?.unsynced ?? []).map((file): [string, UnsyncedReason] => [file.path, file.reason]),
@@ -393,17 +308,6 @@ export const FileTree = () => {
   /** The row to focus once it is on screen: after renaming from the keyboard. */
   const focusNext = useRef<NotePath | undefined>(undefined);
   const navRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    storeExpandedFolders(opened.vault.name, opened.folders);
-  }, [opened.vault, opened.folders]);
-
-  const toggle = (path: NotePath) =>
-    setOpened((state) => {
-      const folders = new Set(state.folders);
-      if (!folders.delete(path)) folders.add(path);
-      return { ...state, folders };
-    });
-
   const rows = visibleRows(entries, expanded);
   const onScreen = (path: string | undefined) =>
     rows.find((row) => row.entry.path === path && canTabTo(row.entry));
@@ -456,8 +360,7 @@ export const FileTree = () => {
   };
 
   /** Once `from` has moved to `to`: a folder open there stays open, with the folders in it. */
-  const keepOpen = (from: NotePath, to: NotePath) => () =>
-    setOpened((state) => ({ ...state, folders: movedFolders(state.folders, from, to) }));
+  const keepOpen = (from: NotePath, to: NotePath) => () => foldersMoved(from, to);
 
   /**
    * Ends renaming `from`: to `name` (undefined to leave it as it is). Ended
@@ -480,21 +383,14 @@ export const FileTree = () => {
   const startNewFolder = (folder: NotePath | undefined) => {
     setMenu(undefined);
     setRenaming(undefined);
-    if (folder !== undefined) {
-      setOpened((state) => ({ ...state, folders: new Set([...state.folders, folder]) }));
-    }
+    if (folder !== undefined) expand([folder]);
     setNewFolder({ in: folder });
   };
 
   /** 新增筆記 in `folder` (the root when undefined), the folders above the note open. */
   const startNewNote = (folder: NotePath | undefined) => {
     setMenu(undefined);
-    void newNote(folder, (path) =>
-      setOpened((state) => ({
-        ...state,
-        folders: new Set([...state.folders, ...foldersAbove(path)]),
-      })),
-    );
+    void newNote(folder, (path) => expand(foldersAbove(path)));
   };
 
   /** Says the folder at `path` was not made, and why; it stays until closed. */
@@ -529,7 +425,7 @@ export const FileTree = () => {
       Ok: (): boolean => {
         setNewFolder(undefined);
         if (refocus) focusNext.current = path;
-        setOpened((state) => ({ ...state, folders: new Set([...state.folders, path]) }));
+        expand([path]);
         return true;
       },
       Err: ({ error }) =>
@@ -554,10 +450,7 @@ export const FileTree = () => {
   const revealMoved = (from: NotePath, to: NotePath) => {
     keepOpen(from, to)();
     focusNext.current = to;
-    setOpened((state) => ({
-      ...state,
-      folders: new Set([...state.folders, ...foldersAbove(to)]),
-    }));
+    expand(foldersAbove(to));
   };
 
   const startMoving = (path: NotePath) => {
@@ -586,10 +479,7 @@ export const FileTree = () => {
   /** The folder an import goes into opens at once, so what comes in is on screen. */
   const openImported = (target: NotePath | undefined) => {
     if (target === undefined) return;
-    setOpened((state) => ({
-      ...state,
-      folders: new Set([...state.folders, ...foldersAbove(target), target]),
-    }));
+    expand([...foldersAbove(target), target]);
   };
   const { dropAt, handlers } = useDropTarget({ placeAt: dropPlaceAt, onImport: openImported });
 

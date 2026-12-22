@@ -33,10 +33,10 @@ export type Cursor = string;
  * Not for telling versions apart, which `ServerVersion` does. Absent from a
  * server that does not keep it, and from a change logged before it did.
  */
-export type Modified = { readonly modifiedAt?: number };
+export type WithModifiedAt = { readonly modifiedAt?: number };
 
 /** A file in the vault's file list: a note or an attachment. */
-export type ListedFile = Modified & {
+export type ListedFile = WithModifiedAt & {
   readonly kind: "file";
   readonly path: NotePath;
   readonly version: ServerVersion;
@@ -52,13 +52,28 @@ export type ListedFolder = {
 /** An entry of the file list (清單項目). */
 export type ListEntry = ListedFile | ListedFolder;
 
+/** `modifiedAt` as the field that holds it, left out when not known. */
+export const withModifiedAt = (modifiedAt: number | undefined): WithModifiedAt =>
+  modifiedAt === undefined ? {} : { modifiedAt };
+
+/**
+ * The modification time of a file after `change`: the one the change gives,
+ * or, when it gives none, the last one known, that of `before`, the entry
+ * at the file's path until then.
+ */
+export const modifiedAtAfter = (
+  change: WithModifiedAt,
+  before: ListEntry | undefined,
+): WithModifiedAt =>
+  withModifiedAt(change.modifiedAt ?? (before?.kind === "file" ? before.modifiedAt : undefined));
+
 /** Why a file changed: written by a client, or rewritten by the server when a rename moved what it links to. */
 export type ChangeReason = "edit" | "renameLinks";
 
 /** A change in the vault's change log. */
 export type ChangeEvent =
   /** An existing file got new content. For `renameLinks`, `modifiedAt` is the time it keeps. */
-  | (Modified & {
+  | (WithModifiedAt & {
       readonly type: "write";
       readonly path: NotePath;
       readonly version: ServerVersion;
@@ -118,7 +133,7 @@ export type ReadNote = {
 };
 
 /** What a write or a create gives: the file's new version, hash and modification time. */
-export type Written = Modified & {
+export type Written = WithModifiedAt & {
   readonly version: ServerVersion;
   readonly hash: ContentHash;
 };

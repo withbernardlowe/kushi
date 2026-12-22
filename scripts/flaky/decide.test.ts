@@ -2,10 +2,12 @@ import { describe, expect, test } from "vitest";
 import {
   type Action,
   decide,
+  decideObservation,
   type FlakyIssue,
   markedTests,
   recordKind,
   recordMarker,
+  type Observation,
   type RunInfo,
   testMarker,
 } from "./decide.ts";
@@ -548,5 +550,56 @@ describe("queueing an issue for an agent once it is common", () => {
       ],
     });
     expect(steps(actions)).toEqual(["reopen #254", "comment #254"]);
+  });
+});
+
+describe("a failure seen locally", () => {
+  const seen: Observation = {
+    test: flaky({ outcome: "failed" }),
+    note: "只改了游標，和匯入無關。\n像是請求晚到。",
+    branch: "claude/caret",
+    commit: "0123456789abcdef",
+    changed: ["apps/web/src/editor/view/caret.ts"],
+    finishedAt: "2026-12-22T05:00:00.000Z",
+    load: 4.25,
+  };
+  const tracking = (state: "open" | "closed"): FlakyIssue => ({
+    number: 7,
+    state,
+    body: testMarker(seen.test.fullName),
+    labels: ["needs-triage", "flaky"],
+    closedAt: null,
+    comments: [],
+  });
+
+  test("becomes a comment on the test's issue, open or closed, with what the next agent needs", () => {
+    for (const state of ["open", "closed"] as const) {
+      const action = decideObservation(seen, [tracking(state)]);
+      const body = action._tag === "Comment" && action.issue === 7 ? action.body : "";
+      expect(body).toContain("> 只改了游標，和匯入無關。\n> 像是請求晚到。");
+      expect(body).toContain("- commit：`0123456789abcdef`");
+      expect(body).toContain("- 瀏覽器：chromium");
+      expect(body).toContain("`apps/web/src/editor/view/caret.ts`");
+      expect(body).toContain("AssertionError: expected 'a.md' to be 'b.md'");
+    }
+  });
+
+  test("opens an issue CI will find when the test has none", () => {
+    const action = decideObservation(seen, []);
+    expect(action).toMatchObject({ _tag: "OpenIssue", labels: ["needs-triage", "flaky"] });
+    expect(action._tag === "OpenIssue" && markedTests(action.body)).toEqual([seen.test.fullName]);
+  });
+
+  test("is not a CI record, so it never counts towards the threshold", () => {
+    const action = decideObservation(seen, [tracking("open")]);
+    const body = action._tag === "Comment" ? action.body : "";
+    expect(recordKind(body)).toBeUndefined();
+    const comments = [body, body, body].map((text) => ({ body: text, createdAt: run.now }));
+    const { actions } = decide({
+      tests: [flaky()],
+      run,
+      issues: [{ ...tracking("open"), comments }],
+    });
+    expect(actions.map(({ _tag }) => _tag)).toEqual(["Comment"]);
   });
 });

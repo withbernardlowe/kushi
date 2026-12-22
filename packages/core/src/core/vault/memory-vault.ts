@@ -63,8 +63,11 @@ export type MemoryVault = Vault & {
   readonly sizeOf: (path: string) => number | undefined;
   /** The version of the file at `path` now, or undefined when there is none. */
   readonly versionOf: (path: string) => FileVersion | undefined;
-  /** Creates or overwrites the file at `path`, with its folders, as if from outside, giving it a new version. */
-  readonly writeOutside: (path: string, content: FileContent) => void;
+  /**
+   * Creates or overwrites the file at `path`, with its folders, as if from
+   * outside, giving it a new version: last modified now, or at `modified`.
+   */
+  readonly writeOutside: (path: string, content: FileContent, modified?: Date) => void;
   /** Deletes the file at `path` as if from outside; a folder left empty goes too. */
   readonly deleteOutside: (path: string) => void;
   /** From now on every write fails with VaultAccessFailed, until called with false. */
@@ -88,13 +91,13 @@ export const createMemoryVault = (
     string,
     { content: FileContent; version: FileVersion; modifiedAt: number }
   >();
-  const store = (path: string, content: FileContent): FileVersion => {
+  const store = (path: string, content: FileContent, modifiedAt = now()): FileVersion => {
     parsePath(path);
     changesMade += 1;
     // Bytes are copied, so a caller changing its array later does not change the file.
     const kept = typeof content === "string" ? content : content.slice();
     const version = { token: String(changesMade) };
-    files.set(path, { content: kept, version, modifiedAt: now() });
+    files.set(path, { content: kept, version, modifiedAt });
     return version;
   };
   for (const [path, content] of Object.entries(seed.files)) store(path, content);
@@ -223,8 +226,8 @@ export const createMemoryVault = (
       return file === undefined ? undefined : bytesOf(file.content).length;
     },
     versionOf: (path) => files.get(path)?.version,
-    writeOutside: (path, content) => {
-      store(path, content);
+    writeOutside: (path, content, modified) => {
+      store(path, content, modified?.getTime());
     },
     deleteOutside: (path) => {
       if (!files.delete(path)) panic(`"${path}" is not a file in this memory vault`);

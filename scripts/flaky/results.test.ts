@@ -4,6 +4,8 @@ import { parseResults, type ResultsFile } from "./results.ts";
 test("a results file the reporter wrote reads back as its tests", () => {
   const file: ResultsFile = {
     version: 1,
+    finishedAt: "2026-12-22T05:00:00.000Z",
+    load: 4.2,
     tests: [
       {
         outcome: "flaky",
@@ -14,7 +16,7 @@ test("a results file the reporter wrote reads back as its tests", () => {
       },
     ],
   };
-  expect(parseResults(JSON.stringify(file))).toEqual({ ok: true, tests: file.tests });
+  expect(parseResults(JSON.stringify(file))).toEqual({ ok: true, file });
 });
 
 test("anything else is rejected with the reason", () => {
@@ -24,7 +26,11 @@ test("anything else is rejected with the reason", () => {
     ok: false,
     reason: "not a version 1 results file",
   });
-  expect(parseResults('{"version":1,"tests":[{"outcome":"passed"}]}')).toEqual({
+  expect(
+    parseResults(
+      '{"version":1,"finishedAt":"2026-12-22T05:00:00.000Z","load":0,"tests":[{"outcome":"passed"}]}',
+    ),
+  ).toEqual({
     ok: false,
     reason: "tests[0] is not a retried test",
   });

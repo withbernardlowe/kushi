@@ -6,8 +6,8 @@ import type { Replacement } from "@kushi/core/editor/core/index.ts";
 export type OpenNote = {
   /** The editor's text, changes not yet written included. */
   readonly text: () => string;
-  /** Makes the link rewrites of a move, given for the editor's text, there (`EditorView.replace`). */
-  readonly replace: (replacementsFor: (text: string) => readonly Replacement[]) => void;
+  /** Makes the link rewrites of a move, given for the editor's text, there (`EditorView.replace`): saving them alone is no modification (修改). */
+  readonly rewriteLinks: (replacementsFor: (text: string) => readonly Replacement[]) => void;
   /**
    * Stops writing the note, for its file to move: resolves once the write
    * in progress, if any, has ended, to a function that starts writing

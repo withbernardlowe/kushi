@@ -15,15 +15,16 @@ import type { FileNotFound, NotePath } from "../core/vault/index.ts";
 import { isWithin, movedAlong } from "../core/vault/index.ts";
 import { type MovePlan, rewriteLinks } from "../editor/core/index.ts";
 import { applyChange } from "./file-list.ts";
-import type {
-  ChangeEvent,
-  ListEntry,
-  RequestError,
-  ServerVault,
-  ServerVersion,
-  TooLarge,
-  VersionConflict,
-  Written,
+import {
+  type ChangeEvent,
+  type ListEntry,
+  modifiedAtAfter,
+  type RequestError,
+  type ServerVault,
+  type ServerVersion,
+  type TooLarge,
+  type VersionConflict,
+  type Written,
 } from "./protocol.ts";
 import { planServerMove } from "./server-move.ts";
 
@@ -105,7 +106,6 @@ export const createRelinkLog = (): RelinkLog => {
         } else if (change.type === "write" && change.reason === "renameLinks" && move) {
           const before = byPath.get(change.path);
           if (before?.kind === "file") {
-            const modifiedAt = change.modifiedAt ?? before.modifiedAt;
             move.plan ??= planServerMove(move.files, move.from, move.to);
             const path = isWithin(change.path, move.to)
               ? movedAlong(change.path, move.to, move.from)
@@ -115,7 +115,7 @@ export const createRelinkLog = (): RelinkLog => {
               after: {
                 version: change.version,
                 hash: change.hash,
-                ...(modifiedAt === undefined ? {} : { modifiedAt }),
+                ...modifiedAtAfter(change, before),
               },
               relink: { plan: move.plan, path },
             });

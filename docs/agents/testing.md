@@ -59,9 +59,9 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 
 透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`，用 `testing.ts` 的 `drawnFonts`）。`editor.perf.test.ts` 的時間關卡也只在 Chromium 跑（見下面的「編輯器的效能關卡」）。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
 
-用到路由的畫面，測試時用 `apps/web/src/app/testing.tsx` 的 `renderApp(路徑, 筆記庫來源)` render 整個 app：它用 `createMemoryHistory` 建一個新的 router，不碰真的 `window.location`，每個測試也不共用同一個 router。筆記庫來源用 `apps/web/src/adapters/fake-vault-source.ts` 的 `fakeVaultSource`：給 `start` 就直接打開那個筆記庫（上次開的、權限還在），不給就從筆記庫清單開始，清單上有哪些電腦上的目錄（`folders`）、瀏覽器能不能開本機目錄（`canOpenFolders`）都由測試決定。「開啟電腦上的目錄」打開的是記憶體筆記庫（`packages/core/src/core/vault/` 的 `createMemoryVault`，或內含範例筆記的 `createSampleVault`），不碰真的目錄選擇器，打開之後它也會出現在清單上；在清單上點一個目錄得到什麼（許可、拒絕、目錄已經不在）也由測試決定。要用真的本機模式（`localVaultSource`），目錄用 OPFS 的 handle，目錄選擇器傳入假的函式，記憶用 `inMemoryHandleMemory()`，寫法見 `apps/web/src/app/vault-list.test.tsx`。要模擬在 Kushi 外面（Obsidian、git）新增、修改或刪除檔案，用記憶體筆記庫的 `writeOutside(路徑, 內容)`、`deleteOutside(路徑)`；要讓 app 重讀目錄樹和打開的筆記（回到 Kushi），再發一個視窗的 `focus` 事件。寫法見 `apps/web/src/app/vault.test.tsx`、`apps/web/src/app/coming-back.test.tsx`。
+用到路由的畫面，測試時用 `apps/web/src/app/testing.tsx` 的 `renderApp(路徑, 筆記庫來源)` render 整個 app：它用 `createMemoryHistory` 建一個新的 router，不碰真的 `window.location`，每個測試也不共用同一個 router。筆記庫來源用 `apps/web/src/adapters/fake-vault-source.ts` 的 `fakeVaultSource`：給 `start` 就直接打開那個筆記庫（上次開的、權限還在），不給就從筆記庫清單開始，清單上有哪些電腦上的目錄（`folders`）、瀏覽器能不能開本機目錄（`canOpenFolders`）都由測試決定。「開啟電腦上的目錄」打開的是記憶體筆記庫（`packages/core/src/core/vault/` 的 `createMemoryVault`，或內含範例筆記的 `createSampleVault`），不碰真的目錄選擇器，打開之後它也會出現在清單上；在清單上點一個目錄得到什麼（許可、拒絕、目錄已經不在）也由測試決定。要用真的本機模式（`localVaultSource`），目錄用 OPFS 的 handle，目錄選擇器傳入假的函式，記憶用 `inMemoryHandleMemory()`，寫法見 `apps/web/src/app/vault-list.test.tsx`。要模擬在 Kushi 外面（Obsidian、git）新增、修改或刪除檔案，用記憶體筆記庫的 `writeOutside(路徑, 內容, 修改時間)`（修改時間選填，不給就是現在）、`deleteOutside(路徑)`；要讓 app 重讀目錄樹和打開的筆記（回到 Kushi），再發一個視窗的 `focus` 事件。寫法見 `apps/web/src/app/vault.test.tsx`、`apps/web/src/app/coming-back.test.tsx`。
 
-側欄預設是筆記清單。在目錄樹裡操作的測試，先在 `beforeEach` 呼叫 `testing.tsx` 的 `showFileTreeIn(筆記庫名稱…)`，讓這台裝置記得這些筆記庫用目錄樹。筆記清單的測試要讓筆記有不同的修改時間、又跟著 `createManualClock` 走，寫法見 `apps/web/src/app/note-list.test.tsx` 的 `vaultWith`。
+側欄預設是筆記清單。在目錄樹裡操作的測試，先在 `beforeEach` 呼叫 `testing.tsx` 的 `showFileTreeIn(筆記庫名稱…)`，讓這台裝置記得這些筆記庫用目錄樹。筆記清單的測試要讓筆記有不同的修改時間，用 `writeOutside` 的第三個參數一篇一篇放進去；之後的寫入要跟著 `createManualClock` 走，把它的時間傳給 `createMemoryVault`，寫法見 `apps/web/src/app/note-list.test.tsx` 的 `vaultWith`。
 
 遠端模式（Kushi 伺服器）的畫面用 `apps/web/src/adapters/fake-kushi-server.ts` 的 `fakeKushiServer({ vaults })` 測：它是記憶體版的伺服器，有 OAuth 端點（會檢查 PKCE、client ID、redirect URI）、筆記庫清單和記憶體版的筆記庫（`createMemoryServerVault`），並記下 app 讀過哪些檔案（`reads()`）。`withKushiServer(本機來源, { fetch: server.fetch, openVault: server.openVault, … })` 接上它；登入時 app 把瀏覽器送去的網址交給 `server.approve(網址)`，拿回伺服器導回 app 時帶的 query，再當成 `callback` 開下一次 app。要模擬另一台裝置的修改，直接寫 `server.vault(名稱)`。寫法見 `apps/web/src/app/server-mode.test.tsx`。
 
@@ -132,14 +132,31 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 - **修好後復發，重新累積。** 被重新打開的 issue 只算關掉之後的紀錄。還標著 `ready-for-agent` 的，換回 `needs-triage`，等它再累積到門檻才回到待辦；這次就到了門檻的，維持 `ready-for-agent`。這樣復發一次不會靠修好之前的舊紀錄，佔掉每週排程那一輪。
 - 記錄這一步出錯（例如 GitHub API 失敗）只印警告，不讓 job 紅。
 
-比對靠兩個寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
+比對靠寫在 HTML 註解裡的標記，在 GitHub 上看不到，編輯 issue 時不要刪掉：
 
 - issue 內文裡的 `<!-- kushi-flaky-test: <測試全名> -->`，標出這個 issue 追的是哪個測試。測試全名是從 repo 根目錄算起的測試檔路徑，接著 describe 與測試名稱，用 `>` 連起來，不含瀏覽器，例如 `apps/web/src/app/sign-in.test.tsx > sign-in > redirects after signing in`。同一個原因造成好幾個測試不穩時，一個 issue 可以放好幾行標記，每個測試一行；但一個測試只放在一個 issue。手動開的不穩 issue 也要加上標記和 `flaky` label，CI 才不會再開一個重複的。測試改名或搬檔時，也要更新標記。
-- CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。
+- CI 留言開頭的 `<!-- kushi-flaky-record: flaky -->`（重試後仍失敗的紀錄是 `failed`），用來數 CI 記了幾筆，人寫的留言不算在內。本機觀察的開頭是 `<!-- kushi-flaky-record: local -->`，也不算在內。
 
 所以 CI 紅了，先看是哪個測試：重試後還紅，job summary 又沒指出不穩 issue，是真的壞了，照一般的 bug 處理；summary 指出了 issue，先讀 issue 裡以前的紀錄，判斷是又不穩了還是這次的改動弄壞的；只是重試後才過，不用另外做什麼，紀錄已經在 issue 上。修不穩的測試時，issue 的留言就是每次發生的時間、branch 與錯誤訊息。
 
+### 本機遇到時：留一筆觀察就好
+
+正在做別的事，`pnpm check` 卻紅了一個看起來和改動無關的測試時，不要停下來修它，也不用找出原因。最多花幾分鐘看錯誤訊息，然後在再跑一次測試之前執行：
+
+```bash
+pnpm flaky:observe --note "只改了編輯器的游標，和匯入無關。像是第三個請求晚到。" "dropped again after Kushi closed halfway"
+```
+
+- `--note` 必填，一兩句就好：為什麼看起來無關，加上順手看到的線索（可能的原因、當時機器在忙什麼）。猜測就寫明是猜測。內容會公開，不要寫進真的筆記或個人資料。
+- 後面的參數是測試名稱的一部分，可以給好幾個；不給就是上一次 `pnpm check` 失敗的每一個測試。改動弄壞的測試不要一起記，所以有好幾個失敗時要指名。
+- 指令（`scripts/flaky/observe.ts`）先單獨重跑那個測試檔。又失敗就不記，它比較可能是真的壞了，回頭看是不是自己的改動造成的；通過才用測試全名找 `flaky` issue 留言，沒有就開一個標上 `needs-triage` 和 `flaky` 的新 issue。留言附上錯誤訊息、branch、commit、改動的檔案、瀏覽器與失敗那次的 load average，錯誤訊息裡的本機路徑會去掉。
+- 單獨重跑通過不代表一定和改動無關，所以由 agent 判斷要不要執行，`pnpm check` 不會自己記。
+- 本機觀察**不算進門檻**，也不會改 label 或重新打開已關閉的 issue：同一台忙碌的機器可能短時間內記下很多筆，也可能誤判。它是給之後修的人看的線索；要排進待辦，靠 CI 的紀錄或維護者改標。
+- 記完就回到原本的工作，在回報裡附上 issue 連結。只有 `pnpm check` 和 `pnpm check:fast` 會留下失敗清單，直接跑 `vitest` 不會。
+
 ### 先用 15 分鐘重現
+
+接手修一個不穩的測試時，才照這一節與後面幾節做。
 
 從開始處理 issue 就起算，用實際經過的時間，讀 CI log、跑測試的時間都算在內。這 15 分鐘的目標是在本機看到 issue 描述的那個症狀：同一個斷言、同一行、同樣的錯誤訊息，至少一次。途中冒出別的失敗不算重現，另外開一個 issue 記下來。
 

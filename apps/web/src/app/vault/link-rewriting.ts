@@ -165,7 +165,7 @@ const rewriteInEditors = (
     if (editor === undefined) return true;
     const replacementsFor = (text: string) => linkReplacements(plan, path, text);
     if (replacementsFor(editor.text()).length > 0) {
-      editor.replace(replacementsFor);
+      editor.rewriteLinks(replacementsFor);
       rewritten += 1;
     }
     return false;
@@ -268,7 +268,7 @@ export const moveOnServerRewritingLinks = async (
       const editor = editorAt(path);
       if (editor === undefined) continue;
       const replacementsFor = (text: string) => linkReplacements(plan, path, text);
-      if (replacementsFor(editor.text()).length > 0) editor.replace(replacementsFor);
+      if (replacementsFor(editor.text()).length > 0) editor.rewriteLinks(replacementsFor);
     }
     for (const { to, editor } of movingEditors) editor.movedTo(to);
   }

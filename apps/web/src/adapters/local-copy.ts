@@ -14,7 +14,6 @@
 import {
   ChangedOutside,
   FileNotFound,
-  type FileVersion,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -23,6 +22,7 @@ import {
   VaultAccessFailed,
   type VaultEntry,
   type VaultFile,
+  type WrittenVersion,
 } from "@kushi/core/core/vault/index.ts";
 import {
   type AsyncResult,
@@ -52,6 +52,7 @@ import {
   type UnsyncedFile,
   type VaultAdapter,
   type VersionConflict,
+  withModifiedAt,
 } from "@kushi/core/sync/index.ts";
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/local-state.ts";
 import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
@@ -161,7 +162,7 @@ const flatten = (entries: readonly VaultEntry[]): ListEntry[] =>
             path: entry.path,
             version: "",
             hash: "",
-            ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt }),
+            ...withModifiedAt(entry.modifiedAt),
           },
         ],
   );
@@ -216,9 +217,19 @@ export const localCopyAdapter = (
     options.exclusively ??
     (<T>(run: () => Promise<T>): Promise<T> =>
       navigator.locks.request(`kushi-local-copy ${options.origin} ${options.vaultId}`, run));
+  /**
+   * The sync state once `.kushi/local/` is deleted (停止同步), kept in memory
+   * so that nothing makes it again; undefined while the folder has it. Set
+   * and read under the lock.
+   */
+  let detached: LocalSyncState | undefined;
   /** Changes the folder's sync state with `change`, alone; undefined when it cannot be read or written. */
   const updateState = (change: (state: LocalSyncState) => LocalSyncState) =>
     exclusively(async () => {
+      if (detached !== undefined) {
+        detached = change(detached);
+        return detached;
+      }
       const read = await readSyncState(folder);
       if (read._tag === "Err") return undefined;
       const next = change(read.value);
@@ -276,7 +287,7 @@ export const localCopyAdapter = (
   let again = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let following: Unsubscribe | undefined;
-  /** Whether syncing is stopped (停止同步): nothing syncs from then on. */
+  /** Whether syncing is stopped (停止同步): nothing syncs, nor looks at the folder, from then on. */
   let stopped = false;
   /** The folder as the last sync left it; a look that sees it otherwise syncs. */
   let lastLocal: string | undefined;
@@ -434,7 +445,9 @@ export const localCopyAdapter = (
    * `kushi sync --watch`). Coming back to Kushi syncs at once.
    */
   const look = async (settle: boolean) => {
-    if (running !== undefined || looking !== undefined || lastLocal === undefined) return;
+    if (stopped || running !== undefined || looking !== undefined || lastLocal === undefined) {
+      return;
+    }
     let seen: string | undefined;
     // Listing saves the hash cache into the folder: it runs under the same
     // lock as a sync, so no other writer sees the folder mid-write.
@@ -597,7 +610,10 @@ export const localCopyAdapter = (
       if (written._tag === "Err") return written;
       fromServer.set(path, written.value.version);
       schedule(syncDelay);
-      return ok<FileVersion>({ token: written.value.version });
+      return ok<WrittenVersion>({
+        token: written.value.version,
+        ...withModifiedAt(written.value.modifiedAt),
+      });
     },
     createNote: async (path, text, createOptions) => {
       const of = createOptions?.conflictOf;
@@ -633,7 +649,13 @@ export const localCopyAdapter = (
       following?.();
       following = undefined;
       await running;
-      const done = await stop(access);
+      // Under the lock, so a look or a report going on ends before
+      // `.kushi/local/` is deleted, and cannot write it back after.
+      const done = await exclusively(async () => {
+        const result = await stop(access);
+        if (result._tag === "Ok") detached = EMPTY_LOCAL_SYNC_STATE;
+        return result;
+      });
       if (done._tag === "Err") {
         stopped = false;
         schedule(0);

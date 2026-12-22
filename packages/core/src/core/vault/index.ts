@@ -47,6 +47,7 @@ export {
   type ReadVersionError,
   type RemoveEmptyFolderError,
   isDotEntry,
+  isInDotEntry,
   sameVersion,
   type Vault,
   VaultAccessFailed,
@@ -54,6 +55,7 @@ export {
   type VaultFile,
   type VaultFolder,
   type WriteNoteError,
+  type WrittenVersion,
 } from "./vault.ts";
 export {
   type FolderMove,

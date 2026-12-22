@@ -241,7 +241,7 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       const written = unwrap(await vault.writeNote(path, text, read.version));
       const again = unwrap(await vault.readNote(path));
       expect(again.text).toBe(text);
-      expect(again.version).toEqual(written);
+      expect(again.version.token).toBe(written.token);
     });
 
     test("writes again with the version the last write gave", async () => {
@@ -284,7 +284,7 @@ export const describeVaultContract = (open: (seed: VaultSeed) => Promise<Vault>)
       const created = unwrap(await vault.createNote(path, "\uFEFF第一行\r\n沒有結尾換行"));
       const read = unwrap(await vault.readNote(path));
       expect(read.text).toBe("\uFEFF第一行\r\n沒有結尾換行");
-      expect(read.version).toEqual(created);
+      expect(read.version.token).toBe(created.token);
     });
 
     test.each([

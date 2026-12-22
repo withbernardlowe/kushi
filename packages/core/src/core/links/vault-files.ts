@@ -2,6 +2,7 @@ import {
   compareNames,
   isNote,
   isDotEntry,
+  isInDotEntry,
   matchKey,
   nameOf,
   type NotePath,
@@ -98,9 +99,7 @@ export const vaultFilesOf = (tree: readonly VaultEntry[]): VaultFiles =>
  * `vaultFilesOf` leaves it out of a tree.
  */
 export const vaultFilesOfPaths = (paths: readonly NotePath[]): VaultFiles =>
-  filesOfTargets(
-    paths.filter((path) => !path.split("/").some(isDotEntry)).map((path) => targetAt(path)),
-  );
+  filesOfTargets(paths.filter((path) => !isInDotEntry(path)).map((path) => targetAt(path)));
 
 /**
  * The files of a vault once each file `moves` names (old path → new path)
