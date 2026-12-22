@@ -6,7 +6,14 @@ import { VaultAccessFailed, type VaultEntry } from "@kushi/core/core/vault/index
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
-import { platform } from "../editor/view/index.ts";
+import {
+  askToDelete,
+  deleteEntry,
+  dialog,
+  dialogButton,
+  focusedRow,
+  pressDelete,
+} from "./delete-testing.ts";
 import { addressOf, paletteRows, renderApp, showFileTreeIn, unmountApps } from "./testing.tsx";
 
 // These tests work in the file tree, which the sidebar shows once chosen.
@@ -65,35 +72,13 @@ const beforeMoving = (vault: MemoryVault, path: string, act: () => void): Memory
 };
 
 const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
-const dialog = () => page.getByRole("dialog");
-const button = (name: string) => dialog().getByRole("button", { name, exact: true });
 const linksText = () => dialog().getByRole("status").query()?.textContent ?? "";
 const listedLinks = () =>
   Array.from(document.querySelectorAll("dialog [role=status] li"), (item) => item.textContent);
-const focusedRow = () => {
-  const element = document.activeElement;
-  return element instanceof HTMLElement ? element.dataset["entryPath"] : undefined;
-};
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const noticeText = () =>
   Array.from(document.querySelectorAll(".notice-text"), (text) => text.textContent).join("");
-
-/** Opens the dialog for the folder named `name`, from its menu. */
-const askToDelete = async (name: string) => {
-  await userEvent.click(row(name), { button: "right" });
-  await userEvent.click(page.getByRole("menuitem", { name: /^刪除/u }));
-  await expect.element(dialog()).toBeVisible();
-};
-
-const deleteFolder = async (name: string) => {
-  await askToDelete(name);
-  await userEvent.click(button("刪除"));
-};
-
-/** Delete, or ⌘⌫ on Apple platforms. */
-const pressDelete = () =>
-  userEvent.keyboard(platform() === "apple" ? "{Meta>}{Backspace}{/Meta}" : "{Delete}");
 
 describe("asking before a folder is deleted", () => {
   test.each([
@@ -115,7 +100,7 @@ describe("asking before a folder is deleted", () => {
       .element(page.getByRole("dialog", { name: "刪除目錄「專案」和裡面的 3 個檔案？" }))
       .toBeVisible();
     await expect.element(dialog()).toHaveAccessibleDescription(/^會移到筆記庫的 \.trash 目錄。/u);
-    await userEvent.click(button("取消"));
+    await userEvent.click(dialogButton("取消"));
     await expect.poll(focusedRow).toBe("專案");
     expect(await paths(vault)).toEqual(before);
   });
@@ -130,7 +115,7 @@ describe("asking before a folder is deleted", () => {
   test("with none outside it, no warning is shown", async () => {
     await renderApp("/", ready(notes()));
     await askToDelete("專案二");
-    await expect.element(button("刪除")).toBeEnabled();
+    await expect.element(dialogButton("刪除")).toBeEnabled();
     expect(linksText()).toBe("目錄外沒有筆記連到裡面的檔案。");
     expect(document.querySelector(".dialog-warning")).toBeNull();
   });
@@ -155,7 +140,7 @@ describe("deleting a folder", () => {
     await renderApp("/", ready(vault));
     await userEvent.click(row("專案"));
     await expect.element(row("計畫.md")).toBeVisible();
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(await paths(vault)).toEqual(WITHOUT_PROJECT);
     expect(vault.textOf(".trash/專案/計畫.md")).toBe("# 計畫\r\n沒有結尾換行");
@@ -173,7 +158,7 @@ describe("deleting a folder", () => {
     await renderApp("/", ready(vault));
     await askToDelete("空的");
     await expect.element(page.getByRole("dialog", { name: "刪除目錄「空的」？" })).toBeVisible();
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(() => paths(vault)).toEqual([]);
   });
 
@@ -181,7 +166,7 @@ describe("deleting a folder", () => {
     const vault = notes();
     vault.writeOutside(".trash/專案/計畫.md", "更早刪的");
     await renderApp("/", ready(vault));
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(vault.textOf(".trash/專案/計畫.md")).toBe("更早刪的");
     expect(vault.textOf(".trash/專案/計畫 2.md")).toBe("# 計畫\r\n沒有結尾換行");
@@ -196,7 +181,7 @@ describe("a folder changed outside Kushi", () => {
     vault.writeOutside("專案/新目錄/新的.md", "剛加的");
     vault.deleteOutside("專案/計畫.md");
     vault.writeOutside("計畫.md", "搬出來的");
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(await paths(vault)).toEqual([...WITHOUT_PROJECT, "計畫.md"].toSorted());
     expect(vault.textOf(".trash/專案/新目錄/新的.md")).toBe("剛加的");
@@ -209,7 +194,7 @@ describe("a folder changed outside Kushi", () => {
       vault.deleteOutside("專案/計畫.md"),
     );
     await renderApp("/", ready(changing));
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(await paths(vault)).toEqual(WITHOUT_PROJECT);
   });
@@ -220,7 +205,7 @@ describe("a folder changed outside Kushi", () => {
     await askToDelete("專案二");
     vault.deleteOutside("專案二/別的.md");
     vault.writeOutside("改名後/別的.md", "# 別的\n");
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toContain("「專案二」已經不在原來的位置，沒有刪除。");
     expect(vault.textOf("改名後/別的.md")).toBe("# 別的\n");
     await expect.element(row("改名後")).toBeVisible();
@@ -233,7 +218,7 @@ describe("a folder changed outside Kushi", () => {
       vault.writeOutside("專案/草稿/剛放的.md", "剛放的"),
     );
     await renderApp("/", ready(changing));
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect
       .poll(noticeText)
       .toContain("「專案」只刪了一部分：裡面還有 Kushi 沒列出或剛放進去的檔案。");
@@ -248,14 +233,14 @@ describe("a folder changed outside Kushi", () => {
     const vault = notes();
     vault.writeOutside("專案二/.DS_Store", "");
     await renderApp("/", ready(vault));
-    await deleteFolder("專案二");
+    await deleteEntry("專案二");
     await expect
       .poll(noticeText)
       .toContain("「專案二」只刪了一部分：裡面還有 Kushi 沒列出或剛放進去的檔案。");
     expect(vault.textOf(".trash/專案二/別的.md")).toBe("# 別的\n");
     expect(vault.textOf("專案二/.DS_Store")).toBe("");
     // Nothing of it goes this time.
-    await deleteFolder("專案二");
+    await deleteEntry("專案二");
     await expect
       .poll(noticeText)
       .toContain("「專案二」沒有刪除：裡面還有 Kushi 沒列出或剛放進去的檔案。");
@@ -273,7 +258,7 @@ describe("a folder's delete that fails", () => {
   test("stops at the file refused and names it, those gone before staying in .trash/", async () => {
     const vault = notes();
     await renderApp("/", ready(refusing(vault, "專案/草稿/第一版.md")));
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toContain("「專案」只刪了一部分：「第一版」刪不掉。");
     expect(vault.sizeOf(".trash/專案/附件/咖啡豆.png")).toBe(PICTURE.length);
     expect(vault.textOf("專案/草稿/第一版.md")).toBeDefined();
@@ -284,7 +269,7 @@ describe("a folder's delete that fails", () => {
   test("at the first file, says nothing was deleted", async () => {
     const vault = notes();
     await renderApp("/", ready(refusing(vault, "專案/附件/咖啡豆.png")));
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toContain("「專案」沒有刪除：「咖啡豆.png」刪不掉。");
   });
 
@@ -299,7 +284,7 @@ describe("a folder's delete that fails", () => {
     await renderApp("/", ready(unlisted));
     await askToDelete("專案");
     refuse = true;
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toContain("「專案」沒有刪除。");
     expect(vault.textOf("專案/計畫.md")).toBeDefined();
   });
@@ -319,7 +304,7 @@ describe("deleting the folder the open note is in", () => {
   test("saves it first, and leaves the main area empty, its notes not in the recent notes", async () => {
     const vault = notes();
     const { router } = await typeInOpenNote(vault);
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(vault.textOf(".trash/專案/計畫.md")).toBe("# 新計畫\r\n沒有結尾換行");
     expect(await paths(vault)).toEqual(WITHOUT_PROJECT);
@@ -338,7 +323,7 @@ describe("deleting the folder the open note is in", () => {
     };
     const { router } = await typeInOpenNote(unwritable);
     const before = await paths(vault);
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toContain("「專案」沒有刪除：「計畫」還有沒存進去的修改。");
     expect(await paths(vault)).toEqual(before);
     expect(addressOf(router)).toBe("/n/專案/計畫.md");
@@ -351,7 +336,7 @@ describe("deleting the folder the open note is in", () => {
     await expect.poll(editorText).toContain("# 計畫");
     await askToDelete("專案");
     vault.deleteOutside("專案/計畫.md");
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     await expect.poll(() => addressOf(router)).toBe("/");
   });
@@ -359,7 +344,7 @@ describe("deleting the folder the open note is in", () => {
   test("a note open in another folder stays open", async () => {
     const { router } = await renderApp("/n/專案二/別的.md", ready(notes()));
     await expect.poll(editorText).toContain("# 別的");
-    await deleteFolder("專案");
+    await deleteEntry("專案");
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(addressOf(router)).toBe("/n/專案二/別的.md");
   });

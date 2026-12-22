@@ -276,10 +276,11 @@ const NOTHING_LISTED: readonly VaultEntry[] = [];
  * is renamed in place, from F2 or its menu (右鍵選單), and moved to another
  * folder from its menu (搬移到…), a folder with everything in it and
  * staying open if it was. Either is deleted from its menu or with Delete
- * (⌘⌫ on Apple platforms), once confirmed, a folder with everything in it. A folder is made from the menu of a folder or
- * of the blank space (新增目錄), named in place first. It shows the vault as last
- * listed (`VaultListing`), with the `folders` open that the shell keeps
- * while the note list shows instead (`useExpandedFolders`).
+ * (⌘⌫ on Apple platforms), once confirmed, a folder with everything in it.
+ * A folder is made from the menu of a folder or of the blank space
+ * (新增目錄), named in place first. It shows the vault as last listed
+ * (`VaultListing`), with the `folders` open that the shell keeps while the
+ * note list shows instead (`useExpandedFolders`).
  */
 export const FileTree = (props: { readonly folders: ExpandedFolders }) => {
   const { expanded, toggle, expand, moved: foldersMoved } = props.folders;

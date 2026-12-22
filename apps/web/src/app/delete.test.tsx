@@ -7,6 +7,16 @@ import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { platform } from "../editor/view/index.ts";
 import {
+  askToDelete,
+  deleteEntry,
+  deleteItem,
+  dialog,
+  dialogButton,
+  focusedRow,
+  openMenu,
+  pressDelete,
+} from "./delete-testing.ts";
+import {
   addressOf,
   asksToConfirmLeaving,
   paletteRows,
@@ -42,41 +52,10 @@ const notes = () =>
 const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
 const rowNames = () =>
   Array.from(document.querySelectorAll("[role=treeitem]"), (element) => element.textContent);
-const dialog = () => page.getByRole("dialog");
-const button = (name: string) => dialog().getByRole("button", { name, exact: true });
-
-/** The path of the focused row of the file tree. */
-const focusedRow = () => {
-  const element = document.activeElement;
-  return element instanceof HTMLElement ? element.dataset["entryPath"] : undefined;
-};
 const editorText = () =>
   Array.from(document.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
 const noticeText = () =>
   Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("");
-
-/** Opens the menu (右鍵選單) of the row named `name`. */
-const openMenu = (name: string) =>
-  // Forced: a file that is not a note is aria-disabled, which Playwright takes for not clickable.
-  userEvent.click(row(name), { button: "right", force: true });
-
-const deleteItem = () => page.getByRole("menuitem", { name: /^刪除/u });
-
-/** Opens the dialog for the row named `name`, from its menu. */
-const askToDelete = async (name: string) => {
-  await openMenu(name);
-  await userEvent.click(deleteItem());
-  await expect.element(dialog()).toBeVisible();
-};
-
-const deleteFile = async (name: string) => {
-  await askToDelete(name);
-  await userEvent.click(button("刪除"));
-};
-
-/** Delete, or ⌘⌫ on Apple platforms. */
-const pressDelete = () =>
-  userEvent.keyboard(platform() === "apple" ? "{Meta>}{Backspace}{/Meta}" : "{Delete}");
 
 describe("asking before a file is deleted", () => {
   test("刪除 is last in a file's menu, in the danger colour, and asks first", async () => {
@@ -103,7 +82,7 @@ describe("asking before a file is deleted", () => {
 
   test.each([
     ["Esc", () => userEvent.keyboard("{Escape}")],
-    ["取消", () => userEvent.click(button("取消"))],
+    ["取消", () => userEvent.click(dialogButton("取消"))],
   ])("%s changes nothing, focus back on the row", async (_, close) => {
     const vault = notes();
     await renderApp("/", ready(vault));
@@ -121,7 +100,7 @@ describe("deleting a file", () => {
   test("moves it into .trash/ as it is, off the tree, links to it left alone, and says so", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await deleteFile("想法.md");
+    await deleteEntry("想法.md");
     await expect.poll(noticeText).toBe("已把「想法」移到 .trash。");
     expect(vault.textOf(".trash/想法.md")).toBe("# 想法\r\n沒有結尾換行");
     expect(vault.textOf("想法.md")).toBeUndefined();
@@ -129,7 +108,7 @@ describe("deleting a file", () => {
     expect(rowNames()).toEqual(["日記", "附件", "讀書.md"]);
     // Focus stays in the tree, on the next row or, with none, the one before.
     await expect.poll(focusedRow).toBe("讀書.md");
-    await deleteFile("讀書.md");
+    await deleteEntry("讀書.md");
     await expect.poll(focusedRow).toBe("附件");
   });
 
@@ -137,7 +116,7 @@ describe("deleting a file", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     await userEvent.click(row("附件"));
-    await deleteFile("咖啡豆.png");
+    await deleteEntry("咖啡豆.png");
     await expect.poll(noticeText).toBe("已把「咖啡豆.png」移到 .trash。");
     const kept = await vault.readBytes(notePath(".trash/附件/咖啡豆.png"));
     expect(kept._tag === "Ok" && kept.value).toEqual(PICTURE);
@@ -151,7 +130,7 @@ describe("deleting a file", () => {
     await askToDelete("想法.md");
     // Made outside Kushi while the dialog was open.
     vault.writeOutside(".trash/想法 2.md", "剛刪的");
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(() => vault.textOf(".trash/想法 3.md")).toBe("# 想法\r\n沒有結尾換行");
     expect(vault.textOf(".trash/想法.md")).toBe("更早刪的");
     expect(vault.textOf(".trash/想法 2.md")).toBe("剛刪的");
@@ -159,7 +138,7 @@ describe("deleting a file", () => {
 
   test("the note list no longer lists it", async () => {
     await renderApp("/", ready(notes()));
-    await deleteFile("想法.md");
+    await deleteEntry("想法.md");
     await expect.poll(noticeText).toContain("已把「想法」");
     await userEvent.click(page.getByRole("button", { name: "最近修改" }));
     const noteList = page.getByRole("navigation", { name: "筆記清單" });
@@ -183,7 +162,7 @@ describe("deleting the open note", () => {
   test("saves it first, and leaves the main area empty, the note not in the recent notes", async () => {
     const vault = notes();
     const { router } = await typeInOpenNote(vault);
-    await deleteFile("想法.md");
+    await deleteEntry("想法.md");
     await expect.poll(() => vault.textOf(".trash/想法.md")).toBe("# 新想法\r\n沒有結尾換行");
     await expect.poll(() => addressOf(router)).toBe("/");
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
@@ -202,7 +181,7 @@ describe("deleting the open note", () => {
     const { router } = await typeInOpenNote(vault);
     // As when permission to write notes is taken back.
     vault.failWrites(true);
-    await deleteFile("想法.md");
+    await deleteEntry("想法.md");
     await expect.poll(noticeText).toContain("「想法」還有沒存進去的修改，沒有刪除。");
     expect(addressOf(router)).toBe("/n/想法.md");
     expect(editorText()).toContain("# 新想法");
@@ -214,7 +193,7 @@ describe("deleting the open note", () => {
   test("deleting another file leaves it open", async () => {
     const vault = notes();
     const { router } = await typeInOpenNote(vault);
-    await deleteFile("讀書.md");
+    await deleteEntry("讀書.md");
     await expect.poll(noticeText).toContain("已把「讀書」移到 .trash。");
     expect(addressOf(router)).toBe("/n/想法.md");
     expect(editorText()).toContain("# 新想法");
@@ -237,7 +216,7 @@ describe("a delete that fails", () => {
     await askToDelete("想法.md");
     act(vault);
     const renamed = vault.textOf("點子.md");
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toContain("「想法」已經不在原來的位置，沒有刪除。");
     expect(vault.textOf(".trash/想法.md")).toBeUndefined();
     expect(vault.textOf("點子.md")).toBe(renamed);
@@ -251,7 +230,7 @@ describe("a delete that fails", () => {
     await renderApp("/", ready(vault));
     await askToDelete("想法.md");
     vault.changeBeforeNextWrite("想法.md", "外面改的");
-    await userEvent.click(button("刪除"));
+    await userEvent.click(dialogButton("刪除"));
     await expect.poll(() => vault.textOf(".trash/想法.md")).toBe("外面改的");
   });
 
@@ -259,7 +238,7 @@ describe("a delete that fails", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     vault.failWrites(true);
-    await deleteFile("想法.md");
+    await deleteEntry("想法.md");
     await expect.poll(noticeText).toContain("「想法」沒有刪除。");
     expect(vault.textOf("想法.md")).toBe("# 想法\r\n沒有結尾換行");
     expect(focusedRow()).toBe("想法.md");
