@@ -227,10 +227,16 @@ describe("the time shown", () => {
     expect(timeOf(new Date(2026, 0, 1, 0, 0))).toBe("1/1");
   });
 
-  test("is the year and month for the years before, the past 7 days included", () => {
+  test("is the month and day all through the past 7 days, those of last year included", () => {
+    const now = new Date(2027, 0, 3, 9, 0);
+    expect(timeOf(new Date(2026, 11, 28), now)).toBe("12/28");
+    expect(timeOf(new Date(2026, 11, 27, 0, 0), now)).toBe("12/27");
+    expect(timeOf(new Date(2026, 11, 26, 23, 59), now)).toBe("2026/12");
+  });
+
+  test("is the year and month for the years before", () => {
     expect(timeOf(new Date(2024, 2, 15))).toBe("2024/3");
     expect(timeOf(new Date(2025, 11, 31, 23, 59))).toBe("2025/12");
-    expect(timeOf(new Date(2026, 11, 28), new Date(2027, 0, 3))).toBe("2026/12");
   });
 
   test("is 剛剛 for a time ahead of the clock", () => {
