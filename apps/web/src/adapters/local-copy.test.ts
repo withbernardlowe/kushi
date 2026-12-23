@@ -203,6 +203,37 @@ const breakable = async (folder: FileSystemDirectoryHandle) => {
   return { own, state };
 };
 
+/**
+ * `folder` as a tab has it, where after `slowNextSave` the next write of a.md,
+ * once begun (`saving`), ends only on `letSave`.
+ */
+const savingSlowly = async (folder: FileSystemDirectoryHandle) => {
+  const { own } = await breakable(folder);
+  const { promise: released, resolve: letSave } = Promise.withResolvers<void>();
+  const { promise: saving, resolve: begun } = Promise.withResolvers<void>();
+  let slow = false;
+  Object.defineProperty(own, "getFileHandle", {
+    value: async (name: string, options?: FileSystemGetFileOptions) => {
+      const handle = await folder.getFileHandle(name, options);
+      if (!slow || name !== "a.md") return handle;
+      Object.defineProperty(handle, "createWritable", {
+        value: async () => {
+          slow = false;
+          const writable = await (await folder.getFileHandle(name)).createWritable();
+          begun();
+          await released;
+          return writable;
+        },
+      });
+      return handle;
+    },
+  });
+  const slowNextSave = () => {
+    slow = true;
+  };
+  return { own, slowNextSave, saving, letSave };
+};
+
 /** Resolves once `vault` has synced and no sync is running. */
 const synced = (vault: RemoteVault) =>
   expect
@@ -1813,36 +1844,37 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     test("being saved in Kushi right then, both are kept", async () => {
       const { memory, server } = pushingServer({ "a.md": "甲" });
       const folder = await newFolder();
-      const { own } = await breakable(folder);
-      const { promise: letSave, resolve: go } = Promise.withResolvers<void>();
-      const { promise: saving, resolve: begun } = Promise.withResolvers<void>();
-      let slow = false;
-      // The next write of a.md, once begun, ends only when let.
-      Object.defineProperty(own, "getFileHandle", {
-        value: async (name: string, options?: FileSystemGetFileOptions) => {
-          const handle = await folder.getFileHandle(name, options);
-          if (!slow || name !== "a.md") return handle;
-          Object.defineProperty(handle, "createWritable", {
-            value: async () => {
-              slow = false;
-              const writable = await (await folder.getFileHandle(name)).createWritable();
-              begun();
-              await letSave;
-              return writable;
-            },
-          });
-          return handle;
-        },
-      });
+      const { own, slowNextSave, saving, letSave } = await savingSlowly(folder);
       const tab = await openTab(own, server);
-      slow = true;
+      slowNextSave();
       const saved = save(tab.vault, "a.md", "這裡存的");
       await saving;
 
       await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
       // Time enough for it to come down, were it not to wait for the save.
       await new Promise((resolve) => setTimeout(resolve, 300));
-      go();
+      letSave();
+      await saved;
+
+      await expect.poll(() => textsKept(folder, memory)).toEqual(both("這裡存的"));
+    });
+
+    test("being saved in Kushi while a full sync brings it down, both are kept", async () => {
+      const { memory, server, hold } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const { own, slowNextSave, saving, letSave } = await savingSlowly(folder);
+      const tab = await openTab(own, server);
+      // Not told of by a push: the full sync finds it.
+      hold();
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+      slowNextSave();
+      const saved = save(tab.vault, "a.md", "這裡存的");
+      await saving;
+
+      tab.vault.remote.retryNow?.();
+      // Time enough for it to come down, were it not to wait for the save.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      letSave();
       await saved;
 
       await expect.poll(() => textsKept(folder, memory)).toEqual(both("這裡存的"));
@@ -2339,5 +2371,70 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
 
     expect(await textOn(memory, "a.md")).toBe("二");
     expect(await pathsOn(memory)).toEqual(["a.md"]);
+  });
+
+  describe("what the server took, but no sync got to keep in the folder", () => {
+    /** A watched tab whose server, while cut off, takes deletes and new files but never answers. */
+    const openCutOff = async (files: Record<string, string>) => {
+      const pushing = pushingServer(files);
+      const { memory, server } = pushing;
+      const line = { cut: false };
+      const lost = <T>(answer: T) => (line.cut ? err(new ServerUnreachable("no answer")) : answer);
+      const folder = await newFolder();
+      const tab = await openTab(folder, {
+        ...server,
+        list: async () => lost(await server.list()),
+        create: async (...args) => lost(await server.create(...args)),
+        deleteFile: async (...args) => lost(await server.deleteFile(...args)),
+      });
+      pushing.hold();
+      line.cut = true;
+      const syncEnded = () => expect.poll(() => tab.vault.remote.syncing()).toBe(false);
+      const move = async (from: string, to: string) => {
+        const version = await tab.vault.readVersion(notePath(from));
+        if (version._tag === "Err") return panic(`${from} is not in the folder`);
+        return tab.vault.moveFile(notePath(from), notePath(to), version.value);
+      };
+      return { ...pushing, memory, folder, tab, line, syncEnded, move };
+    };
+    /** How the tab, in reach of the server again, comes upon what the server took. */
+    const finds = [["by a full sync"], ["by the server's push"]] as const;
+
+    test.each(finds)("a note deleted and put back stays, found %s", async (how) => {
+      const { memory, folder, tab, line, release, syncEnded, move } = await openCutOff({
+        "a.md": "甲",
+        "b.md": "乙",
+      });
+      await moveToTrash(tab.vault, notePath("b.md"));
+      await expect.poll(() => pathsOn(memory)).toEqual(["a.md"]);
+      await syncEnded();
+      await move(".trash/b.md", "b.md");
+      await syncEnded();
+
+      line.cut = false;
+      if (how === "by the server's push") release();
+      else tab.vault.remote.retryNow?.();
+      await idle(folder, tab);
+
+      expect(await inFolder(folder, "b.md")).toBe("乙");
+      expect(await filesOn(memory)).toEqual({ "a.md": "甲", "b.md": "乙" });
+    });
+
+    test.each(finds)("a note made and deleted does not come back, found %s", async (how) => {
+      const { memory, folder, tab, line, release, syncEnded } = await openCutOff({ "a.md": "甲" });
+      await tab.vault.createNote(notePath("b.md"), "乙");
+      await expect.poll(() => pathsOn(memory)).toEqual(["a.md", "b.md"]);
+      await syncEnded();
+      await moveToTrash(tab.vault, notePath("b.md"));
+      await syncEnded();
+
+      line.cut = false;
+      if (how === "by the server's push") release();
+      else tab.vault.remote.retryNow?.();
+      await idle(folder, tab);
+
+      expect(await inFolder(folder, "b.md")).toBe("FileNotFound");
+      expect(await filesOn(memory)).toEqual({ "a.md": "甲" });
+    });
   });
 });

@@ -21,9 +21,11 @@ import {
   type MirrorReport,
   pruneExcludedOnServer,
   type SkippedPath,
+  settleSent,
   syncMirror,
   type UnsyncedFile,
 } from "@kushi/core/sync/mirror.ts";
+import { noSentChanges } from "@kushi/core/sync/sent-changes.ts";
 import { nextRetryDelay } from "@kushi/core/sync/retry-delay.ts";
 import { followChanges } from "@kushi/core/sync/follow-changes.ts";
 import type { LocalFolder } from "@kushi/core/sync/local-folder.ts";
@@ -384,6 +386,7 @@ const syncFolder = (
   gen(async function* () {
     const { binding, vault, local, ...opened } = yield* await open(deps, folder);
     let state = opened.state;
+    const sent = noSentChanges();
 
     const once = (): AsyncResult<MirrorReport, CliError> =>
       gen(async function* () {
@@ -395,6 +398,7 @@ const syncFolder = (
             now: deps.now,
             reports: state.reports,
             unsentConflictCopies: state.unsentConflictCopies,
+            sent,
             folderName: basename(resolve(folder)),
             ...(deps.limits === undefined ? {} : { limits: deps.limits }),
           }),
@@ -409,6 +413,7 @@ const syncFolder = (
           modifiedAt: done.modifiedAt,
         };
         yield* await deps.store.saveState(folder, state);
+        settleSent(sent, done);
         report(deps, done);
         return done;
       });

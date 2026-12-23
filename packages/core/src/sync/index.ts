@@ -58,6 +58,7 @@ export {
   type MirrorOptions,
   type MirrorReport,
   pruneExcludedOnServer,
+  settleSent,
   type ServerFile,
   type SkippedPath,
   type SkipReason,
@@ -66,6 +67,7 @@ export {
   type UnsyncedReason,
 } from "./mirror.ts";
 export { type ChangesReceived, receiveChanges, type ReceiveOptions } from "./receive-changes.ts";
+export { forgetSent, noSentChanges, type SentChanges } from "./sent-changes.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
 export {
   type FilesSynced,

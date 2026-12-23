@@ -51,6 +51,7 @@ import type {
   Written,
 } from "./protocol.ts";
 import { sendReports } from "./reports.ts";
+import { noSentChanges, notingSent, type SentChanges } from "./sent-changes.ts";
 
 /** Why the single-file sync leaves a file to the full sync. */
 export type FullSyncReason =
@@ -85,6 +86,8 @@ export type FullSyncReason =
   // Only when receiving (`receiveChanges`):
   /** A change that is not of one file: a move, or a folder's. */
   | "otherChange"
+  /** This device sent a change of the file that the sync state does not hold. */
+  | "sentBefore"
   /** The folder no longer holds what both sides held: changed on both sides. */
   | "changedHere"
   /** This device cannot hold a file by that name. */
@@ -117,6 +120,8 @@ export type SyncFilesOptions = {
   readonly deleted: ReadonlyMap<string, NotePath>;
   /** The size limits a file is held to before it is sent; every deployment's by default. */
   readonly limits?: SizeLimits;
+  /** Where to note what this sends, for the next full sync, until the state is kept. */
+  readonly sent?: SentChanges;
 };
 
 /** What a single-file sync did, whether it got through every path or not. */
@@ -321,7 +326,8 @@ export const withReportsSent = async (
  * too, are told again to whoever follows from it, and known by content.
  */
 export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced> => {
-  const { local, remote } = options;
+  const { local } = options;
+  const remote = notingSent(options.remote, options.sent ?? noSentChanges());
   let state = options.state;
   const sent: ServerFile[] = [];
   const deleted: NotePath[] = [];
