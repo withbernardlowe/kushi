@@ -55,6 +55,14 @@ import { inPhoneLayout } from "../shell/phone-layout.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { typingArea } from "../shell/typing-area.ts";
 import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
+import {
+  failureOf,
+  fileAt,
+  type Operation,
+  type Recorder,
+} from "@kushi/core/sync/diagnostics/index.ts";
+import { remoteOf } from "../../adapters/remote-vault.ts";
+import { recordingSave, sizeFor, useRecorder } from "../vault/recording.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
 
@@ -117,6 +125,8 @@ type VaultServices = {
   readonly addOpenNote: (path: NotePath, note: OpenNote) => () => void;
   /** Focuses the note name above the editor: ↑ on the note's first row. Returns whether it did. */
   readonly focusNoteName: () => boolean;
+  /** Where each save is recorded (診斷紀錄). */
+  readonly recorder: Recorder;
 };
 
 const saveFailedKey = (path: NotePath) => `save-failed:${path}`;
@@ -200,11 +210,12 @@ const catchUpCopy = async (
   vault: Vault,
   copy: SavedNote,
   textNow: () => string,
-  clock: Clock,
+  { clock, recorder }: Pick<VaultServices, "clock" | "recorder">,
 ): AsyncResult<SavedNote, SaveError> => {
+  const save = recordingSave(recorder, saveNote);
   let inCopy = copy;
   while (textNow() !== inCopy.text) {
-    const updated = await saveNote(vault, inCopy, textNow(), clock.now());
+    const updated = await save(vault, inCopy, textNow(), clock.now());
     if (updated._tag === "Err") return updated;
     // The copy changed outside too: what was typed is in a copy of it now.
     inCopy = match(updated.value, {
@@ -247,6 +258,7 @@ const editAndSave = (
     openNotes,
     addOpenNote,
     focusNoteName,
+    recorder,
   }: VaultServices,
 ): (() => void) => {
   /** Where the note's file is: where it was opened, until Kushi moves it (`OpenNote.movedTo`). */
@@ -404,7 +416,7 @@ const editAndSave = (
 
   /** Both versions are kept: show the outside one, and say where Kushi's went. */
   const keptBoth = async (outside: SavedNote, copy: SavedNote): Promise<boolean> =>
-    match(await catchUpCopy(vault, copy, textNow, clock), {
+    match(await catchUpCopy(vault, copy, textNow, { clock, recorder }), {
       Ok: ({ value: inCopy }) => {
         saved = outside;
         if (closedWith === undefined) showInstead(outside.text);
@@ -418,7 +430,7 @@ const editAndSave = (
 
   /** Writes the editor's text to the file, or puts the file back (存回原處). */
   const write = async (puttingBack: boolean): Promise<boolean> => {
-    const save = puttingBack ? restoreNote : saveNote;
+    const save = recordingSave(recorder, puttingBack ? restoreNote : saveNote, puttingBack);
     return match(await save(vault, saved, textNow(), clock.now()), {
       Ok: ({ value }) => {
         notices.dismiss(saveFailedKey(path));
@@ -539,7 +551,12 @@ const editAndSave = (
 };
 
 /** The editor on a note, saving as it is edited; another note needs a new key. */
-const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile }) => {
+const NoteEditor = (props: {
+  readonly path: NotePath;
+  readonly file: NoteFile;
+  /** Called once the note can be typed in. */
+  readonly onShown: () => void;
+}) => {
   const host = useRef<HTMLDivElement>(null);
   const name = useRef<NoteNameHandle>(null);
   const vault = useVault();
@@ -548,10 +565,11 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
   const listing = useVaultListing();
   const comingBack = useComingBack();
   const router = useRouter();
-  const { path, file } = props;
+  const recorder = useRecorder();
+  const { path, file, onShown } = props;
   useEffect(() => {
     if (host.current === null) return undefined;
-    return editAndSave(
+    const close = editAndSave(
       host.current,
       { vault, path, file },
       {
@@ -568,9 +586,25 @@ const NoteEditor = (props: { readonly path: NotePath; readonly file: NoteFile })
         openNotes,
         addOpenNote: openNotes.add,
         focusNoteName: () => name.current?.focusAtEnd() ?? false,
+        recorder,
       },
     );
-  }, [vault, path, file, autosaves, clock, openNotes, notices, listing, comingBack, router]);
+    onShown();
+    return close;
+  }, [
+    vault,
+    path,
+    file,
+    autosaves,
+    clock,
+    openNotes,
+    notices,
+    listing,
+    comingBack,
+    router,
+    recorder,
+    onShown,
+  ]);
   return (
     <>
       <NoteName ref={name} path={path} />
@@ -598,10 +632,18 @@ const noteToOpen = (raw: string): Result<NotePath, InvalidNotePath | NotANote> =
  * before them, a note no longer there that Kushi moved is read where it is
  * now (`moved`); a computer says it is not there.
  */
-const openNote = (vault: Vault, autosaves: AutosaveGroup, moves: Moves, raw: string) =>
+const openNote = (
+  vault: Vault,
+  autosaves: AutosaveGroup,
+  moves: Moves,
+  raw: string,
+  operation: Operation<"NoteOpened">,
+) =>
   gen(async function* () {
     const path = yield* noteToOpen(raw);
+    operation.step("save");
     await autosaves.flush();
+    operation.step("read");
     const read = await vault.readNote(path);
     if (read._tag === "Err" && read.error._tag === "FileNotFound" && inPhoneLayout()) {
       for (const place of moves.placesOf(path)) {
@@ -614,7 +656,12 @@ const openNote = (vault: Vault, autosaves: AutosaveGroup, moves: Moves, raw: str
 
 type Loaded =
   | { readonly _tag: "Loading" }
-  | { readonly _tag: "Opened"; readonly path: NotePath; readonly file: NoteFile }
+  | {
+      readonly _tag: "Opened";
+      readonly path: NotePath;
+      readonly file: NoteFile;
+      readonly onShown: () => void;
+    }
   | { readonly _tag: "NotFound" }
   | { readonly _tag: "Unreadable" };
 
@@ -656,6 +703,8 @@ const NotePage = () => {
   const moves = useMoves();
   const router = useRouter();
   const remote = useRemoteStatus(vault);
+  const recorder = useRecorder();
+  const { startup } = Route.useRouteContext();
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
     raw,
@@ -664,9 +713,20 @@ const NotePage = () => {
 
   useEffect(() => {
     let live = true;
-    void openNote(vault, autosaves, moves, raw).then((read) => {
+    startup.noteOpening(raw);
+    const status = remoteOf(vault);
+    const operation = recorder.start("NoteOpened");
+    const named = noteToOpen(raw);
+    /** Where the note is, for what is recorded; nothing when the address names none. */
+    const at = named._tag === "Ok" ? { path: fileAt(named.value) } : {};
+    void openNote(vault, autosaves, moves, raw, operation).then((read) => {
       if (!live) return;
+      if (read._tag === "Err") {
+        operation.end({ outcome: "failed", ...at, ...failureOf(read.error) });
+        startup.noteShown(false);
+      }
       if (read._tag === "Ok" && read.value.moved) {
+        operation.end({ outcome: "moved", ...at });
         // Its own address opens it.
         void router.navigate({
           to: "/n/$",
@@ -675,8 +735,21 @@ const NotePage = () => {
         });
         return;
       }
+      operation.step("render");
       const state = match(read, {
-        Ok: ({ value }): Loaded => ({ _tag: "Opened", ...value }),
+        Ok: ({ value: { path, file } }): Loaded => ({
+          _tag: "Opened",
+          path,
+          file,
+          onShown: () => {
+            operation.end({
+              outcome: "opened",
+              path: fileAt(path, sizeFor(operation, file.text)),
+              from: status === undefined ? "folder" : status.noteFrom?.(file),
+            });
+            startup.noteShown(true);
+          },
+        }),
         Err: ({ error }): Loaded =>
           match(error, {
             InvalidNotePath: () => ({ _tag: "NotFound" }),
@@ -692,8 +765,10 @@ const NotePage = () => {
     });
     return () => {
       live = false;
+      // Only when it was not there yet: an operation ends once.
+      operation.end({ outcome: "left", ...at });
     };
-  }, [vault, autosaves, moves, router, recentNotes, raw]);
+  }, [vault, autosaves, moves, router, recentNotes, raw, recorder, startup]);
 
   // Until this path is read, show nothing rather than the previous note.
   const state = loaded.raw === raw ? loaded.state : { _tag: "Loading" as const };
@@ -701,7 +776,7 @@ const NotePage = () => {
     case "Loading":
       return null;
     case "Opened":
-      return <NoteEditor key={raw} path={state.path} file={state.file} />;
+      return <NoteEditor key={raw} path={state.path} file={state.file} onShown={state.onShown} />;
     case "NotFound": {
       const tooLarge = remote?.unsynced?.find(
         (file) => file.path === raw && file.reason._tag === "TooLarge",

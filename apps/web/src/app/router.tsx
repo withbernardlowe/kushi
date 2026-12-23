@@ -4,15 +4,17 @@ import type { VaultSource } from "../adapters/vault-source.ts";
 import { memoryThumbnailCache, type ThumbnailCache } from "../adapters/thumbnail-cache.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { routeTree } from "./routeTree.gen.ts";
+import { createStartup, type Startup } from "./startup.ts";
 import { type BackCloses, backClosesOn } from "./shell/back-closes.ts";
 import { type ListEntry, listEntryOn } from "./shell/list-entry.ts";
 
-/** What every route can reach: how the app gets its vault, where time comes from, what this device keeps, where what the app does is recorded, what the system's back closes, and the way back to the list page. */
+/** What every route can reach: how the app gets its vault, where time comes from, what this device keeps, where what the app does is recorded, how starting it goes, what the system's back closes, and the way back to the list page. */
 export type AppRouterContext = {
   readonly vaultSource: VaultSource;
   readonly clock: Clock;
   readonly thumbnailCache: ThumbnailCache;
   readonly diagnostics: Diagnostics;
+  readonly startup: Startup;
   readonly backCloses: BackCloses;
   readonly listEntry: ListEntry;
 };
@@ -43,13 +45,15 @@ export const createAppRouter = (options: {
 }) => {
   const history = options.history ?? createBrowserHistory();
   const backCloses = backClosesOn(history);
+  const diagnostics = options.diagnostics ?? noDiagnostics;
   return createRouter({
     routeTree,
     context: {
       vaultSource: options.vaultSource,
       clock: options.clock ?? browserClock,
       thumbnailCache: options.thumbnailCache ?? memoryThumbnailCache(),
-      diagnostics: options.diagnostics ?? noDiagnostics,
+      diagnostics,
+      startup: createStartup(diagnostics.recorder),
       backCloses,
       listEntry: listEntryOn(history),
     },

@@ -29,6 +29,7 @@ export {
   type ExceptionSource,
   framesOf,
 } from "./exceptions.ts";
+export { type Failure, failureOf } from "./failure.ts";
 export {
   type DiagnosticId,
   diagnosticId,
@@ -54,6 +55,7 @@ export {
   type PathKeyBody,
   REQUEST_HEADER,
 } from "./http.ts";
+export { NOTE_SOURCES } from "./kinds/note-opened.ts";
 export { API_ROUTES, MCP_TOOLS, SERVER_ROUTES, type ServerRoute } from "./kinds/server-request.ts";
 export {
   BATCH_BYTES,

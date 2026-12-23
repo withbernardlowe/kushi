@@ -28,6 +28,7 @@ import {
   isWithin,
   movedAlong,
   nameOf,
+  type NoteFile,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -1325,6 +1326,9 @@ export const localCopyAdapter = (
     return (await moved) ? movedAlong(path, from, to) : path;
   };
 
+  /** The notes read from the server, as the folder does not have them yet. */
+  const readFromServer = new WeakSet<NoteFile>();
+
   const vault: Vault = {
     ...files,
     name: options.name,
@@ -1337,9 +1341,10 @@ export const localCopyAdapter = (
           const read = await fromServerRead(path);
           if (read._tag === "Err") return read;
           const text = decodeUtf8(read.value.content);
-          return text._tag === "Ok"
-            ? ok({ text: text.value, version: { token: read.value.version } })
-            : err(new NotUtf8(path));
+          if (text._tag === "Err") return err(new NotUtf8(path));
+          const file = { text: text.value, version: { token: read.value.version } };
+          readFromServer.add(file);
+          return ok(file);
         },
       );
     },
@@ -1459,6 +1464,7 @@ export const localCopyAdapter = (
       localFolder: folder.name,
       firstSyncDone: () => !downloading,
       readInFolder: files.readBytes,
+      noteFrom: (file) => (readFromServer.has(file) ? "server" : "folder"),
       download: () => progress,
       transfer: () => transfer,
       unsynced: () => unsynced,
