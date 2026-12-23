@@ -26,7 +26,7 @@ afterEach(() => {
 
 const FILES = {
   "甲.md":
-    "見[[乙]]，或[[專案/丙#第一節|別名]]。\n沒有[[不存在]]的筆記，圖是[[圖.png]]。\n最後一行",
+    "見[[乙]]，或[[專案/丙#第一節|別名]]。\n沒有[[不存在]]的筆記，圖是[[圖.png]]。\n最後一行\n| [[乙\\|表格裡]] |\n回到[[#開頭]]",
   "乙.md": "乙的內容，再到[[丙]]。\n乙的最後一行",
   "專案/丙.md": "丙的內容\n",
   "圖.png": "",
@@ -42,13 +42,21 @@ const link = (shown: string) =>
     each.querySelector(".kushi-link-text")?.textContent?.includes(shown),
   ) ?? panic(`no link ${shown}`);
 const expanded = (shown: string) => link(shown).hasAttribute("data-expanded");
+/**
+ * Puts the caret in the note with a click. The last line is clicked before:
+ * in Firefox the click that brings the focus into a note leaves the caret on
+ * the first line, wherever it was.
+ */
+const clickInNote = async (target: Parameters<typeof userEvent.click>[0]) => {
+  await userEvent.click(text("最後一行"));
+  await userEvent.click(target);
+};
 const notice = () => page.getByRole("status", { name: "通知" });
 const commandClick = (shown: string) =>
   userEvent.click(link(shown), { modifiers: ["ControlOrMeta"] });
 
 /** Opens 甲, with time that moves only when the test says, so nothing is written by itself. */
-const openFirst = async () => {
-  const vault = createMemoryVault({ name: "筆記庫", files: FILES });
+const openFirst = async (vault = createMemoryVault({ name: "筆記庫", files: FILES })) => {
   const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
   const { router } = await renderApp("/n/甲.md", source, { clock: createManualClock() });
   await expect.element(text("最後一行")).toBeVisible();
@@ -62,14 +70,14 @@ const openFirst = async () => {
 describe("on a computer", () => {
   test("⌘/Ctrl+click opens the note the link points to, with what was typed written first", async () => {
     const { router, read } = await openFirst();
-    await userEvent.click(text("最後一行"));
+    await clickInNote(text("最後一行"));
     await userEvent.keyboard("{End}新的字");
     expect(await read("甲.md")).toBe(FILES["甲.md"]);
     await commandClick("乙");
     await expect.element(noteName("乙")).toBeVisible();
     await expect.element(text("乙的最後一行")).toBeVisible();
     expect(addressOf(router)).toBe("/n/乙.md");
-    expect(await read("甲.md")).toBe(`${FILES["甲.md"]}新的字`);
+    expect(await read("甲.md")).toBe(FILES["甲.md"].replace("最後一行", "最後一行新的字"));
   });
 
   test("a link with a path, a heading and an alias opens its note", async () => {
@@ -79,9 +87,36 @@ describe("on a computer", () => {
     expect(addressOf(router)).toBe("/n/專案/丙.md");
   });
 
+  test("a link in a table, its alias after an escaped |, opens its note", async () => {
+    const { router } = await openFirst();
+    await commandClick("表格裡");
+    await expect.element(text("乙的最後一行")).toBeVisible();
+    expect(addressOf(router)).toBe("/n/乙.md");
+  });
+
+  test("a link to a heading in the same note stays, and says nothing", async () => {
+    const { router } = await openFirst();
+    await commandClick("開頭");
+    expect(notice().element().textContent).toBe("");
+    expect(addressOf(router)).toBe("/n/甲.md");
+  });
+
+  test("before the vault's files are listed, a link says to try again, and stays", async () => {
+    const vault = createMemoryVault({ name: "筆記庫", files: FILES });
+    const { router } = await openFirst({
+      ...vault,
+      listTree: () => new Promise(() => {}),
+    });
+    await commandClick("乙");
+    await expect
+      .element(notice().getByText("還沒列完筆記庫的檔案，等一下再點一次。"))
+      .toBeVisible();
+    expect(addressOf(router)).toBe("/n/甲.md");
+  });
+
   test("a plain click only places the caret", async () => {
     const { router } = await openFirst();
-    await userEvent.click(link("乙"));
+    await clickInNote(link("乙"));
     await expect.poll(() => expanded("乙")).toBe(true);
     expect(document.activeElement).toBe(editor());
     expect(addressOf(router)).toBe("/n/甲.md");
@@ -128,7 +163,7 @@ describe("on a computer", () => {
 
   test.runIf(inChromium)("text still being composed is written too", async () => {
     const { read } = await openFirst();
-    await userEvent.click(text("最後一行"));
+    await clickInNote(text("最後一行"));
     await userEvent.keyboard("{End}");
     await cdp().send("Input.imeSetComposition", {
       text: "組字",
@@ -137,7 +172,7 @@ describe("on a computer", () => {
     });
     await commandClick("乙");
     await expect.element(text("乙的最後一行")).toBeVisible();
-    expect(await read("甲.md")).toBe(`${FILES["甲.md"]}組字`);
+    expect(await read("甲.md")).toBe(FILES["甲.md"].replace("最後一行", "最後一行組字"));
   });
 });
 

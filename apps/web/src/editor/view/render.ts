@@ -288,7 +288,7 @@ const renderSpans = (text: string, spans: readonly Span[]): Node[] => {
       element.dataset["url"] = link.url;
       element.dataset["urlEnd"] = String(link.urlEnd);
     } else {
-      element.dataset["target"] = link.target;
+      element.dataset["target"] = text.slice(link.file.from, link.file.to);
     }
     const inText = (span: Span) => span.role !== "link-mark";
     const before = group.findIndex(inText);

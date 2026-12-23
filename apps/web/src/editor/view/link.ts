@@ -11,6 +11,12 @@ import { EXPANDED_ATTRIBUTE, LINK_CLASS } from "./render.ts";
  */
 const OPENABLE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
+/** The link of the editor in `root` that `target` is in, if any. */
+const linkAt = (root: HTMLElement, target: EventTarget | null): HTMLElement | undefined => {
+  const link = target instanceof Element ? target.closest(`.${LINK_CLASS}`) : null;
+  return link instanceof HTMLElement && root.contains(link) ? link : undefined;
+};
+
 /** Opens the file an internal link names: its `target`, as written, without a heading. */
 export type OpenInternalLink = (target: string) => void;
 
@@ -26,8 +32,8 @@ export const attachLinkOpening = (
 ): (() => void) => {
   const onMouseDown = (event: MouseEvent) => {
     if (event.button !== 0 || !isCommandKeyOnly(event)) return;
-    const link = event.target instanceof Element ? event.target.closest(`.${LINK_CLASS}`) : null;
-    if (!(link instanceof HTMLElement) || !root.contains(link)) return;
+    const link = linkAt(root, event.target);
+    if (link === undefined) return;
     event.preventDefault();
     const target = link.dataset["target"];
     if (target !== undefined) {
@@ -86,8 +92,8 @@ export const attachLinkTapping = (
     if (finger === undefined || event.touches.length > 1) return;
     const at = performance.now();
     if (at - scrolledAt < SCROLLING_MS) return;
-    const link = event.target instanceof Element ? event.target.closest(`.${LINK_CLASS}`) : null;
-    if (!(link instanceof HTMLElement) || link.hasAttribute(EXPANDED_ATTRIBUTE)) return;
+    const link = linkAt(root, event.target);
+    if (link === undefined || link.hasAttribute(EXPANDED_ATTRIBUTE)) return;
     const target = link.dataset["target"];
     if (target !== undefined) tap = { target, x: finger.clientX, y: finger.clientY, at };
   };
@@ -209,10 +215,8 @@ export const attachLinkPreview = (
 
   /** The link `target` is in, when it is one in this editor that has a URL. */
   const linkOf = (target: EventTarget | null): HTMLElement | undefined => {
-    const link = target instanceof Element ? target.closest(`.${LINK_CLASS}`) : null;
-    return link instanceof HTMLElement && root.contains(link) && link.dataset["url"] !== undefined
-      ? link
-      : undefined;
+    const link = linkAt(root, target);
+    return link?.dataset["url"] === undefined ? undefined : link;
   };
 
   const onPointerOver = (event: PointerEvent) => {
