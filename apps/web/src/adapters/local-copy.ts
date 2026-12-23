@@ -750,7 +750,7 @@ export const localCopyAdapter = (
   };
 
   /** Takes in how a sync went: the connection, what it brought, and what waits. */
-  const settled = (synced: Result<Synced | "alone", MirrorError>) => {
+  const syncEnded = (synced: Result<Synced | "alone", MirrorError>) => {
     syncing = false;
     transfer = undefined;
     if (synced._tag === "Ok") {
@@ -807,7 +807,7 @@ export const localCopyAdapter = (
         again = false;
         syncing = true;
         notify();
-        settled(await takeTurn(syncChangedOnce));
+        syncEnded(await takeTurn(syncChangedOnce));
       } while (again && somethingToSync());
       running = undefined;
       lookIfOwed();
@@ -1202,7 +1202,7 @@ export const localCopyAdapter = (
       // Those begun before the rename, so the sync sends them.
       await Promise.allSettled(writing);
       const sent = await syncOnce();
-      settled(sent);
+      syncEnded(sent);
       const cannotUse = (error: MirrorError) => new VaultAccessFailed(error);
       const { report } = yield* mapError(sent, cannotUse);
       const opened = yield* mapError(
@@ -1249,7 +1249,7 @@ export const localCopyAdapter = (
         await followMove(opened, move, hash, plan, rewritten);
       }
       // Renamed already, whether this sync gets through or not.
-      settled(await syncOnce());
+      syncEnded(await syncOnce());
       return { rewritten: rewritten.map((note) => note.path) };
     });
 
