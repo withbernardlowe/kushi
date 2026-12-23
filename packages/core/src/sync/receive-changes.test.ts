@@ -1,5 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
+import type { NotePath } from "../core/vault/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
 import { err, ok, panic, type Result } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
@@ -65,6 +66,22 @@ const writeHere = async (local: MemoryLocalFolder, raw: string, text: string) =>
   unwrap(await local.write(notePath(raw), encodeUtf8(text), local.hashOf(notePath(raw))));
 const deleteHere = async (local: MemoryLocalFolder, raw: string) =>
   unwrap(await local.deleteFile(notePath(raw), local.hashOf(notePath(raw)) ?? ""));
+
+/** `local` as a disk that ignores case has it: a name finds the file spelled otherwise. */
+const foldingCase = (local: MemoryLocalFolder): MemoryLocalFolder => {
+  const at = (path: NotePath): NotePath => {
+    const lower = path.toLowerCase();
+    const there = Object.keys(local.files()).find((raw) => raw.toLowerCase() === lower);
+    return there === undefined ? path : notePath(there);
+  };
+  return {
+    ...local,
+    hashOf: (path) => local.hashOf(at(path)),
+    read: (path) => local.read(at(path)),
+    write: (path, ...rest) => local.write(at(path), ...rest),
+    deleteFile: (path, expected) => local.deleteFile(at(path), expected),
+  };
+};
 
 /** Writes `text` at `raw` on the server as another device: over the file there, or a new one. */
 const writeThere = async (remote: Remote, raw: string, text: string) => {
@@ -502,6 +519,33 @@ describe("the folder changing under it", () => {
     const full = await fullSync(world);
     expect(withoutCursor(received.state)).toEqual(withoutCursor(full.state));
   });
+
+  test.each([
+    ["not synced yet", {}],
+    ["excluded by the rules", { ".kushi/ignore": "Foo.md\n" }],
+  ])(
+    "a file here named alike but for case, %s, is not taken for the new one, though the content is the same",
+    async (_, rules) => {
+      const setUp = async () => {
+        const world = await syncedWorld({ "a.md": "甲", ...rules }, { caseSensitive: false });
+        await writeHere(world.local, "Foo.md", "一樣");
+        await writeThere(world.remote, "foo.md", "一樣");
+        return { ...world, local: foldingCase(world.local) };
+      };
+      const one = await setUp();
+      const full = await setUp();
+
+      const received = await receive(one);
+      const ended = await fullSync({ ...one, state: received.state });
+      const { state } = await fullSync(full);
+
+      expect(received).toMatchObject({ received: [], rest: { error: { reason: "changedHere" } } });
+      expect(withoutCursor(ended.state)).toEqual(withoutCursor(state));
+      expect(one.local.files()).toEqual(full.local.files());
+      expect(await onServer(one.remote)).toEqual(await onServer(full.remote));
+      expect(await onServer(one.remote)).toMatchObject({ "foo.md": "一樣" });
+    },
+  );
 
   test("those taken in before one it is not sure of are kept as synced", async () => {
     const world = await syncedWorld({ "a.md": "甲", "b.md": "乙", "c.md": "丙" });

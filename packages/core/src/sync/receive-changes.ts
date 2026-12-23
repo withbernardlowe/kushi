@@ -222,6 +222,8 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
       const { error } = written;
       if (error._tag === "LocalFolderFailed") return err(error);
       if (error._tag === "CannotHoldName") return unsure("cannotHold");
+      // It may be another file, spelled otherwise in case, that no sync state tells of.
+      if (synced === undefined && !local.caseSensitive) return unsure("changedHere");
       // Changed here too: only the same change is no conflict.
       const here = await local.read(path);
       if (here._tag === "Err" || sha256Hex(here.value) !== hash) return unsure("changedHere");
