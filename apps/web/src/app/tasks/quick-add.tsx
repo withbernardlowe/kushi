@@ -1,13 +1,13 @@
 import { type ToggleEvent, useEffect, useId, useState } from "react";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
-import { type Day, dayLabel } from "@kushi/core/core/tasks/index.ts";
+import type { Day } from "@kushi/core/core/tasks/index.ts";
 import { COMES_BACK, useBoxDialog } from "../shell/box-dialog.ts";
-import { useComposition } from "../shell/composition.ts";
 import { usePopover } from "../shell/use-popover.ts";
-import { DayChips, isOtherDay } from "./day-chips.tsx";
+import { DayChips, isOtherDay, OtherDayChip } from "./day-chips.tsx";
 import { DayField } from "./day-field.tsx";
-import { useTasks, useTaskStore } from "./task-store.ts";
-import { TasksOffNotice, tasksOffReason } from "./tasks-off-notice.tsx";
+import { NewTaskForm } from "./new-task-form.tsx";
+import type { TaskDraft } from "./new-task.tsx";
+import { useTaskStore } from "./task-store.ts";
 import { useToday } from "./use-today.ts";
 import "../styles/tasks.css";
 import "../styles/quick-add.css";
@@ -25,78 +25,36 @@ export const QuickAdd = (props: {
   readonly onClose: () => void;
 }) => {
   const store = useTaskStore();
-  const { off } = useTasks();
   const today = useToday(props.clock);
-  const [title, setTitle] = useState("");
-  const [day, setDay] = useState<Day | null>(null);
+  const [draft, setDraft] = useState<TaskDraft>({ title: "", day: null });
+  const { day } = draft;
   const { box, close, dialogProps } = useBoxDialog(true, props.onClose);
-  const { isInputMethodKey, compositionProps } = useComposition();
-  const reasonId = useId();
-  // Not said while the file is still being read: a task added then waits for it.
-  const cannot = off !== undefined && tasksOffReason(off) !== undefined ? off : undefined;
 
   // The task page may not have been opened yet, or the file changed since.
   useEffect(() => void store.read(), [store]);
 
-  const add = () => {
-    if (!store.add(title, day)) return;
-    // Not after a second: the app may be closed right after.
-    void store.flush();
-    close();
-  };
-  const choose = (chosen: Day | null) => {
-    setDay(chosen);
-    // What comes next is the title, or its Enter.
-    box.current?.focus();
-  };
-
   return (
     <dialog className="dialog quick-add" aria-label="新增任務" {...COMES_BACK} {...dialogProps}>
-      <div className="quick-add-head">
-        <span className="new-task-check" aria-hidden="true" />
-        <input
-          ref={box}
-          type="text"
-          className="new-task-box"
-          aria-label="新增任務"
-          aria-describedby={cannot === undefined ? undefined : reasonId}
-          placeholder="新增任務"
-          autoComplete="off"
-          enterKeyHint="done"
-          readOnly={cannot !== undefined}
-          value={title}
-          onChange={(event) => setTitle(event.currentTarget.value)}
-          {...compositionProps}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || isInputMethodKey(event)) return;
-            event.preventDefault();
-            add();
-          }}
-        />
-      </div>
-      {cannot === undefined ? (
-        <div className="quick-add-foot">
-          <DayChips
-            today={today}
-            day={day}
-            onChoose={(chosen) => choose(day === chosen ? null : chosen)}
-          >
-            <OtherDay today={today} day={day} onChoose={choose} />
-          </DayChips>
-          <span className="quick-add-hint">Enter 新增</span>
-        </div>
-      ) : (
-        <div id={reasonId} className="quick-add-foot">
-          <TasksOffNotice
-            off={cannot}
-            onRetry={() => {
-              // The button goes once the tasks are read.
-              box.current?.focus();
-              void store.read();
-            }}
-          />
-        </div>
-      )}
+      <NewTaskForm
+        {...{ box, draft, close }}
+        onDraft={setDraft}
+        onAdd={() => store.add(draft.title, day)}
+        headClass="quick-add-head"
+        offClass="quick-add-foot"
+      >
+        {(_add, choose) => (
+          <div className="quick-add-foot">
+            <DayChips
+              today={today}
+              day={day}
+              onChoose={(chosen) => choose(day === chosen ? null : chosen)}
+            >
+              <OtherDay today={today} day={day} onChoose={choose} />
+            </DayChips>
+            <span className="quick-add-hint">Enter 新增</span>
+          </div>
+        )}
+      </NewTaskForm>
     </dialog>
   );
 };
@@ -117,23 +75,15 @@ const OtherDay = (props: {
   const other = isOtherDay(day, today);
   return (
     <>
-      <button
-        type="button"
-        className="day-chip"
-        {...(other
-          ? { "aria-pressed": true }
-          : { "aria-haspopup": "dialog", "aria-expanded": open, popoverTarget: id })}
-        onClick={(event) => {
-          // A click made by a key counts no presses.
-          setByPointer(event.detail > 0);
-          if (!other) return;
-          // Or the button, by then 選日期… again, would open the field.
-          event.preventDefault();
-          onChoose(null);
-        }}
-      >
-        {other ? dayLabel(day, today, "open") : "選日期…"}
-      </button>
+      <OtherDayChip
+        today={today}
+        day={day}
+        onLetGo={other ? () => onChoose(null) : undefined}
+        onPick={setByPointer}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        popoverTarget={id}
+      />
       <div
         id={id}
         ref={popoverRef}

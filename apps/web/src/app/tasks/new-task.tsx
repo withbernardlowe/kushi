@@ -59,15 +59,7 @@ export const NewTask = (props: { readonly today: Day }) => {
       >
         <PlusIcon />
       </button>
-      {sheetOpen && (
-        <AddTaskSheet
-          {...typed}
-          off={off}
-          onRetry={retry}
-          opener={plus}
-          onClose={() => setSheetOpen(false)}
-        />
-      )}
+      {sheetOpen && <AddTaskSheet {...typed} opener={plus} onClose={() => setSheetOpen(false)} />}
     </>
   );
 };
