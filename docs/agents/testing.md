@@ -134,6 +134,8 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 
 這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。CI 會自動重試並把每一次不穩記到 issue 上（見下面的「CI 自動重試與記錄」）；要修的時候，這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。診斷做了兩輪還沒找到原因，就改用別的方式測同一個行為（見「兩輪診斷的上限」）。
 
+`pnpm check` 的某一步超時（每一步上限 10 分鐘，可以用環境變數 `KUSHI_CHECK_LIMIT_MINUTES` 調整）代表它卡住了，不是測試紅了：去看報告印出的、停掉時正在跑的測試檔。
+
 ### CI 自動重試與記錄
 
 - **只在 CI 重試一次。** 測試在 CI 失敗時，Vitest 會再跑它一次（`scripts/test-projects.ts`，看 `CI` 環境變數）。重試後通過，就判定為不穩，job 不紅；重試後還是失敗，就當成真的壞了，job 照樣紅。本機的 `pnpm check` 不重試，改壞的東西在本機一定看得到。效能關卡（`perf` project）不重試。

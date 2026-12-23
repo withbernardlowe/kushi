@@ -11,6 +11,14 @@ export const RESULTS_FILE = fileURLToPath(
 );
 
 /**
+ * Where the reporter keeps the test files running right now, one per line, for
+ * `pnpm check` to name them when it stops a run that is stuck.
+ */
+export const RUNNING_FILE = fileURLToPath(
+  new URL("../../.vitest/running-test-files.txt", import.meta.url),
+);
+
+/**
  * A test that failed its first try.
  *
  * - `outcome`: `flaky` when the retry passed, `failed` when it failed too, or
