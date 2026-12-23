@@ -6,7 +6,7 @@ CI 把每一次不穩（flaky test）記到標了 `flaky` 的 issue 上，累積
 
 - 名稱：`kushi weekly flaky test`
 - ID：`trig_01JLjNKHgRyHQkgdj2PHhzcs`（https://claude.ai/code/routines/trig_01JLjNKHgRyHQkgdj2PHhzcs）
-- 頻率：每週一 09:00（Asia/Taipei），model `claude-sonnet-5-5`，不掛任何 connector
+- 頻率：每週一 09:00（Asia/Taipei），model `claude-opus-5-6`，不掛任何 connector
 - 排程本身的 prompt 只有一行，指向這份文件，所以要改排程的行為，用 PR 改這份文件就好，不必動排程：
 
   ```text
