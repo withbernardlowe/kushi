@@ -166,6 +166,44 @@ describe("offline on a Kushi server", () => {
     await expect.poll(() => textOn(server, "a.md")).toBe("# 新甲\n");
   });
 
+  test("an edit made offline in one tab shows at once in another with the note open, which writes on", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const device = newDevice();
+    const textIn = (tab: HTMLElement) =>
+      Array.from(tab.querySelectorAll(".kushi-line"), (line) => line.textContent).join("\n");
+    const typeAtStart = async (tab: HTMLElement, text: string) => {
+      await userEvent.click(tab.querySelector(".kushi-editor-text") ?? panic("no editor"));
+      await userEvent.keyboard(`{ControlOrMeta>}{Home}{/ControlOrMeta}${text}`);
+    };
+    const first = await signIn(server, device, "/n/a.md");
+    const clock = createManualClock();
+    // Beside the first, in the same page: another tab as far as the vault can tell.
+    const { container } = await renderApp("/n/a.md", visit(server, device), { clock });
+    const second = { container, clock };
+    for (const tab of [first, second]) {
+      // Side by side, so both can be clicked.
+      Object.assign(tab.container.style, { height: "50vh", overflow: "hidden" });
+      await expect.poll(() => textIn(tab.container)).toBe("# 甲\n");
+    }
+    goOffline(server);
+
+    await typeAtStart(first.container, "新");
+    first.clock.advance(1000);
+    await expect.poll(() => textIn(second.container)).toBe("# 新甲\n");
+
+    goOnline(server);
+    await expect.poll(() => textOn(server, "a.md")).toBe("# 新甲\n");
+    await typeAtStart(second.container, "再");
+    second.clock.advance(1000);
+    await expect.poll(() => textOn(server, "a.md")).toBe("# 再新甲\n");
+    await expect.poll(() => textIn(first.container)).toBe("# 再新甲\n");
+    expect(noticeText()).toBe("");
+    const listed = await server.vault("日記本").list();
+    expect(listed._tag === "Ok" ? listed.value.entries.map((entry) => entry.path) : listed).toEqual(
+      expect.not.arrayContaining([expect.stringContaining("衝突")]),
+    );
+  });
+
   test("a note created offline is sent once the server can be reached again, edits and all", async () => {
     const server = fakeKushiServer({ vaults: diary });
     const device = newDevice();

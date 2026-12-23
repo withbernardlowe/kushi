@@ -26,3 +26,16 @@ export const conflictCopyName = (
   while (taken.has(named(count))) count += 1;
   return named(count);
 };
+
+/** What `conflictCopyName` puts after the note's name. */
+const COPY_MARK = /^（Kushi 衝突 \d\d-\d\d \d\d\.\d\d(?: \d+)?）$/u;
+
+/** Whether `name` is one `conflictCopyName` gives a conflict copy of the note named `noteName`, whenever made. */
+export const isConflictCopyName = (name: string, noteName: string): boolean => {
+  const base = withoutNoteExtension(noteName);
+  return (
+    name.startsWith(base) &&
+    name.endsWith(".md") &&
+    COPY_MARK.test(name.slice(base.length, -".md".length))
+  );
+};

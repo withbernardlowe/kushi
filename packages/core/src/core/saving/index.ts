@@ -10,4 +10,4 @@ export {
   restoreNote,
   saveNote,
 } from "./note-save.ts";
-export { conflictCopyName } from "./conflict-copy.ts";
+export { conflictCopyName, isConflictCopyName } from "./conflict-copy.ts";
