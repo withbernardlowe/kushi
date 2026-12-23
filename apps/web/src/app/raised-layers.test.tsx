@@ -85,6 +85,9 @@ describe("in the dark theme, what is chosen stands out from the raised paper", (
     await openVaultOf(FILES, "/n/想法.md");
     vaultMenuButton().element().focus();
     await userEvent.keyboard("{Enter}");
+    // Move by key: after a test that used the mouse, Firefox does not count the
+    // focus given by the focus() above, or passed on from it, as :focus-visible.
+    await userEvent.keyboard("{End}");
     await expect.poll(() => contrastOf("[role=menuitem]:focus")).toBeGreaterThanOrEqual(SEEN);
     await userEvent.hover(page.getByRole("menuitem", { name: "標記問題…" }));
     await expect.poll(() => contrastOf("[role=menuitem]:hover")).toBeGreaterThanOrEqual(SEEN);
