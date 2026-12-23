@@ -29,7 +29,7 @@ export class StoreFailed {
 }
 
 /** The JSON in `file`; undefined when there is no such file. */
-const readJson = async (file: string): AsyncResult<unknown, StoreFailed> => {
+export const readJson = async (file: string): AsyncResult<unknown, StoreFailed> => {
   const text = await fromPromise(readFile(file, "utf8"), (cause) => cause);
   if (text._tag === "Err") {
     return codeOf(text.error) === "ENOENT" ? ok(undefined) : err(new StoreFailed(file, text.error));
@@ -41,7 +41,7 @@ const readJson = async (file: string): AsyncResult<unknown, StoreFailed> => {
 };
 
 /** Writes `value` as JSON to `file` through a temporary file, readable by the user alone. */
-const writeJson = async (file: string, value: unknown): AsyncResult<void, StoreFailed> => {
+export const writeJson = async (file: string, value: unknown): AsyncResult<void, StoreFailed> => {
   const dir = join(file, "..");
   const made = await fromPromise(mkdir(dir, { recursive: true, mode: 0o700 }), (cause) => cause);
   if (made._tag === "Err") return err(new StoreFailed(file, made.error));

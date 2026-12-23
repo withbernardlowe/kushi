@@ -40,6 +40,7 @@ import {
   type LocalFolder,
   LocalChanged,
   LocalFolderFailed,
+  type FolderListing,
 } from "@kushi/core/sync/local-folder.ts";
 import type { ContentHash } from "@kushi/core/sync/protocol.ts";
 import { pathProblem } from "./file-names.ts";
@@ -96,6 +97,8 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     return err(new LocalFolderFailed(path, read.error));
   };
 
+  let lastListing: FolderListing | undefined;
+
   const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
     onDisk.clear();
     const entries: LocalEntry[] = [];
@@ -103,6 +106,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     const cacheText = await fromPromise(readFile(cachePath, "utf8"), () => undefined);
     const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
     const nextCache = new Map<string, HashCacheEntry>();
+    let hashed = 0;
 
     /**
      * The hash of the file at `absolutePath`, from the cache while its size
@@ -127,6 +131,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
           return codeOf(content.error.cause) === "ENOENT" ? ok(undefined) : content;
         }
         hash = hashOf(content.value);
+        hashed += 1;
       }
       nextCache.set(path, { hash, size, modified });
       return ok(hash);
@@ -160,6 +165,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     const walked = await walk("");
     if (walked._tag === "Err") return walked;
     if (!sameHashCache(cache, nextCache)) await saveCache(cachePath, nextCache);
+    lastListing = { files: nextCache.size, hashed };
     return ok(entries);
   };
 
@@ -203,6 +209,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
   return {
     caseSensitive: options.caseSensitive,
     list,
+    lastListing: () => lastListing,
     read: async (path) => {
       const read = await fromPromise(readFile(absolute(path)), (cause) => cause);
       if (read._tag === "Ok") return ok(new Uint8Array(read.value));

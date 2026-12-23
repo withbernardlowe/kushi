@@ -273,7 +273,7 @@ export const fromRequestError = (
 };
 
 /** A sync with the vault `vault` on the server at `origin` stopped. */
-export const fromMirrorError = (origin: string, error: MirrorError, vault: string) =>
+export const fromMirrorError = (origin: string, error: MirrorError, vault?: string) =>
   error._tag === "LocalFolderFailed" ? error : fromRequestError(origin, error, vault);
 
 /** Signing in to the server at `origin` failed. */
