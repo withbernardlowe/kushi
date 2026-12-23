@@ -161,6 +161,8 @@ export const FolderMenu = (props: {
             type="button"
             className="menu-item"
             role="menuitem"
+            // A screen reader tells it from a note of the same name by this.
+            aria-haspopup="menu"
             title={subfolder.name}
             onClick={() => show({ folder: subfolder.folder })}
           >

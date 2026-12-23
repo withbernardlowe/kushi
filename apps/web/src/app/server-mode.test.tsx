@@ -170,7 +170,7 @@ describe("signing in to a Kushi server", () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server);
     await expect.element(tree()).toBeVisible();
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     await expect.element(row("日記")).toBeVisible();
     expect(server.reads()).toEqual([]);
   });
@@ -194,7 +194,7 @@ describe("signing in to a Kushi server", () => {
     const { settings } = await signIn(server);
     unmountApps();
     await renderApp("/", visit(server, settings));
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
   });
 
   test("with several vaults on the server, the person picks one", async () => {
@@ -203,7 +203,7 @@ describe("signing in to a Kushi server", () => {
     });
     await signIn(server);
     await userEvent.click(page.getByRole("button", { name: "工作" }));
-    await expect.element(row("會議.md")).toBeVisible();
+    await expect.element(row("會議")).toBeVisible();
   });
 
   test("with no vault on the server yet, the person creates one", async () => {
@@ -266,7 +266,7 @@ describe("a vault on a Kushi server", () => {
   test("downloads a note only when it is opened", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server);
-    await userEvent.click(row("a.md"));
+    await userEvent.click(row("a"));
     await expect.poll(editorText).toBe("# 甲\n");
     // Strict mode opens the note twice, so it may be read twice: only which notes counts.
     expect([...new Set(server.reads())]).toEqual(["a.md"]);
@@ -325,11 +325,11 @@ describe("renaming on a Kushi server", () => {
   test("the server rewrites the links in the other notes, none of them downloaded", async () => {
     const server = fakeKushiServer({ vaults: linked });
     await signIn(server);
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(() => textOn(server, "筆記庫", "a.md")).toBe("見 [[靈感]]\n");
     expect(await textOn(server, "筆記庫", "日記/b.md")).toBe("[說明](../靈感.md)\n");
-    await expect.element(row("靈感.md")).toBeVisible();
+    await expect.element(row("靈感")).toBeVisible();
     expect(server.reads()).toEqual([]);
   });
 
@@ -345,12 +345,12 @@ describe("renaming on a Kushi server", () => {
     await expect.poll(editorText).toBe("見 [[想法]]\n");
     const before = await timeOf("a.md");
 
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(editorText).toBe("見 [[靈感]]\n");
     // A rename first waits for every save, so the one of the first rename's rewrite is done.
-    await expect.element(row("靈感.md")).toBeVisible();
-    await renameFromMenu("靈感.md");
+    await expect.element(row("靈感")).toBeVisible();
+    await renameFromMenu("靈感");
     await userEvent.keyboard("點子{Enter}");
     await expect.poll(editorText).toBe("見 [[點子]]\n");
     expect(await timeOf("a.md")).toBe(before);
@@ -410,7 +410,7 @@ describe("renaming on a Kushi server", () => {
     await expect.poll(editorText).toBe("見 [[想法]]\n");
     await userEvent.click(editor());
     await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}新");
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(editorText).toBe("見 [[靈感]]\n新");
     editor().focus();
@@ -425,11 +425,11 @@ describe("changes another device makes (即時推送)", () => {
   test("a note another device creates shows in the file tree without reloading", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server);
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
 
     await server.vault("日記本").create(notePath("手機上寫的.md"), encodeUtf8("# 手機\n"));
 
-    await expect.element(row("手機上寫的.md")).toBeVisible();
+    await expect.element(row("手機上寫的")).toBeVisible();
   });
 
   test("a note another device writes goes to the top of the note list", async () => {
@@ -462,7 +462,7 @@ describe("changes another device makes (即時推送)", () => {
     const server = fakeKushiServer({ vaults: diary });
     const reconnect = heldWait();
     await signIn(server, memorySettings(), "/", { reconnectWait: reconnect.wait });
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     await expect.poll(() => server.vault("日記本").subscribers()).toBe(1);
 
     server.vault("日記本").dropConnections();
@@ -470,7 +470,7 @@ describe("changes another device makes (即時推送)", () => {
     await expect.poll(reconnect.waiting).toBe(1);
     reconnect.release();
 
-    await expect.element(row("斷線時寫的.md")).toBeVisible();
+    await expect.element(row("斷線時寫的")).toBeVisible();
   });
 });
 
@@ -492,9 +492,9 @@ describe("creating an integration key from the file tree", () => {
     const server = fakeKushiServer({ vaults: diary });
     // Opening the note reveals its row, whether 日記 was left open or not.
     await signIn(server, memorySettings(), "/n/日記/b.md");
-    await expect.element(row("b.md")).toBeVisible();
+    await expect.element(row("b")).toBeVisible();
 
-    const url = await openedFrom("b.md", /^為這個檔案建立整合金鑰…$/);
+    const url = await openedFrom("b", /^為這個檔案建立整合金鑰…$/);
 
     expect(url.origin).toBe(server.origin);
     expect(url.pathname).toBe("/account");
@@ -522,7 +522,7 @@ describe("creating an integration key from the file tree", () => {
   test("a vault in a folder on this computer has no such item", async () => {
     const vault = createMemoryVault({ name: "筆記庫", files: { "a.md": "# 甲\n" } });
     await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault } }));
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     await expect.element(page.getByRole("menuitem", { name: /搬移到/ })).toBeVisible();
     expect(page.getByRole("menuitem", { name: /整合金鑰/ }).query()).toBeNull();
   });

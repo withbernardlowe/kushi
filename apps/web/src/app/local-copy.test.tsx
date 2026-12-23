@@ -470,7 +470,7 @@ describe("同步到電腦上的目錄", () => {
     const { clock } = await signIn(server, device);
     await syncToFolderAndSettle();
 
-    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await userEvent.click(page.getByRole("treeitem", { name: "a", exact: true }));
     await typeAtStart("新");
     clock.advance(1000);
 
@@ -491,7 +491,7 @@ describe("同步到電腦上的目錄", () => {
       .poll(() => textIfThere(device.folder, "日記/散步.md"), SYNCED)
       .toBe("# 散步\n手機上寫的\n");
     await expect.poll(() => textIfThere(device.folder, "手機.md"), SYNCED).toBe("# 手機\n");
-    await expect.element(page.getByRole("treeitem", { name: "手機.md" })).toBeVisible();
+    await expect.element(page.getByRole("treeitem", { name: "手機" })).toBeVisible();
   });
 
   test("opened again after the server changed meanwhile, the folder catches up", async () => {
@@ -532,7 +532,7 @@ describe("同步到電腦上的目錄", () => {
 
     await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
     await userEvent.click(page.getByRole("treeitem", { name: "日記" }));
-    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步" }));
     await expect.poll(() => document.querySelector(".kushi-line")?.textContent).toBe("# 散步");
     expect(await filesIn(device.folder)).not.toContain("日記/散步.md");
     letThrough();
@@ -599,7 +599,7 @@ describe("同步到電腦上的目錄", () => {
     await syncToFolder();
     await expect.poll(statusText, SYNCED).toMatch(/^下載中 \d+%$/);
     await userEvent.click(page.getByRole("treeitem", { name: "日記" }));
-    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "散步" }));
 
     // Each character is 3 bytes of UTF-8: eleven take the note past 30.
     await typeAtStart("一二三四五六七八九十百");
@@ -694,7 +694,7 @@ describe("同步到電腦上的目錄", () => {
       .poll(() => textOn(server, "日記/散步.md"), SYNCED)
       .toBe("# 散步\n在 Obsidian 寫的\n");
     await expect.poll(() => textOn(server, "Obsidian.md"), SYNCED).toBe("# 新的\n");
-    await expect.element(page.getByRole("treeitem", { name: "Obsidian.md" })).toBeVisible();
+    await expect.element(page.getByRole("treeitem", { name: "Obsidian" })).toBeVisible();
   });
 
   test("many files put in the folder after the first sync, the top bar says how far they have gone", async () => {
@@ -766,7 +766,7 @@ describe("同步到電腦上的目錄", () => {
     const device = await newDevice();
     const { clock } = await signIn(server, device);
     await syncToFolderAndSettle();
-    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await userEvent.click(page.getByRole("treeitem", { name: "a", exact: true }));
     await typeAtStart("新");
 
     await writeAt(device.folder, "a.md", "# 甲\n在 Obsidian 寫的\n");
@@ -791,7 +791,7 @@ describe("同步到電腦上的目錄", () => {
     await syncToFolderAndSettle();
 
     await userEvent.click(page.getByRole("treeitem", { name: "日記", exact: true }));
-    await userEvent.click(page.getByRole("treeitem", { name: "散步.md" }), { button: "right" });
+    await userEvent.click(page.getByRole("treeitem", { name: "散步" }), { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: /^刪除/ }));
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "刪除" }));
 
@@ -837,7 +837,7 @@ describe("同步到電腦上的目錄，需要重新許可", () => {
     const { clock } = await comeBack(server, device);
 
     await expect.poll(statusText, SYNCED).toBe("同步暫停：需要許可");
-    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await userEvent.click(page.getByRole("treeitem", { name: "a", exact: true }));
     await typeAtStart("新");
     clock.advance(1000);
     await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 新甲\n");
@@ -862,7 +862,7 @@ describe("同步到電腦上的目錄，需要重新許可", () => {
     await comeBack(server, device);
     await expect.poll(statusText, SYNCED).toBe("同步暫停：需要許可");
 
-    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }), {
+    await userEvent.click(page.getByRole("treeitem", { name: "a", exact: true }), {
       button: "right",
     });
     await userEvent.click(page.getByRole("menuitem", { name: /^刪除/ }));
@@ -914,7 +914,7 @@ describe("停止同步電腦上的目錄", () => {
     const { clock } = await signIn(server, device);
     await syncToFolderAndSettle();
     server.setOffline(true);
-    await userEvent.click(page.getByRole("treeitem", { name: "a.md", exact: true }));
+    await userEvent.click(page.getByRole("treeitem", { name: "a", exact: true }));
     await typeAtStart("新");
     clock.advance(1000);
     await expect.poll(statusText, SYNCED).toBe("離線 · 1 筆待送");
@@ -1075,7 +1075,7 @@ describe("renaming and moving, with a folder on the computer", () => {
   const syncedThenOffline = async () => {
     const synced = await syncedToFolder();
     synced.server.setOffline(true);
-    await userEvent.click(row("雜記.md"));
+    await userEvent.click(row("雜記"));
     await typeAtStart("新");
     synced.clock.advance(1000);
     await expect.poll(statusText, SYNCED).toMatch(/^離線/);
@@ -1102,11 +1102,11 @@ describe("renaming and moving, with a folder on the computer", () => {
   test("a note renamed is renamed by the server, links and all, and the folder follows", async () => {
     const { server, device, moves, clock } = await syncedToFolder();
     // Open, with a change not written yet: it goes first.
-    await userEvent.click(row("a.md"));
+    await userEvent.click(row("a"));
     await typeAtStart("去");
 
     await userEvent.click(row("日記"));
-    await userEvent.click(row("散步.md"), { button: "right" });
+    await userEvent.click(row("散步"), { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
     await userEvent.keyboard("走路{Enter}");
 
@@ -1127,7 +1127,7 @@ describe("renaming and moving, with a folder on the computer", () => {
   test("the note open moved with its folder, it goes on at its new path", async () => {
     const { server, device, moves, clock } = await syncedToFolder();
     await userEvent.click(row("日記"));
-    await userEvent.click(row("散步.md"));
+    await userEvent.click(row("散步"));
     await typeAtStart("新");
 
     await userEvent.click(row("日記"), { button: "right" });
@@ -1137,7 +1137,7 @@ describe("renaming and moving, with a folder on the computer", () => {
 
     await expect.poll(noticeText, SYNCED).toContain("沒有需要更新的連結。");
     expect(moves).toEqual([["日記", "封存/日記", "rewrite"]]);
-    await expect.element(row("散步.md")).toBeVisible();
+    await expect.element(row("散步")).toBeVisible();
     await typeAtStart("更");
     clock.advance(1000);
     await expect.poll(() => textOn(server, "封存/日記/散步.md"), SYNCED).toBe("# 更新散步\n");
@@ -1149,7 +1149,7 @@ describe("renaming and moving, with a folder on the computer", () => {
 
   test("the server gone just before, nothing is renamed, and a notice says so", async () => {
     const { server, device } = await syncedToFolder();
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
     server.setOffline(true);
     await userEvent.keyboard("甲{Enter}");
@@ -1162,7 +1162,7 @@ describe("renaming and moving, with a folder on the computer", () => {
   test("offline, renaming and moving are off everywhere, saying why", async () => {
     await syncedThenOffline();
 
-    await expectRenamingOff("a.md", "離線時無法改名");
+    await expectRenamingOff("a", "離線時無法改名");
     await expectRenamingOff("日記", "離線時無法改名");
     await userEvent.click(row("日記"));
     await userEvent.keyboard("{F2}");
@@ -1188,7 +1188,7 @@ describe("renaming and moving, with a folder on the computer", () => {
       await expect.element(row(name)).not.toBeInTheDocument();
     };
 
-    await deleteRow("a.md");
+    await deleteRow("a");
     await deleteRow("日記");
 
     expect(await filesIn(device.folder)).toEqual(
@@ -1222,14 +1222,14 @@ describe("renaming and moving, with a folder on the computer", () => {
     await syncToFolder();
     await expect.poll(statusText, SYNCED).toMatch(/^下載中/);
 
-    await expectRenamingOff("a.md", "同步完成前無法改名");
+    await expectRenamingOff("a", "同步完成前無法改名");
     await userEvent.click(row("日記"));
     await userEvent.keyboard("{F2}");
     await expect.poll(noticeText).toContain("同步完成前無法改名。");
 
     letThrough();
     await expect.poll(statusText, SYNCED).toBe("已同步");
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     await expect
       .element(page.getByRole("menuitem", { name: /改名/ }))
       .not.toHaveAttribute("aria-disabled");
@@ -1245,7 +1245,7 @@ describe("renaming and moving, with a folder on the computer", () => {
     await writeAt(device.folder, "長.md", `見 [[a]]\n${"長".repeat(100)}`);
     await expect.poll(statusText, SYNCED).toBe("已同步 · 1 個檔案沒同步");
 
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
     await userEvent.keyboard("甲{Enter}");
 
@@ -1271,7 +1271,7 @@ describe("renaming and moving, with a folder on the computer", () => {
     await expect.poll(noticeText).toContain("裡面有檔案沒同步，無法改名。");
     await userEvent.click(row("附件"));
     await expectRenamingOff(/錄影/, "這個檔案沒同步，無法改名");
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     await expect
       .element(page.getByRole("menuitem", { name: /改名/ }))
       .not.toHaveAttribute("aria-disabled");

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fileSystemVault } from "../adapters/file-system-vault.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -59,8 +59,14 @@ const rows = (): HTMLElement[] =>
 const partOf = (link: Element, part: "name" | "preview" | "where" | "folder" | "time") =>
   link.querySelector<HTMLElement>(`.note-list-${part}`);
 const names = () => rows().map((link) => partOf(link, "name")?.textContent);
-/** The third line of each row, 「目錄 · 時間」. */
-const places = () => rows().map((link) => partOf(link, "where")?.textContent);
+/** The third line of each row as it is drawn, 「目錄 · 時間」: not the whole folder a screen reader says. */
+const places = () =>
+  rows().map((link) =>
+    Array.from(partOf(link, "where")?.children ?? [])
+      .filter((part) => !part.matches(".note-list-folder-said, .note-list-folder-cut"))
+      .map((part) => part.textContent)
+      .join(""),
+  );
 /** Each group on screen: its title, then its rows as `name|time`. */
 const groups = () =>
   Array.from(document.querySelectorAll('nav[aria-label="筆記清單"] section'), (section) => [
@@ -112,20 +118,6 @@ describe("the note list in the sidebar", () => {
     await expect.poll(places).toEqual(["10 分鐘"]);
   });
 
-  test("a folder too long for the row is cut short, never the time", async () => {
-    const folder = "很長很長的目錄名稱很長很長的目錄名稱";
-    await open("/", vaultWith({ [`${folder}/${folder}/a.md`]: new Date(2026, 11, 10, 8, 55) }));
-    await expect.poll(names).toEqual(["a"]);
-    const link = rows()[0] ?? panic("no row");
-    const cut = partOf(link, "folder") ?? panic("no folder");
-    const time = partOf(link, "time") ?? panic("no time");
-    expect(cut.scrollWidth).toBeGreaterThan(cut.clientWidth);
-    expect(time.scrollWidth).toBeLessThanOrEqual(Math.ceil(time.getBoundingClientRect().width));
-    expect(time.getBoundingClientRect().right).toBeLessThanOrEqual(
-      link.getBoundingClientRect().right,
-    );
-  });
-
   test("a click opens the note, which is then marked as the one open", async () => {
     const { router } = await open("/", vaultWith(EVERY_GROUP));
     await userEvent.click(row("導航模式"));
@@ -168,6 +160,134 @@ describe("the note list in the sidebar", () => {
   });
 });
 
+describe("a folder too long for its row", () => {
+  const TODAY = new Date(2026, 11, 10, 8, 55);
+  const place = () => places()[0];
+  const only = () => rows()[0] ?? panic("no row");
+  const drawn = (part: "folder" | "time") => partOf(only(), part) ?? panic(`no ${part}`);
+  const isCut = (element: Element) => element.scrollWidth > element.clientWidth;
+  const sidebar = () => document.querySelector<HTMLElement>(".app-shell") ?? panic("no shell");
+  /** The sidebar `width` px wide. */
+  const resizeSidebar = (width: number) =>
+    sidebar().style.setProperty("--sidebar-width", `${width}px`);
+  /** The whole time is in the row. */
+  const expectTimeSeen = () => {
+    const time = drawn("time");
+    expect(isCut(time)).toBe(false);
+    expect(time.getBoundingClientRect().right).toBeLessThanOrEqual(
+      only().getBoundingClientRect().right,
+    );
+  };
+
+  test("loses whole folders from the front, as few as will do, the time in view", async () => {
+    await open("/", vaultWith({ "10-magazine/2026-春季/印刷與紙張/a.md": TODAY }));
+    await expect.poll(place).toBe("… / 2026-春季 / 印刷與紙張 · 10 分鐘");
+    expect(isCut(drawn("folder"))).toBe(false);
+    expectTimeSeen();
+  });
+
+  test("is still said whole, and is whole in the title", async () => {
+    await open("/", vaultWith({ "10-magazine/2026-春季/印刷與紙張/a.md": TODAY }));
+    await expect.poll(place).toMatch(/^… /);
+    await expect
+      .element(
+        list().getByRole("link", {
+          name: "a 原本的 10-magazine / 2026-春季 / 印刷與紙張 10 分鐘",
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    expect(only().title).toBe("10-magazine/2026-春季/印刷與紙張/a");
+  });
+
+  test("ends in … only when the folder nearest the note does not fit by itself", async () => {
+    const long = "很長很長的目錄名稱很長很長的目錄名稱";
+    await open("/", vaultWith({ [`甲/${long}/a.md`]: TODAY, [`${long}/b.md`]: TODAY }));
+    await expect.poll(places).toEqual([`… / ${long} · 10 分鐘`, `${long} · 10 分鐘`]);
+    expect(isCut(drawn("folder"))).toBe(true);
+    expectTimeSeen();
+  });
+
+  test("shows more or less of itself as the sidebar's width changes", async () => {
+    await open("/", vaultWith({ "10-magazine/2026-春季/印刷與紙張/a.md": TODAY }));
+    await expect.poll(place).toBe("… / 2026-春季 / 印刷與紙張 · 10 分鐘");
+    resizeSidebar(180);
+    await expect.poll(place).toBe("… / 印刷與紙張 · 10 分鐘");
+    resizeSidebar(400);
+    await expect.poll(place).toBe("10-magazine / 2026-春季 / 印刷與紙張 · 10 分鐘");
+    resizeSidebar(240);
+    await expect.poll(place).toBe("… / 2026-春季 / 印刷與紙張 · 10 分鐘");
+  });
+
+  test("shows less of itself as the font gets wider", async () => {
+    await open("/", vaultWith({ "10-magazine/2026-春季/印刷與紙張/a.md": TODAY }));
+    await expect.poll(place).toBe("… / 2026-春季 / 印刷與紙張 · 10 分鐘");
+    sidebar().style.setProperty("--ui-meta", "400 15px/14px monospace");
+    await expect.poll(place).toBe("… / 印刷與紙張 · 10 分鐘");
+  });
+
+  test("shows less of itself as the time gets longer", async () => {
+    const opened = vaultWith({ "專案/a.md": TODAY });
+    await open("/", opened);
+    await expect.poll(place).toBe("專案 · 10 分鐘");
+    // Exactly wide enough for the whole of it, with 「9 小時」 and nothing longer.
+    unmountApps();
+    const deep = vaultWith({ "一二三/四五六/a.md": new Date(2026, 11, 10, 9, 4) });
+    await open("/", deep);
+    await expect.poll(place).toBe("一二三 / 四五六 · 1 分鐘");
+    const where = partOf(only(), "where") ?? panic("no line");
+    const used = drawn("time").getBoundingClientRect().right - where.getBoundingClientRect().left;
+    const spare = where.getBoundingClientRect().width - used;
+    resizeSidebar(240 - spare + 2);
+    await expect.poll(() => where.getBoundingClientRect().width).toBeCloseTo(used + 2, 0);
+    expect(place()).toBe("一二三 / 四五六 · 1 分鐘");
+    deep.clock.advance(9 * MINUTE);
+    await expect.poll(place).toBe("… / 四五六 · 10 分鐘");
+  });
+
+  test("a list of many settles at once, and is measured again only when something changes", async () => {
+    const errors: string[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.message);
+    window.addEventListener("error", onError);
+    onTestFinished(() => window.removeEventListener("error", onError));
+    const opened = vaultWith(
+      Object.fromEntries(
+        Array.from({ length: 60 }, (_, index) => [
+          `10-magazine/2026-春季/印刷與紙張/${index}.md`,
+          TODAY,
+        ]),
+      ),
+    );
+    await open("/", opened);
+    const all = (text: string) => Array.from({ length: 60 }, () => text);
+    await expect.poll(places).toEqual(all("… / 2026-春季 / 印刷與紙張 · 10 分鐘"));
+    await expect.poll(() => previewsShown()["0"]).toBe("原本的");
+    const lines = document.querySelector('nav[aria-label="筆記清單"]') ?? panic("no list");
+    let changes = 0;
+    const changed = new MutationObserver((records) => {
+      changes += records.filter(({ target }) =>
+        (target instanceof Element ? target : target.parentElement)?.closest(".note-list-where"),
+      ).length;
+    });
+    changed.observe(lines, { subtree: true, childList: true, characterData: true });
+    const frames = async (count: number) => {
+      for (let frame = 0; frame < count; frame += 1) {
+        await new Promise((resolve) => {
+          requestAnimationFrame(resolve);
+        });
+      }
+    };
+    await frames(5);
+    expect(changes).toBe(0);
+    resizeSidebar(180);
+    await frames(5);
+    expect(places()).toEqual(all("… / 印刷與紙張 · 10 分鐘"));
+    // Once for each row.
+    expect(changes).toBe(60);
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("the preview of a note", () => {
   const TODAY = new Date(2026, 11, 10, 8, 55);
   /** A vault of these notes, by name, each with its text. */
@@ -177,7 +297,7 @@ describe("the preview of a note", () => {
     return { vault, clock };
   };
 
-  test("the names come first, the first line of each body once read, the rows as high as before", async () => {
+  test("the names come first, the first line of each body once read, the rows 68px high all along", async () => {
     const { vault, clock } = vaultOf({
       打包清單: "---\ntags: x\n---\n# 打包清單\n\n- [ ] 廚房的東西**先收**\n",
       明年想做的事: "# 明年想做的事\n",
@@ -188,12 +308,12 @@ describe("the preview of a note", () => {
     await expect.poll(held.heldReads).toBe(2);
     expect(previewsShown()).toEqual({ 打包清單: "", 明年想做的事: "" });
     const heights = () => rows().map((link) => link.getBoundingClientRect().height);
-    const before = heights();
+    expect(heights()).toEqual([68, 68]);
     held.releaseReads();
     await expect
       .poll(previewsShown)
       .toEqual({ 打包清單: "廚房的東西先收", 明年想做的事: "沒有內文" });
-    expect(heights()).toEqual(before);
+    expect(heights()).toEqual([68, 68]);
   });
 
   test("a note saved in Kushi has its new first line, the old one shown until then", async () => {

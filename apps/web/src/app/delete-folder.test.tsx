@@ -139,7 +139,7 @@ describe("deleting a folder", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     await userEvent.click(row("專案"));
-    await expect.element(row("計畫.md")).toBeVisible();
+    await expect.element(row("計畫")).toBeVisible();
     await deleteEntry("專案");
     await expect.poll(noticeText).toBe("已把「專案」移到 .trash。");
     expect(await paths(vault)).toEqual(WITHOUT_PROJECT);
@@ -363,7 +363,7 @@ describe("deleting the folder the open note is in", () => {
     };
     const { router } = await typeInOpenNote(limited);
     const before = await paths(vault);
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(() => addressOf(router)).toBe("/n/想法.md");
     await deleteEntry("專案");
     await expect.poll(noticeText).toContain("「專案」沒有刪除：「計畫」還有沒存進去的修改。");

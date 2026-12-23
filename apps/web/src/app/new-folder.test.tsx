@@ -103,7 +103,7 @@ describe("making a folder from the file tree (新增目錄)", () => {
     await renderApp("/", ready(vault));
     await newFolderIn("日記");
     await userEvent.keyboard("散文");
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(() => nameBox().query()).toBeNull();
     expect(await paths(vault)).toEqual(ALL_AS_BEFORE);
   });

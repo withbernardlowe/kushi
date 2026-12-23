@@ -282,7 +282,7 @@ describe("after a folder moves", () => {
     await expect.element(row("專案")).toHaveAttribute("aria-expanded", "true");
     await expect.element(row("草稿")).toHaveAttribute("aria-expanded", "true");
     await expect.element(row("附件")).toHaveAttribute("aria-expanded", "false");
-    await expect.element(row("第一版.md")).toBeVisible();
+    await expect.element(row("第一版")).toBeVisible();
   });
 
   test("the open note in it goes on at its new path", async () => {
@@ -295,7 +295,7 @@ describe("after a folder moves", () => {
     await expect.poll(() => addressOf(router)).toBe("/n/工作/草稿/第一版.md");
     await expect.poll(breadcrumb).toContain("工作");
     await expect.poll(editorText).toBe("# 第一版\n");
-    await expect.element(row("第一版.md")).toHaveAttribute("aria-current", "page");
+    await expect.element(row("第一版")).toHaveAttribute("aria-current", "page");
     expect(vault.textOf("工作/草稿/第一版.md")).toBe("# 第一版\n");
   });
 });

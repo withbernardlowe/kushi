@@ -34,20 +34,18 @@ const FILES = [
 const path = () => page.getByRole("navigation", { name: "目前所在" });
 const segment = (name: string) => path().getByRole("button", { name, exact: true });
 const list = () => page.getByRole("navigation", { name: "筆記清單" });
-/** What the sidebar shows: the path, the folders to go down to under their caption, the count and the notes. */
+/** What the sidebar shows: the path, the folders to go down to, the count and the notes. */
 const shown = () => ({
   path: filterPathShown(),
-  caption: textsOf(".filter-chips-caption"),
   subfolders: textsOf(".filter-chips-subfolders button"),
-  count: textsOf(".note-list-count > *"),
+  count: textsOf(".note-list-count"),
   notes: textsOf(".note-list-name"),
 });
 
 const WHOLE_VAULT = {
   path: ["全部"],
-  caption: ["第一層"],
   subfolders: ["圖片", "閱讀", "projects"],
-  count: ["整個筆記庫", "5 篇"],
+  count: ["5 篇"],
   notes: ["書", "收件匣", "清單", "小說", "總覽"],
 };
 
@@ -60,9 +58,8 @@ describe("the filter chips above the note list", () => {
     await userEvent.click(subfolderChip("projects"));
     await expect.poll(shown).toEqual({
       path: ["全部", "projects"],
-      caption: ["往下一層"],
       subfolders: ["搬家"],
-      count: ["含子目錄", "3 篇"],
+      count: ["3 篇"],
       notes: ["書", "清單", "總覽"],
     });
 
@@ -70,9 +67,8 @@ describe("the filter chips above the note list", () => {
     await userEvent.click(subfolderChip("箱子"));
     await expect.poll(shown).toEqual({
       path: ["全部", "projects", "搬家", "箱子"],
-      caption: [],
       subfolders: [],
-      count: ["含子目錄", "1 篇"],
+      count: ["1 篇"],
       notes: ["書"],
     });
 
@@ -88,7 +84,7 @@ describe("the filter chips above the note list", () => {
     await openVaultOf(FILES);
     await userEvent.click(subfolderChip("圖片"));
     await expect.element(list()).toHaveTextContent("這裡沒有筆記。");
-    expect(shown().count).toEqual(["含子目錄", "0 篇"]);
+    expect(shown().count).toEqual(["0 篇"]);
     unmountApps();
     // Or the filter folder would be remembered.
     localStorage.clear();
@@ -130,7 +126,7 @@ describe("the filter chips above the note list", () => {
     body()?.scrollTo(0, 100_000);
     await expect.poll(() => shown().notes).toHaveLength(120);
     await userEvent.click(subfolderChip("日誌"));
-    await expect.poll(() => shown().count).toEqual(["含子目錄", "150 篇"]);
+    await expect.poll(() => shown().count).toEqual(["150 篇"]);
     expect(body()?.scrollTop).toBe(0);
     expect(shown().notes).toHaveLength(60);
   });
@@ -139,19 +135,97 @@ describe("the filter chips above the note list", () => {
 describe("the filter chips' layout", () => {
   const height = (element: Element | null | undefined) =>
     element?.getBoundingClientRect().height ?? Number.NaN;
+  /** Where the text in `element` is drawn. */
+  const textBox = (element: Element | null) => {
+    const range = document.createRange();
+    range.selectNodeContents(element ?? panic("not on screen"));
+    return range.getBoundingClientRect();
+  };
+  const countBox = () => textBox(document.querySelector(".note-list-count"));
+  const middle = ({ top, bottom }: DOMRect) => (top + bottom) / 2;
 
-  test("both rows start where the text of the caption, the count and the group titles does", async () => {
+  test("the count is at the end of the path's first line, clear of it, however many lines it takes", async () => {
+    await openVaultOf(["工作與專案/二〇二六年春季刊物/印刷與紙張的報價/筆記.md"]);
+    for (const name of ["工作與專案", "二〇二六年春季刊物", "印刷與紙張的報價"]) {
+      await expect.poll(() => shown().count).toEqual(["1 篇"]);
+      const first = textBox(segment("全部").element());
+      expect(middle(countBox())).toBeCloseTo(middle(first), 0);
+      const sameLine = path()
+        .getByRole("button")
+        .elements()
+        .map(textBox)
+        .filter((box) => box.top < first.bottom);
+      expect(Math.max(...sameLine.map((box) => box.right))).toBeLessThan(countBox().left);
+      // In line with the end of the rows below.
+      const row = document.querySelector(".note-list-where")?.getBoundingClientRect();
+      expect(countBox().right).toBeCloseTo(row?.right ?? 0, 0);
+      await userEvent.click(subfolderChip(name));
+    }
+    // It wrapped, and its later lines go on under the count.
+    const last = segment("印刷與紙張的報價").element();
+    expect(textBox(last).top).toBeGreaterThan(countBox().bottom - 1);
+  });
+
+  test("the path wraps between names, each › at the end of a line and never at the start of one", async () => {
+    const names = ["工作", "客戶專案", "二〇二六年度", "網站改版", "會議紀錄", "第一季", "草稿"];
+    await openVaultOf([`${names.join("/")}/筆記.md`]);
+    for (const name of names) await userEvent.click(subfolderChip(name));
+    await expect.element(segment("草稿")).toBeVisible();
+    const items = path().getByRole("listitem").elements();
+    const tops = new Set(items.map((item) => Math.round(item.getBoundingClientRect().top)));
+    // Like text: more than one to a line.
+    expect(tops.size).toBeGreaterThan(1);
+    expect(tops.size).toBeLessThan(items.length - 1);
+    for (const item of items.slice(0, -1)) {
+      // What follows the name in its own item is the ›.
+      const name = textBox(item.querySelector("button"));
+      const box = item.getBoundingClientRect();
+      expect(box.right - name.right).toBeGreaterThan(8);
+      expect(height(item)).toBeCloseTo(height(items.at(-1)), 0);
+    }
+  });
+
+  test("the first note is about 218px down a window 1280 by 820, with more than two rows of subfolders", async () => {
+    await page.viewport(1280, 820);
+    await openVaultOf(wide(3));
+    await expect.element(subfolderChips()).toBeVisible();
+    const top = document.querySelector(".note-list-row")?.getBoundingClientRect().top;
+    expect(Math.abs((top ?? 0) - 218)).toBeLessThanOrEqual(2);
+  });
+
+  test("45 subfolders with long names take no more room than three, each to be reached", async () => {
+    await openVaultOf(wide(3));
+    await expect.element(subfolderChips()).toBeVisible();
+    const three = height(subfolderChips().element());
+    unmountApps();
+    await openVaultOf(wide(45));
+    await expect.element(subfolderChips()).toBeVisible();
+    expect(height(subfolderChips().element())).toBeCloseTo(three, 0);
+    const buttons = subfolderChips().getByRole("button").elements();
+    expect(buttons).toHaveLength(45);
+    const whole = (button: Element | undefined) => {
+      const row = subfolderChips().element().getBoundingClientRect();
+      const chip = button?.getBoundingClientRect();
+      return chip !== undefined && chip.top >= row.top - 1 && chip.bottom <= row.bottom + 1;
+    };
+    subfolderChip("名稱長到自己佔一整行的目錄 1").element().focus();
+    await userEvent.keyboard("{End}");
+    expect(document.activeElement).toBe(buttons.at(-1));
+    await expect.poll(() => whole(buttons.at(-1))).toBe(true);
+    await userEvent.keyboard("{Home}");
+    await expect.poll(() => whole(buttons[0])).toBe(true);
+    // Each can be scrolled to as well.
+    for (const button of buttons) {
+      button.scrollIntoView({ block: "nearest", behavior: "instant" });
+      expect(whole(button)).toBe(true);
+    }
+  });
+
+  test("both rows start where the text of the group titles does", async () => {
     await openVaultOf(FILES);
     await expect.element(subfolderChip("圖片")).toBeVisible();
-    const textLeft = (selector: string) => {
-      const range = document.createRange();
-      range.selectNodeContents(document.querySelector(selector) ?? panic(`no ${selector}`));
-      return range.getBoundingClientRect().left;
-    };
-    const left = textLeft(".filter-chips-caption");
-    expect(textLeft(".note-list-count")).toBeCloseTo(left, 0);
-    expect(textLeft(".note-list-heading")).toBeCloseTo(left, 0);
-    expect(segment("全部").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+    const left = textBox(document.querySelector(".note-list-heading")).left;
+    expect(textBox(segment("全部").element()).left).toBeCloseTo(left, 0);
     expect(subfolderChip("圖片").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
   });
 
@@ -343,6 +417,8 @@ describe("the filter chips to a screen reader", () => {
     await expect.element(segment("全部")).not.toHaveAttribute("aria-current");
     expect(path().getByRole("listitem").elements()).toHaveLength(2);
     await expect.element(page.getByRole("list", { name: "往下一層" })).toBeVisible();
+    // Its name is only said.
+    expect(page.getByText("往下一層").query()).toBeNull();
     expect(subfolderChips().getByRole("listitem").elements()).toHaveLength(1);
   });
 
@@ -358,8 +434,8 @@ describe("the filter chips to a screen reader", () => {
     };
     await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault: held } }));
     await expect.element(list()).toHaveTextContent("正在列出筆記…");
-    expect(shown()).toMatchObject({ path: ["全部"], caption: [], count: [] });
+    expect(shown()).toMatchObject({ path: ["全部"], count: [] });
     gate.resolve();
-    await expect.poll(() => shown().count).toEqual(["整個筆記庫", "1 篇"]);
+    await expect.poll(() => shown().count).toEqual(["1 篇"]);
   });
 });

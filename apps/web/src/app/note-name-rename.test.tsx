@@ -141,15 +141,15 @@ describe("renaming a note from its note name", () => {
     const { router } = await renderApp("/n/想法.md", ready(vault), { clock: createManualClock() });
     await expect.poll(editorText).toBe("走過[[散步]]之後。\n");
     await userEvent.click(row("日記"));
-    await userEvent.click(row("散步.md"));
+    await userEvent.click(row("散步"));
     await expect.poll(editorText).toBe("# 河堤\n傍晚沿著河堤走到第二座橋。\n");
     await typeName("散步到河");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/日記/散步到河.md");
-    await expect.element(row("散步到河.md")).toBeVisible();
-    expect(row("散步.md").query()).toBeNull();
+    await expect.element(row("散步到河")).toBeVisible();
+    expect(row("散步").query()).toBeNull();
     await expect.poll(breadcrumb).toContain("散步到河");
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(editorText).toBe("走過[[散步到河]]之後。\n");
     await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
     const recent = () =>

@@ -55,7 +55,7 @@ describe("the list page", () => {
     expect(page.getByText("從左邊選一篇筆記。").query()).toBeNull();
     await expect.element(vaultMenu()).toBeVisible();
     await expect.element(page.getByRole("button", { name: "搜尋" })).toBeVisible();
-    await expect.element(page.getByRole("main").getByText("整個筆記庫")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "全部", exact: true })).toBeVisible();
     await expect.element(page.getByText("4 篇")).toBeVisible();
     expect(page.getByRole("button", { name: "側欄" }).query()).toBeNull();
     expect(page.getByRole("complementary").query()).toBeNull();
@@ -90,8 +90,16 @@ describe("the list page", () => {
     const chip = () => page.getByRole("button", { name: "第四層的目錄名稱", exact: true });
     await expect.element(chip()).toBeVisible();
     const { left, right } = boxOf(chip());
+    const count = boxOf(page.getByText("1 篇"));
     expect(left).toBeGreaterThanOrEqual(0);
-    expect(right).toBeLessThanOrEqual(390);
+    expect(right).toBeLessThanOrEqual(count.left);
+    // The count stays at the end as the path is scrolled back to its start.
+    const all = page.getByRole("button", { name: "全部", exact: true });
+    expect(boxOf(all).right).toBeLessThan(0);
+    all.element().scrollIntoView({ behavior: "instant" });
+    expect(boxOf(all).left).toBeGreaterThanOrEqual(0);
+    expect(boxOf(page.getByText("1 篇"))).toEqual(count);
+    expect(count.right).toBeLessThanOrEqual(390);
   });
 
   test("＋ makes a note in the filter folder and opens it, its name to be typed", async () => {
@@ -136,7 +144,7 @@ describe("the note page", () => {
       "/n/projects/搬家/打包清單.md",
     );
     await userEvent.click(page.getByRole("button", { name: "打開搬家的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "估價比較.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "估價比較" }));
     await expect.poll(() => addressOf(router)).toBe("/n/projects/搬家/估價比較.md");
     await router.navigate({ to: "/n/$", params: { _splat: "想法.md" } });
     await expect.element(noteName("想法")).toBeVisible();
@@ -175,7 +183,7 @@ describe("‹ and the system's back", () => {
     await userEvent.click(row("甲"));
     await expect.element(noteName("甲")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "打開日記的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "乙.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "乙" }));
     await expect.element(noteName("乙")).toBeVisible();
     return router;
   };
@@ -269,7 +277,7 @@ describe("the focus on a new page", () => {
   test("goes to the next note's name from the top bar, and on back too", async () => {
     const { router } = await openVaultOf(["日記/甲.md", "日記/乙.md"], "/n/日記/甲.md");
     await userEvent.click(page.getByRole("button", { name: "打開日記的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "乙.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "乙" }));
     await expect.element(noteName("乙")).toHaveFocus();
     page.getByRole("button", { name: "這篇筆記的選單" }).element().focus();
     router.history.back();
@@ -286,12 +294,10 @@ describe("the focus on a new page", () => {
   });
 });
 
-describe("the vault menu's end has what the corner has on a computer", () => {
+describe("the vault menu's end has 深色 and 版本, not the corner", () => {
   test("深色 switches the theme and says whether it is on", async () => {
     await openVaultOf(FILES);
-    expect(
-      getComputedStyle(document.querySelector(".page-corner") ?? panic("no corner")).display,
-    ).toBe("none");
+    expect(document.querySelector(".page-corner")).toBeNull();
     const dark = () => document.documentElement.dataset["theme"] === "dark";
     expect(dark()).toBe(false);
     await userEvent.click(vaultMenu());
@@ -358,6 +364,12 @@ describe("what a finger needs", () => {
       await showOnPhone(width, 640);
       await emulateTouchScreen();
       await openVaultOf([...FILES, "一/二.md", "很長很長的目錄名稱/再一個很長的目錄名稱/筆記.md"]);
+      await expect.element(subfolderChip("一")).toBeVisible();
+      expect(tooSmall()).toEqual([]);
+      await userEvent.click(subfolderChip("一"));
+      await expect.element(row("二")).toBeVisible();
+      expect(tooSmall()).toEqual([]);
+      await userEvent.click(page.getByRole("button", { name: "全部", exact: true }));
       await userEvent.click(subfolderChip("projects"));
       await expect.element(row("總覽")).toBeVisible();
       expect(tooSmall()).toEqual([]);

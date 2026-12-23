@@ -35,10 +35,14 @@
 }
 
 /*
- * Headings: H1 1.6x, H2 1.3x, the rest body size; all weight 700, with
- * space-2 above and below. H3 is muted and H4 to H6 fainter still, all four
- * in spaced capitals; the capitals are only drawn, the file keeps its case,
- * and copying takes the text from the note, not the screen. The raw
+ * Headings: H1 1.6x, H2 1.3x, the rest body size; all weight 700. Each keeps
+ * its own room, far from the text above and close to its own text below,
+ * whatever lines are around it, so a blank line put in or taken out near it
+ * moves the rest by that line only. The exception is a heading on the note's
+ * first line, with no room above: the note name already keeps its distance.
+ * H4 to H6 are fainter and letter-spaced. H3 to H6 are in capitals, which are
+ * only drawn: the file keeps its case, and copying takes the text from the
+ * note, not the screen. The raw
  * #s hang left of the margin so heading text lines up with body text. They
  * stay in the DOM (they are raw text, and the caret can sit in them) but are
  * hidden until the caret is at the heading's start: then the faint #s show
@@ -52,16 +56,27 @@
 }
 
 .kushi-line[data-kind="heading"] {
-  padding-block: var(--space-2);
+  --heading-gap-above: var(--h3-gap-above);
+
+  padding-block: var(--heading-gap-above) var(--heading-gap-below);
   font-weight: 700;
 }
 
 .kushi-line[data-kind="heading"][data-level="1"] {
+  --heading-gap-above: var(--h1-gap-above);
+
   font: var(--note-h1);
 }
 
 .kushi-line[data-kind="heading"][data-level="2"] {
+  --heading-gap-above: var(--h2-gap-above);
+
   font: var(--note-h2);
+}
+
+/* After the levels' own room, which it is as specific as. */
+.kushi-line[data-kind="heading"]:first-child {
+  --heading-gap-above: 0px;
 }
 
 .kushi-line[data-kind="heading"]:is(
@@ -70,19 +85,18 @@
     [data-level="5"],
     [data-level="6"]
   ) {
-  color: var(--ink-meta);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
-.kushi-line[data-kind="heading"][data-level="3"] {
-  color: var(--ink-muted);
+.kushi-line[data-kind="heading"]:is([data-level="4"], [data-level="5"], [data-level="6"]) {
+  color: var(--ink-meta);
+  letter-spacing: 0.06em;
 }
 
 /* On the heading's first row: below its top padding. */
 .kushi-heading-mark {
   position: absolute;
-  inset-block-start: var(--space-2);
+  inset-block-start: var(--heading-gap-above);
   inset-inline-end: 100%;
   white-space: pre;
   color: var(--ink-faint);
@@ -206,7 +220,8 @@
  * Bullets: an unordered item's raw `-`, `*` or `+` hangs where the marker
  * would, but stays hidden behind an ink-faint dot drawn by ::before, its
  * right edge on the marker's and centred on the first line. It is a
- * proportion of the font size (bullet-size), so it scales with the text.
+ * proportion of the font size (bullet-size), so it scales with the text, but
+ * a whole number of pixels, so every one is drawn in the same shape.
  * With the caret at the item's start, or a selection over the marker, the
  * faint source shows instead (data-show-source, as for tasks); both hang
  * outside the text, so switching moves nothing.
@@ -367,17 +382,23 @@
   text-underline-offset: 0.3em;
 }
 
-/* Inline code: mono at .88em on code-bg, backticks included while they show. */
+/*
+ * Inline code: mono at .88em on code-bg, backticks included while they show.
+ * Its own line height is small, so a row holding it is as tall as the others:
+ * at the text's, the mono font's different baseline would make it taller.
+ */
 .kushi-code {
   border-radius: var(--radius-sm);
   background: var(--code-bg);
   font-family: var(--font-mono);
   font-size: 0.88em;
+  line-height: 1;
 }
 
 /*
  * Code block (CodeBlock): its lines, ``` lines included, share one code-bg
- * box with radius-md, in note-code whichever font the body uses. Lines do
+ * box with radius-md, space-2 above and below them, in note-code whichever
+ * font the body uses. Lines do
  * not wrap; wide code scrolls sideways inside the block, so the text column
  * keeps its width. The ``` lines and the language name are faint marks.
  */
@@ -389,7 +410,7 @@
 
 .kushi-code-scroll {
   overflow-x: auto;
-  padding-inline: var(--space-3);
+  padding: var(--space-2) var(--space-3);
 }
 
 .kushi-line[data-kind="code-block"] {
@@ -499,8 +520,8 @@
 
 /*
  * LinkSuggest: the link suggestions float below the [[ as LinkPreview does,
- * outside the note's flow. The chosen option has the label tint, as a
- * menu's focused item does; a file other than a note shows its extension faint.
+ * outside the note's flow. The chosen option has the label-raised tint,
+ * as a menu's focused item does; a file other than a note shows its extension faint.
  */
 .kushi-link-suggestions {
   inset: auto;
@@ -531,7 +552,7 @@
   cursor: default;
 
   &[aria-selected="true"] {
-    background: var(--label);
+    background: var(--label-raised);
   }
 }
 

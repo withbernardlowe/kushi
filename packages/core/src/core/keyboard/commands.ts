@@ -55,6 +55,8 @@ export const commands = {
   activityLog: { title: "活動紀錄" },
   switchVault: { title: "切換筆記庫…" },
   markProblem: { title: "標記問題…" },
+  toggleTheme: { title: "深色" },
+  version: { title: "版本" },
   // The note open's, in the top bar's ⋯ (這篇筆記的選單).
   renameNote: { title: "改名" },
   moveNote: { title: "搬移到…" },

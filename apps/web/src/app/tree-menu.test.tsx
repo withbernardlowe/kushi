@@ -29,7 +29,7 @@ describe("the menu of the file tree's blank space", () => {
   test("right-clicking below the last row opens the menu, which acts on the root", async () => {
     const vault = notes();
     await renderApp("/", notesIn(vault));
-    await expect.element(page.getByRole("treeitem", { name: "想法.md" })).toBeVisible();
+    await expect.element(page.getByRole("treeitem", { name: "想法" })).toBeVisible();
     const tree =
       document.querySelector<HTMLElement>('nav[aria-label="目錄樹"]') ?? panic("no file tree");
     const { height } = tree.getBoundingClientRect();

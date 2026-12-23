@@ -99,25 +99,27 @@ export const MenuButton = (
     /** The commands listed, in groups, in this order, where they have an action. */
     readonly commands: readonly (readonly CommandName[])[];
     readonly actions: CommandActions;
-    /** Items that are no commands, in a group of their own after the commands. */
-    readonly more?: readonly ActionItem[];
+    /** How what a command changes stands now, said after its title (深色: 開 or 關). */
+    readonly values?: { readonly [Command in CommandName]?: string };
   },
 ) => {
-  const { commands, actions, more = [], ...look } = props;
+  const { commands, actions, values = {}, ...look } = props;
 
   /** The item for `command`; none when it is not there now. */
   const itemOf = (command: CommandName): ActionItem[] => {
     const action = actions[command];
     if (action === undefined) return [];
+    const value = values[command];
     return [
       {
         label: commandTitle(command),
+        ...(value === undefined ? {} : { value }),
         shortcut: shortcutLabel(command, platform()),
         ...(typeof action === "function" ? { run: action } : { off: action.off }),
       },
     ];
   };
 
-  const groups = [...commands.map((group) => group.flatMap((command) => itemOf(command))), more];
+  const groups = commands.map((group) => group.flatMap((command) => itemOf(command)));
   return <ItemsMenuButton {...look} groups={groups} />;
 };

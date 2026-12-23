@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type {
   FilterPathSegment,
@@ -36,8 +36,8 @@ const moveInRow = (event: KeyboardEvent<HTMLElement>): void => {
 const ChipRow = (props: {
   readonly as: "ol" | "ul";
   readonly className: string;
-  /** The id of what names the list, when the row is not named by what it is in. */
-  readonly labelledBy?: string;
+  /** The list's name, when the row is not named by what it is in. */
+  readonly label?: string;
   readonly chips: readonly Chip[];
   /** The chip of the filter folder, if it is in this row. */
   readonly current?: Chip | undefined;
@@ -54,7 +54,7 @@ const ChipRow = (props: {
     <List
       role="list"
       className={props.className}
-      aria-labelledby={props.labelledBy}
+      aria-label={props.label}
       // Firefox has a list that scrolls be a Tab stop of its own; only its chips are.
       tabIndex={-1}
       onKeyDown={moveInRow}
@@ -81,17 +81,19 @@ const ChipRow = (props: {
 /**
  * The filter chips (篩選鈕) above the note list: the path to the filter
  * folder, whose earlier segments go back up, and the folders right in it,
- * to go down to. Once one is chosen, or the one with the focus is gone
+ * to go down to. The count of notes is at the end of the path's first line.
+ * Once one is chosen, or the one with the focus is gone
  * because its folder is, the focus is on the path's last segment.
  */
 export const FilterChips = (props: {
   readonly path: NoteListing["path"];
   readonly subfolders: NoteListing["subfolders"];
+  /** How many notes are under the filter folder; undefined until they are listed. */
+  readonly count: number | undefined;
   readonly onFilter: (folder: NotePath | undefined) => void;
 }) => {
-  const { path, subfolders } = props;
+  const { path, subfolders, count } = props;
   const current = path.at(-1);
-  const captionId = useId();
   const pathRef = useRef<HTMLElement>(null);
   /** The chip that has the focus, or had it when it was taken away. */
   const focused = useRef<Element | undefined>(undefined);
@@ -101,7 +103,8 @@ export const FilterChips = (props: {
     focusCurrent();
   };
   // In the phone layout the path is one row that scrolls: its end, where the list is now, is in view.
-  const pathShown = path.map((segment) => segment.name).join("/");
+  // The count takes some of the row once it is there.
+  const pathShown = [count !== undefined, ...path.map((segment) => segment.name)].join("/");
   const scrolledFor = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (scrolledFor.current === pathShown) return;
@@ -126,30 +129,29 @@ export const FilterChips = (props: {
         if (document.activeElement !== event.target) focused.current = undefined;
       }}
     >
-      <nav ref={pathRef} aria-label="目前所在">
-        <ChipRow
-          as="ol"
-          className="filter-chips-path"
-          chips={path}
-          current={current}
-          onChoose={choose}
-        />
-      </nav>
-      {subfolders.length > 0 && (
-        <>
-          <p id={captionId} className="filter-chips-caption">
-            {current?.folder === undefined ? "第一層" : "往下一層"}
-          </p>
-          {/* Made again for each filter folder, so that it starts at the top. */}
+      <div className="filter-chips-where">
+        {/* First, for the path to flow around it as text does. */}
+        {count !== undefined && <p className="note-list-count">{count} 篇</p>}
+        <nav ref={pathRef} aria-label="目前所在">
           <ChipRow
-            key={current?.folder ?? ""}
-            as="ul"
-            className="filter-chips-subfolders"
-            labelledBy={captionId}
-            chips={subfolders}
+            as="ol"
+            className="filter-chips-path"
+            chips={path}
+            current={current}
             onChoose={choose}
           />
-        </>
+        </nav>
+      </div>
+      {subfolders.length > 0 && (
+        // Made again for each filter folder, so that it starts at the top.
+        <ChipRow
+          key={current?.folder ?? ""}
+          as="ul"
+          className="filter-chips-subfolders"
+          label={current?.folder === undefined ? "第一層" : "往下一層"}
+          chips={subfolders}
+          onChoose={choose}
+        />
       )}
     </div>
   );

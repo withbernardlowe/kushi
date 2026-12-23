@@ -96,15 +96,15 @@ describe("opening the quick switcher", () => {
 
   test("its shortcut opens it from the file tree", async () => {
     await renderApp("/", ready(notes()));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(editorText).toBe("# 想法\n");
-    row("寫作.md").element().focus();
+    row("寫作").element().focus();
     await openSwitcher();
   });
 
   test("its shortcut opens it from the box renaming a file", async () => {
     await renderApp("/", ready(notes()));
-    row("想法.md").element().focus();
+    row("想法").element().focus();
     await userEvent.keyboard("{F2}");
     await expect.element(page.getByRole("textbox", { name: "新的名稱" })).toHaveFocus();
     await openSwitcher();
@@ -128,7 +128,7 @@ describe("搜尋 in the sidebar", () => {
 
   test("Tab goes to it from the vault menu, Enter opens the quick switcher, and Esc comes back to it", async () => {
     await renderApp("/", ready(notes()));
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     vaultMenuButton().element().focus();
     await userEvent.keyboard("{Tab}");
     await expect.element(search()).toHaveFocus();
@@ -137,6 +137,52 @@ describe("搜尋 in the sidebar", () => {
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => switcher().query()).toBeNull();
     await expect.element(search()).toHaveFocus();
+  });
+});
+
+describe("how it is laid out", () => {
+  const boxOf = (element: Element) => element.getBoundingClientRect();
+  /** Where the text of an element starts, from the window's left edge. */
+  const textStart = (element: Element) => {
+    const style = getComputedStyle(element);
+    return (
+      boxOf(element).left +
+      Number.parseFloat(style.borderInlineStartWidth) +
+      Number.parseFloat(style.paddingInlineStart)
+    );
+  };
+  const options = () => Array.from(document.querySelectorAll("dialog[open] [role=option]"));
+
+  test("what is typed starts where the rows' text does, in a 48px box with no outline", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    const input = searchBox().element();
+    const style = getComputedStyle(input);
+    expect(boxOf(input).height).toBe(48);
+    expect(style.fontSize).toBe("16px");
+    expect(style.outlineStyle).toBe("none");
+    expect(style.borderStyle).toBe("none");
+    const name = document.querySelector("dialog[open] .quick-switcher-name") ?? panic("no row");
+    expect(textStart(input)).toBeCloseTo(boxOf(name).left, 0);
+  });
+
+  test("each row is 32px high, the one creating a note too", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("會議");
+    await expect.poll(() => options().length).toBe(2);
+    expect(options().map((option) => boxOf(option).height)).toEqual([32, 32]);
+  });
+
+  test("its top edge stays where it is as typing shortens the list", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await expect.poll(() => options().length).toBe(5);
+    const { top, height } = boxOf(switcher().element());
+    await userEvent.keyboard("會議");
+    await expect.poll(() => options().length).toBe(2);
+    expect(boxOf(switcher().element()).top).toBe(top);
+    expect(boxOf(switcher().element()).height).toBeLessThan(height);
   });
 });
 
@@ -157,12 +203,12 @@ describe("closing it without opening a note", () => {
 
   test("a click outside it closes it, the focus back where it was", async () => {
     await renderApp("/", ready(notes()));
-    row("寫作.md").element().focus();
+    row("寫作").element().focus();
     await openSwitcher();
     // The dialog is in the middle at the top: its backdrop is clear at the bottom left.
     await userEvent.click(document.body, { position: { x: 5, y: window.innerHeight - 5 } });
     await expect.poll(() => switcher().query()).toBeNull();
-    expect(document.activeElement).toBe(row("寫作.md").element());
+    expect(document.activeElement).toBe(row("寫作").element());
   });
 });
 
@@ -170,7 +216,7 @@ describe("in a browser without closedby, as Safari", () => {
   /** Opens it, and has the browser do with it what it does when it does not know `closedby`. */
   const openInSafari = async () => {
     await renderApp("/", ready(notes()));
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     await pressShortcut();
     await expect.element(searchBox()).toHaveFocus();
     switcher().element().removeAttribute("closedby");
@@ -402,7 +448,7 @@ describe("the notes opened last, with nothing typed", () => {
   test("lists them, the latest first, not the note open now; Enter goes back to the one before", async () => {
     const { router } = await renderApp("/n/工作/產品規劃.md", ready(notes()));
     await expect.poll(editorText).toBe("# 規劃\n");
-    await openFromTree("想法.md", "# 想法\n");
+    await openFromTree("想法", "# 想法\n");
     await openSwitcher();
     await userEvent.keyboard("寫作{Enter}");
     await expect.poll(editorText).toBe("# 寫作\n");
@@ -434,7 +480,7 @@ describe("the notes opened last, with nothing typed", () => {
       for (let index = 1; index <= 10; index++) files[`筆記${index}.md`] = `# ${index}\n`;
       await renderApp("/", ready(createMemoryVault({ name: "筆記庫", files })));
       for (const index of whileRunning(signal, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])) {
-        await openFromTree(`筆記${index}.md`, `# ${index}\n`);
+        await openFromTree(`筆記${index}`, `# ${index}\n`);
       }
       await openSwitcher();
       await expect
@@ -446,8 +492,8 @@ describe("the notes opened last, with nothing typed", () => {
 
   test("are still there once the app is loaded again, and each vault has its own", async () => {
     await renderApp("/", ready(notes()));
-    await openFromTree("寫作.md", "# 寫作\n");
-    await openFromTree("想法.md", "# 想法\n");
+    await openFromTree("寫作", "# 寫作\n");
+    await openFromTree("想法", "# 想法\n");
     unmountApps();
     await renderApp("/", ready(notes()));
     await openSwitcher();
@@ -463,14 +509,14 @@ describe("the notes opened last, with nothing typed", () => {
 
   test("a note renamed in the file tree is listed under its new name", async () => {
     await renderApp("/", ready(notes()));
-    await openFromTree("想法.md", "# 想法\n");
-    await openFromTree("寫作.md", "# 寫作\n");
-    await userEvent.click(row("想法.md"));
+    await openFromTree("想法", "# 想法\n");
+    await openFromTree("寫作", "# 寫作\n");
+    await userEvent.click(row("想法"));
     await expect.poll(editorText).toBe("# 想法\n");
     await userEvent.keyboard("{F2}");
     await userEvent.keyboard("靈感{Enter}");
-    await expect.element(row("靈感.md")).toBeVisible();
-    await openFromTree("寫作.md", "# 寫作\n");
+    await expect.element(row("靈感")).toBeVisible();
+    await openFromTree("寫作", "# 寫作\n");
     await openSwitcher();
     await expect.poll(listedNames).toEqual(["靈感"]);
   });
@@ -478,17 +524,17 @@ describe("the notes opened last, with nothing typed", () => {
   test("a note deleted outside Kushi is no longer listed once the vault is listed again, even if put back later", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await openFromTree("想法.md", "# 想法\n");
+    await openFromTree("想法", "# 想法\n");
     await openSwitcher();
     await userEvent.keyboard("2026{Enter}");
     await expect.poll(editorText).toBe("# 散步\n");
-    await openFromTree("寫作.md", "# 寫作\n");
+    await openFromTree("寫作", "# 寫作\n");
     vault.deleteOutside("想法.md");
     window.dispatchEvent(new FocusEvent("focus"));
-    await expect.poll(() => row("想法.md").query()).toBeNull();
+    await expect.poll(() => row("想法").query()).toBeNull();
     vault.writeOutside("想法.md", "# 想法\n");
     window.dispatchEvent(new FocusEvent("focus"));
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     await openSwitcher();
     await expect.poll(listed).toEqual([["2026-12-10", "日記"]]);
   });

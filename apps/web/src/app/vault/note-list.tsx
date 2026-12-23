@@ -32,8 +32,8 @@ import { DropLabel, useDropTarget } from "./drop-import.tsx";
 import { FilterChips } from "./filter-chips.tsx";
 import type { LeftListPlace } from "./list-place.ts";
 import { useNotePreview, useNotePreviews, useNoteThumbnail } from "./note-previews.ts";
+import { NoteWhere } from "./note-where.tsx";
 import { useSaving } from "./saving-context.ts";
-import { spacedPath } from "./spaced-path.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** How many notes are listed at first, and how many more each time the list is scrolled to its end. */
@@ -85,8 +85,7 @@ const placeIn = (path: NotePath, filterFolder: NotePath | undefined): string =>
 const folderFrom = (path: NotePath, filterFolder: NotePath | undefined): string | undefined => {
   const folder = folderOf(path);
   if (folder === undefined || folder === filterFolder) return undefined;
-  const inside = filterFolder === undefined ? folder : pathInside(folder, filterFolder);
-  return spacedPath(inside);
+  return filterFolder === undefined ? folder : pathInside(folder, filterFolder);
 };
 
 /** Follows whether the row `row` of the note at `path` is near the view; returns a function that stops. */
@@ -171,7 +170,6 @@ const NoteRow = memo(function NoteRow(props: {
   const { path, time, follow } = props;
   const row = useRef<HTMLAnchorElement>(null);
   useEffect(() => (row.current === null ? undefined : follow(row.current, path)), [follow, path]);
-  const folder = folderFrom(path, props.filterFolder);
   return (
     <Link
       ref={row}
@@ -186,11 +184,7 @@ const NoteRow = memo(function NoteRow(props: {
       <span className="note-list-name">{withoutNoteExtension(nameOf(path))}</span>
       <PreviewLine path={path} />
       <Thumbnail path={path} />
-      <span className="note-list-where">
-        {folder !== undefined && <span className="note-list-folder">{folder}</span>}
-        {folder !== undefined && time !== undefined && <span aria-hidden="true"> · </span>}
-        {time !== undefined && <span className="note-list-time">{time}</span>}
-      </span>
+      <NoteWhere folder={folderFrom(path, props.filterFolder)} time={time} />
     </Link>
   );
 });
@@ -383,13 +377,12 @@ export const NoteList = (props: {
   return (
     <>
       <div className="note-list-head">
-        <FilterChips path={path} subfolders={subfolders} onFilter={props.onFilter} />
-        {files !== undefined && (
-          <p className="note-list-count">
-            <span>{filterFolder === undefined ? "整個筆記庫" : "含子目錄"}</span>
-            <span>{count} 篇</span>
-          </p>
-        )}
+        <FilterChips
+          path={path}
+          subfolders={subfolders}
+          count={files === undefined ? undefined : count}
+          onFilter={props.onFilter}
+        />
       </div>
       {/* Made again for each filter folder, so that it starts at the top with its first batch. */}
       <div key={filterFolder ?? ""} ref={scroller} className="sidebar-body">

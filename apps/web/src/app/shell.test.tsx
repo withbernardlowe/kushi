@@ -60,6 +60,63 @@ describe("the sidebar", () => {
   });
 });
 
+describe("the sidebar beside the top bar", () => {
+  const boxOf = (element: Element) => element.getBoundingClientRect();
+  const topBar = () => boxOf(page.getByRole("banner").element());
+
+  test("is as high as the window, the top bar only over the main area; closed, over all of it", async () => {
+    await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
+    await editorOnPage();
+    const sidebar = boxOf(page.getByRole("complementary").element());
+    expect([sidebar.top, sidebar.bottom]).toEqual([0, innerHeight]);
+    expect([topBar().left, topBar().right]).toEqual([sidebar.right, 1280]);
+
+    await userEvent.click(menuButton());
+    await expect.poll(sidebarShown).toBe(false);
+    expect([topBar().left, topBar().right]).toEqual([0, 1280]);
+  });
+
+  test("stays at the top of the window while the page scrolls, and ☰ with it", async () => {
+    const vault = createMemoryVault({ name: "日記本", files: { "長.md": "一行\n".repeat(200) } });
+    await renderApp("/n/長.md", fakeVaultSource({ start: { _tag: "Ready", vault } }));
+    await editorOnPage();
+    const button = boxOf(menuButton().element());
+    scrollTo(0, 1500);
+    expect(scrollY).toBe(1500);
+    expect(boxOf(page.getByRole("complementary").element()).top).toBe(0);
+    expect(boxOf(menuButton().element())).toEqual(button);
+  });
+
+  test("☰ is on the vault name's row, and stays where it is, under the same pointer, open or closed", async () => {
+    await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
+    await editorOnPage();
+    const open = boxOf(menuButton().element());
+    const name = boxOf(page.getByRole("button", { name: "我的筆記", exact: true }).element());
+    expect(name.left).toBeGreaterThanOrEqual(open.right);
+    expect(name.top + name.height / 2).toBeCloseTo(open.top + open.height / 2, 0);
+
+    const middle = [open.left + open.width / 2, open.top + open.height / 2] as const;
+    await mouse.click(...middle);
+    await expect.poll(sidebarShown).toBe(false);
+    expect(boxOf(menuButton().element())).toEqual(open);
+    // Nor is the breadcrumb under it.
+    const crumb = document.querySelector(".breadcrumb") ?? panic("no breadcrumb");
+    expect(boxOf(crumb).left).toBeGreaterThanOrEqual(open.right);
+    await mouse.click(...middle);
+    await expect.poll(sidebarShown).toBe(true);
+  });
+
+  test("☰ is the first Tab stop, open and closed", async () => {
+    await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
+    await editorOnPage();
+    const first = () => document.querySelector("button, a, [tabindex]");
+    expect(first()).toBe(menuButton().element());
+    await userEvent.click(menuButton());
+    await expect.poll(sidebarShown).toBe(false);
+    expect(first()).toBe(menuButton().element());
+  });
+});
+
 describe("the sidebar shortcut", () => {
   test("Ctrl+Shift+\\ closes and opens the sidebar, from the editor too", async () => {
     await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
@@ -113,16 +170,16 @@ describe("the breadcrumb", () => {
     expect(textsOf(".breadcrumb button")).toEqual([]);
   });
 
-  test("shows the note's folders, each a button, and its file name, which is not", async () => {
+  test("shows the note's folders, each a button, and its name, which is not", async () => {
     await renderApp("/n/專案/Kushi/設計.md", sampleReady());
-    await expect.poll(breadcrumb).toBe("專案 / Kushi / 設計.md");
+    await expect.poll(breadcrumb).toBe("專案 / Kushi / 設計");
     expect(textsOf(".breadcrumb a, .breadcrumb button")).toEqual(["專案", "Kushi"]);
   });
 
   test("follows the note opened from the file tree", async () => {
     await renderApp("/", sampleReady());
-    await userEvent.click(page.getByRole("treeitem", { name: "README.md" }));
-    await expect.poll(breadcrumb).toBe("README.md");
+    await userEvent.click(page.getByRole("treeitem", { name: "README" }));
+    await expect.poll(breadcrumb).toBe("README");
   });
 });
 
@@ -154,7 +211,7 @@ describe("the vault menu", () => {
 
 describe("immersion", () => {
   const topBar = () => document.querySelector<HTMLElement>(".top-bar") ?? panic("no top bar");
-  const opacityOf = (element: HTMLElement) => () => getComputedStyle(element).opacity;
+  const opacityOf = (element: Element) => () => getComputedStyle(element).opacity;
 
   /** Types a character at the end of the note's first line. */
   const typeInNote = async () => {
@@ -165,9 +222,7 @@ describe("immersion", () => {
 
   /** What a click at the middle of ☰ would land on. */
   const underMenuButton = () => {
-    const box = (
-      document.querySelector(".top-bar button") ?? panic("no ☰")
-    ).getBoundingClientRect();
+    const box = menuButton().element().getBoundingClientRect();
     return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
   };
 
@@ -183,14 +238,16 @@ describe("immersion", () => {
 
       await typeInNote();
       await expect.poll(opacityOf(topBar())).toBe("0");
-      // Faded out, it cannot be clicked.
-      expect(topBar().contains(underMenuButton())).toBe(false);
+      // ☰ goes with it. Faded out, it cannot be clicked.
+      await expect.poll(opacityOf(menuButton().element())).toBe("0");
+      expect(menuButton().element().contains(underMenuButton())).toBe(false);
       expect(getComputedStyle(topBar()).transitionDuration).toBe("0.3s");
 
       await mouse.move(to.x, to.y + 10);
       await mouse.move(to.x + 10, to.y);
       await expect.poll(opacityOf(topBar())).toBe("1");
-      expect(topBar().contains(underMenuButton())).toBe(true);
+      await expect.poll(opacityOf(menuButton().element())).toBe("1");
+      expect(menuButton().element().contains(underMenuButton())).toBe(true);
       expect(getComputedStyle(topBar()).transitionDuration).toBe("0.15s");
     },
   );
@@ -203,13 +260,25 @@ describe("immersion", () => {
     await expect.poll(opacityOf(topBar())).toBe("1");
   });
 
-  test("with the sidebar open, typing fades only the top bar", async () => {
+  test("focusing the faded ☰ brings it back with the top bar", async () => {
+    await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
+    await userEvent.click(menuButton());
+    await typeInNote();
+    await expect.poll(opacityOf(menuButton().element())).toBe("0");
+    menuButton().element().focus();
+    await expect.poll(opacityOf(menuButton().element())).toBe("1");
+    await expect.poll(opacityOf(topBar())).toBe("1");
+  });
+
+  test("with the sidebar open, typing fades only the top bar, ☰ staying with the sidebar", async () => {
     await renderApp(`/n/${SAMPLE_NOTE_PATH}`, sampleReady());
     await typeInNote();
     await expect.poll(opacityOf(topBar())).toBe("0");
     const sidebar = document.querySelector<HTMLElement>(".sidebar") ?? panic("no sidebar");
     expect(sidebarShown()).toBe(true);
     expect(getComputedStyle(sidebar).opacity).toBe("1");
+    expect(opacityOf(menuButton().element())()).toBe("1");
+    expect(menuButton().element().contains(underMenuButton())).toBe(true);
   });
 
   test("the text column is centred in the space beside the sidebar, open or closed", async () => {

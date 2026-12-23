@@ -13,9 +13,6 @@ export const ThemeToggle = () => {
       className="theme-toggle"
       aria-label="深色"
       aria-pressed={theme === "dark"}
-      // Keep focus, and so the caret and selection, in the editor on click.
-      // Keyboard users still reach the button with Tab.
-      onMouseDown={(event) => event.preventDefault()}
       onClick={toggleTheme}
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">

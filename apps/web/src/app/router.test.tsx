@@ -38,6 +38,10 @@ const editorIn = async (container: HTMLElement): Promise<HTMLElement> => {
   );
 };
 
+/** Renders the app with no vault open yet, on the vault list. */
+const renderList = async (): Promise<HTMLElement> =>
+  (await renderApp("/", fakeVaultSource({}))).container;
+
 describe("a note page", () => {
   test("is an editor holding the note from the vault", async () => {
     const editor = await editorIn(await renderAt(SAMPLE));
@@ -50,7 +54,7 @@ describe("a note page", () => {
     const editor = await editorIn(await renderAt(SAMPLE));
     const style = getComputedStyle(editor);
     expect(style.fontSize).toBe("16px");
-    expect(Number.parseFloat(style.lineHeight)).toBeCloseTo(16 * 1.7, 1);
+    expect(Number.parseFloat(style.lineHeight)).toBe(27);
     expect(fontFamilies(style).slice(0, 5)).toEqual([
       "Kushi CJK Punct Sans",
       "Inter Variable",
@@ -66,10 +70,16 @@ describe("a note page", () => {
     expect(style.getPropertyValue("text-spacing-trim")).toBe(trimSupported ? "normal" : "");
     // measure: 46 characters of 16px.
     expect(editor.getBoundingClientRect().width).toBeCloseTo(46 * 16, 0);
+    // From a whole pixel, so every row starts on one: bullets are drawn alike.
+    const { top } = editor.getBoundingClientRect();
+    expect(Math.abs(top - Math.round(top))).toBeLessThan(0.02);
   });
 
-  test("sets headings and the gap between paragraphs in the note typography", async () => {
-    await page.viewport(1280, 800);
+  test.each([
+    ["a computer", 1280, 800],
+    ["a phone", 390, 844],
+  ])("on %s, sets headings and paragraph gaps in the note typography", async (_, width, height) => {
+    await page.viewport(width, height);
     const editor = await editorIn(await renderAt(SAMPLE));
     const lineWith = (text: string) =>
       Array.from(editor.querySelectorAll<HTMLElement>(".kushi-line")).find(
@@ -77,13 +87,23 @@ describe("a note page", () => {
       ) ?? panic(`no line ${text}`);
     const h1 = getComputedStyle(lineWith("# 在咖啡店寫字的一年"));
     expect(h1.fontSize).toBe("25.6px");
-    expect(Number.parseFloat(h1.lineHeight)).toBeCloseTo(25.6 * 1.3, 1);
+    expect(Number.parseFloat(h1.lineHeight)).toBe(33);
     const h2 = getComputedStyle(lineWith("## 工具"));
     expect(h2.fontSize).toBe("20.8px");
-    expect(Number.parseFloat(h2.lineHeight)).toBeCloseTo(20.8 * 1.3, 1);
+    expect(Number.parseFloat(h2.lineHeight)).toBe(27);
     const h3 = getComputedStyle(lineWith("### 筆電與編輯器"));
     expect(h3.fontSize).toBe("16px");
     expect(h3.fontWeight).toBe("700");
+    // Above and below each level.
+    const room = ({ paddingTop, paddingBottom }: CSSStyleDeclaration) => [
+      paddingTop,
+      paddingBottom,
+    ];
+    expect([h1, h2, h3].map(room)).toEqual([
+      ["28px", "4px"],
+      ["20px", "4px"],
+      ["12px", "4px"],
+    ]);
     // paragraph-gap: one character of the 16px body.
     expect(lineWith("").getBoundingClientRect().height).toBeCloseTo(16, 0);
   });
@@ -168,7 +188,7 @@ describe("a note page", () => {
   });
 
   test("shows the short commit hash it was built from, as the button to the version panel", async () => {
-    await renderAt("/");
+    await renderList();
     await expect.element(page.getByRole("button", { name: /^[0-9a-f]{7}$/ })).toBeVisible();
   });
 });
@@ -187,7 +207,7 @@ describe("the theme toggle", () => {
 
   test("follows the system theme until clicked, then switches to the other one", async () => {
     expectSystemLight();
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(getComputedStyle(document.body).backgroundColor).toBe(LIGHT_PAPER);
 
@@ -199,7 +219,7 @@ describe("the theme toggle", () => {
 
   test("switching back to the system's theme follows the system again", async () => {
     expectSystemLight();
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     await userEvent.click(toggle);
     await userEvent.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
@@ -211,7 +231,7 @@ describe("the theme toggle", () => {
   test("shows the theme already chosen before the page loaded as pressed", async () => {
     // What index.html's inline script does with a stored choice, before first paint.
     document.documentElement.dataset["theme"] = "dark";
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     await userEvent.click(toggle);
     expect(getComputedStyle(document.body).backgroundColor).toBe(LIGHT_PAPER);
@@ -223,7 +243,7 @@ describe("the theme toggle", () => {
       throw new DOMException("blocked", "SecurityError");
     });
     try {
-      const toggle = toggleIn(await renderAt("/"));
+      const toggle = toggleIn(await renderList());
       await userEvent.click(toggle);
       expect(getComputedStyle(document.body).backgroundColor).toBe(DARK_PAPER);
     } finally {
@@ -232,22 +252,12 @@ describe("the theme toggle", () => {
   });
 
   test("works from the keyboard", async () => {
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     toggle.focus();
     await userEvent.keyboard("{Enter}");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     await userEvent.keyboard(" ");
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
-  });
-
-  test("leaves the caret in the editor, so typing carries on where it was", async () => {
-    const container = await renderAt(SAMPLE);
-    const editor = await editorIn(container);
-    await userEvent.click(editor.firstElementChild ?? panic("the editor has no lines"));
-    await userEvent.keyboard("{Home}ab");
-    await userEvent.click(toggleIn(container));
-    await userEvent.keyboard("cd");
-    expect(editor.firstElementChild?.textContent).toContain("abcd");
   });
 });
 

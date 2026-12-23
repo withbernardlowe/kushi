@@ -128,6 +128,34 @@ describe("lists", () => {
     }
   });
 
+  test("every bullet is 5px across and starts on a whole pixel, whatever lines are above it", () => {
+    const view = mount(
+      [
+        "# 一",
+        "- 甲",
+        "- `code` 與 **粗體**",
+        "",
+        "## 二",
+        "正文 `code`",
+        "- 乙",
+        "  - 丙",
+        "### 三",
+        "- 丁",
+        "```",
+        "code",
+        "```",
+        "- 戊",
+      ].join("\n"),
+    );
+    const top = view.element.getBoundingClientRect().top;
+    for (const line of [1, 2, 6, 7, 9, 13]) {
+      const bullet = bulletOf(view, line);
+      expect([bullet.width, bullet.height], `on ${line}`).toEqual([5, 5]);
+      const down = bullet.top - top;
+      expect(Math.abs(down - Math.round(down)), `on ${line}: ${down}`).toBeLessThan(0.02);
+    }
+  });
+
   test("the bullet grows with the text it hangs beside", async () => {
     const view = mount("正文\n- 一");
     await placeCaret(view, 0, 1);
