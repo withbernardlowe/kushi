@@ -122,7 +122,7 @@ const rowsOf = (
 ): ((timeframe: TimeRange) => Promise<Rows>) => {
   const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/observability/telemetry/query`;
 
-  const page = async (timeframe: TimeRange, offset: string | undefined): Promise<unknown> => {
+  const page = async (timeframe: TimeRange): Promise<unknown> => {
     let response: Response;
     let body: unknown;
     try {
@@ -138,7 +138,6 @@ const rowsOf = (
           // Runs it without saving its results.
           dry: true,
           parameters: { datasets: [], filters: [] },
-          ...(offset === undefined ? {} : { offset, offsetDirection: "next" }),
         }),
         signal: AbortSignal.timeout(60_000),
       });
@@ -159,26 +158,22 @@ const rowsOf = (
     return events;
   };
 
-  return async (timeframe) => {
-    const rows = new Map<unknown, Readonly<Record<string, unknown>>>();
-    let total: number | undefined;
-    let offset: string | undefined;
+  // Pages by time, not by the API's `offset`: that is a row's `$metadata.id`,
+  // which different rows share, so rows at the edge of a page would be lost.
+  // Nor does `count` tell how many there are: it counts the rows of the answer.
+  return async ({ from, to }) => {
+    const rows = new Map<string, Readonly<Record<string, unknown>>>();
+    let until = to;
     for (let pages = 0; pages < PAGES; pages++) {
-      // Each page starts where the last one ended.
-      const answer = await page(timeframe, offset);
-      const { events, count } = isRecord(answer) ? answer : {};
-      if (total === undefined && typeof count === "number") total = count;
-      const before = rows.size;
-      const got = list(events).filter(isRecord);
-      for (const row of got) {
-        const id = isRecord(row["$metadata"]) ? row["$metadata"]["id"] : undefined;
-        // A row without an ID cannot be told from another, so it counts as one of its own.
-        rows.set(id ?? row, row);
-        if (typeof id === "string") offset = id;
-      }
-      const isAll = total === undefined ? got.length < PAGE : rows.size >= total;
-      if (isAll) return { rows: [...rows.values()], whole: true };
-      if (rows.size === before) break;
+      const answer = await page({ from, to: until });
+      const got = list(isRecord(answer) ? answer["events"] : undefined).filter(isRecord);
+      // The pages overlap in their last millisecond; a row in both is the same throughout.
+      for (const row of got) rows.set(JSON.stringify(row), row);
+      if (got.length < PAGE) return { rows: [...rows.values()], whole: true };
+      // Newest first, so what is left is no newer than the oldest of these.
+      const next = Math.min(...got.map((row) => Number(row["timestamp"]))) + 1;
+      if (!(next < until)) break;
+      until = next;
     }
     return { rows: [...rows.values()], whole: false };
   };

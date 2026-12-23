@@ -63,20 +63,22 @@ const rows = (events: readonly Fields[]): Row[] =>
     row(event, Number(event["receivedAt"] ?? event["at"]), `row-${index}`),
   );
 
-/** Workers Logs holding `logged`, newest first, as many at a time as asked for. */
+/**
+ * Workers Logs holding `logged`, newest first, as many at a time as asked for.
+ * `count` is the lines in this answer, not in the range, as the real one has it.
+ */
 const workersLogs = (logged: readonly Row[]) => {
   const requests: { url: string; authorization: string | undefined; body: Fields }[] = [];
   const answer = (body: Fields): Response => {
     const { from, to } = record(body["timeframe"]);
-    const matching = logged
+    const events = logged
       .filter(({ timestamp }) => timestamp >= Number(from) && timestamp <= Number(to))
-      .toSorted((a, b) => b.timestamp - a.timestamp);
-    const after = matching.findIndex((each) => record(each["$metadata"])["id"] === body["offset"]);
-    const events = matching.slice(after + 1, after + 1 + Number(body["limit"]));
+      .toSorted((a, b) => b.timestamp - a.timestamp)
+      .slice(0, Number(body["limit"]));
     return Response.json({
       success: true,
       errors: [],
-      result: { events: { count: matching.length, events } },
+      result: { events: { count: events.length, events } },
     });
   };
   const fetch: DiagnosticsFetch = async (url, init) => {
@@ -156,21 +158,30 @@ describe("asking Workers Logs", () => {
     const logs = workersLogs(rows(events));
     const { stdout, stderr } = await run(["--json"], logs.fetch);
     expect(idsOf(stdout)).toEqual(events.map((event) => event["id"]));
-    expect(logs.requests.map(({ body }) => body["offset"])).toEqual([
-      undefined,
-      "row-2500",
-      "row-500",
-    ]);
+    expect(logs.requests).toHaveLength(3);
+    expect(stderr).toBe("");
+  });
+
+  test("keeps every line of those that share an ID, on one page and across two", async () => {
+    // Workers Logs gives different lines the same `$metadata.id`.
+    const events = Array.from({ length: 2500 }, (_, index) =>
+      serverEvent(`event-${index}`, NOW - 5000 + Math.floor(index / 5)),
+    );
+    const logs = workersLogs(
+      events.map((event, index) => row(event, Number(event["at"]), `row-${Math.floor(index / 3)}`)),
+    );
+    const { stdout, stderr } = await run(["--json"], logs.fetch);
+    expect(new Set(idsOf(stdout))).toEqual(new Set(events.map((event) => event["id"])));
+    expect(idsOf(stdout)).toHaveLength(2500);
     expect(stderr).toBe("");
   });
 
   test("says when it could not get everything", async () => {
-    const page = rows(
-      Array.from({ length: 2000 }, (_, index) => serverEvent(`e-${index}`, NOW - 5000 + index)),
+    // More lines in one millisecond than an answer holds: there is no asking for the rest.
+    const logs = workersLogs(
+      rows(Array.from({ length: 2001 }, (_, index) => serverEvent(`e-${index}`, NOW - 5000))),
     );
-    const { code, stderr } = await run(["--json"], async () =>
-      Response.json({ success: true, result: { events: { count: 9000, events: page } } }),
-    );
+    const { code, stderr } = await run(["--json"], logs.fetch);
     expect(code).toBe(0);
     expect(stderr).toContain("incomplete");
   });
