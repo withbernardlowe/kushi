@@ -56,12 +56,18 @@ export const tasksFileText = (
 /** The titles on the task page, in its order. */
 export const taskTitles = () => textsOf(".task-title");
 
-/** Each group on the task page: its name, its number, and its rows' titles and dates. */
+/** Each group of tasks by day on the task page: its name, its number, and its rows' titles and dates. */
 export const taskGroups = () =>
-  Array.from(document.querySelectorAll(".task-group"), (group) => [
+  Array.from(document.querySelectorAll(".task-group:not(.finished-tasks)"), (group) => [
     group.querySelector(".task-group-name")?.textContent,
     group.querySelector(".task-group-count")?.textContent,
     Array.from(group.querySelectorAll(".task-row"), (row) =>
       [".task-title", ".task-date"].map((part) => row.querySelector(part)?.textContent ?? ""),
     ),
   ]);
+
+/** The rows of 已完成 as they show, each its title and when it was finished; empty while it is closed. */
+export const finishedTasks = () =>
+  Array.from(document.querySelectorAll(".finished-tasks .task-row"), (row) =>
+    [".task-title", ".task-finished-day"].map((part) => row.querySelector(part)?.textContent ?? ""),
+  );
