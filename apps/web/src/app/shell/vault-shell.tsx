@@ -52,6 +52,7 @@ import {
   NewNoteEntry,
   RecentlyModifiedEntry,
   SearchEntry,
+  TasksEntry,
 } from "./sidebar-entries.tsx";
 import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
@@ -148,8 +149,10 @@ export const VaultShell = (props: {
       : atFolder === undefined
         ? { kind: "note" }
         : { kind: "folder", folder, gone: atFolder._tag === "Gone", goUp };
-  // Naming a folder on its page is not writing.
-  const immersed = typing && !onFolderPage;
+  const onTaskPage = useMatch({ from: "/tasks", shouldThrow: false }) !== undefined;
+  // Naming a folder on its page is not writing, nor is what is typed on the task page.
+  const notWriting = onFolderPage || onTaskPage;
+  const immersed = typing && !notWriting;
   // The computer's layout has the file tree for the folder the address names:
   // shown, and open down to it, as the address or the layout comes to be so.
   const inTree = phone ? undefined : atFolder;
@@ -166,8 +169,8 @@ export const VaultShell = (props: {
   // Typing is over once the note is put away: the next one starts with its top bar.
   useEffect(() => {
     if (onListPage) reveal();
-    return onFolderPage ? reveal : undefined;
-  }, [onListPage, onFolderPage, reveal]);
+    return notWriting ? reveal : undefined;
+  }, [onListPage, notWriting, reveal]);
   /** The note 搬移到… is open for, from ⋯ or the command palette. */
   const [movingNote, setMovingNote] = useState<NotePath | undefined>(undefined);
   /** Why renaming and moving the note are off now; undefined while they are not. */
@@ -287,6 +290,7 @@ export const VaultShell = (props: {
     ...(phone ? {} : { toggleSidebar }),
     quickSwitcher: openSwitcher,
     newNote,
+    tasks: () => void navigate({ to: "/tasks" }),
     commandPalette: () => setSwitching({ mode: "commands" }),
     print: () => window.print(),
     ...(remote === undefined ? {} : { offlineAccess: () => setSettingOfflineAccess(true) }),
@@ -373,6 +377,7 @@ export const VaultShell = (props: {
                     <VaultMenu vaultName={props.vault.name} actions={actions} />
                   </div>
                   <SearchEntry onOpen={openSwitcher} />
+                  <TasksEntry />
                   {sidebarView === "folders" && (
                     <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />
                   )}

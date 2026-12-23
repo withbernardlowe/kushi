@@ -160,8 +160,8 @@ export const isInDotEntry = (path: NotePath): boolean => path.split("/").some(is
  * A vault as an adapter (轉接器) offers it. `listTree` leaves out dot entries
  * and never walks into them, so a vault under git is not listed through
  * `.git`; it reports the rest as it is, in any order, and `visibleTree`
- * sorts it for the file tree. Reading `.obsidian/` or `.kushi/` will need
- * methods of their own.
+ * sorts it for the file tree. What is in one can still be read and written
+ * by its path, as the tasks file is (`.kushi/tasks.json`).
  */
 export interface Vault {
   /** The vault's folder name. */

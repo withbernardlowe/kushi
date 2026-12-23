@@ -211,7 +211,7 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
  * each a button for a menu of what is in it (only text in a dot folder, which
  * is never listed), then its name, which is only text, drawn only once the
  * page no longer shows it, but always said to a screen reader. Before a note is
- * picked, or at a folder's address, the vault's name; on the activity log, 活動紀錄.
+ * picked, or at a folder's address, the vault's name; on the activity log, 活動紀錄, and on the task page, 任務.
  */
 export const Breadcrumb = (props: {
   /** The page does not show the note's name now (`PageScroll`). */
@@ -222,7 +222,9 @@ export const Breadcrumb = (props: {
   const vault = useVault();
   const path = useFileAddress();
   const onActivity = useMatch({ from: "/activity", shouldThrow: false }) !== undefined;
+  const onTasks = useMatch({ from: "/tasks", shouldThrow: false }) !== undefined;
   if (onActivity) return <p className="breadcrumb">活動紀錄</p>;
+  if (onTasks) return <p className="breadcrumb">任務</p>;
   if (path === undefined) return <p className="breadcrumb">{vault.name}</p>;
   return (
     <nav className="breadcrumb" aria-label="麵包屑">

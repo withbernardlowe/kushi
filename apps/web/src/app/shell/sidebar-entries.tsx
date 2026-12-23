@@ -1,7 +1,8 @@
+import { Link } from "@tanstack/react-router";
 import type { MouseEvent, Ref } from "react";
 import { shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
-import { BackIcon, PlusIcon, SearchIcon } from "../icons.tsx";
+import { BackIcon, PlusIcon, SearchIcon, TasksIcon } from "../icons.tsx";
 
 /**
  * 搜尋 in the sidebar, under the vault menu (AppShell in
@@ -14,6 +15,14 @@ export const SearchEntry = (props: { readonly onOpen: () => void }) => (
     搜尋
     <span className="sidebar-entry-shortcut">{shortcutLabel("quickSwitcher", platform())}</span>
   </button>
+);
+
+/** 任務 in the sidebar, under 搜尋: opens the task page (任務頁), and is the current item there. */
+export const TasksEntry = () => (
+  <Link to="/tasks" className="sidebar-entry">
+    <TasksIcon />
+    任務
+  </Link>
 );
 
 /**
