@@ -278,13 +278,30 @@ describe("深色 and 版本", () => {
     expect(document.activeElement).toBe(editor());
   });
 
+  const inCorner = () =>
+    page
+      .getByRole("button", { name: "深色", exact: true })
+      .or(page.getByRole("button", { name: runningBuild.commit, exact: true }));
+
+  test("the window's corner has neither until it is known whether a vault opens", async () => {
+    const source = onThisComputer();
+    const answers = Promise.withResolvers<void>();
+    await renderApp("/", {
+      ...source,
+      start: async () => {
+        await answers.promise;
+        return source.start();
+      },
+    });
+    expect(inCorner().elements()).toHaveLength(0);
+    answers.resolve();
+    await expect.element(vaultName()).toBeVisible();
+    expect(inCorner().elements()).toHaveLength(0);
+  });
+
   test("the window's corner has them only until a vault is open", async () => {
     await renderApp("/", onThisComputer());
     await expect.element(vaultName()).toBeVisible();
-    const inCorner = () =>
-      page
-        .getByRole("button", { name: "深色", exact: true })
-        .or(page.getByRole("button", { name: runningBuild.commit, exact: true }));
     expect(inCorner().elements()).toHaveLength(0);
     await userEvent.click(vaultName());
     await userEvent.click(item("切換筆記庫…"));

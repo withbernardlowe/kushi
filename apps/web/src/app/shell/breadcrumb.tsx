@@ -145,7 +145,7 @@ const PathToNote = (props: {
       ref={list}
       role="list"
       className="breadcrumb-path"
-      data-name={props.nameGone ? "drawn" : "said"}
+      data-note-name={props.nameGone ? "shown" : "screen-reader-only"}
       title={path}
       onBlur={onBlur}
     >

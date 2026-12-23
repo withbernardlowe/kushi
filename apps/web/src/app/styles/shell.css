@@ -138,7 +138,7 @@ p.breadcrumb,
   }
 
   /* The page shows the name: only the folders are drawn, the name still said. */
-  &[data-name="said"] {
+  &[data-note-name="screen-reader-only"] {
     & > li[aria-current="page"] {
       position: absolute;
       /* At the start, or it would be more to scroll to after a long path. */

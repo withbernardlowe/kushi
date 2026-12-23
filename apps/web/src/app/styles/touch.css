@@ -37,7 +37,6 @@
   .vault-menu-button,
   .sidebar-entry,
   .file-tree-row,
-  .quick-switcher-option,
   .move-dialog-option {
     padding-block: var(--space-3);
   }
