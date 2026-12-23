@@ -57,6 +57,10 @@ const versionJson = (): Plugin => ({
 });
 
 export default defineConfig({
+  // `pnpm diagnostics` reads the deployed maps to turn a stack back into places in
+  // the source, which is public anyway. The service worker does not precache them:
+  // no .map in its globPatterns below.
+  build: { sourcemap: true },
   define: {
     "import.meta.env.VITE_COMMIT_SHORT": JSON.stringify(commitSha.slice(0, 7)),
     // For the Diagnostic Log. CI says when it builds a PR preview; every other build is production.

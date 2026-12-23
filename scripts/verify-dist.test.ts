@@ -13,7 +13,12 @@ const manifest = {
 
 const installableDist = (): Map<string, string> =>
   new Map([
-    ["index.html", '<link rel="manifest" href="/manifest.webmanifest">'],
+    [
+      "index.html",
+      '<script type="module" crossorigin src="/assets/index-abc.js"></script><link rel="manifest" href="/manifest.webmanifest">',
+    ],
+    ["assets/index-abc.js", "start()"],
+    ["assets/index-abc.js.map", '{"version":3}'],
     ["manifest.webmanifest", JSON.stringify(manifest)],
     ["version.json", JSON.stringify({ commit: "4b23d6c0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6" })],
     ["sw.js", "precacheAndRoute([])"],
@@ -97,5 +102,17 @@ describe("findProblems", () => {
     const dist = installableDist();
     dist.set("notes.txt", "kushiDevEditor");
     expect(findProblems(dist)).toEqual([]);
+  });
+
+  test("reports a build without the source map `pnpm diagnostics` reads stacks with", () => {
+    const dist = installableDist();
+    dist.delete("assets/index-abc.js.map");
+    expect(findProblems(dist)).toEqual(["assets/index-abc.js has no source map"]);
+  });
+
+  test("reports a source map the service worker precaches", () => {
+    const dist = installableDist();
+    dist.set("sw.js", 'precacheAndRoute([{url:"assets/index-abc.js.map",revision:null}])');
+    expect(findProblems(dist)).toEqual(["sw.js precaches a source map (assets/index-abc.js.map)"]);
   });
 });

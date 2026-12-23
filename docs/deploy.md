@@ -99,6 +99,8 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 
 裡面沒有筆記內容、檔名、目錄名、筆記庫名稱、搜尋字詞、token 和請求的網址。檔名換成 `f-7k3m9qx2ab` 這樣的代號，要有那個筆記庫的密鑰才對得回去。Workers 本來會自動記下每個請求的網址（invocation log），`wrangler.jsonc` 的 `observability.logs.invocation_logs` 把它關掉，正式版、PR 預覽和自架都一樣，不要打開。升級之前已經留下的舊紀錄 7 天後自己過期。
 
+agent 用 `pnpm diagnostics` 查這些事件，需要一把只有 `Workers Observability Read` 權限的 token，見 [agents/diagnostics.md](agents/diagnostics.md)。它用和 app 一起部署的 source map（`.map`，不進 service worker 的預先快取）把 stack 換回原始碼的位置。
+
 每筆事件說明來自哪個環境和哪個版本：環境是 `wrangler.jsonc` 的 `KUSHI_ENVIRONMENT`（正式版與自架是 `production`，PR 預覽是 `preview`），commit 由部署的指令用 `--var KUSHI_COMMIT:<sha>` 帶上。自己手動部署時沒帶也可以，只是事件裡沒有 commit。用 `wrangler dev` 在本機跑時加上 `--var KUSHI_ENVIRONMENT:development`。
 
 ### PR 預覽：Worker Previews
