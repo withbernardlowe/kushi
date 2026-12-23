@@ -2,7 +2,7 @@
 // its API version, the vaults a grant reaches, and signing in.
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { RequestError, ServerUnreachable, ServerVault } from "@kushi/core/sync/protocol.ts";
-import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { Fetch, VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
 
 /** One Kushi server, reached with one grant. */
 export type ServerClient = {
@@ -12,8 +12,11 @@ export type ServerClient = {
   readonly listVaults: () => AsyncResult<readonly VaultSummary[], RequestError>;
   /** Creates a vault named `name`. */
   readonly createVault: (name: string) => AsyncResult<VaultSummary, VaultNameTaken | RequestError>;
-  /** The vault with that ID, over the sync protocol. */
-  readonly vault: (id: string) => ServerVault;
+  /**
+   * The vault with that ID, over the sync protocol. Its requests go through
+   * what `through` makes of the client's `fetch`, when given.
+   */
+  readonly vault: (id: string, through?: (fetch: Fetch) => Fetch) => ServerVault;
 };
 
 /** The server already has a vault by that name. */

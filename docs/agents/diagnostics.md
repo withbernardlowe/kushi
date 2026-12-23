@@ -11,7 +11,7 @@ Kushi 為了查問題記下的事件叫**診斷紀錄**（Diagnostic Log，設�
 這些情況查不到：
 
 - 本機模式：事件不送到伺服器。請使用者執行「標記問題…」下載**診斷檔**，再用 `--file` 讀，見下面。
-- 裝置還沒送出：離線時留在裝置上，連上之後才送。
+- 裝置還沒送出：離線時留在裝置上，連上之後才送。CLI 要等下一次 `kushi sync`。
 - 剛發生的事：Workers Logs 通常要 15 到 60 秒才查得到，等一下再查。
 - 伺服器沒接住的例外：它在 Workers Logs 裡，但不是診斷紀錄的事件，這個指令不列出來。看到 `status=500` 的 `ServerRequest` 時，請擁有者到 Cloudflare 的 Observability 分頁看同一個時間的錯誤。
 
@@ -66,7 +66,7 @@ pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡
 
 ### 同步
 
-本機副本的同步，種類和欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/sync.ts`：
+本機副本和 `kushi sync` 的同步，種類和欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/sync.ts`：
 
 - `Sync`：一次同步結束。`scope` 是完整同步（`full`）、只送 Kushi 改的檔案（`files`）或只收伺服器推來的（`received`）；`triggers` 是觸發原因，可能不只一個；`steps` 是每一步的耗時，其中 `lock` 是等別的同步或別的分頁。`pausedMs` 是電腦睡著或分頁被瀏覽器暫停的時間，算在 `durationMs` 裡。
 - `SyncStarted`：同步開始。有它、卻沒有同一個操作 ID 的 `Sync`，表示那次同步沒有結束（關掉分頁，或還在跑）。它在完整同步發現有事要做，或任何同步超過 1 秒時才記，`agoMs` 是那時已經開始多久。
@@ -75,6 +75,7 @@ pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡
 - `IdleSyncs`：沒有任何變更的連續同步併成一筆，每種 `scope` 各自併，最多併 10 分鐘。這些同步沒有自己的 `Sync`。
 - `SyncFile`：個別檔案失敗、超過 5 秒，或剛開始被留著不同步（`action=leave`）。其他檔案只在 `Sync` 的總數裡。同步中讀寫檔案的 `ClientRequest` 也只在失敗或超過 5 秒時才有，伺服器的 `ServerRequest` 則每個請求都有。
 - `FolderLook`：定期檢查目錄，只在發現變更或超過 1 秒時才記。
+- `source=cli` 是 `kushi sync`：只有完整同步，也不等鎖，所以沒有 `files`、`received` 和 `lock`。它的裝置代號是那台電腦的 CLI 自己的，和同一台電腦上的瀏覽器不同。指令被強制結束（例如 `SIGTERM`）時，還沒寫進磁碟的最後一秒，以及還在合併的 `IdleSyncs` 會不見。
 
 ### 代號是哪個檔案
 

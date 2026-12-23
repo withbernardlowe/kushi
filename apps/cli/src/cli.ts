@@ -18,6 +18,7 @@ import {
 } from "@kushi/core/lib/result/index.ts";
 import {
   excludedOnServer,
+  type MirrorError,
   type MirrorReport,
   pruneExcludedOnServer,
   type SkippedPath,
@@ -32,6 +33,8 @@ import type { LocalFolder } from "@kushi/core/sync/local-folder.ts";
 import type { SizeLimits } from "@kushi/core/sync/limits.ts";
 import { checkApiVersion, type RequestError, type ServerVault } from "@kushi/core/sync/protocol.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import type { SyncRun, SyncTrigger } from "@kushi/core/sync/sync-log.ts";
+import { type CliDiagnostics, noSyncDiagnostics } from "./diagnostics.ts";
 import {
   BadInterval,
   BadOptions,
@@ -59,7 +62,7 @@ import {
 } from "./errors.ts";
 import type { OpenFolder } from "./node-folder.ts";
 import type { Authenticator, OpenServer, ServerClient, Tokens } from "./server.ts";
-import type { Binding, CliStore, SyncState } from "./store.ts";
+import type { Binding, CliStore, StoreFailed, SyncState } from "./store.ts";
 
 export type CliDeps = {
   /** The folder the command runs in. */
@@ -88,6 +91,8 @@ export type CliDeps = {
   readonly limits?: SizeLimits;
   /** Stops `kushi sync --watch`. */
   readonly signal?: AbortSignal;
+  /** Records the syncs in the Diagnostic Log (診斷紀錄); without it nothing is recorded. */
+  readonly diagnostics?: CliDiagnostics;
 };
 
 const USAGE = `用法：
@@ -134,11 +139,16 @@ const describeSkip = (skipped: SkippedPath): string => {
 };
 
 export const runCli = async (argv: readonly string[], deps: CliDeps): Promise<number> => {
-  const result = await run(argv, deps);
-  if (result._tag === "Ok") return 0;
-  const { message, code } = describe(result.error);
-  deps.stderr(code === 2 ? `${message}\n\n${USAGE}` : message);
-  return code;
+  try {
+    const result = await run(argv, deps);
+    if (result._tag === "Ok") return 0;
+    const { message, code } = describe(result.error);
+    deps.stderr(code === 2 ? `${message}\n\n${USAGE}` : message);
+    return code;
+  } finally {
+    // Last, so that the user has read how it went by then.
+    await deps.diagnostics?.finish();
+  }
 };
 
 const run = (argv: readonly string[], deps: CliDeps): AsyncResult<void, CliError> =>
@@ -235,8 +245,19 @@ const logout = (deps: CliDeps, url: string | undefined): AsyncResult<void, CliEr
     deps.stdout(`已登出 ${origin}，授權已撤銷`);
   });
 
-/** The server at `origin`, signed in, after checking it speaks a protocol version this CLI does. */
-const connect = (deps: CliDeps, origin: string): AsyncResult<ServerClient, CliError> =>
+/** Why a server could not be connected to. */
+type ConnectError = NotSignedIn | TokensUnreadable | Incompatible | RequestError;
+
+/**
+ * The server at `origin`, signed in, after checking it speaks a protocol
+ * version this CLI does. Then `signedInWith` is told how to see the access
+ * token in use, undefined once it has run out: looking never refreshes it.
+ */
+const reach = (
+  deps: CliDeps,
+  origin: string,
+  signedInWith?: (accessToken: () => string | undefined) => void,
+): AsyncResult<ServerClient, ConnectError> =>
   gen(async function* () {
     const loaded = yield* mapError(
       await deps.store.loadTokens(origin),
@@ -269,12 +290,35 @@ const connect = (deps: CliDeps, origin: string): AsyncResult<ServerClient, CliEr
       return tokens.accessToken;
     };
     const client = deps.openServer(origin, accessToken);
-    const version = yield* mapError(await client.apiVersion(), (error) =>
-      fromRequestError(origin, error),
-    );
+    const version = yield* await client.apiVersion();
     yield* mapError(checkApiVersion(version), () => new Incompatible(origin, version));
+    signedInWith?.(() =>
+      tokens.expiresAt !== undefined && tokens.expiresAt <= deps.now().getTime()
+        ? undefined
+        : tokens.accessToken,
+    );
     return client;
   });
+
+const connect = async (deps: CliDeps, origin: string): AsyncResult<ServerClient, CliError> =>
+  mapError(await reach(deps, origin), (error) => fromSyncError(origin, error));
+
+/** An error of the command's own as it is, and one of a server or a folder as the CLI tells it. */
+const fromSyncError = (
+  origin: string,
+  error: ConnectError | MirrorError | StoreFailed,
+  vault?: string,
+): CliError => {
+  if (
+    error._tag === "NotSignedIn" ||
+    error._tag === "TokensUnreadable" ||
+    error._tag === "Incompatible" ||
+    error._tag === "StoreFailed"
+  ) {
+    return error;
+  }
+  return fromMirrorError(origin, error, vault);
+};
 
 // Binding a folder to a vault ------------------------------------------------
 
@@ -384,27 +428,55 @@ const syncFolder = (
   intervalMs: number,
 ): AsyncResult<void, CliError> =>
   gen(async function* () {
-    const { binding, vault, local, ...opened } = yield* await open(deps, folder);
-    let state = opened.state;
+    const binding = yield* await boundTo(deps, folder);
+    const { log, elapsed, ...diagnostics } =
+      (await deps.diagnostics?.open(binding)) ?? noSyncDiagnostics;
     const sent = noSentChanges();
 
-    const once = (): AsyncResult<MirrorReport, CliError> =>
+    /** What is synced: the vault on its server, as the sync `told` asks it, and the folder. */
+    type Sides = {
+      readonly serverFor: (told?: SyncRun) => ServerVault;
+      readonly local: LocalFolder;
+      state: SyncState;
+    };
+    let connected = false;
+    /** Opens both sides, the server first. */
+    const openSides = (
+      told: SyncRun,
+    ): AsyncResult<Sides, ConnectError | MirrorError | StoreFailed> =>
       gen(async function* () {
-        const done = yield* mapError(
-          await syncMirror({
-            local,
-            remote: vault,
-            base: state.base,
-            now: deps.now,
-            reports: state.reports,
-            unsentConflictCopies: state.unsentConflictCopies,
-            sent,
-            folderName: basename(resolve(folder)),
-            ...(deps.limits === undefined ? {} : { limits: deps.limits }),
-          }),
-          (error) => fromMirrorError(binding.server, error, binding.vault),
-        );
-        state = {
+        const client = yield* await reach(deps, binding.server, diagnostics.signedInWith);
+        connected = true;
+        told.step("readState");
+        const state = yield* await deps.store.loadState(folder);
+        const local = yield* await deps.openFolder(folder, {
+          platform: deps.platform,
+          caseSensitive: deps.caseSensitive,
+        });
+        const serverFor = (sync?: SyncRun) =>
+          client.vault(binding.vault, (fetch) => diagnostics.fetch(fetch, sync));
+        return { serverFor, local, state };
+      });
+
+    const syncSides = (
+      sides: Sides,
+      told: SyncRun,
+    ): AsyncResult<MirrorReport, MirrorError | StoreFailed> =>
+      gen(async function* () {
+        const { local, state } = sides;
+        const done = yield* await syncMirror({
+          local,
+          remote: sides.serverFor(told),
+          run: told,
+          base: state.base,
+          now: deps.now,
+          reports: state.reports,
+          unsentConflictCopies: state.unsentConflictCopies,
+          sent,
+          folderName: basename(resolve(folder)),
+          ...(deps.limits === undefined ? {} : { limits: deps.limits }),
+        });
+        sides.state = {
           cursor: done.cursor,
           base: done.base,
           skipped: done.skipped,
@@ -412,13 +484,40 @@ const syncFolder = (
           unsentConflictCopies: done.unsentConflictCopies,
           modifiedAt: done.modifiedAt,
         };
-        yield* await deps.store.saveState(folder, state);
-        settleSent(sent, done);
-        report(deps, done);
+        told.step("saveState");
+        yield* await deps.store.saveState(folder, sides.state);
         return done;
       });
 
-    const first = yield* await once();
+    /** Runs `sync`, asked for by `triggers`, and has the Diagnostic Log told how it went. */
+    const asSync = async <T>(
+      triggers: Iterable<SyncTrigger>,
+      sync: (told: SyncRun) => AsyncResult<T, ConnectError | MirrorError | StoreFailed>,
+    ): AsyncResult<T, CliError> => {
+      const told = log.start(triggers);
+      told.begin({ scope: "full", triggers: [] });
+      return mapError(await told.until(sync(told)), (error) =>
+        fromSyncError(binding.server, error, connected ? binding.vault : undefined),
+      );
+    };
+    const tell = (done: MirrorReport): MirrorReport => {
+      settleSent(sent, done);
+      report(deps, done);
+      return done;
+    };
+
+    const { sides, first } = yield* await asSync(["open"], (told) =>
+      gen(async function* () {
+        const opened = yield* await openSides(told);
+        return { sides: opened, first: yield* await syncSides(opened, told) };
+      }),
+    );
+    const { local } = sides;
+    tell(first);
+    const once = async (triggers: Iterable<SyncTrigger>): AsyncResult<MirrorReport, CliError> => {
+      const done = await asSync(triggers, (told) => syncSides(sides, told));
+      return done._tag === "Ok" ? ok(tell(done.value)) : done;
+    };
     if (!watch) {
       if (first.unsynced.length > 0) yield* fail(new NotAllSynced(first.unsynced));
       return;
@@ -435,8 +534,8 @@ const syncFolder = (
     let wake = () => {};
     const follow = () =>
       followChanges(
-        vault,
-        state.cursor ?? panic("A sync that worked gives a cursor."),
+        sides.serverFor(),
+        sides.state.cursor ?? panic("A sync that worked gives a cursor."),
         (changes) => {
           if (changes.changes.length === 0) return;
           pushed = true;
@@ -515,6 +614,8 @@ const syncFolder = (
       // moved one file at a time is then one folder move, not one per file.
       let settling: string | undefined;
       let remoteWaiting = false;
+      /** What asked for the next sync. */
+      const asking = new Set<SyncTrigger>();
       while (!stopped()) {
         if (!pushed && !retryDue && refused === undefined && !expired) {
           const woken = new AbortController();
@@ -530,23 +631,31 @@ const syncFolder = (
         }
         if (expired) {
           expired = false;
-          await afterSync((yield* await once()).unsynced);
+          await afterSync((yield* await once(["cursorExpired"])).unsynced);
           lastLocal = await fingerprint();
           unfollow();
           unfollow = follow();
           continue;
         }
         remoteWaiting ||= pushed || retryDue;
+        if (pushed) asking.add("push");
+        if (retryDue) asking.add("retry");
         pushed = false;
+        const lookedAt = elapsed();
         const seen = await fingerprint();
-        if (seen !== lastLocal && seen !== settling) {
+        const news = seen !== lastLocal && seen !== settling;
+        log.looked("look", elapsed() - lookedAt, news);
+        if (news) {
           settling = seen;
           continue;
         }
         if (!remoteWaiting && seen === lastLocal) continue;
         remoteWaiting = false;
         settling = undefined;
-        await afterSync((yield* await once()).unsynced);
+        if (seen !== lastLocal) asking.add("look");
+        const done = yield* await once(asking);
+        asking.clear();
+        await afterSync(done.unsynced);
         lastLocal = await fingerprint();
       }
     } finally {

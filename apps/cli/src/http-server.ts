@@ -95,12 +95,12 @@ export const httpOpenServer =
           ? err(new ServerUnreachable(`creating a vault answered HTTP ${sent.value.status}`))
           : ok(created);
       },
-      vault: (id) =>
+      vault: (id, through = (plain) => plain) =>
         createHttpServerVault({
           server: origin,
           vault: id,
           accessToken,
-          fetch,
+          fetch: through(fetch),
           ...(openSocket === undefined ? {} : { openSocket }),
           hash: async (content) => createHash("sha256").update(content).digest("hex"),
         }),
