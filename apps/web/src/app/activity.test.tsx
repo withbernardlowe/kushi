@@ -481,7 +481,7 @@ describe("the sync status's 活動紀錄", () => {
     });
 
     const details = await openSyncStatus();
-    await expect.element(details.getByText(/kushi sync --watch/)).toBeVisible();
+    await expect.element(details.getByText(/Kushi 關著時不同步/)).toBeVisible();
 
     expect(details.element().lastElementChild?.querySelector("a")?.textContent).toBe("活動紀錄");
   });

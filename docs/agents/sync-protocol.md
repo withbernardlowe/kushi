@@ -1,17 +1,17 @@
 # 改同步協定：加一個 `ServerVault` 操作要改哪些地方
 
-同步協定（Sync Protocol）是 Kushi（app、CLI）和 Kushi 伺服器（Kushi Server）之間的約定，介面是 `packages/core/src/sync/protocol.ts` 的 `ServerVault`。它有兩個實作：記憶體版伺服器（給 app、CLI、同步核心的測試用）和真的 Worker（client 透過 HTTP 跟它講話）。兩者由同一份合約測試（contract test）`describeProtocolContract` 約束。
+同步協定（Sync Protocol）是 Kushi app 和 Kushi 伺服器（Kushi Server）之間的約定，介面是 `packages/core/src/sync/protocol.ts` 的 `ServerVault`。它有兩個實作：記憶體版伺服器（給 app、同步核心的測試用）和真的 Worker（client 透過 HTTP 跟它講話）。兩者由同一份合約測試（contract test）`describeProtocolContract` 約束。
 
-加一個操作，或在變更事件（change event）裡加欄位，要改的檔案分散在 `packages/core`、`apps/server`、`apps/web`、`apps/cli` 四個套件。下面照 PR #240 加 `activity`（讀活動紀錄，Activity Log）和 `report`（送回報，Report）時的順序列出來。設計上的理由見這幾份 ADR，這裡不重複：
+加一個操作，或在變更事件（change event）裡加欄位，要改的檔案分散在 `packages/core`、`apps/server`、`apps/web` 三個套件。下面照 PR #240 加 `activity`（讀活動紀錄，Activity Log）和 `report`（送回報，Report）時的順序列出來。設計上的理由見這幾份 ADR，這裡不重複：
 
 - [ADR 0016](../adr/0016-the-activity-log-reads-the-change-log.md)：活動紀錄從變更紀錄（change log）讀出來。
 - [ADR 0011](../adr/0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md)：遠端模式（Remote Mode）怎麼用 Kushi 伺服器。
-- [ADR 0013](../adr/0013-local-copy-runs-the-cli-sync-engine-in-the-browser.md)：本機副本（Local Copy）在瀏覽器裡跑 CLI 的同步引擎。
+- [ADR 0013](../adr/0013-local-copy-runs-the-sync-engine-in-the-browser.md)：本機副本（Local Copy）在瀏覽器裡跑同步引擎。
 - [ADR 0014](../adr/0014-integration-keys-for-services-that-cannot-sign-in.md)：整合金鑰（Integration Key）。
 
 ## 相容規則：先想好舊 client 和舊伺服器
 
-伺服器和 client 不會同時更新：使用者的瀏覽器分頁、CLI 可能比伺服器舊，也可能比伺服器新。`API_VERSION` 只在真的不相容時才加一（client 接受目前和前一個版本，見 `checkApiVersion`），所以平常的擴充都要讓兩邊互相容忍：
+伺服器和 client 不會同時更新：使用者的瀏覽器分頁可能比伺服器舊，也可能比伺服器新。`API_VERSION` 只在真的不相容時才加一（client 接受目前和前一個版本，見 `checkApiVersion`），所以平常的擴充都要讓兩邊互相容忍：
 
 - **新欄位一律選填，舊 client 要能忽略它。** client 的 parser 只取它認得的欄位，多出來的欄位不會出錯，例如 `create` 事件的 `conflictOf`。檔案的修改時間（modification time，`modifiedAt`）也是這樣加的：舊伺服器的清單和升級前記下的變更事件沒有它，client 要當成「不知道」，不能假設一定有；`applyChange` 遇到沒有它的 `write` 會留著上次知道的時間。
 - **不要在 `ChangeEvent` 加新的 `type`。** `parseChanges` 只要有一個事件不認得，整批變更就當成「不是協定」丟掉，舊 client 會一直接不下去。活動紀錄（`parseActivityPage`）不一樣，它會略過不認得的那一筆，所以新種類的活動或回報可以加。
@@ -26,7 +26,7 @@
 在 `ServerVault` 加方法，旁邊放它用到的型別、上限常數（例如 `REPORTS_MAX`、`ACTIVITY_PAGE_MAX`），以及兩邊都要用的小工具（例如 `activityLimit`、`reportedPaths`）。Worker 的路由也從這裡 import，所以規則只寫一次。
 
 - 方法的說明要寫清楚錯誤和邊界（重送、上限、誰不能呼叫），因為合約測試會照它寫。
-- 新型別要從 `packages/core/src/sync/index.ts` 匯出給 app 和 CLI 用。
+- 新型別要從 `packages/core/src/sync/index.ts` 匯出給 app 用。
 - 兩個實作都要用、但不是介面一部分的邏輯，放在 `sync/` 底下自己的檔案，例如 `activity.ts`（把變更事件轉成活動、合併儲存），避免記憶體版和 Worker 各寫一份。
 
 ### 2. 記憶體版伺服器：`packages/core/src/sync/memory-server.ts`
@@ -47,10 +47,7 @@
 
 ### 4. 包裝 `ServerVault` 的測試替身
 
-這兩個檔案用物件實字把每個方法包一層。漏掉新方法時 typecheck 會報錯；但現有方法多了選填參數時不會報錯（少接一個選填參數是合法的），要自己把它傳下去，PR #240 給 `create` 加 `options` 時就是這樣：
-
-- `apps/web/src/adapters/fake-kushi-server.ts`：`guarded(inner.…)`。
-- `apps/cli/src/testing.ts`：`createMemoryServers` 的 `allowed()` 檢查。
+`apps/web/src/adapters/fake-kushi-server.ts` 用物件實字把每個方法包一層（`guarded(inner.…)`）。漏掉新方法時 typecheck 會報錯；但現有方法多了選填參數時不會報錯（少接一個選填參數是合法的），要自己把它傳下去，PR #240 給 `create` 加 `options` 時就是這樣。
 
 ### 5. Worker 的路由：`apps/server/src/api/routes.ts`
 

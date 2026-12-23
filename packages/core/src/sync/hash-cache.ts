@@ -1,9 +1,9 @@
 // The hash cache of a Local Copy (本機副本): each file's content hash with
 // the size and modification time it had when hashed, kept in the folder's
 // `.kushi/local/`. Listing the folder reads a file again only when its size
-// or modification time changed. The CLI and the app read and write the same
-// file in the same format, so neither hashes everything again when the
-// other has just done so.
+// or modification time changed. Every tab and browser that
+// opens the folder shares the file, so none hashes everything again when
+// another has just done so.
 import { isRecord } from "../lib/record/index.ts";
 import { tryCatch } from "../lib/result/index.ts";
 import { LOCAL_STATE_FOLDER } from "./excluded-paths.ts";

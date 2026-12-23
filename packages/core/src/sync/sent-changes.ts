@@ -5,7 +5,7 @@
 // the file back, or delete it, before the next sync, that sync would undo it.
 //
 // Kept in memory only, by whoever runs the syncs of a folder: what is in it
-// is not known to another tab, nor after Kushi or the CLI starts again.
+// is not known to another tab, nor after Kushi starts again.
 import { sha256Hex } from "../lib/sha256/index.ts";
 import type { ContentHash, ServerVault } from "./protocol.ts";
 

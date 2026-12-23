@@ -1,6 +1,6 @@
 // Path tokens (路徑代號): what stands for a path in the Diagnostic Log
 // (診斷紀錄) once it leaves the device. A token is made from the path with a
-// key each vault has of its own, so the app, the CLI and the server name the
+// key each vault has of its own, so the app and the server name the
 // same file the same way, and nobody without the key can tell which it is.
 import { nameOf, type NotePath, splitExtension } from "../../core/vault/index.ts";
 import { panic } from "../../lib/result/index.ts";

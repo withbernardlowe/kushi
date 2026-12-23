@@ -1,8 +1,6 @@
 // The local side of the mirror (鏡像) in the browser: a folder on this
 // computer, picked through File System Access, that holds every file of a
-// remote vault (the Local Copy, 本機副本). It behaves as the CLI's folder on
-// disk does (apps/cli/src/node-folder.ts), so the two can take turns on the
-// same folder:
+// remote vault (the Local Copy, 本機副本). How it treats the folder:
 //
 // - Another program (Obsidian, git) may have the folder open, so no write
 //   leaves half a file. A new file is written in `.kushi/local/tmp` and moved
@@ -316,7 +314,7 @@ export const openFileSystemLocalFolder = async (
 
   /**
    * Saves the cache through `createWritable`, which swaps the whole file in
-   * on close, so the CLI never reads half of it. A cache that cannot be
+   * on close, so another browser never reads half of it. A cache that cannot be
    * saved only costs reading the files next time, so a failure here is not
    * the listing's.
    */

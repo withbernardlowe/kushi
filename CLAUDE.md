@@ -24,7 +24,7 @@ After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints 
 
 - Features and bug fixes start with a failing test (TDD).
 - Failures are either expected errors, carried in the return type, or defects, raised with `panic`.
-- The repo is a pnpm workspace: `packages/core` (`@kushi/core`: `lib`, `core`, `editor/core`, `sync`; no DOM), `apps/web` (the app: `editor/view`, `adapters`, `app`, static files, Vite config), `apps/server`, `apps/cli`. A package imports only what its `package.json` lists; the server and the CLI never depend on React or `editor/view`. See `docs/agents/coding-standards.md` (套件).
+- The repo is a pnpm workspace: `packages/core` (`@kushi/core`: `lib`, `core`, `editor/core`, `sync`; no DOM), `apps/web` (the app: `editor/view`, `adapters`, `app`, static files, Vite config), `apps/server`. A package imports only what its `package.json` lists; the server never depends on React or `editor/view`. See `docs/agents/coding-standards.md` (套件).
 - Each package's `src/` is layered and imports only point down: `lib` → `core` → `editor/core` → `sync` → `editor/view` → `adapters` → `app`.
 - A standalone issue is one branch and one PR; a spec is one PR for the whole spec (next bullet). Keep PRs small; when one grows, say why in its description. The owner merges PRs.
 - A feature bigger than one small PR becomes a spec: one issue for the whole feature, its pieces as sub-issue tickets. The tickets merge into one integration branch, and that branch is the spec's one PR. The owner writes them with the `to-spec` and `to-tickets` skills; when a discussion ends in such a feature, propose a spec instead of a single issue.

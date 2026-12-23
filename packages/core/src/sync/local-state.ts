@@ -1,7 +1,7 @@
 // What a Local Copy (本機副本) keeps in its folder's `.kushi/local/`, which
 // never syncs: the binding to a vault on a server, and where the last sync
-// left off. The CLI and the app read and write the same files in the same
-// format, so either can take over a folder the other bound. No token goes
+// left off. Every tab and browser that opens the folder reads and writes the
+// same files, so any of them can take over. No token goes
 // here: git or another sync tool may carry the folder away.
 import { isRecord } from "../lib/record/index.ts";
 import { LOCAL_STATE_FOLDER } from "./excluded-paths.ts";

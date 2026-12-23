@@ -28,7 +28,7 @@
 - **只列清單、打開筆記時才下載**：本機存得少，但連結建議、改名時改寫連結、反向連結都做不到，離線時也只能打開讀過的筆記。調查的軟體沒有一個對筆記文字這樣做。
 - **依賴服務端的搜尋找出連過來的筆記**：離線時不能用，結果也不保證是最新的，而且每個服務的搜尋規則不同。
 - **Kushi 自己的後端**（例如 Cloudflare Worker 加 Durable Objects）：可以做原子的多檔改名與伺服器端索引，但要自己負責儲存、備份、帳號與費用，違反「從 client side 開始」，檔案若只存在後端也會失去「同一個筆記庫用 Obsidian 打開」。留到真的需要原子的多檔改名或伺服器端索引時再評估。
-  - **已被 [ADR 0011](0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md) 取代**：Kushi 伺服器由使用者自己架，檔案透過 CLI 同步成一般的目錄，Obsidian 照樣能打開。
+  - **已被 [ADR 0011](0011-self-hosted-kushi-server-caches-on-demand-and-does-whole-vault-work.md) 取代**：Kushi 伺服器由使用者自己架，檔案能同步成電腦上一般的目錄，Obsidian 照樣能打開。
 
 ## Consequences
 

@@ -10,12 +10,12 @@ import {
   api,
   authorize,
   type Browser,
-  CLI,
   createVault,
   ORIGIN,
   routeFetchToWorker,
   signedInOwner,
 } from "../oauth/testing.ts";
+import { registerMcpClient } from "../mcp/testing.ts";
 
 let owner: Browser;
 let token = "";
@@ -181,7 +181,9 @@ describe("an Idempotency-Key", () => {
 
   test("is one credential's: another grant's same key appends", async () => {
     const vault = await newVault();
-    const other = (await authorize(owner, { access: "write", vaults: [vault] }, CLI)).access_token;
+    const agent = await registerMcpClient();
+    const other = (await authorize(owner, { access: "write", vaults: [vault] }, agent))
+      .access_token;
 
     await append(token, vault, "log.md", { text: "- a" }, "same");
     const response = await append(other, vault, "log.md", { text: "- b" }, "same");

@@ -1,5 +1,5 @@
 // The OAuth consent page at /authorize: a signed-in user lets a client
-// (the Kushi app, the CLI, an MCP client) reach some or all of their vaults,
+// (the Kushi app, an MCP client) reach some or all of their vaults,
 // read-only or read-write. The OAuth provider's consent helpers bind the form
 // to this browser, use it once, and forbid framing.
 import {

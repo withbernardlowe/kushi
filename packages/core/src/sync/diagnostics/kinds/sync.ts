@@ -1,5 +1,4 @@
-// The syncs of a folder that holds a vault: the app's Local Copy (本機副本)
-// and `kushi sync`. What records them is ../../sync-log.ts.
+// The syncs of a folder that holds a vault: the app's Local Copy (本機副本). What records them is ../../sync-log.ts.
 import { field } from "../field.ts";
 
 /**
@@ -11,7 +10,7 @@ export const SYNC_SCOPES = ["full", "files", "received"] as const;
 
 /** What asked for a sync. One sync may answer several. */
 export const SYNC_TRIGGERS = [
-  /** The vault opened, or the CLI started. */
+  /** The vault opened. */
   "open",
   /** Kushi changed a file. */
   "save",

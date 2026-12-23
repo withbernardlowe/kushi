@@ -1,6 +1,6 @@
 # 不會登入的服務用整合金鑰，和 OAuth 並存
 
-[ADR 0012](0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md) 讓 API 只收 OAuth 的 bearer token。webhook relay、自動化腳本這類服務沒有人能在瀏覽器裡用 passkey 同意授權，只能靠一個長期的 refresh token 續命；而伺服器的 refresh token 重用偵測，會在兩個請求同時 refresh 時把整份授權作廢。所以我們加上第二種憑證：擁有者在帳號頁建立的**整合金鑰**。它有自己的範圍（筆記庫、目錄或單一檔案）和能力（讀取、追加、寫入），只顯示一次，伺服器只存 hash，建立後只能改名稱，可以設到期日，可以撤銷。它只用在 `/api/`，MCP 和 Kushi app、CLI 照舊走 OAuth。
+[ADR 0012](0012-passkey-only-login-with-the-server-as-its-own-oauth-server.md) 讓 API 只收 OAuth 的 bearer token。webhook relay、自動化腳本這類服務沒有人能在瀏覽器裡用 passkey 同意授權，只能靠一個長期的 refresh token 續命；而伺服器的 refresh token 重用偵測，會在兩個請求同時 refresh 時把整份授權作廢。所以我們加上第二種憑證：擁有者在帳號頁建立的**整合金鑰**。它有自己的範圍（筆記庫、目錄或單一檔案）和能力（讀取、追加、寫入），只顯示一次，伺服器只存 hash，建立後只能改名稱，可以設到期日，可以撤銷。它只用在 `/api/`，MCP 和 Kushi app 照舊走 OAuth。
 
 ## Considered Options
 

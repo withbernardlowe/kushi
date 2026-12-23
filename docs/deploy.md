@@ -25,7 +25,7 @@ scripts/deploy-kushi.sh
 5. **部署**：附上 app 時先 build app，再用 `wrangler deploy` 部署。
 6. **寫入「建立擁有者」註冊碼**（`SETUP_CODE`），印出設定網址 `/setup#<碼>`。碼放在 `#` 後面，所以不會進伺服器的 log。
 
-打開設定網址，取帳號名稱（預設是「owner」，之後可以在帳號頁改），註冊第一把 passkey。註冊碼用過就失效，之後伺服器上沒有任何公開的註冊入口。建議接著再註冊一把 passkey，然後建立第一個筆記庫，或用 CLI 匯入既有的筆記庫。
+打開設定網址，取帳號名稱（預設是「owner」，之後可以在帳號頁改），註冊第一把 passkey。註冊碼用過就失效，之後伺服器上沒有任何公開的註冊入口。建議接著再註冊一把 passkey，然後建立第一個筆記庫，既有的筆記庫就把目錄拖到側欄匯入。
 
 精靈把你的回答存在 repo 根目錄的 `kushi.deploy.json`：帳號 ID、Worker 名稱、網域、要不要附上 app、建立的 KV 與 R2，以及伺服器的網址。裡面沒有任何秘密。每次部署時，精靈用 `wrangler.jsonc` 加上這份檔案產生 `wrangler.self-host.json`（不進 git）再部署，所以升級時 `wrangler.jsonc` 新增的 binding 和 migration 會自動帶上，不必改 `wrangler.jsonc`，sync fork 時也不會衝突。精靈的判斷寫在 `scripts/self-host/self-host.ts`，有自己的測試；`scripts/deploy-kushi.sh` 只負責發問和執行 wrangler。
 
@@ -39,7 +39,7 @@ scripts/deploy-kushi.sh recover
 
 它寫入新的「救回」碼（`RECOVERY_CODE`），印出 `/setup#<碼>`，在原本的帳號上註冊新的 passkey。救回碼用一次就失效，每次救回都要重跑一次拿新的碼。能操作 Cloudflare 帳號的人永遠拿得回伺服器。
 
-換網域：重跑 `scripts/deploy-kushi.sh`，在網域那一步輸入新網域。精靈會警告舊網域上的 passkey 在新網域不能用，部署後直接寫入救回碼，讓你在新網域上註冊 passkey。token 的 issuer 跟著網域改變，所以 Kushi app、CLI、MCP client 都要重新授權。
+換網域：重跑 `scripts/deploy-kushi.sh`，在網域那一步輸入新網域。精靈會警告舊網域上的 passkey 在新網域不能用，部署後直接寫入救回碼，讓你在新網域上註冊 passkey。token 的 issuer 跟著網域改變，所以 Kushi app、MCP client 都要重新授權。
 
 ### 升級
 
@@ -48,7 +48,7 @@ scripts/deploy-kushi.sh recover
 - **重跑部署精靈**：先把 repo 更新到新版（`git pull`），再執行 `scripts/deploy-kushi.sh`，每一步按 Enter 沿用上次的回答。最後一步問「已經註冊過擁有者的 passkey 了嗎？」，答是就不會寫入新的註冊碼。
 - **fork 裡的 GitHub Action**（`.github/workflows/self-host-upgrade.yml`）：把 `kushi.deploy.json` commit 進 fork，在 fork 的 Settings → Secrets and variables → Actions 設定 `CLOUDFLARE_API_TOKEN` 與 `CLOUDFLARE_ACCOUNT_ID`（token 要有 Workers 的 Edit 權限，範圍只限你的帳號），並在 fork 的 Actions 頁面啟用 workflow。之後在 GitHub 上按「Sync fork」，fork 的 `main` 一更新就會自動部署；也可以在 Actions 頁面手動執行「Upgrade my Kushi」。新版如果多了 KV 或 R2 的 binding，Action 會失敗並列出缺的 binding，這時在本機重跑一次部署精靈建立資源，再 commit 更新後的 `kushi.deploy.json`。這個 workflow 在 kushi repo 本身不會執行；反過來，`check.yml` 的 `deploy` 與 `preview` job 也只在 kushi repo 執行，不會在 fork 裡把 repo 原本的設定部署到你的帳號。
 
-伺服器在 `/.well-known` 回報 API 版本，app 和 CLI 支援目前版和前一版；伺服器太舊時，它們會明確提示「請更新你的 Kushi 伺服器」。
+伺服器在 `/.well-known` 回報 API 版本，app 支援目前版和前一版；伺服器太舊時，它會明確提示「請更新你的 Kushi 伺服器」。
 
 ## kushi repo 自己的部署
 
@@ -72,7 +72,7 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 
 伺服器自己是 OAuth 2.1 authorization server（`@cloudflare/workers-oauth-provider`），API 在 `/api/`，只收 bearer token。
 
-- 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 與 CLI 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`、`/oauth/clients/cli.json`。這些路徑都列在 `run_worker_first`。
+- 路徑：授權頁 `/authorize`、token endpoint `/oauth/token`、動態用戶端註冊 `/oauth/register`、metadata 在 `/.well-known/oauth-authorization-server` 與 `/.well-known/oauth-protected-resource`。Kushi app 的 client ID metadata document 由伺服器自己提供：`/oauth/clients/app.json`。這些路徑都列在 `run_worker_first`。
 - token 綁定的 resource 是請求的 origin，所以同一個 Worker 在正式網址和每個 PR 的預覽網址各自發自己的 token。
 - client ID metadata document 要 `global_fetch_strictly_public` 這個 compatibility flag：元件用它從公開網路抓描述檔。
 - OAuth 的狀態放在 KV（binding `OAUTH_KV`），附件放在 R2（binding `ATTACHMENTS`，以內容的 SHA-256 為 key，內容相同只存一份）。`wrangler.jsonc` 裡寫的是 kushi repo 自己的資源：KV namespace `kushi-oauth-kv` 的 id 和 R2 bucket `kushi-attachments`，由 CI 設定精靈（`scripts/setup-cloudflare.sh storage`，見下面「CI 的第一次設定」）建立並寫入；擁有者在合進 `main` 之前執行它。wrangler 4.172 起，binding 沒寫 id 時 `wrangler deploy` 預設會自己建立資源（auto provisioning），我們不依賴這個行為：資源由精靈建立，名稱固定、正式版與預覽分開。自架時部署精靈建立你自己的，把 id 寫進 `wrangler.self-host.json`，蓋掉 repo 的。CI 的 API token 除了 Workers，還要有 Workers KV Storage 和 Workers R2 Storage 的 Edit 權限。
@@ -93,7 +93,7 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 
 伺服器的 log 都在 Cloudflare 的 Workers Logs（Worker 的 Observability 分頁），最多留 7 天，之後自己消失；伺服器不另外存一份。自架的伺服器寫在你自己的帳號裡，別人看不到。裡面有：
 
-- **診斷紀錄**（Diagnostic Log，[ADR 0019](adr/0019-kushi-keeps-its-own-diagnostic-log-on-the-owner-s-server.md)）：一筆一行 JSON，欄位是 `_tag` 和 `packages/core/src/sync/diagnostics/kinds/` 裡那個種類列出的。伺服器每回應一個請求記一筆 `ServerRequest`：操作種類（`route`）、method、路徑代號、狀態碼、耗時、請求大小、操作 ID 和請求 ID。登入和授權的路由只記種類、狀態碼和耗時，MCP 另外記工具名稱和結果。app 的事件（沒接住的例外、它發出的 API 請求、本機副本的同步，以及啟動、打開筆記、存檔、改名、搬移、刪除、匯入和離線佇列的結果與耗時）由裝置分批送來，格式相同，另外有裝置代號、裝置送出的時間（`sentAt`）和伺服器收到的時間（`receivedAt`）；送事件的請求本身不記。使用者在「標記問題…」寫的那句話也在裡面（`ProblemMarker` 的 `words`），照原文，不換代號。`kushi sync` 也送事件：它的同步和發出的 API 請求。
+- **診斷紀錄**（Diagnostic Log，[ADR 0019](adr/0019-kushi-keeps-its-own-diagnostic-log-on-the-owner-s-server.md)）：一筆一行 JSON，欄位是 `_tag` 和 `packages/core/src/sync/diagnostics/kinds/` 裡那個種類列出的。伺服器每回應一個請求記一筆 `ServerRequest`：操作種類（`route`）、method、路徑代號、狀態碼、耗時、請求大小、操作 ID 和請求 ID。登入和授權的路由只記種類、狀態碼和耗時，MCP 另外記工具名稱和結果。app 的事件（沒接住的例外、它發出的 API 請求、本機副本的同步，以及啟動、打開筆記、存檔、改名、搬移、刪除、匯入和離線佇列的結果與耗時）由裝置分批送來，格式相同，另外有裝置代號、裝置送出的時間（`sentAt`）和伺服器收到的時間（`receivedAt`）；送事件的請求本身不記。使用者在「標記問題…」寫的那句話也在裡面（`ProblemMarker` 的 `words`），照原文，不換代號。
 - **沒接住的例外**：訊息和 stack。
 - **幾種警告**：OAuth 拒絕請求的狀態碼和錯誤代碼、Cloudflare Images 暫時做不出縮圖、讀不到某個 MCP client 公開的描述檔（含那份描述檔的網址）。
 

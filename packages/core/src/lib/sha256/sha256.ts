@@ -1,6 +1,6 @@
 // SHA-256 (FIPS 180-4), synchronous and without Web Crypto: @kushi/core
 // runs where `crypto.subtle` is not typed (no DOM, no Node types), and a
-// content hash must come out the same in the app, the CLI and the server.
+// content hash must come out the same in the app and the server.
 
 /** The first 32 bits of the fractional parts of the cube roots of the first 64 primes. */
 const K = Uint32Array.of(

@@ -1,6 +1,6 @@
-// The format of a Local Copy's hash cache, shared by the CLI and the app.
-// The text below is what both write; a change that breaks it makes each
-// read every file again after the other has listed the folder.
+// The format of a Local Copy's hash cache, which stays in the owner's
+// folders. A change that breaks the text below makes Kushi read every file
+// of a folder synced before it again.
 import { expect, test } from "vitest";
 import { cachedHash, cacheTime, hashCacheText, parseHashCache } from "./hash-cache.ts";
 
