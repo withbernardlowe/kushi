@@ -10,6 +10,7 @@ import {
   type LocalFolder,
   type MirrorBase,
 } from "@kushi/core/sync/index.ts";
+import type { LocalSyncState } from "@kushi/core/sync/local-state.ts";
 
 /**
  * Each path in the folder (NFC), but for a `.trash/` the rules exclude: a
@@ -39,16 +40,6 @@ export const snapshotOf = async (local: LocalFolder): Promise<FolderSnapshot | u
   );
 };
 
-export const sameSnapshot = (
-  one: FolderSnapshot | undefined,
-  other: FolderSnapshot | undefined,
-): boolean =>
-  one === other ||
-  (one !== undefined &&
-    other !== undefined &&
-    one.size === other.size &&
-    [...one].every(([path, held]) => other.get(path) === held));
-
 /** What the sync state says is in the folder: the files and folders both sides hold. */
 const snapshotOfBase = (base: MirrorBase): FolderSnapshot =>
   new Map([
@@ -62,9 +53,28 @@ const differing = (one: FolderSnapshot, other: FolderSnapshot): string[] =>
     (path) => one.get(path) !== other.get(path),
   );
 
-/** The files and folders synced otherwise in `after` than in `before`. */
-export const syncedBetween = (before: MirrorBase, after: MirrorBase): string[] =>
-  differing(snapshotOfBase(before), snapshotOfBase(after));
+/** Whether `one` and `other` hold the same, but for what is at the paths in `except`. */
+export const sameSnapshot = (
+  one: FolderSnapshot | undefined,
+  other: FolderSnapshot | undefined,
+  except: ReadonlySet<string>,
+): boolean =>
+  one === other ||
+  (one !== undefined &&
+    other !== undefined &&
+    differing(one, other).every((path) => except.has(path)));
+
+/** What the last sync kept: what both sides held, and when each file was modified. */
+type Synced = Pick<LocalSyncState, "base" | "modifiedAt">;
+
+/** The files and folders synced otherwise in `after` than in `before`, if only with another time. */
+export const syncedBetween = (before: Synced, after: Synced): string[] => {
+  const paths = new Set(differing(snapshotOfBase(before.base), snapshotOfBase(after.base)));
+  for (const [path, time] of Object.entries(after.modifiedAt)) {
+    if (before.modifiedAt[path] !== time) paths.add(path);
+  }
+  return [...paths];
+};
 
 /** `snapshot` with each of `paths` as the sync that left `base` left it, and the rest as it was. */
 export const withSynced = (

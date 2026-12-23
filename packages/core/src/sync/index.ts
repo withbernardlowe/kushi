@@ -12,7 +12,7 @@ export type {
   Unsubscribe,
   VaultAdapter,
 } from "./capabilities.ts";
-export { alreadySynced } from "./already-synced.ts";
+export { filesBehind } from "./already-synced.ts";
 export { applyChanges } from "./file-list.ts";
 export { HISTORY_STEP_MS, KEPT_MS, keptSince, startsNewVersion } from "./history.ts";
 export { type FollowOptions, followChanges } from "./follow-changes.ts";
@@ -70,7 +70,6 @@ export { nextRetryDelay } from "./retry-delay.ts";
 export {
   type FilesSynced,
   type FullSyncReason,
-  learnFrom,
   NeedsFullSync,
   syncFiles,
   type SyncFilesOptions,

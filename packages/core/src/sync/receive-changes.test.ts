@@ -1,97 +1,42 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
+import type { NotePath } from "../core/vault/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
-import { err, ok, panic, type Result } from "../lib/result/index.ts";
-import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import { err, ok, panic } from "../lib/result/index.ts";
 import type { SizeLimits } from "./limits.ts";
 import { LocalFolderFailed } from "./local-folder.ts";
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "./local-state.ts";
-import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
-import { createMemoryServerVault, type MemoryServerVault } from "./memory-server.ts";
-import { type ServerFile, syncMirror } from "./mirror.ts";
+import type { MemoryLocalFolder } from "./memory-local-folder.ts";
 import { type Changes, ServerFailed, ServerUnreachable, type ServerVault } from "./protocol.ts";
 import { receiveChanges } from "./receive-changes.ts";
+import {
+  deleteHere,
+  deleteThere,
+  fullSync,
+  onServer,
+  type Remote,
+  syncedWorld,
+  unwrap,
+  type World,
+  type WorldOptions,
+  writeHere,
+  writeThere,
+} from "./single-file-testing.ts";
 
-const AT = new Date(2026, 11, 10, 9, 5);
-
-const unwrap = <T>(result: Result<T, unknown>): T =>
-  result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
-
-/** A server whose time goes on by a second with each `tick`. */
-type Remote = MemoryServerVault & { readonly tick: () => void };
-
-type World = {
-  readonly local: MemoryLocalFolder;
-  readonly remote: Remote;
-  readonly state: LocalSyncState;
-  readonly known: ReadonlyMap<string, ServerFile>;
-};
-
-type WorldOptions = { readonly caseSensitive?: boolean; readonly limits?: SizeLimits };
-
-/** `world` once synced in full. */
-const fullSync = async (
-  world: Pick<World, "local" | "remote" | "state">,
-  options: WorldOptions = {},
-): Promise<World> => {
-  const { local, remote, state } = world;
-  const report = unwrap(await syncMirror({ local, remote, ...state, now: () => AT, ...options }));
-  const { cursor, base, skipped, reports, unsentConflictCopies, modifiedAt, known } = report;
+/** `local` as a disk that ignores case has it: a name finds the file spelled otherwise. */
+const foldingCase = (local: MemoryLocalFolder): MemoryLocalFolder => {
+  const at = (path: NotePath): NotePath => {
+    const lower = path.toLowerCase();
+    const there = Object.keys(local.files()).find((raw) => raw.toLowerCase() === lower);
+    return there === undefined ? path : notePath(there);
+  };
   return {
-    local,
-    remote,
-    state: { cursor, base, skipped, reports, unsentConflictCopies, modifiedAt },
-    known,
+    ...local,
+    hashOf: (path) => local.hashOf(at(path)),
+    read: (path) => local.read(at(path)),
+    write: (path, ...rest) => local.write(at(path), ...rest),
+    deleteFile: (path, expected) => local.deleteFile(at(path), expected),
   };
-};
-
-/** A folder and a vault holding `files`, synced in full once; each write there is a second later. */
-const syncedWorld = (
-  files: Readonly<Record<string, string>>,
-  options: WorldOptions = {},
-): Promise<World> => {
-  let time = 1000;
-  const remote = {
-    ...createMemoryServerVault({ files }, { now: () => time }),
-    tick: () => {
-      time += 1000;
-    },
-  };
-  const local = createMemoryLocalFolder({}, options);
-  return fullSync({ local, remote, state: EMPTY_LOCAL_SYNC_STATE }, options);
-};
-
-const writeHere = async (local: MemoryLocalFolder, raw: string, text: string) =>
-  unwrap(await local.write(notePath(raw), encodeUtf8(text), local.hashOf(notePath(raw))));
-const deleteHere = async (local: MemoryLocalFolder, raw: string) =>
-  unwrap(await local.deleteFile(notePath(raw), local.hashOf(notePath(raw)) ?? ""));
-
-/** Writes `text` at `raw` on the server as another device: over the file there, or a new one. */
-const writeThere = async (remote: Remote, raw: string, text: string) => {
-  remote.tick();
-  const phone = remote.asDevice("手機");
-  const there = await remote.read(notePath(raw));
-  unwrap(
-    there._tag === "Ok"
-      ? await phone.write(notePath(raw), encodeUtf8(text), there.value.version)
-      : await phone.create(notePath(raw), encodeUtf8(text)),
-  );
-};
-const deleteThere = async (remote: MemoryServerVault, raw: string) => {
-  const { version } = unwrap(await remote.read(notePath(raw)));
-  unwrap(await remote.asDevice("手機").deleteFile(notePath(raw), version));
-};
-
-/** Every file on the server with its text, and every folder. */
-const onServer = async (server: ServerVault): Promise<Record<string, string>> => {
-  const { entries } = unwrap(await server.list());
-  const texts = entries.map(async (entry): Promise<[string, string]> => [
-    entry.path,
-    entry.kind === "folder"
-      ? "(folder)"
-      : unwrap(decodeUtf8(unwrap(await server.read(entry.path)).content)),
-  ]);
-  return Object.fromEntries(await Promise.all(texts));
 };
 
 /** What the server pushes of what happened since `world`'s last sync. */
@@ -502,6 +447,33 @@ describe("the folder changing under it", () => {
     const full = await fullSync(world);
     expect(withoutCursor(received.state)).toEqual(withoutCursor(full.state));
   });
+
+  test.each([
+    ["not synced yet", {}],
+    ["excluded by the rules", { ".kushi/ignore": "Foo.md\n" }],
+  ])(
+    "a file here named alike but for case, %s, is not taken for the new one, though the content is the same",
+    async (_, rules) => {
+      const setUp = async () => {
+        const world = await syncedWorld({ "a.md": "甲", ...rules }, { caseSensitive: false });
+        await writeHere(world.local, "Foo.md", "一樣");
+        await writeThere(world.remote, "foo.md", "一樣");
+        return { ...world, local: foldingCase(world.local) };
+      };
+      const one = await setUp();
+      const full = await setUp();
+
+      const received = await receive(one);
+      const ended = await fullSync({ ...one, state: received.state });
+      const { state } = await fullSync(full);
+
+      expect(received).toMatchObject({ received: [], rest: { error: { reason: "changedHere" } } });
+      expect(withoutCursor(ended.state)).toEqual(withoutCursor(state));
+      expect(one.local.files()).toEqual(full.local.files());
+      expect(await onServer(one.remote)).toEqual(await onServer(full.remote));
+      expect(await onServer(one.remote)).toMatchObject({ "foo.md": "一樣" });
+    },
+  );
 
   test("those taken in before one it is not sure of are kept as synced", async () => {
     const world = await syncedWorld({ "a.md": "甲", "b.md": "乙", "c.md": "丙" });

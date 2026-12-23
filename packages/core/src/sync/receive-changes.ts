@@ -7,7 +7,7 @@
 // for each: what the server has now, as a push may be late, and, right
 // before the change, whether the folder still holds what both sides held
 // after the last sync (`LocalFolder.write` and `deleteFile` compare).
-import { err, ok, type Result, unreachable } from "../lib/result/index.ts";
+import { err, match, ok, type Result, unreachable } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { foldersAbove, type NotePath } from "../core/vault/index.ts";
 import { alreadySynced } from "./already-synced.ts";
@@ -23,7 +23,6 @@ import type {
   ServerVersion,
   WithModifiedAt,
 } from "./protocol.ts";
-import { sendReports } from "./reports.ts";
 import {
   clashesInCase,
   type FullSyncReason,
@@ -33,6 +32,7 @@ import {
   refused,
   stateWith,
   syncedRules,
+  withReportsSent,
 } from "./sync-files.ts";
 
 export type ReceiveOptions = {
@@ -198,7 +198,10 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     if (before === undefined) return unsure("unknownVersion");
     const deleted = await local.deleteFile(path, synced);
     if (deleted._tag === "Err") {
-      return deleted.error._tag === "LocalChanged" ? unsure("changedHere") : err(deleted.error);
+      return match<typeof deleted.error, ChangesReceived["rest"]>(deleted.error, {
+        LocalChanged: () => unsure("changedHere"),
+        LocalFolderFailed: (failed) => err(failed),
+      });
     }
     state = stateWith(state, path, undefined);
     known.delete(path);
@@ -218,14 +221,24 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     const modifiedAt = await timeOf(there, version);
     if (modifiedAt === undefined) return unsure("unknownTime");
     const written = await local.write(path, file.content, synced);
-    if (written._tag === "Err") {
-      const { error } = written;
-      if (error._tag === "LocalFolderFailed") return err(error);
-      if (error._tag === "CannotHoldName") return unsure("cannotHold");
-      // Changed here too: only the same change is no conflict.
-      const here = await local.read(path);
-      if (here._tag === "Err" || sha256Hex(here.value) !== hash) return unsure("changedHere");
-    }
+    const held = await match<typeof written, Promise<ChangesReceived["rest"]>>(written, {
+      Ok: async () => ok(undefined),
+      Err: ({ error }) =>
+        match<typeof error, Promise<ChangesReceived["rest"]>>(error, {
+          LocalFolderFailed: async (failed) => err(failed),
+          CannotHoldName: async () => unsure("cannotHold"),
+          LocalChanged: async () => {
+            // It may be another file, spelled otherwise in case, that no sync state tells of.
+            if (synced === undefined && !local.caseSensitive) return unsure("changedHere");
+            // Changed here too: only the same change is no conflict.
+            const here = await local.read(path);
+            return here._tag === "Ok" && sha256Hex(here.value) === hash
+              ? ok(undefined)
+              : unsure("changedHere");
+          },
+        }),
+    });
+    if (held._tag === "Err") return held;
     state = stateWith(state, path, { version, hash, modifiedAt });
     received.add(path);
     return ok(undefined);
@@ -239,10 +252,6 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     if (taken._tag === "Err") return ended(taken);
   }
 
-  // As a full sync does with the reports (回報) it could not send before.
-  const { reported, unsent } = state.reports;
-  if (received.size > 0 && unsent.length > 0) {
-    state = { ...state, reports: { reported, unsent: await sendReports(remote, unsent) } };
-  }
+  if (received.size > 0) state = await withReportsSent(remote, state);
   return ended(ok(undefined));
 };
