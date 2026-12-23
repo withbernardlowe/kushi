@@ -46,6 +46,11 @@ export interface LocalFolder {
   readonly list: () => AsyncResult<readonly LocalEntry[], LocalFolderFailed>;
   /** What the last listing that went through took, for the Diagnostic Log; a folder need not tell. */
   readonly lastListing?: () => FolderListing | undefined;
+  /**
+   * A count that goes up as a listing gets on, over all listings, for the
+   * Diagnostic Log to tell a long one from a stuck one; a folder need not tell.
+   */
+  readonly listingProgress?: () => number;
   readonly read: (
     path: NotePath,
   ) => AsyncResult<Uint8Array<ArrayBuffer>, FileNotFound | LocalFolderFailed>;
