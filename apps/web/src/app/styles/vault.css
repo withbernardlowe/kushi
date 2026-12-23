@@ -381,8 +381,10 @@
   white-space: nowrap;
 }
 
-/* Under the name, from its left edge, as wide as its items need. */
-.vault-menu {
+/* Under the name, from its left edge, as wide as its items need. With .menu
+   in the selector: shell.css comes later and would align it to the right. */
+.menu.vault-menu {
+  box-sizing: border-box;
   position-area: block-end span-inline-end;
   min-inline-size: anchor-size(inline);
 }

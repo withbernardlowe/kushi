@@ -92,6 +92,19 @@ describe("the vault menu, for a folder on this computer", () => {
     expect(addressOf(router)).toBe("/");
   });
 
+  test("opens under the name, from its left edge and at least as wide", async () => {
+    await renderApp("/", onThisComputer());
+    await userEvent.click(vaultName());
+    await expect.element(item("切換筆記庫…")).toBeVisible();
+    const name = vaultName().element().getBoundingClientRect();
+    const menu = (
+      document.querySelector(".vault-menu") ?? panic("no vault menu")
+    ).getBoundingClientRect();
+    expect(Math.abs(menu.left - name.left)).toBeLessThan(1);
+    expect(menu.top).toBeGreaterThanOrEqual(name.bottom);
+    expect(menu.width).toBeGreaterThan(name.width - 1);
+  });
+
   test("opens from the keyboard onto its first item, and Esc closes it, back on the name", async () => {
     await renderApp("/", onThisComputer());
     await expect.element(vaultName()).toBeVisible();
