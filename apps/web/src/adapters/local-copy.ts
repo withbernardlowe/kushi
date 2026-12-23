@@ -110,7 +110,13 @@ import {
   syncedBetween,
   withSynced,
 } from "./local-copy-snapshot.ts";
-import type { OfflineAccess, Progress, RemoteStatus, RemoteVault } from "./remote-vault.ts";
+import {
+  LARGE_BATCH,
+  type OfflineAccess,
+  type Progress,
+  type RemoteStatus,
+  type RemoteVault,
+} from "./remote-vault.ts";
 
 export type LocalCopyOptions = {
   /** The vault's name, as the server has it. */
@@ -532,13 +538,16 @@ export const localCopyAdapter = (
 
   /**
    * Syncs only the files changed in Kushi (單檔同步), listing neither side:
-   * "alone" when that did it. When a full sync is owed, or this is not
+   * "alone" when that did it. When a full sync is owed, there are many, whose
+   * progress only that tells (`LARGE_BATCH`), or this is not
    * certain to be right, everything syncs in full, what this got done until
    * then kept. Runs under the lock.
    */
   const syncChangedOnce = (): AsyncResult<Synced | "alone", MirrorError> =>
     gen(async function* () {
-      if (fullOwed || local === undefined) return yield* await syncOnce();
+      if (fullOwed || local === undefined || dirty.size >= LARGE_BATCH) {
+        return yield* await syncOnce();
+      }
       clearChangedTimer();
       const opened = yield* await local;
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.

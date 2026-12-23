@@ -1971,6 +1971,41 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     });
   });
 
+  describe("a large batch, synced in full to tell how far it has gone", () => {
+    /** `count` new files, by path. */
+    const newFiles = (count: number) =>
+      Array.from({ length: count }, (_, index) => `新${index}.md`);
+
+    /** The totals of files `vault` tells it is going through, as the top bar would show them. */
+    const totalsOf = (vault: RemoteVault) => {
+      const totals = new Set<number>();
+      vault.remote.subscribe(() => {
+        const total = vault.remote.transfer?.()?.total;
+        if (total !== undefined) totals.add(total);
+      });
+      return totals;
+    };
+
+    test.each([
+      [19, 0, []],
+      [20, 1, [20]],
+    ])("%i files made in Kushi: %i full syncs", async (count, syncs, told) => {
+      const { memory, server, fullSyncs, pushed } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server, { syncDelay: 300 });
+      const totals = totalsOf(tab.vault);
+      const before = fullSyncs();
+
+      await Promise.all(newFiles(count).map((raw) => tab.vault.createNote(notePath(raw), raw)));
+      await expect.poll(pushed, { timeout: 5000 }).toBe(count);
+      await idle(folder, tab);
+
+      expect(await filesOn(memory)).toHaveLength(count + 1);
+      expect(fullSyncs() - before).toBe(syncs);
+      expect([...totals]).toEqual(told);
+    });
+  });
+
   test("a save another tab sent, this one's sync having failed, no longer waits (待送) here", async () => {
     const { memory, server } = pushingServer({ "a.md": "甲" });
     const folder = await newFolder();

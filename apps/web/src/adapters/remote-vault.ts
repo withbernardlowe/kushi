@@ -26,6 +26,14 @@ export type OfflineAccess = "opened" | "browser" | "folder";
  */
 export type Progress = { readonly done: number; readonly total: number; readonly up?: boolean };
 
+/**
+ * How many files make a sync long enough to tell how far it has gone (同步中
+ * n%). The top bar shows it from then on, and a Local Copy with as many to
+ * sync goes through them in one full sync, which counts them, rather than
+ * one by one, which rewrites the whole sync state for each.
+ */
+export const LARGE_BATCH = 20;
+
 /** What a folder on this computer would upload into an empty vault, and what it leaves out. */
 export type FolderToUpload = {
   /** The folder's name. */
