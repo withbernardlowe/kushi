@@ -7,6 +7,7 @@ import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   createMemoryServerVault,
+  type Cursor,
   type MemoryServerVault,
   ServerUnreachable,
   type ServerVault,
@@ -59,7 +60,7 @@ const reachedBy = (memory: ServerVault) => {
     ...memory,
     apiVersion: guarded(memory.apiVersion),
     list: guarded(memory.list),
-    changesSince: guarded(memory.changesSince),
+    changesSince: guarded((cursor: Cursor) => memory.changesSince(cursor)),
     read: guarded(memory.read),
     readMany: guarded(memory.readMany),
     write: guarded(async (...args: Parameters<ServerVault["write"]>) =>
@@ -299,7 +300,7 @@ describe("sending a list two tabs hold", () => {
     await Promise.all([allSent(first.vault), allSent(second.vault)]);
 
     expect(await notesOn(memory)).toEqual({ "a.md": "一改", "新.md": "新" });
-    expect(creates.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(creates).toHaveBeenCalledTimes(1);
   });
 
   test("waits while another tab sends it, writing offline meanwhile, and then finds nothing left", async () => {
@@ -330,25 +331,116 @@ describe("sending a list two tabs hold", () => {
     expect(await notesOn(memory)).toEqual({ "新.md": "新改" });
   });
 
-  test("a note written here while another tab sends its earlier text builds on what was sent", async () => {
+  test("a note written again after the tab sending its earlier text closed builds on what was sent", async () => {
     const { memory, openTab } = browserOn({ "a.md": "一" });
-    const first = await openTab();
+    const [first, second] = [await openTab(), await openTab()];
     const { version } = await read(first.vault, "a.md");
     first.goOffline();
+    second.goOffline();
     const once = await write(first.vault, "a.md", "一改", version);
-    first.state.loseNextAnswer = true;
+    const put = memory.write;
+    vi.spyOn(memory, "write").mockImplementationOnce(async (...args) => {
+      // The tab closes here: it hears no answer, and keeps nothing more.
+      Object.assign(first.state, { loseNextAnswer: true, keepsNothing: true });
+      return put(...args);
+    });
     first.goOnline();
-    // The server has it; the first tab, its answer lost, went offline and closes.
-    await vi.waitFor(() => expect(first.vault.remote.online()).toBe(false));
+    await vi.waitFor(async () => expect(await notesOn(memory)).toEqual({ "a.md": "一改" }));
     await vi.waitFor(() => expect(first.vault.remote.syncing()).toBe(false));
 
-    const second = await openTab({ missesNotices: true });
-    second.goOffline();
     await write(second.vault, "a.md", "一再改", once);
     second.goOnline();
     await allSent(second.vault);
 
     expect(await notesOn(memory)).toEqual({ "a.md": "一再改" });
+  });
+
+  test("a tab stalled while it sends does not keep the others from listing the vault", async () => {
+    const { memory, openTab } = browserOn({ "a.md": "一" });
+    const [first, second] = [await openTab(), await openTab()];
+    first.goOffline();
+    second.goOffline();
+    await create(first.vault, "新.md", "新");
+    const { promise: held, resolve: letGo } = Promise.withResolvers<void>();
+    const make = memory.create;
+    const creates = vi.spyOn(memory, "create").mockImplementation(async (...args) => {
+      await held;
+      return make(...args);
+    });
+    first.goOnline();
+    await vi.waitFor(() => expect(creates).toHaveBeenCalled());
+
+    second.goOnline();
+    expect(await listedIn(second.vault)).toEqual(["a.md", "新.md"]);
+
+    letGo();
+    await Promise.all([allSent(first.vault), allSent(second.vault)]);
+  });
+
+  test("a change another tab makes while this one finishes sending goes too", async () => {
+    const { memory, openTab } = browserOn({});
+    const [first, second] = [await openTab(), await openTab()];
+    first.goOffline();
+    second.goOffline();
+    await create(first.vault, "一.md", "一");
+    // Holds the file list the first tab asks for once its own note is there.
+    const { promise: held, resolve: letGo } = Promise.withResolvers<void>();
+    const changesSince = memory.changesSince;
+    let holding = false;
+    vi.spyOn(memory, "changesSince").mockImplementation(async (cursor) => {
+      const sent = Object.keys(await notesOn(memory)).length > 0;
+      if (sent && first.vault.remote.pending() === 0) {
+        holding = true;
+        await held;
+      }
+      return changesSince(cursor);
+    });
+    first.goOnline();
+    await vi.waitFor(() => expect(holding).toBe(true));
+
+    await create(second.vault, "二.md", "二");
+    // The second tab closes, never back online.
+    await vi.waitFor(() => expect(first.vault.remote.pending()).toBe(1));
+    letGo();
+
+    await vi.waitFor(async () =>
+      expect(await notesOn(memory)).toEqual({ "一.md": "一", "二.md": "二" }),
+    );
+  });
+
+  test("a note whose links the server rewrote as it was sent is read again by the other tab", async () => {
+    const { memory, openTab } = browserOn({ "a.md": "[[b]]", "b.md": "" });
+    const [first, second] = [await openTab(), await openTab()];
+    const { version } = await read(first.vault, "a.md");
+    first.goOffline();
+    second.goOffline();
+    await write(first.vault, "a.md", "[[b]] 改", version);
+    const held = (await read(second.vault, "a.md")).version;
+    await memory.asDevice("phone").move(notePath("b.md"), notePath("c.md"), { links: "rewrite" });
+
+    first.goOnline();
+    await allSent(first.vault);
+    second.goOnline();
+    await allSent(second.vault);
+
+    const now = await read(second.vault, "a.md");
+    expect(now.text).toBe("[[c]] 改");
+    // Not the version it holds: the note open there is out of date.
+    expect(now.version).not.toEqual(held);
+  });
+
+  test("a note is moved from the version it was given offline", async () => {
+    const { memory, openTab } = browserOn({});
+    const tab = await openTab();
+    tab.goOffline();
+    const made = await create(tab.vault, "新.md", "新");
+    tab.goOnline();
+    await allSent(tab.vault);
+
+    const moved = await tab.vault.moveFile(notePath("新.md"), notePath("舊.md"), made);
+
+    expect(moved._tag).toBe("Ok");
+    expect(await notesOn(memory)).toEqual({ "舊.md": "新" });
   });
 
   test.each([{ missesNotices: false }, { missesNotices: true }])(

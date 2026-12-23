@@ -19,7 +19,11 @@ export type SharedStateOptions<T> = {
    * made of `base` is `mine`.
    */
   readonly merge: (stored: T, base: T, mine: T) => T;
-  /** Told when other tabs changed the state since this one last saw it. */
+  /**
+   * Told each time the state is seen in the store, before this tab changes
+   * it: `before` as this tab last had it, `after` with what other tabs did
+   * since, if anything.
+   */
   readonly changedElsewhere?: (before: T, after: T) => void;
 };
 
@@ -32,7 +36,8 @@ export type SharedState<T> = {
   readonly reread: () => Promise<void>;
   /**
    * Changes the latest state, whatever other tabs did to it meanwhile, and
-   * gives what `change` gives beside the new state. `change` may run twice.
+   * gives what `change` gives beside the new state. While `change` runs,
+   * `current` is the state it is given. It may run twice.
    */
   readonly update: <R>(change: (state: T) => readonly [T, R]) => Promise<R>;
 };

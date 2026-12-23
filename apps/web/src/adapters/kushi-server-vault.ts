@@ -98,6 +98,7 @@ import {
   NOTHING_PENDING,
   type PendingChange,
   type PendingList,
+  type SentNote,
 } from "./local-cache.ts";
 import type { OfflineAccess, RemoteStatus, RemoteVault, SyncedAdapter } from "./remote-vault.ts";
 import { reportQueue } from "./report-queue.ts";
@@ -654,16 +655,24 @@ export const kushiServerAdapter = (
     return entries;
   };
 
+  /**
+   * Whether the text held here at the offline version of `sent` stands for
+   * what the server has: not when the links were rewritten as another tab
+   * sent it, as only the tab that did makes the rewrites again.
+   */
+  const hasTextOf = (sent: SentNote) =>
+    sent.relinked !== true || relinks.carried(sent.version).length > 0;
+
   /** The version Kushi knows the file at `path` by, for the server's `version` of it. */
   const shownVersion = (path: NotePath, version: string): string => {
     const sent = pendingList.current().sentAs.get(path);
-    return sent?.version === version ? sent.token : version;
+    return sent?.version === version && hasTextOf(sent) ? sent.token : version;
   };
 
   /** The server's version for the version `expected` Kushi holds of `path`. */
   const serverVersion = (path: NotePath, expected: string): ServerVersion => {
     const sent = pendingList.current().sentAs.get(path);
-    return sent?.token === expected ? sent.version : expected;
+    return sent?.token === expected && hasTextOf(sent) ? sent.version : expected;
   };
 
   /** The version of the file at `path` on this device; undefined when no file is there. */
@@ -725,9 +734,15 @@ export const kushiServerAdapter = (
         sentElsewhere.set(change.path, { kind: "folder", path: change.path });
       }
     }
-    for (const [path, { token, ...written }] of after.sentAs) {
+    for (const [path, { token, version, hash, modifiedAt }] of after.sentAs) {
       if (before.sentAs.get(path)?.token === token) continue;
-      sentElsewhere.set(path, { kind: "file", path, ...written });
+      sentElsewhere.set(path, {
+        kind: "file",
+        path,
+        version,
+        hash,
+        ...withModifiedAt(modifiedAt),
+      });
     }
     if (changed.length === 0 && sent.length === 0) return;
     const tell = (changes: readonly PendingChange[]) => {
@@ -774,7 +789,7 @@ export const kushiServerAdapter = (
   type Sent =
     | {
         readonly _tag: "sent";
-        readonly written?: Written;
+        readonly written?: Omit<SentNote, "token">;
         readonly copy?: { readonly path: NotePath; readonly version: ServerVersion };
         readonly refused?: true;
       }
@@ -860,10 +875,10 @@ export const kushiServerAdapter = (
   };
 
   /**
-   * Keeps the hash of what was sent for `change` with no answer: the server
-   * may have taken it all the same.
+   * Keeps the hash of `change`'s text before it is sent: should this tab
+   * close with no answer, any tab then knows the server may have taken it.
    */
-  const noAnswer = async (change: TextChange) => {
+  const keepTried = async (change: TextChange) => {
     const hash = await sha256Hex(encodeUtf8(change.text));
     await pendingList.update((list) => {
       const known = list.changes.some(
@@ -903,9 +918,21 @@ export const kushiServerAdapter = (
   /** The note `change` writes is on the server as `written`. */
   const noteSent = async ({ path, text }: TextChange, written: Written): Promise<Sent> => {
     const { version, hash, modifiedAt } = written;
+    const isNew = listed?.entries.every((entry) => entry.path !== path) === true;
     listedNow({ kind: "file", path, ...written });
+    // Should this tab close now, the next one still lists the note, offline too.
+    if (isNew && listed !== undefined) await cache.writeListing(listed);
     await keepNote({ path, text, version, hash });
-    return { _tag: "sent", written: { version, hash, ...withModifiedAt(modifiedAt) } };
+    const relinked = hash !== (await sha256Hex(encodeUtf8(text)));
+    return {
+      _tag: "sent",
+      written: {
+        version,
+        hash,
+        ...withModifiedAt(modifiedAt),
+        ...(relinked ? { relinked } : {}),
+      },
+    };
   };
 
   /**
@@ -945,7 +972,6 @@ export const kushiServerAdapter = (
     const copy = () => sendConflictCopy(asked, path, text, conflictOf);
     if (error._tag === "AlreadyExists") return settleClash(asked, change, copy);
     if (error._tag === "FileNotFound") return copy();
-    if (unreachableServer(error)) await noAnswer(change);
     return stopOn(error);
   };
 
@@ -961,7 +987,6 @@ export const kushiServerAdapter = (
         }
         // Deleted on the server meanwhile: the note comes back with what was written here.
         if (error._tag === "FileNotFound") return createSent(asked, change);
-        if (unreachableServer(error)) await noAnswer(change);
         return stopOn(error);
       }
       case "create":
@@ -1172,6 +1197,7 @@ export const kushiServerAdapter = (
     for (;;) {
       const change = pending()[0];
       if (change === undefined) break;
+      if ("text" in change) await keepTried(change);
       const outcome = await sendOne(asked, change);
       if (outcome._tag === "stop") {
         if (outcome.tooLarge !== undefined && (await dropDeleted(change))) {
@@ -1224,15 +1250,28 @@ export const kushiServerAdapter = (
 
   /** Sends the pending list, once no other tab does; one run at once. */
   let sending: Promise<void> | undefined;
+  /** Resolves when the run finds another tab sending, and waits for it. */
+  let waitsForOther = Promise.withResolvers<void>();
+  /** Whether the run is done with the list, and whether it was asked for again since. */
+  let listSent = false;
+  let askedAgain = false;
   const sendPending = (): Promise<void> => {
-    if (sending !== undefined) return sending;
+    if (sending !== undefined) {
+      askedAgain ||= listSent;
+      return sending;
+    }
+    listSent = false;
+    askedAgain = false;
+    waitsForOther = Promise.withResolvers<void>();
     sending = (async () => {
       await upToDate();
       if (pending().length === 0) return;
-      const asked = await cache.whileSending(sendAll);
+      const asked = await cache.whileSending(sendAll, waitsForOther.resolve);
+      listSent = true;
       if (asked !== undefined) await refresh(asked);
     })().finally(() => {
       sending = undefined;
+      if (askedAgain && online) void sendPending();
       notify();
       for (const path of keptFiles.splice(0)) for (const tell of watchers) tell(path);
     });
@@ -1254,8 +1293,9 @@ export const kushiServerAdapter = (
   events?.addEventListener("online", () => void reconnect());
 
   /**
-   * Has a change wait: `decide` gives the changes waiting with it, looking
-   * at the list as it is then, or why it is refused. They are sent at once
+   * Has a change wait: `decide` gives the changes waiting with it, or why it
+   * is refused. The list is then the latest, for all that reads it here
+   * (`localEntries`, `waitingAt`) as well. They are sent at once
    * when the server can be reached.
    */
   const wait = async <E>(
@@ -1443,7 +1483,10 @@ export const kushiServerAdapter = (
       name,
       listTree: async () => {
         await upToDate();
-        if (online && pending().length > 0) await sendPending();
+        if (online && pending().length > 0) {
+          // Another tab may take long to send, or be stuck: the vault is listed meanwhile.
+          await Promise.race([sendPending(), waitsForOther.promise]);
+        }
         const refreshed = await refresh(asked);
         if (refreshed._tag === "Err") {
           const offlineWithList = unreachableServer(refreshed.error) && listed !== undefined;
@@ -1602,7 +1645,10 @@ export const kushiServerAdapter = (
         return version === undefined ? err(new FileNotFound(path)) : ok(versionOf(version));
       },
       moveFile: async (from, to, expected) => {
-        const moved = await move(asked, from, to, { links: "keep", expected: expected.token });
+        const moved = await move(asked, from, to, {
+          links: "keep",
+          expected: serverVersion(from, expected.token),
+        });
         return moved._tag === "Err" ? moved : ok(undefined);
       },
       createFolder: async (path) => {

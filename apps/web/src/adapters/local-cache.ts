@@ -45,37 +45,37 @@ export type CachedListing = {
  * server's version it was made on, or, while a write or create of the file
  * waits before it, that change's `token`. `id` stays the same when a note
  * waiting is written again, so what was sent is told from what came since;
- * `tried` are the hashes of the texts sent for it with no answer, which the
- * server may have taken all the same.
+ * `tried` are the hashes of the texts sent for it, each kept before it goes:
+ * the server may have taken one whose answer never came.
  */
-export type PendingChange = { readonly id: string } & PendingAction;
-
-export type PendingAction =
-  | {
-      readonly type: "write";
-      readonly path: NotePath;
-      readonly text: string;
-      readonly base: ServerVersion;
-      readonly token: string;
-      readonly modifiedAt?: number;
-      readonly tried?: readonly ContentHash[];
-    }
-  | {
+export type PendingChange = { readonly id: string } & (
+  | (WaitingText & { readonly type: "write"; readonly base: ServerVersion })
+  | (WaitingText & {
       readonly type: "create";
-      readonly path: NotePath;
-      readonly text: string;
-      readonly token: string;
-      readonly modifiedAt?: number;
-      readonly tried?: readonly ContentHash[];
       /** The note is a conflict copy (衝突副本) of the note at this path. */
       readonly conflictOf?: NotePath;
-    }
+    })
   | { readonly type: "delete"; readonly path: NotePath; readonly base: string }
   | { readonly type: "createFolder"; readonly path: NotePath }
-  | { readonly type: "removeFolder"; readonly path: NotePath };
+  | { readonly type: "removeFolder"; readonly path: NotePath }
+);
 
-/** A note sent from the pending list: the version Kushi was given for it offline, and what the server made of it. */
-export type SentNote = Written & { readonly token: string };
+/** What a write and a create waiting share. */
+type WaitingText = {
+  readonly path: NotePath;
+  readonly text: string;
+  readonly token: string;
+  readonly modifiedAt?: number;
+  readonly tried?: readonly ContentHash[];
+};
+
+/**
+ * A note sent from the pending list: the version Kushi was given for it
+ * offline, and what the server made of it. `relinked` when its links were
+ * rewritten for a rename as it was sent (衝突時重做改寫連結), so a tab holding
+ * the offline version does not have the text the server has.
+ */
+export type SentNote = Written & { readonly token: string; readonly relinked?: true };
 
 /** The pending list (待送清單), and the last note sent from it at each path. */
 export type PendingList = {
@@ -117,8 +117,11 @@ export interface LocalCache {
    * asleep may miss it: read the list again when it matters.
    */
   readonly onPendingChanged: (listener: () => void) => void;
-  /** Runs `send` once no other tab sends this vault's pending list, and keeps them from it meanwhile. */
-  readonly whileSending: <T>(send: () => Promise<T>) => Promise<T>;
+  /**
+   * Runs `send` once no other tab sends this vault's pending list, and keeps
+   * them from it meanwhile; tells `waiting` when another does now.
+   */
+  readonly whileSending: <T>(send: () => Promise<T>, waiting: () => void) => Promise<T>;
   /**
    * The changes waiting that were reported (回報) as not synced, and the
    * reports not sent yet: kept so that a page loaded again reports nothing
@@ -210,6 +213,7 @@ const parseSentAs = (value: unknown): ReadonlyMap<NotePath, SentNote> => {
       version,
       hash,
       ...(typeof at === "number" ? { modifiedAt: at } : {}),
+      ...(item["relinked"] === true ? { relinked: true } : {}),
     });
   }
   return notes;
@@ -270,7 +274,7 @@ const parsePendingChange = (value: unknown): PendingChange | undefined => {
 export const indexedDbCache = (database: string, vault: string): LocalCache => {
   /** Names the lock and the channel this vault's tabs share. */
   const sharedName = `kushi-pending ${database} ${vault}`;
-  /** Opened when first used: most caches opened are only read. */
+  /** Opened when first used, so a cache only made, never opened, listens to nothing. */
   let opened: BroadcastChannel | undefined;
   const channel = () => (opened ??= new BroadcastChannel(sharedName));
   /**
@@ -389,7 +393,14 @@ export const indexedDbCache = (database: string, vault: string): LocalCache => {
       return updated?.next;
     },
     onPendingChanged: (listener) => channel().addEventListener("message", () => listener()),
-    whileSending: (send) => navigator.locks.request(sharedName, send),
+    whileSending: async (send, waiting) => {
+      const now = await navigator.locks.request(sharedName, { ifAvailable: true }, async (lock) =>
+        lock === null ? undefined : { sent: await send() },
+      );
+      if (now !== undefined) return now.sent;
+      waiting();
+      return navigator.locks.request(sharedName, send);
+    },
     readReports: () =>
       run<ReportState | undefined>(
         [REPORTS],
