@@ -8,6 +8,12 @@ export type TypingArea = {
    * leave the page where it is.
    */
   readonly now: () => { readonly top: number; readonly bottom: number } | undefined;
+  /**
+   * Whether a press that puts the caret outside it scrolls there too, at this
+   * moment: a finger's does, as its keyboard may cover the line. Under a
+   * mouse the page must not move.
+   */
+  readonly followsPress: () => boolean;
   /** Calls `listener` each time it may have changed. Returns a function that unsubscribes. */
   readonly onChange: (listener: () => void) => () => void;
 };

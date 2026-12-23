@@ -13,24 +13,33 @@ const topOf = (element: Element): number => {
 };
 
 /**
+ * Whether the note is typed in with a phone's keyboard: in the phone layout,
+ * or with a finger (a tablet, a phone on its side).
+ */
+const onPhoneKeyboard = (): boolean => inPhoneLayout() || onTouchScreen();
+
+/**
  * The part of the window a note is typed in (`TypingArea` of the editor):
  * under the top bar, above a phone's keyboard and what floats over the note
- * there. Only in the phone layout or with a finger (a tablet, a phone on its
- * side); a computer's page scrolls as it always has.
+ * there. On a computer, the page stays put for the mouse.
  */
 export const typingArea: TypingArea = {
   now: () => {
     const viewport = window.visualViewport;
     if (viewport === null) return undefined;
-    if (!inPhoneLayout() && !onTouchScreen()) return undefined;
     const bar = document.querySelector(".top-bar")?.getBoundingClientRect();
     return {
       top: Math.max(viewport.offsetTop, bar?.bottom ?? 0),
       bottom: Math.min(viewport.offsetTop + viewport.height, ...Array.from(floating(), topOf)),
     };
   },
+  followsPress: onPhoneKeyboard,
   onChange: (listener) => {
-    const stop = onVisibleAreaChange(listener);
+    const stop = onVisibleAreaChange(() => {
+      // Zoomed in on a computer's trackpad, the visible area moves because
+      // someone looks elsewhere, not because of a keyboard.
+      if (onPhoneKeyboard() || window.visualViewport?.scale === 1) listener();
+    });
     const resized = new ResizeObserver(listener);
     for (const element of floating()) resized.observe(element);
     return () => {
