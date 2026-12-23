@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { inChromium, mouse } from "../editor/view/testing.ts";
 import {
@@ -447,4 +447,27 @@ describe("commands", () => {
     await userEvent.keyboard("側欄");
     await expect.element(page.getByRole("option", { name: /側欄/ })).not.toBeInTheDocument();
   });
+});
+
+test.runIf(inChromium)("no style of the phone layout is for paper, however narrow", async () => {
+  await openVaultOf(FILES);
+  /** The queries for a narrow window in the app's styles, nested ones too, that hold now. */
+  const holding = (rules: CSSRuleList): string[] =>
+    Array.from(rules).flatMap((rule) => [
+      ...(rule instanceof CSSMediaRule &&
+      rule.conditionText.includes("720px") &&
+      !rule.conditionText.includes("pointer") &&
+      matchMedia(rule.conditionText).matches
+        ? [rule.conditionText]
+        : []),
+      ...("cssRules" in rule && rule.cssRules instanceof CSSRuleList ? holding(rule.cssRules) : []),
+    ]);
+  const inForce = () =>
+    Array.from(document.styleSheets).flatMap(({ cssRules }) => holding(cssRules));
+  expect(inForce()).not.toEqual([]);
+  await cdp().send("Emulation.setEmulatedMedia", { media: "print" });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setEmulatedMedia", { media: "" });
+  });
+  await expect.poll(inForce).toEqual([]);
 });

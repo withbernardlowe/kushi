@@ -660,7 +660,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 
 #### 什麼時候是手機版面
 
-- **看寬度**：視窗窄於 `compact-width`（720px）。電腦上把視窗拉窄也是。CSS 寫 `@media (width < 720px)`，元件用 `apps/web/src/app/shell/phone-layout.ts` 的 `usePhoneLayout()`，不要自己再判斷一次。列印時紙張的寬度不算。
+- **看寬度**：視窗窄於 `compact-width`（720px）。電腦上把視窗拉窄也是。CSS 寫 `@media screen and (width < 720px)`，元件用 `apps/web/src/app/shell/phone-layout.ts` 的 `usePhoneLayout()`，不要自己再判斷一次。列印時紙張的寬度不算。
 - **觸控尺寸另外看** `pointer: coarse`，和寬度互相獨立。平板和橫放的手機用電腦的版面，按鈕照觸控放大；電腦上拉窄的視窗是手機版面，但按鈕不放大（底部面板裡的項目例外，一律是大的）。
 - **換版面時不重建編輯器**：寬度跨過 720px，打開的筆記、插入點、復原歷史、還沒存的字都留著。所以主區的筆記在兩種版面是同一個元件、同一個位置，只換它外面的東西。
 
