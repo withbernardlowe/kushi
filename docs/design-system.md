@@ -128,7 +128,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
 - **開關側欄**：按 ☰，或 ⌘⇧\（macOS）／Ctrl+Shift+\（其他系統），焦點在哪裡都可以，焦點不會移動。輸入法組字中按快速鍵不觸發。快速鍵的規則見 [keyboard-shortcuts.md](keyboard-shortcuts.md)。開關狀態存在 localStorage 的 `kushi-sidebar`，重新打開時維持上次的狀態；第一次是開的。
 - **側欄**是固定的一欄，不是疊在文字上的浮動層：Kushi 之後也拿它管理專案和任務。底色 `paper-sunk`，右邊一條 `line`。
 - **側欄寬度**：預設 240px，最窄 200px，最寬 480px，而且不超過視窗的一半。程式是 `apps/web/src/app/shell/sidebar-width.tsx`，現在的寬度在 `.app-shell` 的 `--sidebar-width`。
-  - 拖側欄右邊的線調整，滑鼠和觸控都可以，版面即時跟著變。能抓的範圍寬 `space-2`（8px），以線為中心；平常只看得到線，滑鼠移到上面或拖曳時線變成 `line-strong`，游標是左右箭頭（`col-resize`）。拖到最窄就停住，不會收起側欄。拖曳時不選取文字，焦點和插入點不變。按兩下回到預設。
+  - 拖側欄右邊的線調整，滑鼠和觸控都可以，版面即時跟著變。能抓的範圍寬 `space-2`（8px），以線為中心；平常只看得到線，滑鼠移到上面或拖曳時線變成 `line-strong`，游標是左右箭頭（`col-resize`）。拖到最窄就停住，不會收起側欄。按下後移動不到 3px 不算拖曳，寬度不變。拖曳時不選取文字，焦點和插入點不變。按兩下回到預設。
   - 線是一個 Tab 停留點，排在側欄的內容之後，焦點框照 `focus-ring`。←／→ 每次調 16px，Home／End 到最窄／最寬。螢幕閱讀器：`role="separator"`、`aria-orientation="vertical"`、`aria-label`「側欄寬度」，用 `aria-valuenow`、`aria-valuemin`、`aria-valuemax` 說出現在的寬度和範圍。
   - 寬度存在這台裝置 localStorage 的 `kushi-sidebar-width`，所有筆記庫、筆記清單和目錄樹共用。視窗縮小時只是暫時顯示得窄一點，記住的寬度不變，視窗拉大後恢復。側欄收起時沒有這條線，再打開時維持原本的寬度；手機版面沒有側欄，也沒有這條線。
 - **筆記庫選單**（Vault Menu）：側欄最上面一列、☰ 的右邊是目前筆記庫的名稱，高 `topbar-height`，下面的筆記清單或目錄樹捲動時它留在原地。名稱是一個按鈕（`aria-haspopup="menu"`、`aria-expanded`），`ui-body` 加粗、`ink`，右邊一個 14px 的向下箭頭（`ink-muted`）；內距 `space-1` `space-2`、圓角 `radius-item`，hover 與選單打開時 `label` 底。太長時用「…」截斷，`title` 顯示完整名稱，側欄寬度不變。點了打開選單，照 Menu 的規則（鍵盤、Esc 回到名稱、點外面關閉），放在名稱下方、靠左對齊，至少和名稱一樣寬。項目依序是：
@@ -709,7 +709,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 
 #### 觸控尺寸
 
-- 可以點的東西至少 `touch-target`（44px），打字的地方 `ui-touch`（16px）；小於 16px 時 iPhone 會自動放大畫面。
+- 可以點的東西至少 `touch-target`（44px），打字的地方 `ui-touch`（16px）；小於 16px 時 iPhone 會自動放大畫面。例外是側欄右邊調整寬度的線，維持 8px：加寬會蓋到側欄的列和筆記的文字。
 - 統一寫在 `apps/web/src/app/styles/touch.css`，最後載入。`control-height` 變成 `touch-target`、`topbar-height` 變成 48px，用這兩個 token 的按鈕、欄位、頂列跟著放大；篩選鈕、選單項目、側欄的列、清單的選項在同一個檔案裡加大內距。新的元件先用這些 token，不夠才在那裡加。
 - 看起來是文字的也一樣，例如篩選鈕第一排的每一段：可以點的範圍撐到寬、高都至少 44px，文字的樣子不變。寬螢幕的觸控裝置（平板）也是，所以那裡路徑換行後每行 44px。
 - 例外：句子中間的連結，以及筆記內文裡的東西（連結、勾選框、「複製」）照原本的大小。

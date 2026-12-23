@@ -9,6 +9,7 @@ import {
   emulateTouchScreen,
   renderApp,
   showFileTreeIn,
+  showOnComputer,
   showOnPhone,
   touchDrag,
   unmountApps,
@@ -194,7 +195,19 @@ describe("the sidebar's width is kept", () => {
     await drag(400, 500);
     edge().element().focus();
     await userEvent.keyboard("{ArrowRight}{End}");
-    await page.viewport(1280, 800);
+    await showOnComputer();
+    await expect.poll(width).toBe(460);
+  });
+
+  test("through a press on the edge that trembles but does not drag", async () => {
+    localStorage.setItem("kushi-sidebar-width", "460");
+    await open();
+    await page.viewport(800, 800);
+    await expect.poll(width).toBe(400);
+    await mouse.down(400, 400);
+    await mouse.move(398, 401);
+    await mouse.up(398, 401);
+    await showOnComputer();
     await expect.poll(width).toBe(460);
   });
 
@@ -204,7 +217,7 @@ describe("the sidebar's width is kept", () => {
     await expect.poll(width).toBe(350);
     await showOnPhone();
     await expect.element(edge()).not.toBeInTheDocument();
-    await page.viewport(1280, 800);
+    await showOnComputer();
     await expect.element(edge()).toBeVisible();
     expect(width()).toBe(350);
   });
@@ -219,7 +232,10 @@ describe("the sidebar's width is kept", () => {
   );
 
   test("only until the app is closed when storage is unavailable", async () => {
-    const blocked = () => panic("storage is blocked");
+    const blocked = () => {
+      // oxlint-disable-next-line kushi/no-throw -- simulates blocked site data
+      throw new DOMException("blocked", "SecurityError");
+    };
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
     onTestFinished(() => void vi.restoreAllMocks());

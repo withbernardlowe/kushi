@@ -286,9 +286,15 @@
     inline-size: 1px;
   }
 
-  &:hover::after,
   &[data-dragging="true"]::after {
     background: var(--line-strong);
+  }
+
+  /* A finger leaves :hover behind once it is lifted. */
+  @media (hover: hover) {
+    &:hover::after {
+      background: var(--line-strong);
+    }
   }
 
   &:focus-visible {

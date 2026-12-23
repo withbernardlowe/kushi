@@ -24,6 +24,8 @@ const MIN_WIDTH = 200;
 const MAX_WIDTH = 480;
 /** How far an arrow key moves the edge. */
 const KEY_STEP = 16;
+/** How far a press moves before it is a drag: less, and it changes no width. */
+const SLOP = 3;
 
 /** The stored width; the default when none is stored, it is not one, or storage is unavailable. */
 const storedWidth = (): number => {
@@ -82,19 +84,24 @@ export const SidebarWidthShell = (props: ComponentProps<"div">) => {
 export const SidebarEdge = () => {
   const { width, max, resize } =
     use(SidebarWidthContext) ?? panic("SidebarEdge is outside SidebarWidthShell");
-  /** Where the drag began, and how wide the sidebar was then. */
-  const drag = useRef<{ readonly x: number; readonly width: number } | undefined>(undefined);
+  /** Where the press began, how wide the sidebar was then, and whether it has become a drag. */
+  const drag = useRef<{ readonly x: number; readonly width: number; moved: boolean } | undefined>(
+    undefined,
+  );
   const [dragging, setDragging] = useState(false);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, width };
+    drag.current = { x: event.clientX, width, moved: false };
     setDragging(true);
   };
   const onPointerMove = (event: PointerEvent) => {
     const { current } = drag;
-    if (current !== undefined) resize(current.width + event.clientX - current.x);
+    if (current === undefined) return;
+    const by = event.clientX - current.x;
+    if (Math.abs(by) >= SLOP) current.moved = true;
+    if (current.moved) resize(current.width + by);
   };
   const onLostPointerCapture = () => {
     drag.current = undefined;
