@@ -73,5 +73,40 @@ describe.each(Object.entries(kinds))(
       history.push("/n/a");
       expect(index()).toBe(1);
     });
+
+    test("goes up to the page this one was opened from, pressed twice or not", async () => {
+      start("/");
+      history.push("/f/a");
+      history.push("/f/a/b");
+      history.push("/f/a/b/c");
+      list.goUpTo("/f/a/b");
+      list.goUpTo("/f/a/b");
+      await expect.poll(at).toBe("/f/a/b");
+      expect(index()).toBe(2);
+      list.goUpTo("/f/a");
+      await expect.poll(at).toBe("/f/a");
+      expect(index()).toBe(1);
+    });
+
+    test("goes up in place of this one when it was opened from elsewhere", async () => {
+      start("/");
+      history.push("/f/a/b");
+      list.goUpTo("/f/a");
+      await expect.poll(at).toBe("/f/a");
+      expect(index()).toBe(1);
+      list.goUpTo("/f");
+      expect(at()).toBe("/f");
+      expect(index()).toBe(1);
+      list.goToList();
+      await expect.poll(at).toBe("/");
+      expect(index()).toBe(0);
+    });
+
+    test("goes up to a page whose address is written another way", async () => {
+      start("/f/甲");
+      history.push("/f/%E7%94%B2/b");
+      list.goUpTo("/f/%E7%94%B2");
+      await expect.poll(index).toBe(0);
+    });
   },
 );
