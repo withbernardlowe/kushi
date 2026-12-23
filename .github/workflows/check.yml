@@ -83,9 +83,18 @@ jobs:
   # that need Chromium skip themselves (see docs/agents/testing.md). Deploy
   # and preview do not wait for it: M1 supports only Chromium, so a Firefox
   # failure shows on the PR without holding back a preview or a deploy.
+  # Firefox runs one test file at a time (scripts/test-projects.ts), so the
+  # files are split over three runners. Vitest splits them by a hash of their
+  # path, not by how long they take: with four, the two slowest files land
+  # together and nothing gets faster (2026-12).
   firefox:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # A failure in one shard says nothing about the others: let them finish.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Recording flaky tests comments on, opens and reopens issues.
     permissions:
       contents: read
@@ -111,7 +120,7 @@ jobs:
       # writes the tests that needed a retry for the next steps.
       - name: Browser tests in Firefox
         run: >-
-          pnpm exec vitest run --project browser
+          pnpm exec vitest run --project browser --shard ${{ matrix.shard }}/${{ strategy.job-total }}
           --reporter default --reporter github-actions --reporter ./scripts/flaky/reporter.ts
         env:
           KUSHI_TEST_BROWSER: firefox
@@ -124,7 +133,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: failure-screenshots-firefox
+          # Artifact names are unique within a run.
+          name: failure-screenshots-firefox-${{ matrix.shard }}
           path: .vitest/attachments/failure-screenshots/
           if-no-files-found: ignore
           retention-days: 30

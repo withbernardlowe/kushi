@@ -41,7 +41,7 @@ type Context = { readonly tests: readonly RetriedTest[]; readonly run: RunInfo }
 
 /**
  * Opens the issue an OpenIssue action asks for, then comments its first
- * record. The Chromium and Firefox jobs run side by side, so the other job may
+ * record. The Chromium job and the Firefox shards run side by side, so another job may
  * have opened the issue since this one fetched the list: look again first,
  * and if it is there, decide again for this test on the new list, so the
  * record lands there with the same reopen and relabel rules as any other.
