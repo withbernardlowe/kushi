@@ -22,6 +22,7 @@ import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { useVisibleArea } from "../shell/visible-area.ts";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import type { Startup } from "../startup.ts";
+import { NewTaskNeedsVault } from "../tasks/new-task-needs-vault.tsx";
 import {
   createTaskStore,
   type TaskStore,
@@ -421,6 +422,7 @@ const Workspace = () => {
                 })}
           />
           <PageCorner />
+          <NewTaskNeedsVault clock={clock} />
         </>
       );
     case "Ready":

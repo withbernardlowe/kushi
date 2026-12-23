@@ -50,6 +50,17 @@ export const commands = {
   },
   // The sidebar's ＋ 新增筆記.
   newNote: { title: "新增筆記" },
+  // 快速新增 (Quick Add): a box over whatever is on screen.
+  newTask: {
+    title: "新增任務",
+    shortcut: {
+      scope: "global",
+      keys: {
+        apple: [{ command: true, shift: true, key: "k" }],
+        other: [{ command: true, shift: true, key: "k" }],
+      },
+    },
+  },
   // The sidebar's 任務: opens the task page.
   tasks: { title: "任務" },
   // The vault menu's (筆記庫選單), in its order.

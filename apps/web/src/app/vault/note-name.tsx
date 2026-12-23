@@ -18,6 +18,7 @@ import {
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
+import { onlyAway } from "../shell/box-dialog.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
@@ -217,7 +218,9 @@ export const NoteName = (props: {
             const text = event.clipboardData.getData("text/plain").replaceAll(/\s*\n\s*/g, " ");
             document.execCommand("insertText", false, text);
           }}
-          onBlur={() => end("leaving")}
+          onBlur={(event) => {
+            if (!onlyAway(event)) end("leaving");
+          }}
         />
       </h1>
       {problem !== undefined && (

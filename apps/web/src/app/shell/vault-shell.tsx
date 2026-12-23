@@ -15,6 +15,7 @@ import {
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
+import { QuickAdd } from "../tasks/quick-add.tsx";
 import { toggleTheme } from "../theme/theme.ts";
 import { VersionView } from "../update/version-view.tsx";
 import { DropImport } from "../vault/drop-import.tsx";
@@ -123,6 +124,7 @@ export const VaultShell = (props: {
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
   const [markingProblem, setMarkingProblem] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
+  const [addingTask, setAddingTask] = useState(false);
   const { openNotes } = useSaving();
   const file = useFileAddress();
   const note = file !== undefined && isNote(file) ? file : undefined;
@@ -291,6 +293,8 @@ export const VaultShell = (props: {
     ...(phone ? {} : { toggleSidebar }),
     quickSwitcher: openSwitcher,
     newNote,
+    // While tasks cannot be changed too: it says why.
+    newTask: () => setAddingTask(true),
     tasks: () => void navigate({ to: "/tasks" }),
     commandPalette: () => setSwitching({ mode: "commands" }),
     print: () => window.print(),
@@ -444,6 +448,7 @@ export const VaultShell = (props: {
           commands={actions}
           onClose={() => setSwitching(undefined)}
         />
+        {addingTask && <QuickAdd clock={clock} onClose={() => setAddingTask(false)} />}
         {/* The dialog gives the focus back to where 搬移到… started: ⋯, or the editor. */}
         <MoveEntryDialog moving={movingNote} onEnd={() => setMovingNote(undefined)} />
         {remote !== undefined && settingOfflineAccess && (

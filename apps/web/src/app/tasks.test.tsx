@@ -463,6 +463,15 @@ describe("已完成", () => {
     await expect.element(boxOf("訂旅館")).toHaveFocus();
   });
 
+  test("a box the focus was put on is still reached by Tab", async () => {
+    await openApp({ [TASKS]: tasksFileText([storedTask("寄草稿", { status: "done" })]) });
+    await userEvent.click(finishedToggle());
+    await userEvent.click(boxOf("寄草稿"));
+    await expect.element(boxOf("寄草稿")).toHaveFocus();
+    await userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}");
+    await expect.element(boxOf("寄草稿")).toHaveFocus();
+  });
+
   test("a done task marked cancelled there stays there", async () => {
     await openApp({ [TASKS]: tasksFileText([storedTask("訂旅館", { status: "done" })]) });
     await userEvent.click(finishedToggle());

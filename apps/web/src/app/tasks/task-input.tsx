@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useRef, useState } from "react";
 import { type Day, dayLabel } from "@kushi/core/core/tasks/index.ts";
-import { isCompositionEvent } from "../../editor/view/index.ts";
 import { CalendarIcon, PlusIcon } from "../icons.tsx";
+import { useComposition } from "../shell/composition.ts";
 import { DayButton } from "./day-choice.tsx";
 
 /**
@@ -17,11 +17,9 @@ export const TaskInput = (props: {
   const [title, setTitle] = useState("");
   const [day, setDay] = useState<Day | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const composing = useRef(false);
+  const { isInputMethodKey, compositionProps } = useComposition();
   const onKeyDown = (event: KeyboardEvent) => {
-    // An IME's Enter picks a word: `isCompositionEvent` knows the one Safari
-    // sends once the composition is over, too.
-    if (event.key !== "Enter" || composing.current || isCompositionEvent(event.nativeEvent)) return;
+    if (event.key !== "Enter" || isInputMethodKey(event)) return;
     event.preventDefault();
     if (!props.onAdd(title, day)) return;
     setTitle("");
@@ -40,12 +38,7 @@ export const TaskInput = (props: {
         enterKeyHint="done"
         value={title}
         onChange={(event) => setTitle(event.target.value)}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={() => {
-          composing.current = false;
-        }}
+        {...compositionProps}
         onKeyDown={onKeyDown}
       />
       <DayButton
