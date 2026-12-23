@@ -43,6 +43,11 @@ export const SERVER_ROUTES = [
 ] as const;
 export type ServerRoute = (typeof SERVER_ROUTES)[number];
 
+/** The HTTP methods a device asks the API with. */
+export const CLIENT_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
+/** Those a server is asked with: a browser asks first (`OPTIONS`) whether it may from elsewhere. */
+export const SERVER_METHODS = [...CLIENT_METHODS, "OPTIONS"] as const;
+
 /** The tools of the server's MCP. */
 export const MCP_TOOLS = [
   "list_vaults",
@@ -68,7 +73,7 @@ export const MCP_TOOLS = [
  */
 export const serverRequest = {
   route: field.oneOf(SERVER_ROUTES),
-  method: field.optional(field.oneOf(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])),
+  method: field.optional(field.oneOf(SERVER_METHODS)),
   /** The HTTP status; 500 when the server failed on an exception. */
   status: field.optional(field.number),
   durationMs: field.number,

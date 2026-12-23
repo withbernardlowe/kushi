@@ -1,5 +1,5 @@
 import { field } from "../field.ts";
-import { API_ROUTES } from "./server-request.ts";
+import { API_ROUTES, CLIENT_METHODS } from "./server-request.ts";
 
 /**
  * A request a device made to the API, until the answer began. The server's
@@ -8,7 +8,7 @@ import { API_ROUTES } from "./server-request.ts";
  */
 export const clientRequest = {
   route: field.oneOf([...API_ROUTES, "unknown"]),
-  method: field.optional(field.oneOf(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])),
+  method: field.optional(field.oneOf(CLIENT_METHODS)),
   /** The HTTP status; none when no answer came. */
   status: field.optional(field.number),
   /** ServerUnreachable, when no answer came. */

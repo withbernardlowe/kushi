@@ -25,6 +25,11 @@ describe("an expected error in an event", () => {
     expect(failureOf(new VaultAccessFailed(new ServerFailed(503)))).toMatchObject({ status: 503 });
   });
 
+  test("tells the status of any error that has one, as signing in does", () => {
+    const refused = { _tag: "TokenRefused", status: 400 } as const;
+    expect(failureOf(refused)).toEqual({ error: "TokenRefused", status: 400 });
+  });
+
   test("is recorded with its status", () => {
     const recorder = createMemoryRecorder();
     recorder.record({

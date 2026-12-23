@@ -115,8 +115,8 @@ const parseLine = (line: string): KeptEvent | undefined => {
     () => undefined,
   );
   if (parsed._tag === "Err" || !isRecord(parsed.value)) return undefined;
-  const { server } = { server: parsed.value["server"] };
-  const event = parseDiagnosticEvent(parsed.value["event"]);
+  const { server, event: raw } = parsed.value;
+  const event = parseDiagnosticEvent(raw);
   return event === undefined || typeof server !== "string" ? undefined : { event, server };
 };
 

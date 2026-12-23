@@ -18,19 +18,23 @@ const causeOf = (cause: unknown): (typeof FAILURE_CAUSES)[number] => {
     : exceptionNameOf(cause);
 };
 
-/** The HTTP status the server failed with (5xx), when `error` is that. */
-const statusOf = (error: unknown): Pick<Failure, "status"> =>
-  error instanceof ServerFailed ? { status: error.status } : {};
+/** The HTTP status `error` tells, as the server's failing (5xx) and its refusals do. */
+const statusOf = (error: object): Pick<Failure, "status"> =>
+  "status" in error && typeof error.status === "number" ? { status: error.status } : {};
+
+/** The status of what lies under an error: only when the server failed, as that may be anything. */
+const statusUnder = (cause: unknown): Pick<Failure, "status"> =>
+  cause instanceof ServerFailed ? { status: cause.status } : {};
 
 /**
  * `error` as events tell it: its tag and, for one that wraps what went wrong
  * (`VaultAccessFailed`), which that was when it is a known one; and the
- * status of a server that failed. Never its path or its message.
+ * HTTP status of a server's answer. Never its path or its message.
  */
 export const failureOf = <Tag extends string>(
   error: { readonly _tag: Tag } & (string extends Tag ? never : unknown),
 ): Failure => ({
   error: errorTagOf(error),
   ...statusOf(error),
-  ...("cause" in error ? { cause: causeOf(error.cause), ...statusOf(error.cause) } : {}),
+  ...("cause" in error ? { cause: causeOf(error.cause), ...statusUnder(error.cause) } : {}),
 });

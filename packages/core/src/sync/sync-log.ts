@@ -11,8 +11,8 @@ import { parseNotePath } from "../core/vault/index.ts";
 import type { AsyncResult, Result } from "../lib/result/index.ts";
 import {
   type DiagnosticId,
-  type ErrorTag,
-  errorTagOf,
+  type Failure,
+  failureOf,
   fileAt,
   folderAt,
   type NewEvent,
@@ -150,13 +150,6 @@ const pathAt = (raw: unknown, kind: "file" | "folder", size?: number): RecordedP
   if (path?._tag !== "Ok") return undefined;
   return kind === "file" ? fileAt(path.value, size) : folderAt(path.value);
 };
-
-type Failure = { readonly error: ErrorTag | undefined; readonly status: number | undefined };
-
-const failureOf = <Tag extends string>(error: Tagged<Tag>): Failure => ({
-  error: errorTagOf(error),
-  status: "status" in error && typeof error.status === "number" ? error.status : undefined,
-});
 
 /** The reasons a file is left that count as not synced (沒同步). */
 const UNSYNCED: ReadonlySet<LeftReason> = new Set(["TooLarge", "ServerFailed", "ChangedElsewhere"]);

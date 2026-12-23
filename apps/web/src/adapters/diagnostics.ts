@@ -12,6 +12,7 @@ import {
   type DiagnosticId,
   diagnosticId,
   type EventOrigin,
+  keptPathKey,
   MARKER_CODE_BYTES,
   type MarkerCode,
   markerCodeOf,
@@ -194,15 +195,7 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
       return ran._tag === "Ok" ? ran.value : undefined;
     },
     post: client.post,
-    pathKey: async (server, vault) => {
-      const kept = await store.readKey({ server, vault });
-      if (kept !== undefined) return kept;
-      const key = await client.pathKey(server, vault);
-      if (key !== undefined && key !== "forbidden" && key !== "unsupported") {
-        await store.writeKey({ server, vault }, key);
-      }
-      return key;
-    },
+    pathKey: keptPathKey(store, client.pathKey),
   });
 
   const recording = (

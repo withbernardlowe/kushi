@@ -11,6 +11,7 @@ import {
   type DiagnosticId,
   diagnosticId,
   type EventOrigin,
+  keptPathKey,
   recordingFetch,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import type { Fetch, HttpInit, HttpResponse } from "@kushi/core/sync/http-server-vault.ts";
@@ -129,15 +130,7 @@ export const createCliDiagnostics = (options: CliDiagnosticsOptions): CliDiagnos
     exclusively: store.exclusively,
     after,
     post: client.post,
-    pathKey: async (server, vault) => {
-      const kept = await store.readKey({ server, vault });
-      if (kept !== undefined) return kept;
-      const key = await client.pathKey(server, vault);
-      if (key !== undefined && key !== "forbidden" && key !== "unsupported") {
-        await store.writeKey({ server, vault }, key);
-      }
-      return key;
-    },
+    pathKey: keptPathKey(store, client.pathKey),
   });
   let log: SyncLog | undefined;
   let gaveUp = false;
