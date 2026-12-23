@@ -165,6 +165,9 @@ describe("the menu by keyboard", () => {
     await userEvent.keyboard("{End}{Enter}");
     await expect.poll(() => rows().map(([name]) => name)).toEqual(["沒排日期"]);
     await expect.element(dateOf("訂旅館")).toHaveFocus();
+    // And Tab still gets there.
+    await userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}");
+    await expect.element(dateOf("訂旅館")).toHaveFocus();
     await openByKeyboard(1);
     await userEvent.keyboard("{Enter}");
     await expect.poll(rows).toContainEqual(["之後", [["訂旅館", "明天"]]]);

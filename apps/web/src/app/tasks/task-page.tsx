@@ -2,16 +2,18 @@ import { useEffect } from "react";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { type Day, groupTasks, openCount, type Task } from "@kushi/core/core/tasks/index.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
+import { FinishedTasks } from "./finished-tasks.tsx";
 import { TaskInput } from "./task-input.tsx";
-import { TaskRow } from "./task-row.tsx";
+import { type SetStatus, TaskRow } from "./task-row.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
 import { TasksOffNotice } from "./tasks-off-notice.tsx";
+import { useTaskStatus } from "./use-task-status.ts";
 import { useToday } from "./use-today.ts";
 import "../styles/tasks.css";
 
 /**
  * The task page (任務頁, TaskPage in docs/design-system.md): the box that
- * adds tasks, then 今天, 之後 and 沒排日期, each only while it has any.
+ * adds tasks, then 今天, 之後, 沒排日期 and 已完成, each only while it has any.
  */
 export const TaskPage = (props: {
   /** Says what today is, and when the next day begins. */
@@ -26,7 +28,9 @@ export const TaskPage = (props: {
     return () => void store.flush();
   }, [store]);
   const today = useToday(props.clock);
-  const groups = groupTasks(file, today);
+  const { inPlace, setStatus } = useTaskStatus(store);
+  const groups = groupTasks(file, today, inPlace);
+  const row = { today, onSetStatus: off === undefined ? setStatus : undefined };
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
@@ -35,9 +39,10 @@ export const TaskPage = (props: {
       ) : (
         <TasksOffNotice off={off} onRetry={() => void store.read()} />
       )}
-      <TaskGroup name="今天" tasks={groups.today} today={today} />
-      <TaskGroup name="之後" tasks={groups.later} today={today} />
-      <TaskGroup name="沒排日期" tasks={groups.undated} today={today} />
+      <TaskGroup name="今天" tasks={groups.today} {...row} />
+      <TaskGroup name="之後" tasks={groups.later} {...row} />
+      <TaskGroup name="沒排日期" tasks={groups.undated} {...row} />
+      <FinishedTasks tasks={groups.finished} {...row} />
     </div>
   );
 };
@@ -47,6 +52,7 @@ const TaskGroup = (props: {
   readonly name: string;
   readonly tasks: readonly Task[];
   readonly today: Day;
+  readonly onSetStatus: SetStatus | undefined;
 }) => {
   if (props.tasks.length === 0) return null;
   const open = openCount(props.tasks);
@@ -60,7 +66,7 @@ const TaskGroup = (props: {
       </header>
       <ul>
         {props.tasks.map((task) => (
-          <TaskRow key={task.id} task={task} today={props.today} />
+          <TaskRow key={task.id} task={task} today={props.today} onSetStatus={props.onSetStatus} />
         ))}
       </ul>
     </section>

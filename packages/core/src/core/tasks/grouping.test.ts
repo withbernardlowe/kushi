@@ -22,8 +22,8 @@ const fileOf = (
   );
 };
 
-const titles = (file: TasksFile, today = "2026-12-23") => {
-  const { today: now, later, undated, finished } = groupTasks(file, today);
+const titles = (file: TasksFile, today = "2026-12-23", inPlace?: ReadonlySet<string>) => {
+  const { today: now, later, undated, finished } = groupTasks(file, today, inPlace);
   const of = (tasks: typeof now) => tasks.map(({ title }) => title);
   return { today: of(now), later: of(later), undated: of(undated), finished: of(finished) };
 };
@@ -90,4 +90,22 @@ test("a group's number counts only what is still open", () => {
     ["丙", null, [{ status: "cancelled" }]],
   ]);
   expect(openCount(tasks)).toBe(1);
+});
+
+test("a finished task kept in place is in the group of its day, where it would be open, and not among the finished", () => {
+  const file = fileOf([
+    ["甲", "2026-12-23"],
+    ["乙", "2026-12-23", [{ status: "done" }]],
+    ["丙", "2026-12-23"],
+    // Moved once it was finished: it goes with its day.
+    ["改期", null, [{ status: "cancelled" }, { day: "2026-12-28" }]],
+    ["刪除", null, [{ status: "done" }, { deleted: true }]],
+    ["早就完成", null, [{ status: "done" }]],
+  ]);
+  expect(titles(file, "2026-12-23", new Set(["乙", "改期", "刪除"]))).toEqual({
+    today: ["甲", "乙", "丙"],
+    later: ["改期"],
+    undated: [],
+    finished: ["早就完成"],
+  });
 });
