@@ -475,8 +475,8 @@
 
 /* FilterChips: the path to the filter folder, then the folders right in it. */
 .filter-chips {
-  /* How high a line of the path is, and how far a segment can be pressed
-     beyond its name on each side. */
+  /* How high a segment of the path can be pressed, and how far beyond its
+     name on each side. */
   --path-line: 22px;
   --segment-reach: var(--space-1);
 }
@@ -502,6 +502,8 @@
 /* The path wraps as text does, between its segments: each is a box on the
    line, and one longer than a line wraps inside. */
 .filter-chips-path {
+  /* Of a name that wraps inside its segment: not --path-line, which is higher
+     for a finger and would set the name's own lines that far apart. */
   line-height: 22px;
 
   & > li {

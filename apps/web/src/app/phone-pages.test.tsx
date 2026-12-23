@@ -297,9 +297,7 @@ describe("the focus on a new page", () => {
 describe("the vault menu's end has 深色 and 版本, not the corner", () => {
   test("深色 switches the theme and says whether it is on", async () => {
     await openVaultOf(FILES);
-    expect(
-      getComputedStyle(document.querySelector(".page-corner") ?? panic("no corner")).display,
-    ).toBe("none");
+    expect(document.querySelector(".page-corner")).toBeNull();
     const dark = () => document.documentElement.dataset["theme"] === "dark";
     expect(dark()).toBe(false);
     await userEvent.click(vaultMenu());

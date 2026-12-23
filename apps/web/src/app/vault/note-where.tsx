@@ -63,7 +63,7 @@ const Folder = ({ path }: { readonly path: string }) => {
   const spaced = spacedPath(path);
   const starts = startsOf(path);
   /** How many of the first folders are left out. */
-  const [left, setLeft] = useState(0);
+  const [leftOut, setLeftOut] = useState(0);
   const saidRef = useRef<HTMLSpanElement>(null);
   const cutRef = useRef<HTMLSpanElement>(null);
   const several = starts.length > 1;
@@ -92,7 +92,7 @@ const Folder = ({ path }: { readonly path: string }) => {
         (start, index) => right - start + (index === 0 ? 0 : cutWidth) <= room,
       );
       const next = fits === -1 ? from.length - 1 : fits;
-      return () => setLeft(next);
+      return () => setLeftOut(next);
     });
   }, [path]);
   return (
@@ -106,7 +106,7 @@ const Folder = ({ path }: { readonly path: string }) => {
         </span>
       )}
       <span className="note-list-folder" aria-hidden="true">
-        {left === 0 ? spaced : `${CUT}${spaced.slice(starts[left])}`}
+        {leftOut === 0 ? spaced : `${CUT}${spaced.slice(starts[leftOut])}`}
       </span>
     </>
   );

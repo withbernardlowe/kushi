@@ -220,6 +220,17 @@ const useRecentListed = (
   }, [listing, recentNotes]);
 };
 
+/** The bottom-right corner of the vault list; once a vault is open, the vault menu has both. */
+const PageCorner = () => {
+  const updater = useContext(UpdaterContext);
+  return (
+    <footer className="page-corner">
+      <ThemeToggle />
+      <VersionPanel {...runningBuild} updater={updater} />
+    </footer>
+  );
+};
+
 /** The writing screen once a vault is open, or the vault list until then. */
 const Workspace = () => {
   // Taken apart: the context is a new object after each navigation, what is in it is not.
@@ -343,46 +354,49 @@ const Workspace = () => {
       return null;
     case "List":
       return (
-        <VaultListScreen
-          list={state.list}
-          problem={state.problem}
-          onOpenFolder={(id) => void openFolder(state.list, id)}
-          onPickFolder={() => void open()}
-          {...(server === undefined
-            ? {}
-            : {
-                server: {
-                  signIn: server,
-                  onChoose: (summary) =>
-                    void server
-                      .choose(summary)
-                      .then(({ vault, capabilities }) => switchTo(vault, capabilities)),
-                  onCreate: async (name) => {
-                    const created = await server.create(name);
-                    if (created._tag === "Err") return false;
-                    await switchTo(created.value.vault, created.value.capabilities);
-                    return true;
-                  },
-                  onSetOfflineAccess: (vault, access) => {
-                    // A folder to pick, or 停止同步 to confirm: the vault opens and asks there.
-                    if (access === "folder" || vault.offlineAccess === "folder") {
+        <>
+          <VaultListScreen
+            list={state.list}
+            problem={state.problem}
+            onOpenFolder={(id) => void openFolder(state.list, id)}
+            onPickFolder={() => void open()}
+            {...(server === undefined
+              ? {}
+              : {
+                  server: {
+                    signIn: server,
+                    onChoose: (summary) =>
                       void server
-                        .choose(vault)
-                        .then((opened) =>
-                          switchTo(opened.vault, opened.capabilities, undefined, access),
-                        );
-                      return;
-                    }
-                    server.setOfflineAccess(vault, access);
-                    // Back goes to the vault as it was opened: it hears of it too.
-                    const wasOpen = before === undefined ? undefined : remoteOf(before.vault);
-                    if (phone && wasOpen?.vaultId === vault.id) wasOpen.setOfflineAccess(access);
-                    void showList();
+                        .choose(summary)
+                        .then(({ vault, capabilities }) => switchTo(vault, capabilities)),
+                    onCreate: async (name) => {
+                      const created = await server.create(name);
+                      if (created._tag === "Err") return false;
+                      await switchTo(created.value.vault, created.value.capabilities);
+                      return true;
+                    },
+                    onSetOfflineAccess: (vault, access) => {
+                      // A folder to pick, or 停止同步 to confirm: the vault opens and asks there.
+                      if (access === "folder" || vault.offlineAccess === "folder") {
+                        void server
+                          .choose(vault)
+                          .then((opened) =>
+                            switchTo(opened.vault, opened.capabilities, undefined, access),
+                          );
+                        return;
+                      }
+                      server.setOfflineAccess(vault, access);
+                      // Back goes to the vault as it was opened: it hears of it too.
+                      const wasOpen = before === undefined ? undefined : remoteOf(before.vault);
+                      if (phone && wasOpen?.vaultId === vault.id) wasOpen.setOfflineAccess(access);
+                      void showList();
+                    },
+                    onRetry: () => void showList(),
                   },
-                  onRetry: () => void showList(),
-                },
-              })}
-        />
+                })}
+          />
+          <PageCorner />
+        </>
       );
     case "Ready":
       return (
@@ -421,10 +435,6 @@ const AppShell = () => {
     <>
       <Workspace />
       {updater !== undefined && <UpdateBar updater={updater} />}
-      <footer className="page-corner">
-        <ThemeToggle />
-        <VersionPanel {...runningBuild} updater={updater} />
-      </footer>
     </>
   );
 };

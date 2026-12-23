@@ -13,7 +13,7 @@ body {
   );
 }
 
-/* Bottom-right corner, until a vault is open: the theme toggle and which build
+/* Bottom-right corner of the vault list: the theme toggle and which build
    is deployed (docs/deploy.md), out of the way, in the faintest UI ink. */
 .page-corner {
   position: fixed;
@@ -27,10 +27,6 @@ body {
 /* With a vault open both are in the vault menu, and the corner is empty. */
 :root:has(.app-shell) {
   --above-corner: calc(var(--space-4) + var(--safe-bottom));
-
-  & .page-corner {
-    display: none;
-  }
 }
 
 /* The commit hash; tapping it opens the version panel. */
