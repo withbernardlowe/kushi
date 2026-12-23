@@ -8,7 +8,7 @@ import { LocalFolderFailed } from "./local-folder.ts";
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState, localStateText } from "./local-state.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault, type MemoryServerVault } from "./memory-server.ts";
-import { type KnownFiles, type MirrorOptions, syncMirror } from "./mirror.ts";
+import { type KnownFiles, type MirrorOptions, type ServerFile, syncMirror } from "./mirror.ts";
 import { ServerFailed, ServerUnreachable, type ServerVault } from "./protocol.ts";
 import { learnFrom, syncFiles } from "./sync-files.ts";
 
@@ -90,7 +90,7 @@ const writeThere = async (remote: MemoryServerVault, raw: string, text: string) 
 /** Every file on the server with its text, and every folder. */
 const onServer = async (server: ServerVault): Promise<Record<string, string>> => {
   const { entries } = unwrap(await server.list());
-  const texts = entries.map(async (entry) => [
+  const texts = entries.map(async (entry): Promise<[string, string]> => [
     entry.path,
     entry.kind === "folder"
       ? "(folder)"
@@ -229,7 +229,9 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
       reason: "unknownVersion",
     },
     "both sides changed the file": {
-      then: async ({ remote }) => void (await writeThere(remote, "a.md", "手機改的")),
+      then: async ({ remote }) => {
+        await writeThere(remote, "a.md", "手機改的");
+      },
       reason: "changedThere",
     },
     "the server deleted the file": {
@@ -457,7 +459,7 @@ describe("a single-file sync cut short", () => {
     const { state, sent } = await syncOnly(world, ["a.md"], { remote: slow });
 
     expect(state.base.files["a.md"]).toBe(first);
-    const known = new Map(sent.map((file) => [file.path as string, file]));
+    const known = new Map<string, ServerFile>(sent.map((file) => [file.path, file]));
     expect((await syncOnly({ ...world, state, known }, ["a.md"])).rest).toEqual(ok(undefined));
     expect(await onServer(world.remote)).toEqual({ "a.md": "第二版" });
   });
@@ -499,9 +501,8 @@ test("whatever changed on either side, going by the single files first ends as a
 
       // Certain of every file, and nothing else to take in: it did all a full sync does.
       const elsewhere = changes.some(({ where }) => where === "there" || where === "deletedThere");
-      if (single.rest._tag === "Ok" && !elsewhere) {
-        expect(localStateText(single.state)).toBe(localStateText(state));
-      }
+      const didAll = single.rest._tag === "Ok" && !elsewhere;
+      expect(localStateText(didAll ? single.state : state)).toBe(localStateText(state));
       expect(one.local.files()).toEqual(full.local.files());
       expect(await onServer(one.remote)).toEqual(await onServer(full.remote));
       // Only where the change log was differs: the first went on after more changes.

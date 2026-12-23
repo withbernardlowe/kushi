@@ -660,9 +660,11 @@ export const localCopyAdapter = (
     return syncChanged();
   };
 
+  const somethingToSync = () => fullOwed || dirty.size > 0;
+
   /** Syncs what Kushi changed, in full when that is owed or needed; now, or after the sync running now. */
   const syncChanged = (): Promise<void> => {
-    if (stopped || (!fullOwed && dirty.size === 0)) return Promise.resolve();
+    if (stopped || !somethingToSync()) return Promise.resolve();
     if (running !== undefined) {
       again = true;
       return running;
@@ -673,7 +675,7 @@ export const localCopyAdapter = (
         syncing = true;
         notify();
         settled(await takeTurn(syncChangedOnce));
-      } while (again && (fullOwed || dirty.size > 0));
+      } while (again && somethingToSync());
       running = undefined;
       lookIfOwed();
     })();
