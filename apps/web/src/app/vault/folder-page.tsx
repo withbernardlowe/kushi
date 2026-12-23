@@ -270,8 +270,7 @@ export const FolderPage = (props: {
         ? "這裡是空的。"
         : undefined;
   return (
-    // Laid out as the list page is.
-    <div className="list-page folder-page">
+    <div className="phone-page folder-page">
       <div ref={scroller} className="sidebar-body">
         {naming === "folder" && folder !== undefined ? (
           <div className="folder-page-naming">

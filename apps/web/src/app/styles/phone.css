@@ -53,8 +53,11 @@
   }
 }
 
-/* The list page: the sidebar's note list over the whole screen. */
-.list-page {
+/* A page of rows under the top bar, the list page or a folder page: it fills
+   the window, and the rows in its .sidebar-body scroll, from edge to edge. */
+.phone-page {
+  /* How much of the rows something is over, at the bottom. */
+  --rows-covered: 0px;
   grid-area: main;
   box-sizing: border-box;
   inline-size: 100%;
@@ -62,6 +65,22 @@
   display: flex;
   flex-direction: column;
 
+  & > .sidebar-body {
+    padding-inline: 0;
+    /* The last row can be scrolled clear of ＋, and of the keyboard while a folder is named. */
+    padding-block-end: calc(
+      var(--new-note-size) + 2 * var(--space-5) + var(--safe-bottom) + var(--rows-covered)
+    );
+    overscroll-behavior: contain;
+  }
+
+  & .note-list-status {
+    padding-inline: var(--space-4);
+  }
+}
+
+/* The list page: the sidebar's note list over the whole screen. */
+.list-page {
   /* Behind another page it keeps its box, so everything in it stays where
      it was scrolled to, but is neither seen, tapped nor read out. */
   .app-shell:not([data-page="list"]) > & {
@@ -69,13 +88,6 @@
     inset-block-start: var(--bar-height);
     contain: strict;
     visibility: hidden;
-  }
-
-  & > .sidebar-body {
-    padding-inline: 0;
-    /* The last note can be scrolled clear of ＋. */
-    padding-block-end: calc(var(--new-note-size) + 2 * var(--space-5) + var(--safe-bottom));
-    overscroll-behavior: contain;
   }
 
   & .note-list-head {
@@ -119,8 +131,7 @@
 
   & .filter-chips-caption,
   & .note-list-count,
-  & .note-list-heading,
-  & .note-list-status {
+  & .note-list-heading {
     padding-inline: var(--space-4);
   }
 
@@ -153,7 +164,7 @@
 
 /* ＋: round, solid ink, over the end of the list. */
 .new-note-button {
-  position: absolute;
+  position: fixed;
   inset-block-end: calc(var(--space-5) + var(--safe-bottom));
   inset-inline-end: calc(var(--space-4) + var(--safe-right));
   display: grid;
@@ -167,10 +178,6 @@
   box-shadow: var(--shadow-popover);
   color: var(--paper);
   cursor: pointer;
-
-  .list-page > & {
-    position: fixed;
-  }
 
   &:hover {
     background: var(--ink-quote);
@@ -237,7 +244,7 @@
   text-overflow: ellipsis;
 }
 
-/* The folder page: laid out as the list page, in the main area, where it is. */
+/* The folder page: in the main area, unlike the list page. */
 .folder-page-title {
   flex: 1;
   min-inline-size: 0;
@@ -262,11 +269,9 @@
   padding-block-end: 0;
 }
 
-/* The last row can be scrolled clear of the keyboard, up while a folder is named. */
-.folder-page > .sidebar-body {
-  padding-block-end: calc(
-    var(--new-note-size) + 2 * var(--space-5) + var(--safe-bottom) + var(--keyboard-height)
-  );
+/* The keyboard is up over it while a folder is named. */
+.folder-page {
+  --rows-covered: var(--keyboard-height);
 }
 
 .folder-page-path {

@@ -430,7 +430,7 @@ export const VaultShell = (props: {
             <div
               ref={listPage}
               role={phone ? "main" : "complementary"}
-              className={phone ? "list-page" : "sidebar"}
+              className={phone ? "phone-page list-page" : "sidebar"}
               hidden={!phone && !sidebarOpen}
             >
               {phone && <h1 className="visually-hidden">筆記清單</h1>}
