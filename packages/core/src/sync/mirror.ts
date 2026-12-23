@@ -7,7 +7,6 @@
 // lost.
 import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
-import { decodeUtf8 } from "../lib/utf8/index.ts";
 import { conflictCopyName } from "../core/saving/index.ts";
 import {
   type AlreadyExists,
@@ -20,12 +19,7 @@ import {
   parseNotePath,
   splitExtension,
 } from "../core/vault/index.ts";
-import {
-  DEFAULT_IGNORE_TEXT,
-  type ExcludedPaths,
-  IGNORE_FILE_PATH,
-  parseExcludedPaths,
-} from "./excluded-paths.ts";
+import { type ExcludedPaths, excludedPathsIn, IGNORE_FILE_PATH } from "./excluded-paths.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import {
@@ -100,6 +94,20 @@ export type ModificationTimes = Readonly<Record<string, number>>;
 /** A file or folder that moved from one path to another. */
 export type MovedPath = { readonly from: string; readonly to: string };
 
+/** A file as the server has it, its path in the server's own spelling. */
+export type ServerFile = {
+  readonly path: NotePath;
+  readonly version: ServerVersion;
+  readonly hash: ContentHash;
+};
+
+/**
+ * The files whose version on the server is known, by path (NFC). Kept in
+ * memory only, for `syncFiles`. An entry may be out of date, but its hash is
+ * always that of its version.
+ */
+export type KnownFiles = ReadonlyMap<string, ServerFile>;
+
 /** What a sync did, and the base to give the next one. */
 export type MirrorReport = {
   readonly base: MirrorBase;
@@ -128,6 +136,8 @@ export type MirrorReport = {
   readonly unsentConflictCopies: UnsentConflictCopies;
   /** When each file of `base` was last modified, as the server has it. */
   readonly modifiedAt: ModificationTimes;
+  /** Each file of `base` as the server has it. */
+  readonly known: KnownFiles;
 };
 
 export type MirrorOptions = {
@@ -195,12 +205,12 @@ const soft = <T, E extends Tagged>(
 };
 
 /** Compares paths by code point, so the order is the same everywhere. */
-const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Unicode NFC, so the same name in NFD (as macOS may give it) is the same path. */
-const nfc = (path: string): string => path.normalize("NFC");
+export const nfc = (path: string): string => path.normalize("NFC");
 
-const toPath = (raw: string): NotePath | undefined => {
+export const toPath = (raw: string): NotePath | undefined => {
   const parsed = parseNotePath(raw);
   return parsed._tag === "Ok" ? parsed.value : undefined;
 };
@@ -239,21 +249,15 @@ type Side = {
   readonly folders: () => string[];
 };
 
-type RemoteFile = {
-  readonly path: NotePath;
-  readonly version: ServerVersion;
-  readonly hash: ContentHash;
-};
-
 /** Which rules apply: the local `.kushi/ignore`, else the server's, else the defaults. */
 const loadRules = async (
   local: LocalFolder,
   remote: ServerVault,
   hasLocal: boolean,
-  remoteFile: RemoteFile | undefined,
+  remoteFile: ServerFile | undefined,
 ): AsyncResult<ExcludedPaths, MirrorError> => {
   const path = toPath(IGNORE_FILE_PATH);
-  if (path === undefined) return ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  if (path === undefined) return ok(excludedPathsIn(undefined));
   const bytes = hasLocal
     ? await local.read(path)
     : remoteFile === undefined
@@ -261,12 +265,11 @@ const loadRules = async (
       : await remote
           .read(remoteFile.path)
           .then((read) => (read._tag === "Ok" ? ok(read.value.content) : read));
-  if (bytes === undefined) return ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  if (bytes === undefined) return ok(excludedPathsIn(undefined));
   if (bytes._tag === "Err") {
-    return isFatal(bytes.error) ? err(bytes.error) : ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+    return isFatal(bytes.error) ? err(bytes.error) : ok(excludedPathsIn(undefined));
   }
-  const text = decodeUtf8(bytes.value);
-  return ok(parseExcludedPaths(text._tag === "Ok" ? text.value : DEFAULT_IGNORE_TEXT));
+  return ok(excludedPathsIn(bytes.value));
 };
 
 /** Syncs the local folder and the vault on the server once. */
@@ -282,7 +285,7 @@ export const syncMirror = async (
   if (localListing._tag === "Err") return localListing;
 
   // Every remote path in NFC, keeping the server's own spelling to send back.
-  const remoteFiles = new Map<string, RemoteFile>();
+  const remoteFiles = new Map<string, ServerFile>();
   const remoteFolders = new Map<string, NotePath>();
   for (const entry of listing.value.entries) {
     if (entry.kind === "file") remoteFiles.set(nfc(entry.path), entry);
@@ -346,7 +349,7 @@ export const syncMirror = async (
   /** Sends the local file at `path` to the server. Ok(true) when it got there. */
   const upload = (
     path: NotePath,
-    remoteFile: RemoteFile | undefined,
+    remoteFile: ServerFile | undefined,
   ): AsyncResult<boolean, MirrorError> =>
     gen(async function* () {
       const read = yield* soft(await local.read(path));
@@ -387,7 +390,7 @@ export const syncMirror = async (
   /** Writes the server's file over the local one, if that is still `expected`. */
   const download = async (
     path: NotePath,
-    remoteFile: RemoteFile,
+    remoteFile: ServerFile,
     expected: ContentHash | undefined,
   ): AsyncResult<"done" | "localChanged" | "skipped", MirrorError> => {
     if (expected === undefined && !local.caseSensitive) {
@@ -424,7 +427,7 @@ export const syncMirror = async (
    */
   const resolveConflict = (
     path: NotePath,
-    remoteFile: RemoteFile,
+    remoteFile: ServerFile,
   ): AsyncResult<void, MirrorError> =>
     gen(async function* () {
       const read = yield* soft(await local.read(path));
@@ -694,11 +697,14 @@ export const syncMirror = async (
 
   // From the list as it is after the sync, so what it uploaded has its time too.
   const modifiedAt = new Map<string, number>();
+  const known = new Map<string, ServerFile>();
   for (const entry of folders.value.listed) {
-    if (entry.kind !== "file" || entry.modifiedAt === undefined) continue;
+    if (entry.kind !== "file") continue;
     const raw = nfc(entry.path);
-    // Changed there meanwhile: the time is not that of the version in the base.
-    if (nextFiles.get(raw) === entry.hash) modifiedAt.set(raw, entry.modifiedAt);
+    // Changed there meanwhile: neither is that of the version in the base.
+    if (nextFiles.get(raw) !== entry.hash) continue;
+    known.set(raw, { path: entry.path, version: entry.version, hash: entry.hash });
+    if (entry.modifiedAt !== undefined) modifiedAt.set(raw, entry.modifiedAt);
   }
 
   /** How a file reported as not synced, no longer left so, was resolved; undefined while it is not. */
@@ -743,6 +749,7 @@ export const syncMirror = async (
       ),
     ),
     modifiedAt: Object.fromEntries([...modifiedAt].toSorted(([a], [b]) => byPath(a, b))),
+    known,
   });
 };
 

@@ -1,6 +1,6 @@
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import { tooLargeLabel, type UnsyncedFile, type UnsyncedReason } from "@kushi/core/sync/index.ts";
-import type { Progress } from "../../adapters/remote-vault.ts";
+import { LARGE_BATCH, type Progress } from "../../adapters/remote-vault.ts";
 import type { RemoteView } from "../vault/remote-status.ts";
 
 /**
@@ -61,9 +61,6 @@ export type ImportProgress = {
 export const percentOf = (progress: { readonly done: number; readonly total: number }): number =>
   progress.total === 0 ? 0 : Math.floor((progress.done / progress.total) * 100);
 
-/** How many files one sync has to sync before the top bar says how far it has gone. */
-const SHOWN_FROM = 20;
-
 /** How a state shows: quiet ones fade with the top bar, `warn` ones stay while immersed. */
 export type SyncTone = "quiet" | "warn";
 
@@ -84,7 +81,7 @@ export const syncStateOf = (remote: RemoteView, importing?: ImportProgress): Syn
   if (remote.download !== undefined) return { _tag: "Downloading", ...remote.download };
   if (importing !== undefined) return { _tag: "Importing", ...importing };
   const shownTransfer =
-    remote.transfer !== undefined && remote.transfer.total >= SHOWN_FROM
+    remote.transfer !== undefined && remote.transfer.total >= LARGE_BATCH
       ? { transfer: remote.transfer }
       : {};
   const unsynced = remote.unsynced ?? [];

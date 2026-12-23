@@ -12,6 +12,7 @@ export type {
   Unsubscribe,
   VaultAdapter,
 } from "./capabilities.ts";
+export { filesBehind } from "./already-synced.ts";
 export { applyChanges } from "./file-list.ts";
 export { HISTORY_STEP_MS, KEPT_MS, keptSince, startsNewVersion } from "./history.ts";
 export { type FollowOptions, followChanges } from "./follow-changes.ts";
@@ -27,6 +28,7 @@ export {
   DEFAULT_IGNORE_TEXT,
   type EntryKind,
   type ExcludedPaths,
+  excludedPathsIn,
   IGNORE_FILE_PATH,
   LOCAL_STATE_FOLDER,
   parseExcludedPaths,
@@ -50,18 +52,28 @@ export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
   excludedOnServer,
+  type KnownFiles,
   type MirrorBase,
   type MirrorError,
   type MirrorOptions,
   type MirrorReport,
   pruneExcludedOnServer,
+  type ServerFile,
   type SkippedPath,
   type SkipReason,
   syncMirror,
   type UnsyncedFile,
   type UnsyncedReason,
 } from "./mirror.ts";
+export { type ChangesReceived, receiveChanges, type ReceiveOptions } from "./receive-changes.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
+export {
+  type FilesSynced,
+  type FullSyncReason,
+  NeedsFullSync,
+  syncFiles,
+  type SyncFilesOptions,
+} from "./sync-files.ts";
 export {
   NO_REPORT_STATE,
   parseReportState,

@@ -18,7 +18,13 @@ import {
   type NotePath,
   parseNotePath,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, fromPromise, ok } from "@kushi/core/lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fromPromise,
+  ok,
+  type Result,
+} from "@kushi/core/lib/result/index.ts";
 import { LOCAL_STATE_FOLDER } from "@kushi/core/sync/excluded-paths.ts";
 import {
   cachedHash,
@@ -42,6 +48,9 @@ import { sha256Hex } from "./sha256.ts";
 
 /** Where temporary files wait before they are moved into place. */
 const TEMP_FOLDER = `${LOCAL_STATE_FOLDER}/tmp`;
+
+/** How many files a listing asks the browser about at the same time. */
+const LIST_CONCURRENCY = 32;
 
 /** What `currentHash` gives for a folder: a value no hash can be. */
 const FOLDER_HASH = "(a folder)";
@@ -78,6 +87,61 @@ const handlesIn = async (
   return handles;
 };
 
+/** A file found by a listing: its path (NFC), and its spelling on disk. */
+type ListedFile = {
+  readonly kind: "file";
+  readonly path: NotePath;
+  readonly spelled: string;
+  readonly handle: FileSystemFileHandle;
+};
+
+type ListedHandle =
+  | ListedFile
+  | { readonly kind: "folder"; readonly path: NotePath; readonly spelled: string };
+
+/** What `get` gives for a listed file; undefined when the file is gone since, as if it was never there. */
+const ifStillThere = async <T>(
+  item: ListedFile,
+  get: () => Promise<T>,
+): AsyncResult<T | undefined, LocalFolderFailed> => {
+  const got = await fromPromise(get, (cause) => cause);
+  if (got._tag === "Ok") return got;
+  return isMissing(got.error) ? ok(undefined) : err(new LocalFolderFailed(item.spelled, got.error));
+};
+
+/**
+ * Reads and hashes a file. It asks for the File anew, so the size and time
+ * are those of the bytes read, and a change while reading shows next time.
+ */
+const hashedFile = async (handle: FileSystemFileHandle): Promise<HashCacheEntry> => {
+  const file = await handle.getFile();
+  const hash = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
+  return { hash, size: file.size, modified: cacheTime(file.lastModified) };
+};
+
+/**
+ * Runs `work` on every item, at most `limit` at a time. The first error is
+ * the result: no item is started after it, and those under way end first.
+ */
+const forEachAtOnce = async <T, E>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => AsyncResult<void, E>,
+): AsyncResult<void, E> => {
+  // The workers take from one iterator, so each item is taken once.
+  const queue = items.values();
+  let result: Result<void, E> = ok(undefined);
+  const worker = async (): Promise<void> => {
+    for (const item of queue) {
+      const done = await work(item);
+      if (done._tag === "Err" && result._tag === "Ok") result = done;
+      if (result._tag === "Err") return;
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  return result;
+};
+
 /** Copies the folder `source` into `target`, with everything inside it. */
 const copyFolder = async (
   source: FileSystemDirectoryHandle,
@@ -95,15 +159,30 @@ const copyFolder = async (
   }
 };
 
+/** The folder as a mirror's local side, with what only the app needs of it. */
+export interface FileSystemLocalFolder extends LocalFolder {
+  /**
+   * Once `giveUp` aborts, the listing stops and fails: it never gives some of
+   * the files as if they were all, nor saves a hash cache with only those.
+   */
+  readonly list: (giveUp?: AbortSignal) => AsyncResult<readonly LocalEntry[], LocalFolderFailed>;
+  /**
+   * Brings the hash cache up to date for the files at `paths` alone, as a
+   * listing does for all, and gives the cache. One that cannot be read
+   * leaves the cache, and the next listing reads it.
+   */
+  readonly rehash: (paths: readonly NotePath[]) => Promise<HashCache>;
+}
+
 /**
  * The folder `root` as the local side of a mirror. Whether it tells names
  * apart by case is probed by writing a file in its state folder.
  */
 export const openFileSystemLocalFolder = async (
   root: FileSystemDirectoryHandle,
-): AsyncResult<LocalFolder, LocalFolderFailed> => {
-  /** Each path as listed (NFC) → its spelling on disk. */
-  const onDisk = new Map<string, string>();
+): AsyncResult<FileSystemLocalFolder, LocalFolderFailed> => {
+  /** Each path as last listed in full (NFC) → its spelling on disk. */
+  let onDisk = new Map<string, string>();
 
   /** The path on disk for `path`: its listed spelling, or its folder's spelling plus the name. */
   const diskPath = (path: string): string => {
@@ -248,31 +327,41 @@ export const openFileSystemLocalFolder = async (
     );
   };
 
-  const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
-    onDisk.clear();
-    const entries: LocalEntry[] = [];
-    const cacheText = await fromPromise(
+  /** The cache as saved; empty when there is none to read. */
+  const readCache = async (): Promise<HashCache> => {
+    const text = await fromPromise(
       async () => (await (await cacheFile(false)).getFile()).text(),
       () => undefined,
     );
-    const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
+    return parseHashCache(text._tag === "Ok" ? text.value : undefined);
+  };
+
+  const rehash: FileSystemLocalFolder["rehash"] = async (paths) => {
+    const cache = await readCache();
+    const next = new Map(cache);
+    for (const path of paths) {
+      next.delete(path);
+      const found = await entryAt(path);
+      if (found._tag === "Err" || found.value?.kind !== "file") continue;
+      const { handle } = found.value;
+      const entry = await fromPromise(() => hashedFile(handle), failed(path));
+      if (entry._tag === "Ok") next.set(path, entry.value);
+    }
+    if (!sameHashCache(cache, next)) await saveCache(next);
+    return next;
+  };
+
+  const list: FileSystemLocalFolder["list"] = async (giveUp) => {
+    const spellings = new Map<string, string>();
+    const entries: LocalEntry[] = [];
+    const cache = await readCache();
     const nextCache = new Map<string, HashCacheEntry>();
 
-    /**
-     * The hash of the file `handle`, from the cache while its size and time
-     * are unchanged. The File's size and time are those of the bytes read
-     * from it, so a change while reading shows next time.
-     */
-    const fileHash = async (handle: FileSystemFileHandle, path: NotePath): Promise<ContentHash> => {
-      const file = await handle.getFile();
-      const size = file.size;
-      const modified = cacheTime(file.lastModified);
-      const hash =
-        cachedHash(cache, path, size, modified) ??
-        (await sha256Hex(new Uint8Array(await file.arrayBuffer())));
-      nextCache.set(path, { hash, size, modified });
-      return hash;
-    };
+    /** The failure the listing ends with once given up; asked before each file, as there may be many. */
+    const givenUp = (path: string): Result<void, LocalFolderFailed> =>
+      giveUp?.aborted === true ? err(new LocalFolderFailed(path, giveUp.reason)) : ok(undefined);
+    /** The folders and files found, in the order they are listed. */
+    const found: ListedHandle[] = [];
     const walk = async (
       folder: FileSystemDirectoryHandle,
       relative: string,
@@ -280,34 +369,74 @@ export const openFileSystemLocalFolder = async (
       const handles = await fromPromise(() => handlesIn(folder), failed(relative));
       if (handles._tag === "Err") return handles;
       for (const handle of handles.value) {
+        const going = givenUp(relative);
+        if (going._tag === "Err") return going;
         const spelled = relative === "" ? handle.name : `${relative}/${handle.name}`;
         if (spelled === LOCAL_STATE_FOLDER) continue;
         const parsed = parseNotePath(spelled.normalize("NFC"));
         if (parsed._tag === "Err") continue;
         const path = parsed.value;
         if (handle.kind === "directory") {
-          onDisk.set(path, spelled);
-          entries.push({ kind: "folder", path });
+          found.push({ kind: "folder", path, spelled });
           const inner = await walk(handle, spelled);
           if (inner._tag === "Err") return inner;
         } else {
-          const hash = await fromPromise(
-            () => fileHash(handle, path),
-            (cause) => cause,
-          );
-          if (hash._tag === "Err") {
-            // Gone since the listing: as if it was never there.
-            if (isMissing(hash.error)) continue;
-            return err(new LocalFolderFailed(spelled, hash.error));
-          }
-          onDisk.set(path, spelled);
-          entries.push({ kind: "file", path, hash: hash.value });
+          found.push({ kind: "file", path, spelled, handle });
         }
       }
       return ok(undefined);
     };
     const walked = await walk(root, "");
     if (walked._tag === "Err") return walked;
+
+    // Asking for each file's size and time is most of a listing's time, so
+    // many are asked for at once.
+    const known = new Map<ListedFile, HashCacheEntry>();
+    const gone = new Set<ListedFile>();
+    const looked = await forEachAtOnce(
+      found.filter((item) => item.kind === "file"),
+      LIST_CONCURRENCY,
+      async (item) => {
+        const going = givenUp(item.spelled);
+        if (going._tag === "Err") return going;
+        const file = await ifStillThere(item, () => item.handle.getFile());
+        if (file._tag === "Err") return file;
+        if (file.value === undefined) {
+          gone.add(item);
+          return ok(undefined);
+        }
+        const size = file.value.size;
+        const modified = cacheTime(file.value.lastModified);
+        const hash = cachedHash(cache, item.path, size, modified);
+        if (hash !== undefined) known.set(item, { hash, size, modified });
+        return ok(undefined);
+      },
+    );
+    if (looked._tag === "Err") return looked;
+
+    // Contents are read one file at a time, so that a listing without a
+    // cache does not hold many large attachments in memory at once.
+    for (const item of found) {
+      const going = givenUp(item.spelled);
+      if (going._tag === "Err") return going;
+      if (item.kind === "folder") {
+        spellings.set(item.path, item.spelled);
+        entries.push({ kind: "folder", path: item.path });
+        continue;
+      }
+      if (gone.has(item)) continue;
+      const cached = known.get(item);
+      const entry =
+        cached === undefined ? await ifStillThere(item, () => hashedFile(item.handle)) : ok(cached);
+      if (entry._tag === "Err") return entry;
+      if (entry.value === undefined) continue;
+      nextCache.set(item.path, entry.value);
+      spellings.set(item.path, item.spelled);
+      entries.push({ kind: "file", path: item.path, hash: entry.value.hash });
+    }
+    const whole = givenUp("");
+    if (whole._tag === "Err") return whole;
+    onDisk = spellings;
     if (!sameHashCache(cache, nextCache)) await saveCache(nextCache);
     return ok(entries);
   };
@@ -506,6 +635,7 @@ export const openFileSystemLocalFolder = async (
   return ok({
     caseSensitive: caseSensitive.value,
     list,
+    rehash,
     read: async (path) => {
       const found = await entryAt(path);
       if (found._tag === "Err") return found;
