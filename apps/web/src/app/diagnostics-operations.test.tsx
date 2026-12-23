@@ -1,7 +1,7 @@
 // What the app does with a vault, in the Diagnostic Log (診斷紀錄): starting,
 // opening, saving, renaming, moving, deleting, importing, and what waits
 // offline. Exceptions and how events are sent are in diagnostics.test.tsx.
-import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { indexedDbDiagnosticStore } from "../adapters/diagnostic-store.ts";
 import { createDiagnostics, type Diagnostics, noDiagnostics } from "../adapters/diagnostics.ts";
@@ -10,7 +10,9 @@ import {
   fakeKushiServer,
   type FakeKushiServer,
 } from "../adapters/fake-kushi-server.ts";
+import { overHttp } from "../adapters/fake-server-http.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
+import { localCopyAdapter } from "../adapters/local-copy.ts";
 import { type SettingStore, withKushiServer } from "../adapters/kushi-server-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
@@ -19,10 +21,15 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
   createMemoryRecorder,
+  diagnosticId,
   type EventTag,
   type MemoryRecorder,
+  OPERATION_HEADER,
+  recordingFetch,
   sentEvent,
 } from "@kushi/core/sync/diagnostics/index.ts";
+import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
+import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { deleteEntry } from "./delete-testing.ts";
 import { blankOfTree, drop, droppedFile, droppedFolder } from "./drop-testing.ts";
 import { renderApp, showFileTreeIn, unmountApps, withHeldReads } from "./testing.tsx";
@@ -135,6 +142,26 @@ describe("starting and opening a note", () => {
     });
   });
 
+  test("counts putting it on the screen, and is told as opened when left before that", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { of } = await openLocal(notes());
+    await expect.element(row("想法.md")).toBeVisible();
+    const holding = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((frame) => frames.push(frame));
+    onTestFinished(() => holding.mockRestore());
+    await userEvent.click(row("想法.md"));
+    await expect.poll(editorText).toBe("# 想法\n");
+    expect(of("NoteOpened")).toEqual([]);
+    await userEvent.click(row("索引.md"));
+    await expect.poll(editorText).toBe("[[想法]]\n");
+    expect(of("NoteOpened")).toMatchObject([{ outcome: "opened", path: { path: "想法.md" } }]);
+    for (const frame of frames.splice(0)) frame(performance.now());
+    await expect
+      .poll(() => of("NoteOpened").at(-1))
+      .toMatchObject({ outcome: "opened", path: { path: "索引.md" }, steps: { render: A_NUMBER } });
+  });
+
   test("tells of a note that is not there, and of one the person did not wait for", async () => {
     const { of } = await openLocal(notes(), "/n/沒有.md");
     await expect
@@ -151,10 +178,12 @@ describe("starting and opening a note", () => {
     await userEvent.click(row("索引.md"));
     held.releaseReads();
     await expect.poll(editorText).toBe("[[想法]]\n");
-    expect(slow.of("NoteOpened")).toMatchObject([
-      { outcome: "left", path: { path: "想法.md" } },
-      { outcome: "opened", path: { path: "索引.md" } },
-    ]);
+    await expect
+      .poll(() => slow.of("NoteOpened"))
+      .toMatchObject([
+        { outcome: "left", path: { path: "想法.md" } },
+        { outcome: "opened", path: { path: "索引.md" } },
+      ]);
   });
 });
 
@@ -305,6 +334,8 @@ const openRemote = async (
   diagnostics: Diagnostics,
   path: string,
   settings = memorySettings(),
+  /** Asks for the vault over HTTP with this, in place of the fake server's own `openVault`. */
+  overHttpWith?: Fetch,
 ) => {
   const cache = `cache-${crypto.randomUUID()}`;
   onTestFinished(() => {
@@ -315,8 +346,8 @@ const openRemote = async (
   const source = (callback?: string) =>
     withKushiServer(fakeVaultSource({}), {
       appOrigin: "https://app.kushi.test",
-      fetch: server.fetch,
-      openVault: server.openVault,
+      fetch: overHttpWith ?? server.fetch,
+      ...(overHttpWith === undefined ? { openVault: server.openVault } : {}),
       settings,
       cache,
       redirect: (url) => redirects.push(url),
@@ -386,6 +417,184 @@ describe("on a Kushi server", () => {
     expect(copy).toMatchObject({ path: { path: "想法.md" } });
     expect(of("PendingSent").map(({ operation }) => operation)).toContain(copy?.operation);
     return undefined;
+  });
+});
+
+describe("the requests of an operation on a server", () => {
+  const NOTE = notePath("想法.md");
+
+  /** The app over HTTP: what it recorded, and what it asked the vault for, with the operation's ID. */
+  const openOverHttp = async (files: Record<string, string>, path: string) => {
+    const server = fakeKushiServer({ vaults: { [VAULT]: { files, folders: ["封存"] } } });
+    const vault = server.vault(VAULT);
+    const recorder = createMemoryRecorder();
+    const requests: { readonly what: string; readonly operation: string | undefined }[] = [];
+    const answer = overHttp(vault);
+    let reachable = true;
+    const fetch: Fetch = async (url, init) => {
+      if (!url.startsWith(`${server.origin}/api/vaults/`)) return server.fetch(url, init);
+      const route = new URL(url).pathname.split("/").at(-1) ?? "";
+      requests.push({ what: `${init.method} ${route}`, operation: init.headers[OPERATION_HEADER] });
+      return reachable ? answer(url, init) : Promise.reject(new TypeError("Failed to fetch"));
+    };
+    let ids = 0;
+    const { clock } = await openRemote(
+      server,
+      {
+        ...noDiagnostics,
+        recorder,
+        recorderFor: () => recorder,
+        fetch: (inner, about) =>
+          recordingFetch(inner, {
+            recorder,
+            newId: () => diagnosticId(`request-${++ids}`),
+            operation: about?.operation,
+          }),
+      },
+      path,
+      memorySettings(),
+      fetch,
+    );
+    /** What was asked for as part of the last operation told as `tag`, once there is one. */
+    const requestsOf = async (tag: EventTag) => {
+      await expect.poll(() => eventsOf(recorder, tag).length).toBeGreaterThan(0);
+      const operation = eventsOf(recorder, tag).at(-1)?.operation ?? panic("no operation");
+      return requests.filter((each) => each.operation === operation).map(({ what }) => what);
+    };
+    const reach = (on: boolean) => {
+      reachable = on;
+      window.dispatchEvent(new Event(on ? "online" : "offline"));
+    };
+    const writeElsewhere = async (text: string) => {
+      const there = await vault.read(NOTE);
+      if (there._tag === "Err") return panic("the note is on the server");
+      return vault.write(NOTE, encodeUtf8(text), there.value.version);
+    };
+    return { clock, vault, recorder, requestsOf, reach, writeElsewhere };
+  };
+
+  test("opening a note, and a save that made a conflict copy", async () => {
+    const { clock, recorder, requestsOf, writeElsewhere } = await openOverHttp(
+      { "想法.md": "# 想法\n" },
+      "/n/想法.md",
+    );
+    await expect.poll(editorText).toBe("# 想法\n");
+    expect(await requestsOf("NoteOpened")).toEqual(["GET files"]);
+
+    await typeAtStart("新");
+    await writeElsewhere("別的裝置\n");
+    clock.advance(1000);
+    await expect.poll(editorText).toBe("別的裝置\n");
+    expect(eventsOf(recorder, "NoteSaved")).toMatchObject([{ outcome: "kept-both" }]);
+    // Refused, the changes looked at for a rename's rewrites, read again, and the copy made.
+    expect(await requestsOf("NoteSaved")).toEqual([
+      "PUT files",
+      "GET changes",
+      "GET files",
+      "PUT files",
+    ]);
+  });
+
+  test("renaming, deleting a folder and importing", async () => {
+    const { vault, requestsOf } = await openOverHttp(
+      { "想法.md": "# 想法\n", "索引.md": "[[想法]]\n", "專案/計畫.md": "# 計畫\n" },
+      "/",
+    );
+    await renameTo("想法.md", "點子.md");
+    await expect.element(row("點子.md")).toBeVisible();
+    expect(await requestsOf("EntryMoved")).toEqual(["POST move"]);
+
+    await deleteEntry("專案");
+    await expect.poll(noticeText).toContain("已把「專案」");
+    const deleting = await requestsOf("EntryDeleted");
+    expect(deleting.filter((what) => !what.startsWith("GET"))).toEqual([
+      "DELETE files",
+      "DELETE folders",
+    ]);
+    expect(new Set(deleting)).toContain("GET changes");
+
+    await importDropped([droppedFolder("匯入", [droppedFile("新.md", "1")])]);
+    await expect.poll(noticeText).toContain("已把 1 篇筆記匯入");
+    expect(await requestsOf("FilesImported")).toEqual(["GET changes", "PUT folders", "PUT files"]);
+    expect((await vault.read(notePath("匯入/新.md")))._tag).toBe("Ok");
+  });
+
+  test("sending what waited offline", async () => {
+    const { clock, recorder, requestsOf, reach } = await openOverHttp(
+      { "想法.md": "# 想法\n" },
+      "/n/想法.md",
+    );
+    await expect.poll(editorText).toBe("# 想法\n");
+    reach(false);
+    await typeAtStart("新");
+    clock.advance(1000);
+    await expect.poll(() => eventsOf(recorder, "NoteSaved")).toMatchObject([{ outcome: "saved" }]);
+    expect(await requestsOf("NoteSaved")).toEqual([]);
+    reach(true);
+    expect((await requestsOf("PendingSent"))[0]).toBe("PUT files");
+  });
+});
+
+describe("where a note opened came from", () => {
+  test("the notes kept on this device, when the server cannot be reached", async () => {
+    const server = fakeKushiServer({
+      vaults: { [VAULT]: { files: { "想法.md": "# 想法\n", "索引.md": "索引\n" } } },
+    });
+    const recorder = createMemoryRecorder();
+    const opened = () => eventsOf(recorder, "NoteOpened");
+    await openRemote(
+      server,
+      { ...noDiagnostics, recorder, recorderFor: () => recorder },
+      "/n/想法.md",
+    );
+    await expect.poll(opened).toHaveLength(1);
+    await userEvent.click(row("索引.md"));
+    await expect.poll(opened).toHaveLength(2);
+    goOffline(server);
+    await userEvent.click(row("想法.md"));
+    await expect.poll(editorText).toBe("# 想法\n");
+    await expect.poll(opened).toMatchObject([
+      { outcome: "opened", from: "server" },
+      { outcome: "opened", from: "server" },
+      { outcome: "opened", from: "cache", path: { path: "想法.md" } },
+    ]);
+  });
+
+  test("the server, for a Local Copy whose folder does not have it yet, and then the folder", async () => {
+    const memory = createMemoryServerVault({ files: { "想法.md": "# 想法\n" } });
+    const root = await navigator.storage.getDirectory();
+    const name = `note-source-${crypto.randomUUID()}`;
+    const folder = await root.getDirectoryHandle(name, { create: true });
+    // The first sync waits for its list, so nothing comes down.
+    const { promise: listing, resolve: letSync } = Promise.withResolvers<void>();
+    const adapter = localCopyAdapter({
+      name: VAULT,
+      vaultId: "vault-1",
+      folder,
+      server: {
+        ...memory,
+        list: async () => {
+          await listing;
+          return memory.list();
+        },
+      },
+      origin: `https://${name}.test`,
+      offlineAccess: { read: () => "folder", write: () => undefined },
+      events: new EventTarget(),
+    });
+    onTestFinished(async () => {
+      unmountApps();
+      await root.removeEntry(name, { recursive: true }).catch(() => undefined);
+    });
+    const { remote } = adapter.vault;
+    const sourceOf = async () => {
+      const read = await adapter.vault.readNote(notePath("想法.md"));
+      return read._tag === "Ok" ? remote.noteFrom?.(read.value) : read.error._tag;
+    };
+    expect(await sourceOf()).toBe("server");
+    letSync();
+    await expect.poll(() => remote.firstSyncDone?.()).toBe(true);
+    expect(await sourceOf()).toBe("folder");
   });
 });
 
