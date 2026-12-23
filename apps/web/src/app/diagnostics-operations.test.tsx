@@ -516,6 +516,7 @@ test("what is recorded holds nothing up, whatever its storage does", async () =>
       events: { add: never, read: never, remove: never },
       readKey: never,
       writeKey: never,
+      keepKey: never,
     },
     lock: crypto.randomUUID(),
   });
