@@ -9,21 +9,27 @@ import { TaskTitle, taskTitleId, type TitleEditing } from "./task-title.tsx";
 /** Gives a task another status. */
 export type SetStatus = (task: Task, status: TaskStatus) => void;
 
-/**
- * A task in a list: its box, its title, its day and its ⋯, each a component
- * of its own. In the phone layout the title, the day under it, opens the
- * task's sheet (`EditTaskSheet`), which has the rest.
- */
-export const TaskRow = (props: {
-  readonly task: Task;
+/** What every task on the task page is shown with, whichever list it is in. */
+export type TaskListProps = {
   readonly today: Day;
   /** Absent while tasks cannot be changed. */
   readonly onSetStatus: SetStatus | undefined;
   readonly onDelete: (task: Task) => void;
   readonly titles: TitleEditing;
-  /** What the row says in place of the task's day. */
-  readonly insteadOfDate?: ReactNode;
-}) => {
+};
+
+/**
+ * A task in a list: its box, its title, its day and its ⋯, each a component
+ * of its own. In the phone layout the title, the day under it, opens the
+ * task's sheet (`EditTaskSheet`), which has the rest.
+ */
+export const TaskRow = (
+  props: TaskListProps & {
+    readonly task: Task;
+    /** What the row says in place of the task's day. */
+    readonly insteadOfDate?: ReactNode;
+  },
+) => {
   const { task, today } = props;
   const onSetStatus = props.onSetStatus?.bind(undefined, task);
   const phone = usePhoneLayout();

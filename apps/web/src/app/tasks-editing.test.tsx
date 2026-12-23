@@ -59,15 +59,20 @@ const changesOf = (vault: MemoryVault, title: string) =>
     ?.changes.slice(1)
     .map(({ set }) => set);
 
-/** Has another device add a change to the task made as `title`, which this one then sees. */
-const changeElsewhere = async (vault: MemoryVault, title: string, set: Record<string, unknown>) => {
+/** Has another device add a change to the task made as `title`, at `hour`, which this one then sees. */
+const changeElsewhere = async (
+  vault: MemoryVault,
+  title: string,
+  set: Record<string, unknown>,
+  hour = 8,
+) => {
   const tasks = storedFile(vault).tasks.map((task) =>
     task.changes[0]?.set["title"] === title
       ? {
           ...task,
           changes: [
             ...task.changes,
-            { id: crypto.randomUUID(), at: new Date(2026, 11, 23, 8).toISOString(), set },
+            { id: crypto.randomUUID(), at: new Date(2026, 11, 23, hour).toISOString(), set },
           ],
         }
       : task,
@@ -256,6 +261,15 @@ describe("editing a title", () => {
       expect(changesOf(vault, "列打包清單")).toEqual([{ title: "別處改的" }]);
     });
 
+    test("a task gone meanwhile, the focus goes to the next one's box as Enter ends the editing", async () => {
+      const { vault } = await openTasks(...plan());
+      await userEvent.click(titleOf("列打包清單"));
+      await changeElsewhere(vault, "列打包清單", { deleted: true });
+      await userEvent.keyboard("{Enter}");
+      await expect.element(titleOf("列打包清單")).not.toBeInTheDocument();
+      await expect.element(page.getByRole("checkbox", { name: "確認燈光" })).toHaveFocus();
+    });
+
     test("a file that can no longer be changed leaves what is typed in its box", async () => {
       const { vault } = await openTasks(...plan());
       await userEvent.click(titleOf("列打包清單"));
@@ -268,6 +282,67 @@ describe("editing a title", () => {
       await userEvent.keyboard("{Escape}");
       await expect.element(box()).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("a task added with Quick Add while a title is edited", () => {
+  const quickAdd = () => page.getByRole("dialog", { name: "新增任務" });
+  const add = async (title: string) => {
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}k{/Shift}{/ControlOrMeta}");
+    await expect.element(quickAdd()).toBeVisible();
+    await userEvent.click(quickAdd().getByRole("button", { name: "今天" }));
+    await userEvent.keyboard(`${title}{Enter}`);
+    await expect.element(quickAdd()).not.toBeInTheDocument();
+  };
+
+  test("shows in its group at once, the box as it was; another device's still waits", async () => {
+    const { vault, clock } = await openTasks(...plan());
+    await userEvent.click(titleOf("列打包清單"));
+    await retype("列清");
+    const element = box().element();
+    const row = element.closest("li");
+    // Moved, even to where it was, it would lose the focus and a composition.
+    const moved: Node[] = [];
+    const observer = new MutationObserver((records) =>
+      moved.push(...records.flatMap(({ removedNodes }) => [...removedNodes])),
+    );
+    observer.observe(document.querySelector(".task-page") ?? panic("no task page"), {
+      childList: true,
+      subtree: true,
+    });
+    await add("訂旅館");
+    expect(taskGroups()[0]).toEqual([
+      "今天",
+      "3",
+      [
+        ["回覆確認信", "12/21 過期"],
+        ["", "今天"],
+        ["訂旅館", "今天"],
+      ],
+    ]);
+    expect(moved.filter((node) => node.contains(row))).toEqual([]);
+    observer.disconnect();
+    expect(document.activeElement).toBe(element);
+
+    clock.advance(1000);
+    await expect.poll(() => storedFile(vault).tasks).toHaveLength(4);
+    await changeElsewhere(vault, "訂旅館", { title: "訂民宿" }, 10);
+    expect(taskTitles()).toEqual(["回覆確認信", "訂旅館", "確認燈光"]);
+    await userEvent.keyboard("單{Enter}");
+    await expect.poll(taskTitles).toContain("別處加的");
+    expect(taskTitles()).toContain("訂民宿");
+    expect(taskTitles()).toContain("列清單");
+  });
+
+  test.runIf(inChromium)("goes past a composition begun after it, too", async () => {
+    await openTasks(...plan());
+    await userEvent.click(titleOf("列打包清單"));
+    await retype("訂");
+    await add("買票");
+    await compose("ㄌㄩˇ");
+    await cdp().send("Input.insertText", { text: "旅館" });
+    await expect.element(box()).toHaveValue("訂旅館");
+    expect(taskTitles()).toContain("買票");
   });
 });
 

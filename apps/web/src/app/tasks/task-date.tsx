@@ -1,16 +1,10 @@
 import { flushSync } from "react-dom";
 import { type Day, dayLabel, type Task } from "@kushi/core/core/tasks/index.ts";
+import { focusAndShow } from "../shell/page-focus.ts";
 import { DayButton } from "./day-choice.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
 
 const buttonIdOf = (task: Task): string => `task-date-${task.id}`;
-
-/** Puts the focus on the task's date where it is now; the page moves only for a keyboard's focus. */
-const focusDateOf = (task: Task): void => {
-  const date = document.getElementById(buttonIdOf(task));
-  date?.focus({ preventScroll: true });
-  if (date?.matches(":focus-visible") === true) date.scrollIntoView({ block: "nearest" });
-};
 
 /** The day a task is on, as `dayLabel` says it; nothing for a task on no day. */
 export const TaskDay = (props: { readonly task: Task; readonly today: Day }) => {
@@ -49,7 +43,8 @@ export const TaskDate = (props: { readonly task: Task; readonly today: Day }) =>
       onChoose={(chosen) => {
         // Drawn at once: in another group it is another button that takes the focus.
         flushSync(() => store.change(task.id, { day: chosen }));
-        focusDateOf(task);
+        const date = document.getElementById(buttonIdOf(task));
+        if (date !== null) focusAndShow(date);
       }}
     >
       {time || label}

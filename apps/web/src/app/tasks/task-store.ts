@@ -43,6 +43,8 @@ export type TasksShown = {
   readonly file: TasksFile;
   /** Undefined while they can be changed. */
   readonly off: TasksOff | undefined;
+  /** The tasks added on this device since the vault was opened, each as it was added. */
+  readonly added: readonly Task[];
 };
 
 /**
@@ -110,7 +112,7 @@ export const createTaskStore = (options: {
   readonly notices: Notices;
 }): TaskStore => {
   const { vault, clock, notices } = options;
-  let shown: TasksShown = { file: emptyTasksFile, off: { _tag: "NotRead" } };
+  let shown: TasksShown = { file: emptyTasksFile, off: { _tag: "NotRead" }, added: [] };
   /** The version of the file `shown` goes on from; undefined while there is none. */
   let base: FileVersion | undefined;
   /** The tasks with changes not written yet, as this device has them. */
@@ -120,8 +122,8 @@ export const createTaskStore = (options: {
   let mine: TasksFile = emptyTasksFile;
   const listeners = new Set<() => void>();
 
-  const show = (next: TasksShown) => {
-    shown = next;
+  const show = (next: Partial<TasksShown> & Pick<TasksShown, "file">) => {
+    shown = { ...shown, ...next };
     for (const listener of listeners) listener();
   };
 
@@ -297,7 +299,7 @@ export const createTaskStore = (options: {
     const task = file.tasks.find((one) => one.id === id);
     if (task === undefined || file === shown.file) return;
     unsaved.set(id, task);
-    show({ ...shown, file });
+    show({ file });
     autosave.changed();
   };
 
@@ -312,7 +314,10 @@ export const createTaskStore = (options: {
       const title = cleanTitle(raw);
       if (title === undefined || !changeable()) return false;
       const id = `t-${crypto.randomUUID()}`;
-      changed(id, addTask(shown.file, { id, title, day }, stamp()));
+      const file = addTask(shown.file, { id, title, day }, stamp());
+      const added = file.tasks.filter((task) => task.id === id);
+      shown = { ...shown, added: [...shown.added, ...added] };
+      changed(id, file);
       return true;
     },
     change: (id, edit) => {

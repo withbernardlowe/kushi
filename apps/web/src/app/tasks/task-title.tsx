@@ -1,4 +1,10 @@
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import {
+  type ChangeEvent,
+  type CompositionEvent,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { Task } from "@kushi/core/core/tasks/index.ts";
 import { type BoxLeft, useInPlaceBox } from "../shell/in-place-box.ts";
 
@@ -12,12 +18,15 @@ export type TitleEditing = {
   readonly start: (task: Task) => void;
   /** What is typed so far, for the box that shows it; undefined while none is edited. */
   readonly typed: () => string | undefined;
-  readonly onType: (typed: string) => void;
+  /** Tells what is typed; `composing` while the end of it is an input method's, half composed. */
+  readonly onType: (typed: string, composing: boolean) => void;
   /**
    * Keeps what is typed as the title, unless it is blank or as it was. False
    * when it could not be, the tasks being off: it is not in the file then.
    */
   readonly keepTyped: () => boolean;
+  /** Lets go of what is typed (Esc): the title is again as it was when the editing began. */
+  readonly letGo: () => void;
   /** Editing is over; `refocus` when it was by a key, so the focus goes back to the title. */
   readonly end: (task: Task, refocus: boolean) => void;
 };
@@ -46,6 +55,17 @@ export const TaskTitle = (props: {
   );
 };
 
+/** Has a box tell what is typed in it: spread it on the box. */
+export const typingProps = (titles: TitleEditing) => ({
+  onChange: ({ currentTarget, nativeEvent }: ChangeEvent<HTMLTextAreaElement>) =>
+    titles.onType(
+      currentTarget.value,
+      nativeEvent instanceof InputEvent && nativeEvent.isComposing,
+    ),
+  onCompositionEnd: ({ currentTarget }: CompositionEvent<HTMLTextAreaElement>) =>
+    titles.onType(currentTarget.value, false),
+});
+
 /** Has a box go on from what is typed so far, the caret at its end: in the other layout's box, it may be. */
 export const continueTyping = (box: HTMLTextAreaElement | null, titles: TitleEditing): void => {
   if (box === null) return;
@@ -58,7 +78,8 @@ const TitleBox = (props: { readonly task: Task; readonly titles: TitleEditing })
   const { task, titles } = props;
   const box = useRef<HTMLTextAreaElement>(null);
   const onEnd = (how: BoxLeft): boolean => {
-    if (how !== "escape" && !titles.keepTyped()) return false;
+    if (how === "escape") titles.letGo();
+    else if (!titles.keepTyped()) return false;
     titles.end(task, how !== "blur");
     return true;
   };
@@ -80,7 +101,7 @@ const TitleBox = (props: { readonly task: Task; readonly titles: TitleEditing })
       defaultValue={task.title}
       autoComplete="off"
       enterKeyHint="done"
-      onChange={(event) => titles.onType(event.currentTarget.value)}
+      {...typingProps(titles)}
       {...boxProps}
     />
   );

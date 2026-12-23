@@ -8,7 +8,7 @@ import { SheetDays } from "./day-chips.tsx";
 import { taskActions } from "./task-menu.tsx";
 import type { SetStatus } from "./task-row.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
-import { continueTyping, taskTitleId, type TitleEditing } from "./task-title.tsx";
+import { continueTyping, taskTitleId, type TitleEditing, typingProps } from "./task-title.tsx";
 import { TasksOffNotice } from "./tasks-off-notice.tsx";
 
 type EditTaskProps = {
@@ -79,7 +79,8 @@ const EditTask = (
     closeThen(() => run(now));
   };
   const onEnd = (how: BoxLeft): boolean => {
-    if (how !== "escape" && !titles.keepTyped()) return false;
+    if (how === "escape") titles.letGo();
+    else if (!titles.keepTyped()) return false;
     closeThen(() => {});
     return true;
   };
@@ -104,7 +105,7 @@ const EditTask = (
         autoComplete="off"
         enterKeyHint="done"
         readOnly={off !== undefined}
-        onChange={(event) => titles.onType(event.currentTarget.value)}
+        {...typingProps(titles)}
         onKeyDown={onKeyDown}
       />
       {off === undefined ? (
