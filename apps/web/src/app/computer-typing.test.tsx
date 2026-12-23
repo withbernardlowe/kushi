@@ -19,7 +19,6 @@ import {
   IN_SIGHT,
   line,
   openLongNote,
-  tapLine,
 } from "./typing-testing.ts";
 
 afterEach(unmountApps);
@@ -42,7 +41,7 @@ test(
   },
   async ({ signal }) => {
     await openLongNote();
-    await tapLine(40);
+    await userEvent.click(line(40));
     await cutAtTheBottom(40);
     await userEvent.keyboard("字");
     await expect.poll(caretLine).toEqual(IN_SIGHT);
@@ -59,7 +58,7 @@ test(
 
 test("the page stays where it was scrolled to, until typing goes on", async () => {
   await openLongNote();
-  await tapLine(40);
+  await userEvent.click(line(40));
   // The caret's line is below the window, then above it.
   for (const away of [0, document.documentElement.scrollHeight]) {
     await userEvent.keyboard("字");
@@ -80,7 +79,7 @@ test("the page stays where it was scrolled to, until typing goes on", async () =
 
 test("a key that the editor moves the caret for itself brings the page back too", async () => {
   await openLongNote();
-  await tapLine(40);
+  await userEvent.click(line(40));
   await userEvent.keyboard("{Home}- ");
   scrollTo(0, 0);
   await userEvent.keyboard("{ArrowLeft}");
@@ -90,7 +89,7 @@ test("a key that the editor moves the caret for itself brings the page back too"
 describe("the page does not move", () => {
   test("clicking a line the window's bottom edge cuts", async () => {
     await openLongNote();
-    await tapLine(5);
+    await userEvent.click(line(5));
     const { x, y } = await cutAtTheBottom(40);
     const there = scrollY;
     await mouse.click(x, y);
@@ -101,7 +100,7 @@ describe("the page does not move", () => {
 
   test("clicking in selected text there, which the browser unselects once released", async () => {
     await openLongNote();
-    await tapLine(5);
+    await userEvent.click(line(5));
     line(40).element().scrollIntoView({ block: "center" });
     const text = line(40).element().getBoundingClientRect();
     await mouse.down(text.left + 2, text.top + 5);
@@ -119,7 +118,7 @@ describe("the page does not move", () => {
   // Upwards: a browser scrolls by itself to where a drag goes over the edge.
   test("selecting by dragging from a line there", async () => {
     await openLongNote();
-    await tapLine(5);
+    await userEvent.click(line(5));
     const { x, y } = await cutAtTheBottom(40);
     const there = scrollY;
     const to = line(37).element().getBoundingClientRect();
@@ -133,7 +132,7 @@ describe("the page does not move", () => {
 
   test("looking around the page zoomed in", async () => {
     await openLongNote();
-    await tapLine(3);
+    await userEvent.click(line(3));
     const there = scrollY;
     const viewport = window.visualViewport ?? panic("no visual viewport");
     const zoomed = { scale: 2, height: innerHeight / 2, offsetTop: innerHeight / 2 };
@@ -151,7 +150,7 @@ describe("the page does not move", () => {
 describe.runIf(inChromium)("composing with an IME", () => {
   test("goes on as the page scrolls to the line", async () => {
     await openLongNote();
-    await tapLine(40);
+    await userEvent.click(line(40));
     await userEvent.keyboard("{Enter}");
     let ended = 0;
     editor().addEventListener("compositionend", () => (ended += 1));
@@ -172,7 +171,7 @@ describe.runIf(inChromium)("composing with an IME", () => {
   // Some platforms end the composition before the page hears of the press.
   test("ending with no key pressed, scrolled away, leaves the page there", async () => {
     await openLongNote();
-    await tapLine(40);
+    await userEvent.click(line(40));
     await compose("ㄓ");
     await expect.poll(caretLine).toEqual(IN_SIGHT);
     let ended = 0;
@@ -187,7 +186,7 @@ describe.runIf(inChromium)("composing with an IME", () => {
 
   test("a click that ends it elsewhere does not bring the page back to it", async () => {
     await openLongNote();
-    await tapLine(5);
+    await userEvent.click(line(5));
     await compose("ㄓ");
     await expect.poll(caretLine).toEqual(IN_SIGHT);
     const { x, y } = await cutAtTheBottom(60);

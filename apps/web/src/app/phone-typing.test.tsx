@@ -24,7 +24,6 @@ import {
   LAST,
   line,
   openLongNote,
-  tapLine,
 } from "./typing-testing.ts";
 
 beforeEach(() => showOnPhone());
@@ -43,7 +42,7 @@ const KEYBOARDS = [
 describe.each(KEYBOARDS)("the line typed in, with a keyboard that %s", (_, keyboard) => {
   test("is in sight once the keyboard is up, tapped in the screen's lower half", async () => {
     await openLongNote();
-    await tapLine(24);
+    await userEvent.click(line(24));
     expect(caretBox().top).toBeGreaterThan(600);
     await keyboard(420);
     await expect.poll(caretLine).toEqual(IN_SIGHT);
@@ -51,7 +50,7 @@ describe.each(KEYBOARDS)("the line typed in, with a keyboard that %s", (_, keybo
 
   test("stays in sight typing and breaking lines at the end of a long note", async () => {
     await openLongNote();
-    await tapLine(LAST);
+    await userEvent.click(line(LAST));
     await keyboard(420);
     await expect.poll(caretLine).toEqual(IN_SIGHT);
     await userEvent.keyboard("字");
@@ -64,7 +63,7 @@ describe.each(KEYBOARDS)("the line typed in, with a keyboard that %s", (_, keybo
 
   test("comes back into sight as typing goes on after scrolling away", async () => {
     await openLongNote();
-    await tapLine(24);
+    await userEvent.click(line(24));
     await keyboard(420);
     await expect.poll(caretLine).toEqual(IN_SIGHT);
     for (const by of [-600, 900]) {
@@ -78,7 +77,7 @@ describe.each(KEYBOARDS)("the line typed in, with a keyboard that %s", (_, keybo
 
 test("the page stays where it was scrolled to when the keyboard goes", async () => {
   await openLongNote();
-  await tapLine(24);
+  await userEvent.click(line(24));
   await showKeyboard(420);
   await expect.poll(caretLine).toEqual(IN_SIGHT);
   scrollTo(0, 1200);
@@ -90,7 +89,7 @@ test("the page stays where it was scrolled to when the keyboard goes", async () 
 
 test("a notice that comes while typing is above the keyboard and not over the line", async () => {
   const { vault, clock } = await openLongNote();
-  await tapLine(LAST);
+  await userEvent.click(line(LAST));
   await showKeyboard(420);
   vault.failWrites(true);
   await userEvent.keyboard("字");
@@ -105,7 +104,7 @@ test("a notice that comes while typing is above the keyboard and not over the li
 
 test("the link suggestions open where the keyboard does not cover them", async () => {
   await openLongNote();
-  await tapLine(LAST);
+  await userEvent.click(line(LAST));
   await showKeyboard(420);
   await userEvent.keyboard("{Enter}[[[[長");
   const list = page.getByRole("listbox");
@@ -121,7 +120,7 @@ test("the link suggestions open where the keyboard does not cover them", async (
 describe.runIf(inChromium)("composing with an IME while the line is out of sight", () => {
   test("scrolls to it, and the composition goes on to the word chosen", async () => {
     await openLongNote();
-    await tapLine(LAST);
+    await userEvent.click(line(LAST));
     await userEvent.keyboard("{Enter}");
     await showKeyboard(420);
     let ended = 0;
@@ -155,7 +154,7 @@ describe("the top bar while typing", () => {
   /** Types in the middle of the note, the keyboard up: the top bar has gone. */
   const typeImmersed = async () => {
     await openLongNote();
-    await tapLine(24);
+    await userEvent.click(line(24));
     await showKeyboard(420);
     await userEvent.keyboard("字");
     await expect.poll(() => getComputedStyle(topBar().element()).opacity).toBe("0");

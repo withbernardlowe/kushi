@@ -108,8 +108,9 @@ const isBoxStyle = (style: InlineStyle): style is BoxStyle => style in BOX_CLASS
 
 /**
  * Holds a whole link. Its `data-from` and `data-to` are the link's range in
- * the line, and, for an external link, `data-url` where it points and
- * `data-url-end` where its URL ends in the line.
+ * the line. An external link also has `data-url`, where it points, and
+ * `data-url-end`, where its URL ends in the line; an internal link has
+ * `data-target`, the file it names as written, without a heading.
  */
 export const LINK_CLASS = "kushi-link";
 
@@ -286,6 +287,8 @@ const renderSpans = (text: string, spans: readonly Span[]): Node[] => {
     if (link.kind === "external") {
       element.dataset["url"] = link.url;
       element.dataset["urlEnd"] = String(link.urlEnd);
+    } else {
+      element.dataset["target"] = text.slice(link.file.from, link.file.to);
     }
     const inText = (span: Span) => span.role !== "link-mark";
     const before = group.findIndex(inText);

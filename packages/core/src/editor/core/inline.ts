@@ -56,6 +56,12 @@ export type ExternalLink = LinkParts & {
 export type InternalLink = LinkParts & {
   readonly kind: "internal";
   /**
+   * The part of the destination that names the file, which a link resolver
+   * looks up: without headings, or the `\` a table needs before an alias's
+   * `|`. Empty for a heading in the same note, `[[#heading]]`.
+   */
+  readonly file: TextRange;
+  /**
    * The `#`s in its text between the note and its headings, drawn as ` › `
    * while the link is collapsed. None when it shows an alias.
    */
@@ -526,7 +532,14 @@ const internalLink = (text: string, from: number, to: number): InternalLink | un
       separators.push({ from: at, to: at + 1 });
     }
   }
-  return { kind: "internal", from, to: close + 2, text: shown, destination, separators };
+  const named = /^[^#]*/.exec(text.slice(destination.from, destination.to))?.[0] ?? "";
+  // `\|` is how a table's cell writes a `|`; no file's name ends in a `\`.
+  const escaped = bar !== -1 && named.endsWith("\\");
+  const file = {
+    from: destination.from,
+    to: destination.from + named.length - (escaped ? 1 : 0),
+  };
+  return { kind: "internal", from, to: close + 2, text: shown, destination, file, separators };
 };
 
 /**

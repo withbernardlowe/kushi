@@ -18,7 +18,7 @@
 
 ## 伺服器（workerd）
 
-適用於 `apps/server`：伺服器的 Worker 與 Durable Object。Vitest 的 `server` project 透過 `@cloudflare/vitest-plugin`，在部署時用的同一個 runtime（workerd）裡跑，用的是根目錄 `wrangler.jsonc` 描述的 Worker 與 binding，不連到 Cloudflare。`pnpm check` 和 `pnpm check:fast` 都跑它（workerd 啟動約多一秒）。
+適用於 `apps/server`：伺服器的 Worker 與 Durable Object。Vitest 的 `server` project 透過 `@cloudflare/vitest-plugin`，在部署時用的同一個 runtime（workerd）裡跑，用的是根目錄 `wrangler.jsonc` 描述的 Worker 與 binding，不連到 Cloudflare。`pnpm check` 和 CI 一定跑它。`pnpm check:fast` 只在這個分支改到它會載入的東西時才跑（`apps/server`、`packages/core`、共用設定，清單在 `scripts/server-tests.ts`），因為光是載入 Worker 就要十幾秒。
 
 - 從 HTTP 這一層測：`import { exports as worker } from "cloudflare:workers"`，再 `worker.default.fetch("https://kushi.test/…")`。不要寫成 `exports.default`，TypeScript 會把它當成 CommonJS 而讀錯型別。
 - Durable Object 裡面的事用 `cloudflare:test` 的 `runInDurableObject(stub, (instance, state) => …)`；`evictDurableObject(stub)` 讓物件下次被叫到時重新啟動（建構子會再跑一次，例如 SQLite 的 migration）。
@@ -61,7 +61,7 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 `browser` project 的測試一律從電腦的視窗（1280×800）開始，設定在 `scripts/test-projects.ts`。手機版面看的是寬度，觸控尺寸看的是指標，兩者分開模擬，都用 `apps/web/src/app/testing.tsx` 的函式：
 
 - `showOnPhone()`：視窗換成 390×844，也可以給別的尺寸，例如 `showOnPhone(320, 640)`。整個檔案都測手機時寫成 `beforeEach(() => showOnPhone())`。`showOnComputer()` 換回電腦的視窗，用來測寬度跨過 720px。不用自己還原：`test-setup.ts` 在下一個測試前換回來。
-- `emulateTouchScreen()`：讓 `pointer: coarse` 成立，量 44px、16px 時用，測試結束時自動還原。它走 CDP，測試標 `runIf(inChromium)`。`touchDrag(起點, 終點)` 用一隻手指拖曳，也只能在 Chromium 跑；滑鼠的拖曳用 `mouse`，兩個瀏覽器都能跑。
+- `emulateTouchScreen()`：讓 `pointer: coarse` 成立，量 44px、16px 時用，測試結束時自動還原。它走 CDP，測試標 `runIf(inChromium)`。`touchDrag(起點, 終點)` 用一隻手指拖曳，`touchTap(點, 按住幾毫秒)` 用一隻手指點一下或長按，都只能在 Chromium 跑；滑鼠的拖曳用 `mouse`，兩個瀏覽器都能跑。
 - **鍵盤**：`showKeyboard(看得到的高度, 往下移多少)` 模擬鍵盤升起：視窗大小不變，只有 `visualViewport` 變矮。把整個視窗變矮的瀏覽器用 `showOnPhone(390, 高度)`，兩種都要測。`canBeTapped(元素)` 檢查元素完整落在鍵盤上方、沒有被別的東西蓋住；要捲動才看得到的，先 `scrollIntoView`。
 - **安全區**：`showSafeAreas({ top: 47, bottom: 34 })` 給畫面瀏海與底部橫條，直接設 `--safe-*`，兩個瀏覽器都能跑。`env()` 本身有沒有讀到，自己開 app 時用 CDP 的 `Emulation.setSafeAreaInsetsOverride` 看。
 - **系統返回**：呼叫 `renderApp` 回傳的 `router.history.back()`。Android 的返回鍵先關對話框、iPhone 滑動返回的動畫、真的鍵盤（升起的動畫、iPhone 自己怎麼移動畫面、鍵盤上方的候選字列）、手機輸入法的組字與真的安全區模擬不出來，要在真機上確認。
@@ -133,6 +133,8 @@ KUSHI_TRACE=1 pnpm test:perf apps/web/src/editor/view/editor.perf.test.ts -t "ty
 ## 測試偶爾失敗
 
 這一節講的是偶爾失敗的測試（flaky test）：在 CI 上偶爾紅、重跑又綠，本機還重現不出來。CI 會自動重試並把每一次不穩記到 issue 上（見下面的「CI 自動重試與記錄」）；要修的時候，這種測試很容易花很久都重現不出來，所以先給自己 15 分鐘，時間到了就換個做法，讓下一次失敗留下證據。診斷做了兩輪還沒找到原因，就改用別的方式測同一個行為（見「兩輪診斷的上限」）。
+
+`pnpm check` 的某一步超時（每一步上限 10 分鐘，可以用環境變數 `KUSHI_CHECK_LIMIT_MINUTES` 調整）代表它卡住了，不是測試紅了：去看報告印出的、停掉時正在跑的測試檔。
 
 ### CI 自動重試與記錄
 

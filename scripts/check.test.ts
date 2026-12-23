@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { FAST_STEPS, report, STEPS } from "./check.ts";
+import { fastSteps, limitFromEnv, report, STEPS } from "./check.ts";
+
+const FAST_STEPS = fastSteps({ serverTests: true });
 
 const stepNamed = (name: string) => STEPS.find((candidate) => candidate.name === name);
 const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), stepNamed("test")];
@@ -33,6 +35,29 @@ describe("pnpm check report", () => {
     expect(report(failing(tests))).toContain("pnpm flaky:observe");
     expect(report(failing(lint))).not.toContain("pnpm flaky:observe");
     expect(report(failing(tests), "pnpm check", true)).not.toContain("pnpm flaky:observe");
+  });
+
+  test("says a step was stopped at the limit, and shows where it was stuck", () => {
+    const output = Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n");
+    const stopped = (running: readonly string[]) =>
+      report(
+        STEPS.filter((step) => step === tests).map((step) => ({
+          step,
+          ok: false,
+          output,
+          stopped: { limitMinutes: 10, running },
+        })),
+      );
+    const text = stopped(["src/a.test.ts (node)", "src/b.test.tsx (browser (chromium))"]);
+    expect(text).toContain("✗ test failed (pnpm exec vitest run");
+    expect(text).toContain("over 10 minutes");
+    expect(text).toContain("  src/a.test.ts (node)\n  src/b.test.tsx (browser (chromium))");
+    // The end of the output is what it was doing, not the beginning.
+    expect(text).toContain("line 399");
+    expect(text).not.toContain("line 0\n");
+    // The list of failed tests it reads is only written when a run ends.
+    expect(text).not.toContain("pnpm flaky:observe");
+    expect(stopped([])).toContain("No test file was running");
   });
 
   test("truncates a very long failure", () => {
@@ -87,9 +112,24 @@ describe("pnpm check", () => {
 });
 
 describe("pnpm check:fast", () => {
-  test("runs the Node and server tests, leaving the browser tests to pnpm check and CI", () => {
-    const vitest = FAST_STEPS.find((step) => step.name === "test");
-    expect(vitest?.command).toEqual([
+  const testCommand = (serverTests: boolean) =>
+    fastSteps({ serverTests }).find((step) => step.name === "test")?.command;
+
+  test("runs the Node tests, leaving the browser tests to pnpm check and CI", () => {
+    expect(testCommand(false)).toEqual([
+      "vitest",
+      "run",
+      "--project",
+      "node",
+      "--reporter",
+      "agent",
+      "--reporter",
+      "./scripts/flaky/reporter.ts",
+    ]);
+  });
+
+  test("runs the server's tests too when the change can break them", () => {
+    expect(testCommand(true)).toEqual([
       "vitest",
       "run",
       "--project",
@@ -101,6 +141,9 @@ describe("pnpm check:fast", () => {
       "--reporter",
       "./scripts/flaky/reporter.ts",
     ]);
+  });
+
+  test("keeps every other step of pnpm check", () => {
     expect(FAST_STEPS.map((step) => step.name)).toEqual([
       "routes",
       "typecheck",
@@ -116,5 +159,23 @@ describe("pnpm check:fast", () => {
     expect(report(results, "pnpm check:fast")).toBe(
       "pnpm check:fast passed (routes, typecheck, format, lint, switch-defaults, test)",
     );
+  });
+});
+
+describe("the step limit", () => {
+  test("is the default unless KUSHI_CHECK_LIMIT_MINUTES gives another", () => {
+    expect(limitFromEnv(undefined)).toEqual({ ok: true, minutes: 10 });
+    expect(limitFromEnv("")).toEqual({ ok: true, minutes: 10 });
+    expect(limitFromEnv("45")).toEqual({ ok: true, minutes: 45 });
+    expect(limitFromEnv("0.5")).toEqual({ ok: true, minutes: 0.5 });
+  });
+
+  test("rejects a value that is not a usable number of minutes", () => {
+    for (const value of ["10m", "0", "-1", "Infinity", "99999"]) {
+      expect(limitFromEnv(value)).toEqual({
+        ok: false,
+        reason: `KUSHI_CHECK_LIMIT_MINUTES is "${value}"; use a number of minutes above 0, up to 1440.`,
+      });
+    }
   });
 });

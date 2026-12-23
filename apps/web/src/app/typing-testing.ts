@@ -1,4 +1,4 @@
-import { cdp, page, userEvent } from "vitest/browser";
+import { cdp, page } from "vitest/browser";
 import { expect } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
@@ -23,16 +23,6 @@ export const openLongNote = async () => {
 /** A line of the long note, by the text it was opened with. */
 export const line = (index: number) =>
   page.getByRole("textbox").getByText(`第${index}列`, { exact: true });
-
-/**
- * Puts the caret on a line. The first line is tapped before it: in Firefox
- * the click that brings the focus into a note leaves the caret on the first
- * line, wherever it was, on a computer too.
- */
-export const tapLine = async (index: number) => {
-  await userEvent.click(line(0));
-  await userEvent.click(line(index));
-};
 
 export const editor = () =>
   document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");

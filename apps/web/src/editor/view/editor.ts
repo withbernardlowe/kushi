@@ -47,7 +47,12 @@ import {
 } from "./dom-position.ts";
 import { attachEmbedImages, type ImageSource } from "./embed-images.ts";
 import { attachInput, type HistoryMove, type Motion } from "./input.ts";
-import { attachLinkOpening, attachLinkPreview } from "./link.ts";
+import {
+  attachLinkOpening,
+  attachLinkPreview,
+  attachLinkTapping,
+  type OpenInternalLink,
+} from "./link.ts";
 import { attachLinkSuggestions, type LinkFiles } from "./link-suggestions.ts";
 import {
   CODE_COPY_CLASS,
@@ -133,6 +138,13 @@ export type EditorOptions = {
    * browser moves the caret as usual.
    */
   readonly onUpFromTop?: () => boolean;
+  /**
+   * Called when an internal link is opened (Cmd+click, Ctrl+click off Apple
+   * platforms, or a finger's tap while its source is hidden), with the file it names as
+   * written, without a heading (empty for a heading in the same note).
+   * Without it, internal links open nothing.
+   */
+  readonly onOpenLink?: OpenInternalLink;
   /**
    * The part of the window typing is seen in. The page scrolls to keep the
    * caret in it as it is typed at or moved, and as the area changes; without
@@ -561,16 +573,24 @@ export const mountEditor = (
       handled();
     },
   });
-  const detachLinkOpening = attachLinkOpening(element);
+  const detachLinkOpening = attachLinkOpening(element, options.onOpenLink);
+  const detachLinkTapping =
+    options.onOpenLink === undefined ? () => {} : attachLinkTapping(element, options.onOpenLink);
   const detachLinkPreview = attachLinkPreview(element, container, (urlEnd) => {
     element.focus();
     select({ anchor: urlEnd, focus: urlEnd });
   });
   const onFocusChange = () => caret.update();
+  /**
+   * Whether a mouse button, any of them, is going down on the editor: the
+   * focus this brings comes before the browser is done with the mousedown.
+   */
+  let mouseGoingDown = false;
   // Focus that comes back without a press of the mouse (Tab, a dialog giving it
   // back) finds the selection where it was; a press places it where pressed.
+  // `:active` alone does not tell them apart: Firefox sets it after the focus.
   const onFocus = () => {
-    if (element.matches(":active")) caret.update();
+    if (mouseGoingDown || element.matches(":active")) caret.update();
     else showSelection();
   };
   element.addEventListener("focus", onFocus);
@@ -600,6 +620,10 @@ export const mountEditor = (
   // Pressing the copy button must not move the caret or take the focus.
   // Pressing an image area puts the caret at the end of the line above it.
   const onMouseDown = (event: MouseEvent) => {
+    mouseGoingDown = true;
+    setTimeout(() => {
+      mouseGoingDown = false;
+    }, 0);
     if (copyButtonOf(event.target) !== null) event.preventDefault();
     const figures =
       event.target instanceof Element ? event.target.closest(`.${FIGURES_CLASS}`) : null;
@@ -658,6 +682,7 @@ export const mountEditor = (
       suggestions.destroy();
       images.destroy();
       detachLinkOpening();
+      detachLinkTapping();
       detachLinkPreview();
       element.removeEventListener("focus", onFocus);
       element.removeEventListener("blur", onFocusChange);
