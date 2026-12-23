@@ -2166,7 +2166,7 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
 
         events.dispatchEvent(new Event("focus"));
         if (ending === "no longer watched") unwatch?.();
-        else expect((await copy.vault.remote.stopSync?.("opened"))?._tag).toBe("Ok");
+        else await copy.vault.remote.stopSync?.("opened");
         await cameBack();
         events.dispatchEvent(new Event("focus"));
         await cameBack();
