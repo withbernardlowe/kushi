@@ -1,83 +1,26 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { notePath } from "../core/vault/vault-contract.ts";
-import { err, ok, panic, type Result } from "../lib/result/index.ts";
-import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import { err, ok, panic } from "../lib/result/index.ts";
+import { encodeUtf8 } from "../lib/utf8/index.ts";
 import type { SizeLimits } from "./limits.ts";
 import { LocalFolderFailed } from "./local-folder.ts";
-import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState, localStateText } from "./local-state.ts";
-import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
-import { createMemoryServerVault, type MemoryServerVault } from "./memory-server.ts";
-import { type KnownFiles, type MirrorOptions, type ServerFile, syncMirror } from "./mirror.ts";
+import { EMPTY_LOCAL_SYNC_STATE, localStateText } from "./local-state.ts";
+import type { MemoryLocalFolder } from "./memory-local-folder.ts";
+import { createMemoryServerVault } from "./memory-server.ts";
+import type { ServerFile } from "./mirror.ts";
 import { ServerFailed, ServerUnreachable, type ServerVault } from "./protocol.ts";
+import {
+  deleteThere,
+  fullSync,
+  onServer,
+  syncedWorld,
+  unwrap,
+  type World,
+  writeHere,
+  writeThere,
+} from "./single-file-testing.ts";
 import { learnFrom, syncFiles } from "./sync-files.ts";
-
-const AT = new Date(2026, 11, 10, 9, 5);
-
-const unwrap = <T>(result: Result<T, unknown>): T =>
-  result._tag === "Ok" ? result.value : panic("expected Ok", result.error);
-
-/** Syncs in full, and gives what is kept: the sync state, and the versions in memory. */
-const fullSync = async (
-  local: MemoryLocalFolder,
-  remote: ServerVault,
-  { base, reports, unsentConflictCopies }: LocalSyncState,
-  options: Partial<MirrorOptions> = {},
-): Promise<{ readonly state: LocalSyncState; readonly known: KnownFiles }> => {
-  const report = unwrap(
-    await syncMirror({
-      local,
-      remote,
-      base,
-      reports,
-      unsentConflictCopies,
-      now: () => AT,
-      ...options,
-    }),
-  );
-  const { cursor, skipped, modifiedAt } = report;
-  const state = {
-    cursor,
-    base: report.base,
-    skipped,
-    reports: report.reports,
-    unsentConflictCopies: report.unsentConflictCopies,
-    modifiedAt,
-  };
-  return { state, known: report.known };
-};
-
-type World = {
-  readonly local: MemoryLocalFolder;
-  readonly remote: MemoryServerVault;
-  readonly state: LocalSyncState;
-  readonly known: KnownFiles;
-  /** Sets the time the server gives what is written from then on. */
-  readonly setTime: (time: number) => void;
-};
-
-/** A folder and a vault holding `files`, synced in full once. */
-const syncedWorld = async (
-  files: Readonly<Record<string, string>>,
-  options: { readonly caseSensitive?: boolean; readonly limits?: SizeLimits } = {},
-): Promise<World> => {
-  let time = 1000;
-  const remote = createMemoryServerVault({ files }, { now: () => time });
-  const local = createMemoryLocalFolder({}, options);
-  const synced = await fullSync(local, remote, EMPTY_LOCAL_SYNC_STATE, options);
-  return {
-    local,
-    remote,
-    ...synced,
-    setTime: (next) => {
-      time = next;
-    },
-  };
-};
-
-/** Writes `text` at `raw` in the folder, over what is there. */
-const writeHere = async (local: MemoryLocalFolder, raw: string, text: string) =>
-  unwrap(await local.write(notePath(raw), encodeUtf8(text), local.hashOf(notePath(raw))));
 
 /** Where Kushi puts the file at `raw` when it is deleted. */
 const inTrash = (raw: string) => notePath(`.trash/${raw}`);
@@ -89,32 +32,6 @@ const trashHere = async (local: MemoryLocalFolder, raw: string) =>
 /** Renames the file at `from` in the folder. */
 const moveHere = async (local: MemoryLocalFolder, from: string, to: string) =>
   unwrap(await local.rename(notePath(from), notePath(to), local.hashOf(notePath(from)) ?? ""));
-
-/** Deletes the file at `raw` on the server, as another device. */
-const deleteThere = async (remote: MemoryServerVault, raw: string) => {
-  const { version } = unwrap(await remote.read(notePath(raw)));
-  return unwrap(await remote.asDevice("手機").deleteFile(notePath(raw), version));
-};
-
-/** Writes `text` over the file at `raw` on the server, as another device. */
-const writeThere = async (remote: MemoryServerVault, raw: string, text: string) => {
-  const there = unwrap(await remote.read(notePath(raw)));
-  return unwrap(
-    await remote.asDevice("手機").write(notePath(raw), encodeUtf8(text), there.version),
-  );
-};
-
-/** Every file on the server with its text, and every folder. */
-const onServer = async (server: ServerVault): Promise<Record<string, string>> => {
-  const { entries } = unwrap(await server.list());
-  const texts = entries.map(async (entry): Promise<[string, string]> => [
-    entry.path,
-    entry.kind === "folder"
-      ? "(folder)"
-      : unwrap(decodeUtf8(unwrap(await server.read(entry.path)).content)),
-  ]);
-  return Object.fromEntries(await Promise.all(texts));
-};
 
 /** `remote`, failing the test when it is listed: only a full sync lists. */
 const neverListed = (remote: ServerVault): ServerVault => ({
@@ -150,7 +67,7 @@ describe("syncing only the files changed here (單檔同步)", () => {
   test("a file modified leaves the same files and sync state as a full sync", async () => {
     const modified = async () => {
       const world = await syncedWorld({ "a.md": "甲", "工作/b.md": "乙", "c.md": "丙" });
-      world.setTime(2000);
+      world.remote.tick();
       await writeHere(world.local, "工作/b.md", "乙改");
       return world;
     };
@@ -158,7 +75,7 @@ describe("syncing only the files changed here (單檔同步)", () => {
     const full = await modified();
 
     const synced = await syncOnly(one, ["工作/b.md"]);
-    const { state } = await fullSync(full.local, full.remote, full.state);
+    const { state } = await fullSync(full);
 
     expect(synced.rest).toEqual(ok(undefined));
     expect(await onServer(one.remote)).toMatchObject({ "工作/b.md": "乙改" });
@@ -177,14 +94,14 @@ describe("syncing only the files changed here (單檔同步)", () => {
   ) => {
     const changed = async () => {
       const world = await syncedWorld(files);
-      world.setTime(2000);
+      world.remote.tick();
       await change(world.local);
       return world;
     };
     const one = await changed();
     const full = await changed();
     const synced = await syncOnly(one, paths, { deleted });
-    const { state } = await fullSync(full.local, full.remote, full.state);
+    const { state } = await fullSync(full);
     expect(synced.rest).toEqual(ok(undefined));
     expect(await onServer(one.remote)).toEqual(await onServer(full.remote));
     expect(one.local.files()).toEqual(full.local.files());
@@ -406,9 +323,9 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
       then: async (world) => {
         const options = { limits: LIMITS };
         await writeHere(world.local, "a.md", "超過上限的一篇筆記");
-        const after = await fullSync(world.local, world.remote, world.state, options);
+        const after = await fullSync(world, options);
         await writeHere(world.local, "a.md", "短");
-        return { ...world, ...after };
+        return after;
       },
       reason: "leftBefore",
     },
@@ -599,7 +516,7 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
     const synced = await syncOnly(world, ["a.md"], { remote: failing });
     expect(synced.rest).toMatchObject({ error: { reason: "serverFailed" } });
 
-    const { state } = await fullSync(world.local, world.remote, synced.state);
+    const { state } = await fullSync({ ...world, state: synced.state });
     expect(state.base.files["a.md"]).toBe(world.local.hashOf(notePath("a.md")));
     expect(await onServer(world.remote)).toEqual({ "a.md": "甲改" });
   });
@@ -608,12 +525,12 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
 test("a file moved keeps its history, the single-file sync tried first", async () => {
   const world = await syncedWorld({ "a.md": "甲", "c.md": "丙" });
   await writeThere(world.remote, "a.md", "甲改");
-  const after = await fullSync(world.local, world.remote, world.state);
+  const after = await fullSync(world);
   const before = unwrap(await world.remote.history(notePath("a.md")));
   await moveHere(world.local, "a.md", "b.md");
 
   const { state } = await syncOnly({ ...world, ...after }, ["b.md", "a.md"]);
-  await fullSync(world.local, world.remote, state);
+  await fullSync({ ...world, state });
 
   expect(before).toHaveLength(2);
   expect(unwrap(await world.remote.history(notePath("b.md")))).toEqual(before);
@@ -636,7 +553,7 @@ describe("a single-file sync cut short", () => {
 
     expect(synced.rest).toMatchObject({ error: { _tag: "ServerUnreachable" } });
     expect(synced).toMatchObject({ state: world.state, deleted: [], settled: [] });
-    const { state } = await fullSync(world.local, world.remote, synced.state);
+    const { state } = await fullSync({ ...world, state: synced.state });
     expect(Object.keys(state.base.files)).toEqual(["b.md"]);
     expect(world.local.files()).toEqual({ "b.md": "乙", ".trash/a.md": "甲" });
   });
@@ -660,7 +577,7 @@ describe("a single-file sync cut short", () => {
     expect((await syncOnly(world, ["a.md"])).rest).toMatchObject({
       error: { reason: "changedThere" },
     });
-    await fullSync(world.local, world.remote, world.state);
+    await fullSync(world);
     expect(world.local.files()).toEqual({ "a.md": "甲改" });
     expect(await onServer(world.remote)).toEqual({ "a.md": "甲改" });
   });
@@ -676,7 +593,7 @@ describe("a single-file sync cut short", () => {
     expect(synced.rest).toMatchObject({ error: { reason: "changedThere", path: "b.md" } });
     // a.md saved again before the full sync: only this side changed it, so no conflict copy.
     await writeHere(world.local, "a.md", "又改");
-    await fullSync(world.local, world.remote, synced.state);
+    await fullSync({ ...world, state: synced.state });
     const after = {
       "a.md": "又改",
       "b.md": "手機改的",
@@ -762,8 +679,8 @@ test("whatever changed on either side, going by the single files first ends as a
       const full = await setUp();
 
       const single = await syncOnly(one, dirty, { deleted });
-      const ended = await fullSync(one.local, one.remote, single.state);
-      const { state } = await fullSync(full.local, full.remote, full.state);
+      const ended = await fullSync({ ...one, state: single.state });
+      const { state } = await fullSync(full);
 
       // Certain of every file, and nothing else to take in: it did all a full sync does.
       const elsewhere = changes.some(({ where }) => where === "there" || where === "deletedThere");
