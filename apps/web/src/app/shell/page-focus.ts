@@ -1,3 +1,4 @@
+import { useRouter } from "@tanstack/react-router";
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import { inPhoneLayout } from "./phone-layout.ts";
@@ -29,6 +30,27 @@ export const useHeadingFocus = <Heading extends HTMLElement>(): RefObject<Headin
     if (inPhoneLayout()) focusOnPage(heading.current);
   }, []);
   return heading;
+};
+
+/**
+ * In the phone layout, has the top bar (`bar`) let go of the focus as another
+ * page opens: its buttons stay from one note to the next, but the focus goes
+ * to the new page (`useHeadingFocus`). An address only put in place of the
+ * last, as when the note open is renamed, is no other page.
+ */
+export const useTopBarLetsGo = (bar: RefObject<HTMLElement | null>): void => {
+  const { history } = useRouter();
+  useEffect(
+    () =>
+      history.subscribe(({ action }) => {
+        if (action.type === "REPLACE" || !inPhoneLayout()) return;
+        const { activeElement } = document;
+        if (activeElement instanceof HTMLElement && bar.current?.contains(activeElement) === true) {
+          activeElement.blur();
+        }
+      }),
+    [history, bar],
+  );
 };
 
 /** Whether `element` is wholly in view in what it scrolls in. */

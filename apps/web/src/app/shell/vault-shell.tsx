@@ -60,7 +60,7 @@ import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { NoteMenu } from "./note-menu.tsx";
-import { useListFocus } from "./page-focus.ts";
+import { useListFocus, useTopBarLetsGo } from "./page-focus.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
 import {
   BrowseFoldersEntry,
@@ -143,6 +143,8 @@ export const VaultShell = (props: {
   const onListPage = phone && atRoot;
   const listPage = useRef<HTMLDivElement>(null);
   useListFocus(listPage, onListPage, note);
+  const topBar = useRef<HTMLElement>(null);
+  useTopBarLetsGo(topBar);
   const [folderMoved, setFolderMoved] = useState<FolderMoved | undefined>(undefined);
   /** The folder the address names (`/f/…`), which the phone layout has a page for. */
   const atFolder = useFolderAddress(folderMoved);
@@ -339,7 +341,7 @@ export const VaultShell = (props: {
           data-page={phone ? (onListPage ? "list" : onFolderPage ? "folder" : "note") : undefined}
         >
           {/* ⋯ and the sync status keep their places in both layouts, and so their open menus' focus. */}
-          <header className="top-bar" data-immersed={immersed} onFocus={reveal}>
+          <header ref={topBar} className="top-bar" data-immersed={immersed} onFocus={reveal}>
             {phone ? (
               onListPage ? (
                 <VaultMenu vaultName={props.vault.name} actions={actions} />

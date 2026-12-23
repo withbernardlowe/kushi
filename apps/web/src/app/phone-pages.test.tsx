@@ -251,6 +251,16 @@ describe("the focus on a new page", () => {
     await expect.element(row("想法")).toHaveFocus();
   });
 
+  test("goes to the next note's name from the top bar, and on back too", async () => {
+    const { router } = await openVaultOf(["日記/甲.md", "日記/乙.md"], "/n/日記/甲.md");
+    await userEvent.click(page.getByRole("button", { name: "打開日記的選單" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "乙.md" }));
+    await expect.element(noteName("乙")).toHaveFocus();
+    page.getByRole("button", { name: "這篇筆記的選單" }).element().focus();
+    router.history.back();
+    await expect.element(noteName("甲")).toHaveFocus();
+  });
+
   test("is on the list's heading when the note's row is not in view", async () => {
     const { router } = await openVaultOf(MANY, "/n/筆記170號.md");
     await expect.element(noteName("筆記170號")).toBeVisible();
