@@ -136,7 +136,7 @@ const add = async (...titles: readonly string[]) => {
   for (const title of titles) await userEvent.keyboard(`${title}{Enter}`);
 };
 /** The titles on the page, whatever their order. */
-const titlesHere = () => taskTitles().toSorted();
+const titlesHere = () => taskTitles().map(String).toSorted();
 const sorted = (...titles: readonly string[]) => titles.toSorted();
 
 describe.each(["online", "offline"] as const)("%s, two devices changing the tasks", (how) => {

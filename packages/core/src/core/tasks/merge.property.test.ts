@@ -40,7 +40,7 @@ const fieldsOf = (file: TasksFile): readonly string[] => {
       const { id, changes } = asRecord(task);
       return [
         // Said only of a deleted task, and another change may bring it back.
-        ...at(`${String(id)}`, task).filter((field) => !field.endsWith(' "deleted"')),
+        ...at(String(id), task).filter((field) => !field.endsWith(' "deleted"')),
         ...asList(changes).flatMap((change) => {
           const { id: changeId, set } = asRecord(change);
           const where = `${String(id)} ${String(changeId)}`;

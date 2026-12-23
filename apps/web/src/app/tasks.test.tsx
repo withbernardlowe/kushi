@@ -11,6 +11,7 @@ import {
   asksToConfirmLeaving,
   chooseInVaultMenu,
   comeBack,
+  emulateTouchScreen,
   openCommandPalette,
   renderApp,
   showOnPhone,
@@ -18,6 +19,7 @@ import {
   unmountApps,
 } from "./testing.tsx";
 import {
+  finishedTasks,
   storedFile,
   storedIn,
   storedTask,
@@ -49,6 +51,44 @@ const problem = () => document.querySelector("main [role=alert]")?.textContent ?
 
 /** The titles in the tasks file, in its order. */
 const storedTitles = (vault: MemoryVault) => storedFile(vault).tasks.map(({ title }) => title);
+
+/** The row of the task `title`, wherever on the page it is. */
+const rowOf = (title: string) => page.getByRole("listitem").filter({ hasText: title });
+const boxOf = (title: string) => page.getByRole("checkbox", { name: title });
+/** The task's ⋯. */
+const moreOf = (title: string) => rowOf(title).getByRole("button", { name: "這個任務的選單" });
+
+/** Opens the task's ⋯ and chooses `item`. */
+const chooseFor = async (title: string, item: string) => {
+  await userEvent.hover(rowOf(title));
+  await userEvent.click(moreOf(title));
+  await userEvent.click(page.getByRole("menuitem", { name: item }));
+};
+
+const finishedToggle = () => page.getByRole("button", { name: "已完成" });
+
+/** Leaves the task page for a note, and comes back. */
+const leaveAndComeBack = async () => {
+  await userEvent.click(document.querySelector(".note-list-row") ?? panic("no note in the list"));
+  await expect.element(page.getByRole("heading", { name: "任務" })).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("link", { name: "任務" }));
+  await expect.element(input()).toBeVisible();
+};
+
+/** The groups as `[name, number, titles]`. */
+const groupTitles = () =>
+  Array.from(document.querySelectorAll(".task-group:not(.finished-tasks)"), (group) => [
+    group.querySelector(".task-group-name")?.textContent,
+    group.querySelector(".task-group-count")?.textContent,
+    Array.from(group.querySelectorAll(".task-title"), (title) => title.textContent),
+  ]);
+
+/** What the changes of the task `title` in the file set, in order, without the one that made it. */
+const changesOf = (vault: MemoryVault, title: string) =>
+  storedFile(vault)
+    .tasks.find((task) => task.title === title)
+    ?.changes.slice(1)
+    .map(({ set }) => set);
 
 /** Types each title into the input, and Enter. */
 const add = async (...names: readonly string[]) => {
@@ -214,14 +254,242 @@ test("tasks are in the group of their day, in order, each group with the number 
       ],
     ],
   ]);
-  // The state of a task is said, not only drawn.
-  await expect.element(page.getByRole("img", { name: "未完成" }).first()).toBeVisible();
+  await expect.element(page.getByRole("checkbox", { name: "找露營地點" })).not.toBeChecked();
 });
 
 test("a group with nothing in it is not shown", async () => {
   await openApp({ [TASKS]: tasksFileText([storedTask("確認燈光", { day: "2026-12-28" })]) });
   await expect.poll(() => taskGroups().map(([name]) => name)).toEqual(["之後"]);
 });
+
+describe("finishing tasks", () => {
+  const plan = () =>
+    tasksFileText([
+      storedTask("回覆確認信", { day: "2026-12-21" }),
+      storedTask("列打包清單", { day: "2026-12-23" }),
+      storedTask("確認燈光", { day: "2026-12-28" }),
+    ]);
+
+  test("its box finishes a task, which stays where it is, faded, its group's number one less; once more opens it again", async () => {
+    const { vault, clock } = await openApp({ [TASKS]: plan() });
+    await userEvent.click(boxOf("回覆確認信"));
+    await expect.element(boxOf("回覆確認信")).toBeChecked();
+    expect(groupTitles()).toEqual([
+      ["今天", "1", ["回覆確認信", "列打包清單"]],
+      ["之後", "1", ["確認燈光"]],
+    ]);
+    const title = rowOf("回覆確認信").element().querySelector(".task-title");
+    expect(getComputedStyle(title ?? panic("no title")).textDecorationLine).toBe("line-through");
+    // Not in two places at once.
+    await expect.element(finishedToggle()).not.toBeInTheDocument();
+    clock.advance(1000);
+    await expect.poll(() => changesOf(vault, "回覆確認信")).toEqual([{ status: "done" }]);
+
+    await userEvent.click(boxOf("回覆確認信"));
+    await expect.element(boxOf("回覆確認信")).not.toBeChecked();
+    expect(groupTitles()[0]).toEqual(["今天", "2", ["回覆確認信", "列打包清單"]]);
+    clock.advance(1000);
+    await expect
+      .poll(() => changesOf(vault, "回覆確認信"))
+      .toEqual([{ status: "done" }, { status: "open" }]);
+  });
+
+  test("⋯ marks one cancelled, and has 改回未完成 for a cancelled one", async () => {
+    const { vault, clock } = await openApp({ [TASKS]: plan() });
+    await chooseFor("列打包清單", "標成已取消");
+    await expect.element(boxOf("列打包清單，已取消")).toBeChecked();
+    expect(groupTitles()[0]).toEqual(["今天", "1", ["回覆確認信", "列打包清單"]]);
+    await userEvent.click(moreOf("列打包清單"));
+    expect(textsOf(".menu:popover-open .menu-item")).toEqual(["改回未完成"]);
+    await userEvent.click(page.getByRole("menuitem", { name: "改回未完成" }));
+    await expect.element(boxOf("列打包清單")).not.toBeChecked();
+    clock.advance(1000);
+    await expect
+      .poll(() => changesOf(vault, "列打包清單"))
+      .toEqual([{ status: "cancelled" }, { status: "open" }]);
+  });
+
+  test("the box of a cancelled task opens it again too", async () => {
+    await openApp({ [TASKS]: plan() });
+    await chooseFor("列打包清單", "標成已取消");
+    await userEvent.click(boxOf("列打包清單，已取消"));
+    await expect.element(boxOf("列打包清單")).not.toBeChecked();
+  });
+
+  test("⋯ shows only on the row the mouse or the keyboard is on", async () => {
+    await openApp({ [TASKS]: plan() });
+    const shown = (title: string) => getComputedStyle(moreOf(title).element()).opacity;
+    await userEvent.hover(input());
+    await expect.element(boxOf("回覆確認信")).toBeVisible();
+    expect(shown("回覆確認信")).toBe("0");
+    await userEvent.hover(rowOf("回覆確認信"));
+    expect([shown("回覆確認信"), shown("列打包清單")]).toEqual(["1", "0"]);
+    await userEvent.hover(input());
+    await userEvent.click(input());
+    await userEvent.keyboard("{Tab}");
+    await expect.element(boxOf("回覆確認信")).toHaveFocus();
+    expect([shown("回覆確認信"), shown("列打包清單")]).toEqual(["1", "0"]);
+  });
+
+  test("by keyboard alone: Space finishes, and ⋯ cancels, the focus staying on the row", async () => {
+    await openApp({ [TASKS]: plan() });
+    await userEvent.click(input());
+    await userEvent.keyboard("{Tab} ");
+    await expect.element(boxOf("回覆確認信")).toBeChecked();
+    await expect.element(boxOf("回覆確認信")).toHaveFocus();
+    moreOf("回覆確認信").element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: "標成已取消" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(boxOf("回覆確認信，已取消")).toBeChecked();
+    await expect.element(moreOf("回覆確認信")).toHaveFocus();
+  });
+
+  test("they stay in place while the file is read again with another device's changes", async () => {
+    const { vault, clock } = await openApp({ [TASKS]: plan() });
+    await userEvent.click(boxOf("列打包清單"));
+    clock.advance(1000);
+    await expect.poll(() => changesOf(vault, "列打包清單")).toHaveLength(1);
+    // Not written yet when the file is read again.
+    await userEvent.click(boxOf("確認燈光"));
+    vault.writeOutside(
+      TASKS,
+      tasksFileText([...storedFile(vault).tasks, storedTask("別處加的", { day: "2026-12-23" })]),
+    );
+    comeBack();
+    await expect.poll(groupTitles).toEqual([
+      ["今天", "2", ["回覆確認信", "列打包清單", "別處加的"]],
+      ["之後", "0", ["確認燈光"]],
+    ]);
+    await expect.element(boxOf("列打包清單")).toBeChecked();
+    await expect.element(boxOf("確認燈光")).toBeChecked();
+  });
+
+  test("one given another day elsewhere while in place goes to that day's group", async () => {
+    const { vault, clock } = await openApp({ [TASKS]: plan() });
+    await userEvent.click(boxOf("列打包清單"));
+    clock.advance(1000);
+    await expect.poll(() => changesOf(vault, "列打包清單")).toHaveLength(1);
+    const move = (day: string, id: string, more: object = {}) => {
+      const { tasks } = storedFile(vault);
+      const at = new Date(2026, 11, 23, 10, 0, Number(id)).toISOString();
+      const moved = tasks.map((task) =>
+        task.title === "列打包清單"
+          ? { ...task, changes: [...task.changes, { id, at, set: { day, ...more } }] }
+          : task,
+      );
+      vault.writeOutside(TASKS, tasksFileText(moved));
+      comeBack();
+    };
+    move("2026-12-29", "1");
+    await expect.poll(groupTitles).toEqual([
+      ["今天", "1", ["回覆確認信"]],
+      ["之後", "1", ["確認燈光", "列打包清單"]],
+    ]);
+    move("2026-12-22", "2", { status: "open" });
+    await expect.poll(groupTitles).toEqual([
+      ["今天", "2", ["回覆確認信", "列打包清單"]],
+      ["之後", "1", ["確認燈光"]],
+    ]);
+  });
+});
+
+describe("已完成", () => {
+  test("has what was finished once the page is left, not before, and after a reload too", async () => {
+    const { clock, source, vault } = await openApp({
+      [TASKS]: tasksFileText([storedTask("訂旅館"), storedTask("買票"), storedTask("打包")]),
+    });
+    await userEvent.click(boxOf("訂旅館"));
+    clock.advance(60_000);
+    await chooseFor("買票", "標成已取消");
+    await leaveAndComeBack();
+    expect(taskTitles()).toEqual(["打包"]);
+    await expect.element(finishedToggle()).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(finishedToggle());
+    const finished = [
+      ["買票", "今天取消"],
+      ["訂旅館", "今天完成"],
+    ];
+    expect(finishedTasks()).toEqual(finished);
+    await expect.poll(() => changesOf(vault, "買票")).toEqual([{ status: "cancelled" }]);
+    unmountApps();
+    await renderApp("/tasks", source, { clock });
+    await expect.poll(taskTitles).toEqual(["打包"]);
+    await userEvent.click(finishedToggle());
+    expect(finishedTasks()).toEqual(finished);
+    await userEvent.click(finishedToggle());
+    expect(finishedTasks()).toEqual([]);
+  });
+
+  test("says the day each was finished, the last first, not the day it was planned for", async () => {
+    const finished = (title: string, day: string, status: string, at: string) => {
+      const task = storedTask(title, { day });
+      return { ...task, changes: [...task.changes, { id: `${task.id}-f`, at, set: { status } }] };
+    };
+    await openApp({
+      [TASKS]: tasksFileText([
+        finished("寄草稿", "2026-12-28", "done", new Date(2026, 11, 21, 23, 30).toISOString()),
+        finished("借攝影棚", "2026-12-20", "cancelled", new Date(2026, 11, 22, 8).toISOString()),
+      ]),
+    });
+    await userEvent.click(finishedToggle());
+    expect(finishedTasks()).toEqual([
+      ["借攝影棚", "12/22 取消"],
+      ["寄草稿", "12/21 完成"],
+    ]);
+  });
+
+  test("the box there puts a task back in its group, the focus going with it; finished again, it stays there", async () => {
+    const { vault, clock } = await openApp({
+      [TASKS]: tasksFileText([
+        storedTask("確認燈光", { day: "2026-12-28", status: "done" }),
+        storedTask("訂旅館", { status: "cancelled" }),
+      ]),
+    });
+    await userEvent.click(finishedToggle());
+    await userEvent.click(boxOf("確認燈光"));
+    expect(groupTitles()).toEqual([["之後", "1", ["確認燈光"]]]);
+    expect(finishedTasks().map(([title]) => title)).toEqual(["訂旅館"]);
+    await expect.element(boxOf("確認燈光")).toHaveFocus();
+    clock.advance(1000);
+    await expect.poll(() => changesOf(vault, "確認燈光")).toEqual([{ status: "open" }]);
+    await userEvent.keyboard(" ");
+    expect(groupTitles()).toEqual([["之後", "0", ["確認燈光"]]]);
+
+    await chooseFor("訂旅館", "改回未完成");
+    expect(groupTitles()[1]).toEqual(["沒排日期", "1", ["訂旅館"]]);
+    await expect.element(finishedToggle()).not.toBeInTheDocument();
+    await expect.element(boxOf("訂旅館")).toHaveFocus();
+  });
+
+  test("a done task marked cancelled there stays there", async () => {
+    await openApp({ [TASKS]: tasksFileText([storedTask("訂旅館", { status: "done" })]) });
+    await userEvent.click(finishedToggle());
+    await chooseFor("訂旅館", "標成已取消");
+    await expect.poll(finishedTasks).toEqual([["訂旅館", "今天取消"]]);
+    expect(groupTitles()).toEqual([]);
+  });
+});
+
+test.runIf(inChromium)(
+  "for a finger, the box, ⋯ and 已完成 are at least 44px, ⋯ always shown",
+  async () => {
+    await showOnPhone();
+    await emulateTouchScreen();
+    await openApp({
+      [TASKS]: tasksFileText([storedTask("訂旅館"), storedTask("買票", { status: "done" })]),
+    });
+    for (const target of [boxOf("訂旅館"), moreOf("訂旅館"), finishedToggle()]) {
+      await expect.element(target).toBeVisible();
+      const { width, height } = target.element().getBoundingClientRect();
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    }
+    expect(getComputedStyle(moreOf("訂旅館").element()).opacity).toBe("1");
+    await userEvent.click(moreOf("訂旅館"));
+    await userEvent.click(page.getByRole("menuitem", { name: "標成已取消" }));
+    await expect.element(boxOf("訂旅館，已取消")).toBeChecked();
+  },
+);
 
 describe("a file Kushi must not change", () => {
   test("one of a newer version can be looked at, and says to update Kushi", async () => {
@@ -230,6 +498,10 @@ describe("a file Kushi must not change", () => {
     await expect.poll(problem).toMatch(/更新 Kushi/);
     expect(taskTitles()).toEqual(["訂旅館"]);
     await expect.element(input()).not.toBeInTheDocument();
+    // Its state is said, but there is nothing to change it with.
+    await expect.element(page.getByRole("img", { name: "未完成" })).toBeVisible();
+    await expect.element(page.getByRole("checkbox")).not.toBeInTheDocument();
+    await expect.element(moreOf("訂旅館")).not.toBeInTheDocument();
     clock.advance(5000);
     expect(vault.textOf(TASKS)).toBe(text);
   });
@@ -352,7 +624,9 @@ describe("the file changed by something else", () => {
       const create = vi.spyOn(vault, "createNote");
       clock.advance(1000);
       const copy = ".kushi/tasks（Kushi 衝突 12-23 09.00）.json";
-      await expect.element(page.getByText(`這裡的任務另存成「${copy}」`, { exact: false })).toBeVisible();
+      await expect
+        .element(page.getByText(`這裡的任務另存成「${copy}」`, { exact: false }))
+        .toBeVisible();
       expect(storedIn(vault.textOf(copy)).tasks.map(({ title }) => title)).toEqual([
         "本來的",
         "這裡加的",

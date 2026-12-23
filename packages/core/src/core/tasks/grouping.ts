@@ -37,19 +37,28 @@ export const compareNewestFirst = (a: Task, b: Task): number => madeAt(b) - made
 const compareLastFinished = (a: Task, b: Task): number =>
   statusSince(b).getTime() - statusSince(a).getTime();
 
-/** The tasks of `file` in their groups, `today` being the local day; deleted ones are in none. */
-export const groupTasks = (file: TasksFile, today: Day): TaskGroups => {
+/**
+ * The tasks of `file` in their groups, `today` being the local day; deleted
+ * ones are in none. A finished task whose ID is in `inPlace` is not among
+ * the finished yet, but where it would be were it open.
+ */
+export const groupTasks = (
+  file: TasksFile,
+  today: Day,
+  inPlace: ReadonlySet<string> = new Set(),
+): TaskGroups => {
   const kept = file.tasks.filter(({ deleted }) => !deleted);
-  const open = Object.groupBy(
-    kept.filter(({ status }) => status === "open"),
+  const isFinished = ({ id, status }: Task) => status !== "open" && !inPlace.has(id);
+  const byDay = Object.groupBy(
+    kept.filter((task) => !isFinished(task)),
     (task) => dayGroupOf(task, today),
   );
   return {
-    today: (open.today ?? []).toSorted(compareByDay),
-    later: (open.later ?? []).toSorted(compareByDay),
+    today: (byDay.today ?? []).toSorted(compareByDay),
+    later: (byDay.later ?? []).toSorted(compareByDay),
     // Turned round first: of two made at one moment, the later one in the file is the newer.
-    undated: (open.undated ?? []).toReversed().toSorted(compareNewestFirst),
-    finished: kept.filter(({ status }) => status !== "open").toSorted(compareLastFinished),
+    undated: (byDay.undated ?? []).toReversed().toSorted(compareNewestFirst),
+    finished: kept.filter(isFinished).toSorted(compareLastFinished),
   };
 };
 

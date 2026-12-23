@@ -64,18 +64,26 @@ const openDevice = async (
   const memory = createMemoryServerVault({
     files: text === undefined ? { "a.md": "" } : { "a.md": "", [TASKS]: text },
   });
-  const state = {
-    reachable: true,
+  const state: {
+    reachable: boolean;
     /** Whether the answer to the next write is lost once the server took it. */
-    loseNextAnswer: false,
+    loseNextAnswer: boolean;
     /** Done once, before the server takes the file with what both devices added (打包 and 買票). */
-    beforeMerged: undefined as (() => Promise<unknown>) | undefined,
+    beforeMerged: (() => Promise<unknown>) | undefined;
     /** Done once, after the server read a file and before this device has it. */
-    afterRead: undefined as (() => Promise<unknown>) | undefined,
+    afterRead: (() => Promise<unknown>) | undefined;
     /** Every write is refused, as if another device were always first. */
+    alwaysChanged: boolean;
+    writes: number;
+    readonly reads: string[];
+  } = {
+    reachable: true,
+    loseNextAnswer: false,
+    beforeMerged: undefined,
+    afterRead: undefined,
     alwaysChanged: false,
     writes: 0,
-    reads: [] as string[],
+    reads: [],
   };
   const refused = () => err(new ServerUnreachable("offline"));
   const guarded =
@@ -108,8 +116,8 @@ const openDevice = async (
     }),
     readMany: guarded(memory.readMany),
     write: guarded(async (...args) => {
-      const text = new TextDecoder().decode(args[1]);
-      if (text.includes("打包") && text.includes("買票")) {
+      const sent = new TextDecoder().decode(args[1]);
+      if (sent.includes("打包") && sent.includes("買票")) {
         const act = state.beforeMerged;
         state.beforeMerged = undefined;
         await act?.();
