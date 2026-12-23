@@ -399,8 +399,10 @@
 }
 
 .note-name {
-  /* paragraph-gap is in em, so it grows with the name as it does in the mock-up. */
-  margin: 0 0 var(--paragraph-gap);
+  /* paragraph-gap is in em, so it grows with the name as it does in the mock-up;
+     in whole pixels, so the note's text starts on one, as its rows do. */
+  /* allow-px: the step it is rounded to, not a distance */
+  margin: 0 0 round(var(--paragraph-gap), 1px);
   font: var(--note-name);
   color: var(--ink);
   overflow-wrap: break-word;
