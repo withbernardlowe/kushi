@@ -4,11 +4,27 @@
 import { clientRequest } from "./client-request.ts";
 import { problemMarker } from "./problem-marker.ts";
 import { serverRequest } from "./server-request.ts";
+import {
+  folderLook,
+  idleSyncs,
+  sync,
+  syncFile,
+  syncResumed,
+  syncStalled,
+  syncStarted,
+} from "./sync.ts";
 import { uncaughtException } from "./uncaught-exception.ts";
 
 export const KINDS = {
   ClientRequest: clientRequest,
   ProblemMarker: problemMarker,
   ServerRequest: serverRequest,
+  SyncStarted: syncStarted,
+  Sync: sync,
+  IdleSyncs: idleSyncs,
+  SyncStalled: syncStalled,
+  SyncResumed: syncResumed,
+  SyncFile: syncFile,
+  FolderLook: folderLook,
   UncaughtException: uncaughtException,
 };

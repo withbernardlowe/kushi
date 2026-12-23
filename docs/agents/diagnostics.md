@@ -51,6 +51,18 @@ pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 - `f-…`、`d-…` 是檔案和目錄的代號，同一個檔案在每台裝置和伺服器上都相同。事件裡沒有檔名；需要知道是哪個檔案時問使用者，見下面。
 - 不是正式版的事件會多一欄 `environment`。
 
+### 同步
+
+本機副本的同步，種類和欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/sync.ts`：
+
+- `Sync`：一次同步結束。`scope` 是完整同步（`full`）、只送 Kushi 改的檔案（`files`）或只收伺服器推來的（`received`）；`triggers` 是觸發原因，可能不只一個；`steps` 是每一步的耗時，其中 `lock` 是等別的同步或別的分頁。`pausedMs` 是電腦睡著或分頁被瀏覽器暫停的時間，算在 `durationMs` 裡。
+- `SyncStarted`：同步開始。有它、卻沒有同一個操作 ID 的 `Sync`，表示那次同步沒有結束（關掉分頁，或還在跑）。它在完整同步發現有事要做，或任何同步超過 1 秒時才記，`agoMs` 是那時已經開始多久。
+- `SyncStalled`：超過 30 秒沒有進展，`step` 是停在哪一步；`SyncResumed` 是之後又動了。睡眠和暫停的時間不算。
+- `outcome=needsFullSync`：單檔同步沒把握，後面接著一次完整同步，兩筆都有 `fullSyncReason`。
+- `IdleSyncs`：沒有任何變更的連續同步併成一筆，每種 `scope` 各自併，最多併 10 分鐘。這些同步沒有自己的 `Sync`。
+- `SyncFile`：個別檔案失敗、超過 5 秒，或剛開始被留著不同步（`action=leave`）。其他檔案只在 `Sync` 的總數裡。同步中讀寫檔案的 `ClientRequest` 也只在失敗或超過 5 秒時才有，伺服器的 `ServerRequest` 則每個請求都有。
+- `FolderLook`：定期檢查目錄，只在發現變更或超過 1 秒時才記。
+
 ### 代號是哪個檔案
 
 代號只有使用者的 Kushi 換得回來。先想需不需要知道：同一個代號反覆出錯、副檔名和大小，通常不用檔名就看得出來。需要時把完整的代號給使用者，請他這樣找：

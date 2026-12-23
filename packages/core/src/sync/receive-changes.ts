@@ -15,6 +15,7 @@ import { type ExcludedPaths, IGNORE_FILE_PATH } from "./excluded-paths.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import type { LocalSyncState } from "./local-state.ts";
 import { type MirrorBase, type MirrorError, nfc, type ServerFile, toPath } from "./mirror.ts";
+import { noSyncRun, type SyncRun } from "./sync-log.ts";
 import { isSent, type SentChanges } from "./sent-changes.ts";
 import type {
   ChangeEvent,
@@ -47,6 +48,8 @@ export type ReceiveOptions = {
   readonly changes: Changes;
   /** What this device sent and `state` does not hold: a push of it is not another device's change. */
   readonly sent?: SentChanges;
+  /** Told how the sync goes, for the Diagnostic Log. The caller started it, and ends it. */
+  readonly run?: SyncRun;
 };
 
 /** What was taken in, whether that is every change or not. */
@@ -109,7 +112,9 @@ const doubtAbout = (
  * The state's cursor stays, as in `syncFiles`.
  */
 export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesReceived> => {
-  const { local, remote, known, changes } = options;
+  const { known, changes, run = noSyncRun } = options;
+  const local = run.folder(options.local);
+  const remote = run.server(options.remote);
   let state = options.state;
   const received = new Set<NotePath>();
   const ended = (rest: ChangesReceived["rest"]): ChangesReceived => ({
@@ -118,6 +123,8 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     rest,
   });
 
+  run.step("compare");
+  run.found(changes.changes.length);
   if (state.cursor === undefined) return ended(err(new NeedsFullSync("neverSynced")));
   for (const change of changes.changes) {
     if (fileIn(change, state.base) !== undefined) continue;
@@ -248,14 +255,20 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     return ok(undefined);
   };
 
+  run.step("transfer");
   for (const change of changes.changes) {
     const file = fileIn(change, state.base);
     const path = file === undefined ? undefined : toPath(nfc(file.path));
-    if (file === undefined || path === undefined) continue;
+    if (file === undefined || path === undefined) {
+      run.fileDone();
+      continue;
+    }
     const taken = await take(change, file, path);
     if (taken._tag === "Err") return ended(taken);
+    run.fileDone();
   }
 
+  run.step("reports");
   if (received.size > 0) state = await withReportsSent(remote, state);
   return ended(ok(undefined));
 };
