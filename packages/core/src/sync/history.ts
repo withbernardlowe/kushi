@@ -6,7 +6,12 @@ import { taskStorePath } from "../core/tasks/task-store-path.ts";
 /** How long a history version takes writes from the same device before a new one starts. */
 export const HISTORY_STEP_MS = 10 * 60 * 1000;
 
-/** How long a history version of the task store (任務庫) takes writes, whichever device makes them. */
+/**
+ * How long a history version of the task store (任務庫) takes writes,
+ * whichever device makes them. A day is 24 hours from the version's start,
+ * not a date: the server knows no time zone, and with UTC dates one day where
+ * the user is could hold two versions.
+ */
 const TASK_STORE_STEP_MS = 24 * 60 * 60 * 1000;
 
 /** How long an attachment's old versions, and a deleted file in the trash, are kept. */

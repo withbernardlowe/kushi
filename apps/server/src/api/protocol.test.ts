@@ -4,7 +4,7 @@
 // attachments stored in R2 once per content.
 import { exports as worker, env } from "cloudflare:workers";
 import { createExecutionContext, runInDurableObject } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { taskStorePath } from "@kushi/core/core/tasks/task-store-path.ts";
@@ -621,6 +621,29 @@ describe("the task store (任務庫)", () => {
 
       expect(must(await client(vault).read(store)).content).toEqual(content);
       expect(await inR2(content)).toBe(true);
+    }
+  });
+
+  test("writing it forgets its versions from 30 days ago, though nobody looks at its history", async () => {
+    const vault = env.VAULT.get(env.VAULT.idFromName(crypto.randomUUID()));
+    // Read past the interface: asking for the history forgets old versions by itself.
+    const kept = async () =>
+      runInDurableObject(vault, (_vault, { storage: { sql } }) =>
+        sql
+          .exec<{ text: string }>("SELECT text FROM history ORDER BY seq")
+          .toArray()
+          .map((row) => row.text),
+      );
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      let { version } = must(await vault.create(store, encodeUtf8("第 0 天")));
+      for (const days of [20, 40]) {
+        vi.setSystemTime(Date.now() + 20 * 24 * 60 * 60 * 1000);
+        ({ version } = must(await vault.write(store, encodeUtf8(`第 ${days} 天`), version)));
+      }
+      expect(await kept()).toEqual(["第 20 天", "第 40 天"]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

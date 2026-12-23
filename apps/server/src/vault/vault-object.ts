@@ -489,6 +489,11 @@ export class VaultObject extends DurableObject {
         hash,
         text,
       );
+      // `purge` runs when someone looks at the past. The task store gets a
+      // version a day whether or not anyone does, so it forgets here too.
+      if (path === taskStorePath) {
+        this.sql.exec("DELETE FROM history WHERE path = ? AND saved_at < ?", path, keptSince(now));
+      }
     } else {
       this.sql.exec(
         "UPDATE history SET saved_at = ?, hash = ?, text = ? WHERE seq = ?",
