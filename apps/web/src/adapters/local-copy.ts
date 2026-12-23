@@ -575,6 +575,12 @@ export const localCopyAdapter = (
       return yield* fail(rest.error);
     });
 
+  /** Notes that the folder is in line with the server as of now (上次同步). */
+  const syncedNow = () => {
+    lastSynced = now();
+    options.synced?.(lastSynced);
+  };
+
   /** Settles once the received file being written into the folder now is there. */
   let receiving: Promise<void> | undefined;
   /** The changes Kushi is making to files in the folder now. */
@@ -633,14 +639,20 @@ export const localCopyAdapter = (
       known,
       changes,
     });
-    if (paths.length === 0) return rest._tag === "Ok";
+    if (paths.length === 0) {
+      // Passed over, they show the folder in line with the server, unless a full sync is owed.
+      if (rest._tag === "Ok" && !fullOwed) {
+        syncedNow();
+        notify();
+      }
+      return rest._tag === "Ok";
+    }
     const written = await writeSyncState(folder, next);
     if (written._tag === "Ok") {
       state = Promise.resolve(ok(next));
       lastSync = { ...next, hashes: await whole.rehash(paths) };
       leftSynced(next.base, paths);
-      lastSynced = now();
-      options.synced?.(lastSynced);
+      syncedNow();
       notify();
     }
     // In the folder all the same when the state could not be kept: a full sync finds them alike.
@@ -698,8 +710,7 @@ export const localCopyAdapter = (
     transfer = undefined;
     if (synced._tag === "Ok") {
       online = true;
-      lastSynced = now();
-      options.synced?.(lastSynced);
+      syncedNow();
     }
     if (synced._tag === "Ok" && synced.value !== "alone") {
       downloading = false;

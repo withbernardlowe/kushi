@@ -1021,7 +1021,11 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
   };
 
   /** A watched Local Copy in `folder`, synced, with the paths its screen is told of. */
-  const openTab = async (folder: FileSystemDirectoryHandle, server: ServerVault): Promise<Tab> => {
+  const openTab = async (
+    folder: FileSystemDirectoryHandle,
+    server: ServerVault,
+    options: Partial<LocalCopyOptions> = {},
+  ): Promise<Tab> => {
     const events = new EventTarget();
     const copy = localCopyAdapter({
       name: "日記本",
@@ -1034,6 +1038,7 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       retryEvery: 60_000,
       lookEvery: 60_000,
       events,
+      ...options,
     });
     const told: string[] = [];
     copy.capabilities.watch?.((path) => told.push(path));
@@ -1189,6 +1194,24 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     expect(fullSyncs() - before).toBe(0);
     expect(other.told).toEqual(["a.md"]);
     expect(tab.told).toEqual([]);
+  });
+
+  test("a save another tab sent counts as synced here too (上次同步)", async () => {
+    const { server } = pushingServer({ "a.md": "甲" });
+    const folder = await newFolder();
+    const tab = await openTab(folder, server);
+    let time = new Date(2026, 11, 10, 9, 0);
+    const told: Date[] = [];
+    const other = await openTab(folder, server, {
+      now: () => time,
+      synced: (at) => told.push(at),
+    });
+    time = new Date(2026, 11, 10, 9, 30);
+
+    await save(tab, "a.md", "甲改");
+
+    await expect.poll(() => other.vault.remote.lastSynced()).toEqual(time);
+    expect(told.at(-1)).toEqual(time);
   });
 
   test("a save in another tab that this one's own sync comes upon first is shown all the same", async () => {
