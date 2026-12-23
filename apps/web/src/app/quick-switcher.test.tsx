@@ -140,6 +140,52 @@ describe("搜尋 in the sidebar", () => {
   });
 });
 
+describe("how it is laid out", () => {
+  const boxOf = (element: Element) => element.getBoundingClientRect();
+  /** Where the text of an element starts, from the window's left edge. */
+  const textStart = (element: Element) => {
+    const style = getComputedStyle(element);
+    return (
+      boxOf(element).left +
+      Number.parseFloat(style.borderInlineStartWidth) +
+      Number.parseFloat(style.paddingInlineStart)
+    );
+  };
+  const options = () => Array.from(document.querySelectorAll("dialog[open] [role=option]"));
+
+  test("what is typed starts where the rows' text does, in a 48px box with no outline", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    const input = searchBox().element();
+    const style = getComputedStyle(input);
+    expect(boxOf(input).height).toBe(48);
+    expect(style.fontSize).toBe("16px");
+    expect(style.outlineStyle).toBe("none");
+    expect(style.borderStyle).toBe("none");
+    const name = document.querySelector("dialog[open] .quick-switcher-name") ?? panic("no row");
+    expect(textStart(input)).toBeCloseTo(boxOf(name).left, 0);
+  });
+
+  test("each row is 32px high, the one creating a note too", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await userEvent.keyboard("會議");
+    await expect.poll(() => options().length).toBe(2);
+    expect(options().map((option) => boxOf(option).height)).toEqual([32, 32]);
+  });
+
+  test("its top edge stays where it is as typing shortens the list", async () => {
+    await renderApp("/", ready(notes()));
+    await openSwitcher();
+    await expect.poll(() => options().length).toBe(5);
+    const { top, height } = boxOf(switcher().element());
+    await userEvent.keyboard("會議");
+    await expect.poll(() => options().length).toBe(2);
+    expect(boxOf(switcher().element()).top).toBe(top);
+    expect(boxOf(switcher().element()).height).toBeLessThan(height);
+  });
+});
+
 describe("closing it without opening a note", () => {
   test("Esc closes it, the focus and the caret back where they were", async () => {
     const { router } = await renderApp("/n/想法.md", ready(notes()));

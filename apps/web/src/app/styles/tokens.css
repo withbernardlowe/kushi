@@ -7,6 +7,7 @@
   --paper-sunk: #e5e3de;
   --paper-raised: #f4f3f1;
   --label: #dbd9d5;
+  --label-raised: #dbd9d5;
   --code-bg: #e4e2de;
   --image-bg: #dbd9d5;
   --ink: #363431;
@@ -31,7 +32,7 @@
   --warn-soft: #f6ead2;
   --danger: #a3332a;
   --danger-soft: #f6dfdb;
-  --scrim: rgba(43, 42, 39, 0.32);
+  --scrim: rgba(43, 42, 39, 0.18);
   --shadow-popover: 0 6px 18px rgba(43, 42, 39, 0.14);
   --shadow-dialog: 0 16px 40px rgba(43, 42, 39, 0.18);
 }
@@ -42,6 +43,7 @@
   --paper-sunk: #202020;
   --paper-raised: #2c2c2c;
   --label: #303030;
+  --label-raised: #3d3d3d;
   --code-bg: #2c2c2c;
   --image-bg: #303030;
   --ink: #d1d1d1;
@@ -66,7 +68,7 @@
   --warn-soft: #33291a;
   --danger: #ef8f83;
   --danger-soft: #3a2220;
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.4);
   --shadow-popover: 0 6px 18px rgba(0, 0, 0, 0.25);
   --shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.5);
 }
@@ -78,6 +80,7 @@
     --paper-sunk: #202020;
     --paper-raised: #2c2c2c;
     --label: #303030;
+    --label-raised: #3d3d3d;
     --code-bg: #2c2c2c;
     --image-bg: #303030;
     --ink: #d1d1d1;
@@ -102,7 +105,7 @@
     --warn-soft: #33291a;
     --danger: #ef8f83;
     --danger-soft: #3a2220;
-    --scrim: rgba(0, 0, 0, 0.55);
+    --scrim: rgba(0, 0, 0, 0.4);
     --shadow-popover: 0 6px 18px rgba(0, 0, 0, 0.25);
     --shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.5);
   }

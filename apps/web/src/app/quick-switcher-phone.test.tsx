@@ -44,6 +44,13 @@ describe("search in the phone layout", () => {
     expect(boxOf(cancel().element()).left).toBeGreaterThan(boxOf(searchBox().element()).right);
   });
 
+  test("its box keeps its outline, and its ring while it has the focus", async () => {
+    await openSearch();
+    const style = getComputedStyle(searchBox().element());
+    expect(style.borderStyle).toBe("solid");
+    expect(style.outlineStyle).toBe("solid");
+  });
+
   test("each row has its folder under the name", async () => {
     await openSearch();
     await userEvent.keyboard("清單");
