@@ -125,3 +125,15 @@ test("a file of the same size is read again once its modification time changed",
 
   expect(await hashAt(folder, "a.md")).toBe(sha256Hex(encodeUtf8("new")));
 });
+
+test("a listing tells how many files it had to read, for the Diagnostic Log", async () => {
+  const { root, folder } = await folderWith({ "a.md": "one", "b.md": "two" });
+  expect(folder.lastListing?.()).toBeUndefined();
+
+  await folder.list();
+  expect(folder.lastListing?.()).toEqual({ files: 2, hashed: 2 });
+
+  await writeFile(join(root, "b.md"), "three");
+  await folder.list();
+  expect(folder.lastListing?.()).toEqual({ files: 2, hashed: 1 });
+});

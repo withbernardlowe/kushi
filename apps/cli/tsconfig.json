@@ -7,6 +7,6 @@
     "outDir": "../../node_modules/.cache/tsc/cli",
     "tsBuildInfoFile": "../../node_modules/.cache/tsc/cli.tsbuildinfo"
   },
-  "include": ["src"],
+  "include": ["src", "build.ts"],
   "references": [{ "path": "../../packages/core" }]
 }
