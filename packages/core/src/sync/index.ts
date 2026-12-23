@@ -28,6 +28,7 @@ export {
   DEFAULT_IGNORE_TEXT,
   type EntryKind,
   type ExcludedPaths,
+  excludedPathsIn,
   IGNORE_FILE_PATH,
   LOCAL_STATE_FOLDER,
   parseExcludedPaths,

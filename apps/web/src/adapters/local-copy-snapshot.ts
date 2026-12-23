@@ -3,20 +3,39 @@
 // program. "As the last sync left it" is kept up to date one path at a time,
 // so what is synced elsewhere (in another tab) is not taken for such a
 // change, and another file changed meanwhile is not missed.
-import type { LocalFolder, MirrorBase } from "@kushi/core/sync/index.ts";
+import { isInTrash } from "@kushi/core/core/vault/index.ts";
+import {
+  excludedPathsIn,
+  IGNORE_FILE_PATH,
+  type LocalFolder,
+  type MirrorBase,
+} from "@kushi/core/sync/index.ts";
 
-/** Each path in the folder (NFC): a file's content hash, or `FOLDER`. */
+/**
+ * Each path in the folder (NFC), but for a `.trash/` the rules exclude: a
+ * file's content hash, or `FOLDER`.
+ */
 export type FolderSnapshot = ReadonlyMap<string, string>;
 
 /** What a folder has for a hash: a value no hash can be. */
 const FOLDER = "(a folder)";
 
-/** The folder as it is now; undefined when it cannot be listed. */
+/**
+ * The folder as it is now; undefined when it cannot be listed. What the
+ * rules exclude in `.trash/` is left out: a file Kushi deleted, here or in
+ * another tab, is found there, and is no change to sync.
+ */
 export const snapshotOf = async (local: LocalFolder): Promise<FolderSnapshot | undefined> => {
   const listed = await local.list();
   if (listed._tag === "Err") return undefined;
+  const ignore = listed.value.find((entry) => entry.path === IGNORE_FILE_PATH);
+  const read = ignore === undefined ? undefined : await local.read(ignore.path);
+  if (read?._tag === "Err") return undefined;
+  const rules = excludedPathsIn(read?.value);
   return new Map(
-    listed.value.map((entry) => [entry.path, entry.kind === "file" ? entry.hash : FOLDER]),
+    listed.value
+      .filter(({ path, kind }) => !isInTrash(path) || !rules.isExcluded(path, kind))
+      .map((entry) => [entry.path, entry.kind === "file" ? entry.hash : FOLDER]),
   );
 };
 
