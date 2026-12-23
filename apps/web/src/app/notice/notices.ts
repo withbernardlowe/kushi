@@ -7,7 +7,7 @@ export type NoticeAction = { readonly label: string; readonly run: () => void };
 
 /**
  * A notice (Notice in docs/design-system.md). `info` goes by itself after a
- * few seconds and does not show while immersed; `warn` and `danger` stay,
+ * few seconds (longer with `actions`) and does not show while immersed; `warn` and `danger` stay,
  * immersed or not, until what they report is dealt with, and the code that
  * showed them takes them away.
  */
@@ -32,6 +32,9 @@ export type Notice = {
 /** How long an `info` notice stays. */
 export const NOTICE_SHOWN_MS = 6000;
 
+/** How long one with `actions` stays: long enough to be read and reached with Tab. */
+export const NOTICE_WITH_ACTIONS_SHOWN_MS = 20_000;
+
 /** The notices on screen, in the order they came. */
 export type Notices = {
   readonly show: (notice: Notice) => void;
@@ -39,9 +42,12 @@ export type Notices = {
   readonly list: () => readonly Notice[];
   /**
    * While held (immersed), `info` notices are not shown, and the few seconds
-   * of one that came meanwhile only start once the hold ends.
+   * of one that came meanwhile only start once the hold ends. One with
+   * `actions` that was showing already has its time again then, too.
    */
   readonly hold: (held: boolean) => void;
+  /** While `inUse`, the mouse on it or the focus in it, a notice does not go by itself; its time starts again after. */
+  readonly use: (key: string, inUse: boolean) => void;
   /** Calls `listener` whenever the list changes. Returns a function that unsubscribes. */
   readonly subscribe: (listener: () => void) => () => void;
 };
@@ -50,25 +56,32 @@ export const createNotices = (clock: Clock): Notices => {
   let list: readonly Notice[] = [];
   const timers = new Map<string, () => void>();
   const listeners = new Set<() => void>();
+  const used = new Set<string>();
   let held = false;
   const set = (next: readonly Notice[]) => {
     list = next;
     for (const listener of listeners) listener();
   };
-  const dismiss = (key: string) => {
+  const stopTimer = (key: string) => {
     timers.get(key)?.();
     timers.delete(key);
+  };
+  const dismiss = (key: string) => {
+    stopTimer(key);
+    used.delete(key);
     if (list.some((notice) => notice.key === key)) {
       set(list.filter((notice) => notice.key !== key));
     }
   };
   /** Starts the few seconds of every `info` notice not yet counting down. */
   const startTimers = () => {
-    for (const { key, tone } of list) {
-      if (tone === "info" && !timers.has(key)) {
+    for (const { key, tone, actions } of list) {
+      if (tone === "info" && !timers.has(key) && !used.has(key)) {
         timers.set(
           key,
-          clock.after(NOTICE_SHOWN_MS, () => dismiss(key)),
+          clock.after(actions === undefined ? NOTICE_SHOWN_MS : NOTICE_WITH_ACTIONS_SHOWN_MS, () =>
+            dismiss(key),
+          ),
         );
       }
     }
@@ -83,7 +96,19 @@ export const createNotices = (clock: Clock): Notices => {
     list: () => list,
     hold: (now) => {
       held = now;
-      if (!held) startTimers();
+      if (!held) {
+        startTimers();
+        return;
+      }
+      // Hidden now, and so in use no more.
+      used.clear();
+      for (const { key, actions } of list) if (actions !== undefined) stopTimer(key);
+    },
+    use: (key, inUse) => {
+      if (inUse) {
+        used.add(key);
+        stopTimer(key);
+      } else if (used.delete(key) && !held) startTimers();
     },
     subscribe: (listener) => {
       listeners.add(listener);

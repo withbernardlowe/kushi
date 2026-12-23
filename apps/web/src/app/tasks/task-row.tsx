@@ -14,6 +14,7 @@ export const TaskRow = (props: {
   readonly today: Day;
   /** Absent while tasks cannot be changed. */
   readonly onSetStatus: SetStatus | undefined;
+  readonly onDelete: (task: Task) => void;
   readonly titles: TitleEditing;
   /** What the row says in place of the task's day. */
   readonly insteadOfDate?: ReactNode;
@@ -25,7 +26,9 @@ export const TaskRow = (props: {
       <TaskCheck task={task} onSetStatus={onSetStatus} />
       <TaskTitle task={task} editable={onSetStatus !== undefined} titles={props.titles} />
       {props.insteadOfDate ?? <TaskDate task={task} today={today} />}
-      {onSetStatus !== undefined && <TaskMenu task={task} onSetStatus={onSetStatus} />}
+      {onSetStatus !== undefined && (
+        <TaskMenu task={task} onSetStatus={onSetStatus} onDelete={() => props.onDelete(task)} />
+      )}
     </li>
   );
 };

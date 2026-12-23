@@ -6,6 +6,7 @@ import { type ActionItem, ItemsMenuButton } from "../shell/menu-button.tsx";
 export const TaskMenu = (props: {
   readonly task: Task;
   readonly onSetStatus: (status: TaskStatus) => void;
+  readonly onDelete: () => void;
 }) => {
   const { task, onSetStatus } = props;
   const status: ActionItem =
@@ -18,7 +19,7 @@ export const TaskMenu = (props: {
       label="這個任務的選單"
       sheetLabel="這個任務的選單"
       sheetTitle={task.title}
-      groups={[[status]]}
+      groups={[[status], [{ label: "刪除", danger: true, run: props.onDelete }]]}
     >
       <MoreIcon />
     </ItemsMenuButton>

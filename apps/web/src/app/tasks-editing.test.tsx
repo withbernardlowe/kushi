@@ -4,12 +4,22 @@ import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { inChromium } from "../editor/view/testing.ts";
-import { comeBack, renderApp, unmountApps } from "./testing.tsx";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import {
+  comeBack,
+  emulateTouchScreen,
+  renderApp,
+  showOnPhone,
+  textsOf,
+  unmountApps,
+} from "./testing.tsx";
 import {
   storedFile,
   storedTask,
   type StoredTask,
   tasksFileText,
+  taskGroups,
+  finishedTasks,
   taskTitles,
 } from "./tasks/testing.ts";
 import { compose } from "./typing-testing.ts";
@@ -255,5 +265,141 @@ describe("editing a title", () => {
       await userEvent.keyboard("{Escape}");
       await expect.element(box()).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("deleting a task", () => {
+  const rowOf = (title: string) => page.getByRole("listitem").filter({ hasText: title });
+  const moreOf = (title: string) => rowOf(title).getByRole("button", { name: "這個任務的選單" });
+  const checkOf = (title: string) => page.getByRole("checkbox", { name: title });
+  const undo = () => page.getByRole("button", { name: "復原" });
+  const notices = () => textsOf(".notice-text");
+
+  const remove = async (title: string) => {
+    await userEvent.hover(rowOf(title));
+    await userEvent.click(moreOf(title));
+    await userEvent.click(page.getByRole("menuitem", { name: "刪除" }));
+  };
+
+  test("⋯ has 刪除 last, apart, which asks nothing: the task is gone from the page and stays in the file", async () => {
+    const { vault, clock } = await openTasks(...plan());
+    await userEvent.hover(rowOf("列打包清單"));
+    await userEvent.click(moreOf("列打包清單"));
+    expect(
+      Array.from(document.querySelectorAll(".menu:popover-open [role=menu] > *"), (item) =>
+        item.matches("hr") ? "—" : item.textContent,
+      ),
+    ).toEqual(["標成已取消", "—", "刪除"]);
+    await userEvent.click(page.getByRole("menuitem", { name: "刪除" }));
+    expect(taskTitles()).toEqual(["回覆確認信", "確認燈光"]);
+    expect(taskGroups()[0]?.[1]).toBe("1");
+    expect(notices()).toEqual(["已刪除「列打包清單」"]);
+    clock.advance(1000);
+    await expect.poll(() => changesOf(vault, "列打包清單")).toEqual([{ deleted: true }]);
+  });
+
+  test("復原 puts it back as it was, as one more change, and its notice goes", async () => {
+    const { vault, clock } = await openTasks(...plan());
+    const before = taskGroups();
+    await remove("列打包清單");
+    await userEvent.click(undo());
+    expect(taskGroups()).toEqual(before);
+    expect(notices()).toEqual([]);
+    clock.advance(1000);
+    await expect
+      .poll(() => changesOf(vault, "列打包清單"))
+      .toEqual([{ deleted: true }, { deleted: false }]);
+    expect(storedFile(vault).tasks[1]).toMatchObject({
+      title: "列打包清單",
+      day: "2026-12-23",
+      status: "open",
+    });
+  });
+
+  test("a finished one goes back where it was: in place, or in 已完成", async () => {
+    await openTasks(...plan(), storedTask("借攝影棚", { status: "cancelled" }));
+    await userEvent.click(checkOf("列打包清單"));
+    await remove("列打包清單");
+    await userEvent.click(undo());
+    expect(taskTitles()).toEqual(["回覆確認信", "列打包清單", "確認燈光"]);
+    await expect.element(checkOf("列打包清單")).toBeChecked();
+
+    await userEvent.click(page.getByRole("button", { name: "已完成" }));
+    const finished = finishedTasks();
+    await remove("借攝影棚");
+    expect(finishedTasks()).toEqual([]);
+    await userEvent.click(undo());
+    expect(finishedTasks()).toEqual(finished);
+  });
+
+  test("復原 still works after another deletion, each on its own, and after leaving the page", async () => {
+    const { vault, clock, router } = await openTasks(...plan());
+    await remove("列打包清單");
+    await remove("確認燈光");
+    expect(notices()).toEqual(["已刪除「列打包清單」", "已刪除「確認燈光」"]);
+    await userEvent.click(document.querySelector(".note-list-row") ?? panic("no note in the list"));
+    await expect.element(input()).not.toBeInTheDocument();
+    await userEvent.click(undo().first());
+    expect(notices()).toEqual(["已刪除「確認燈光」"]);
+    await router.navigate({ to: "/tasks" });
+    await expect.poll(taskTitles).toEqual(["回覆確認信", "列打包清單"]);
+    await userEvent.click(undo());
+    expect(taskTitles()).toEqual(["回覆確認信", "列打包清單", "確認燈光"]);
+    clock.advance(1000);
+    await expect
+      .poll(() => changesOf(vault, "確認燈光"))
+      .toEqual([{ deleted: true }, { deleted: false }]);
+  });
+
+  test("shows although something was typed on the page just before", async () => {
+    await openTasks(...plan());
+    await userEvent.click(titleOf("列打包清單"));
+    await retype("列清單{Enter}");
+    moreOf("列清單").element().focus();
+    await userEvent.keyboard("{Enter}{End}{Enter}");
+    await expect.element(undo()).toBeVisible();
+  });
+
+  test("by keyboard alone: the focus goes to the next task, Tab reaches 復原, and the focus goes back to the task", async () => {
+    await openTasks(...plan());
+    moreOf("列打包清單").element().focus();
+    await userEvent.keyboard("{Enter}{End}{Enter}");
+    await expect.element(checkOf("確認燈光")).toHaveFocus();
+    await userEvent.keyboard("{Tab}{Tab}{Tab}");
+    await expect.element(undo()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(checkOf("列打包清單")).toHaveFocus();
+  });
+
+  test("the last on the page gone, the focus goes to the one before; none left, to the page's heading", async () => {
+    await openTasks(storedTask("買票"), storedTask("訂旅館"));
+    await remove("買票");
+    await expect.element(checkOf("訂旅館")).toHaveFocus();
+    await remove("訂旅館");
+    await expect.element(page.getByRole("heading", { name: "任務" })).toHaveFocus();
+  });
+
+  test("one that cannot be put back now, the file being newer, says so and can be tried again", async () => {
+    const { vault } = await openTasks(...plan());
+    await remove("列打包清單");
+    vault.writeOutside(TASKS, JSON.stringify({ version: 2, tasks: [] }));
+    comeBack();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await userEvent.click(undo());
+    await expect.poll(notices).toEqual(["「列打包清單」沒有復原，任務現在不能修改。"]);
+  });
+
+  test.runIf(inChromium)("on a phone: from the bottom sheet, and 復原 is 44px to tap", async () => {
+    await showOnPhone();
+    await emulateTouchScreen();
+    await openTasks(...plan());
+    await userEvent.click(moreOf("列打包清單"));
+    await userEvent.click(page.getByRole("menuitem", { name: "刪除" }));
+    await expect.element(undo()).toBeVisible();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(undo().element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    expect(titleOf("確認燈光").element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await userEvent.click(undo());
+    expect(taskTitles()).toEqual(["回覆確認信", "列打包清單", "確認燈光"]);
   });
 });

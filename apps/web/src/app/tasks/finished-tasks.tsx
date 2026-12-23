@@ -15,6 +15,7 @@ export const FinishedTasks = (props: {
   readonly tasks: readonly Task[];
   readonly today: Day;
   readonly onSetStatus: SetStatus | undefined;
+  readonly onDelete: (task: Task) => void;
   readonly titles: TitleEditing;
 }) => {
   const [open, setOpen] = useState(false);
@@ -42,6 +43,7 @@ export const FinishedTasks = (props: {
               task={task}
               today={props.today}
               onSetStatus={props.onSetStatus}
+              onDelete={props.onDelete}
               titles={props.titles}
               insteadOfDate={<FinishedDay task={task} today={props.today} />}
             />

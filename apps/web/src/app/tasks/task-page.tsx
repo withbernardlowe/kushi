@@ -6,7 +6,9 @@ import {
   openCount,
   type Task,
 } from "@kushi/core/core/tasks/index.ts";
+import { useNotices } from "../notice/notices.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
+import { deleteTask } from "./delete-task.ts";
 import { FinishedTasks } from "./finished-tasks.tsx";
 import { TaskInput } from "./task-input.tsx";
 import { type SetStatus, TaskRow } from "./task-row.tsx";
@@ -28,6 +30,7 @@ export const TaskPage = (props: {
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const store = useTaskStore();
   const { file, off } = useTasks();
+  const notices = useNotices();
   // Leaving the page does not wait for the autosave.
   useEffect(() => {
     void store.read();
@@ -37,7 +40,8 @@ export const TaskPage = (props: {
   const { titles, listed } = useTitleEditing(store, { file, today: localDay(props.now()) });
   const { today } = listed;
   const groups = groupTasks(listed.file, today, inPlace);
-  const row = { today, titles, onSetStatus: off === undefined ? setStatus : undefined };
+  const onDelete = (task: Task) => deleteTask(store, notices, task);
+  const row = { today, titles, onDelete, onSetStatus: off === undefined ? setStatus : undefined };
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
@@ -60,6 +64,7 @@ const TaskGroup = (props: {
   readonly tasks: readonly Task[];
   readonly today: Day;
   readonly onSetStatus: SetStatus | undefined;
+  readonly onDelete: (task: Task) => void;
   readonly titles: TitleEditing;
 }) => {
   if (props.tasks.length === 0) return null;
@@ -79,6 +84,7 @@ const TaskGroup = (props: {
             task={task}
             today={props.today}
             onSetStatus={props.onSetStatus}
+            onDelete={props.onDelete}
             titles={props.titles}
           />
         ))}

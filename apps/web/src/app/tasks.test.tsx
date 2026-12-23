@@ -299,7 +299,7 @@ describe("finishing tasks", () => {
     await expect.element(boxOf("列打包清單，已取消")).toBeChecked();
     expect(groupTitles()[0]).toEqual(["今天", "1", ["回覆確認信", "列打包清單"]]);
     await userEvent.click(moreOf("列打包清單"));
-    expect(textsOf(".menu:popover-open .menu-item")).toEqual(["改回未完成"]);
+    expect(textsOf(".menu:popover-open .menu-item")).toEqual(["改回未完成", "刪除"]);
     await userEvent.click(page.getByRole("menuitem", { name: "改回未完成" }));
     await expect.element(boxOf("列打包清單")).not.toBeChecked();
     clock.advance(1000);

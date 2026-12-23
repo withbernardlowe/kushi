@@ -1,4 +1,5 @@
 import { act } from "react";
+import { userEvent } from "vitest/browser";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test } from "vitest";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
@@ -99,6 +100,72 @@ describe("notices", () => {
     expect(shownTexts()).toEqual(["「c」已經不在原來的位置。"]);
     act(() => notices.dismiss("gone"));
     expect(shownTexts()).toEqual([]);
+  });
+
+  describe("an info notice with something to press", () => {
+    const deleted = {
+      key: "deleted",
+      tone: "info",
+      text: "已刪除「d」",
+      actions: [{ label: "復原", run: () => undefined }],
+    } as const;
+    const button = () => document.querySelector<HTMLButtonElement>(".notice button");
+
+    test("stays longer, so that it can be reached", () => {
+      const clock = createManualClock();
+      const notices = createNotices(clock);
+      renderNotices(notices, false);
+      act(() => notices.show(deleted));
+      act(() => clock.advance(19_000));
+      expect(shownTexts()).toEqual(["已刪除「d」"]);
+      act(() => clock.advance(1_000));
+      expect(shownTexts()).toEqual([]);
+    });
+
+    test("does not go while the focus is in it, and has its time again after that", () => {
+      const clock = createManualClock();
+      const notices = createNotices(clock);
+      renderNotices(notices, false);
+      act(() => notices.show(deleted));
+      act(() => button()?.focus());
+      act(() => clock.advance(60_000));
+      expect(document.activeElement).toBe(button());
+      act(() => button()?.blur());
+      act(() => clock.advance(19_000));
+      expect(shownTexts()).toEqual(["已刪除「d」"]);
+      act(() => clock.advance(1_000));
+      expect(shownTexts()).toEqual([]);
+    });
+
+    test("nor while the mouse is on it", async () => {
+      const clock = createManualClock();
+      const notices = createNotices(clock);
+      renderNotices(notices, false);
+      act(() => notices.show(deleted));
+      const elsewhere = document.createElement("button");
+      elsewhere.style.cssText = "position: fixed; inset: 200px auto auto 0";
+      document.body.append(elsewhere);
+      await userEvent.hover(document.querySelector(".notice-text") ?? document.body);
+      act(() => clock.advance(60_000));
+      expect(shownTexts()).toEqual(["已刪除「d」"]);
+      await userEvent.hover(elsewhere);
+      act(() => clock.advance(20_000));
+      expect(shownTexts()).toEqual([]);
+    });
+
+    test("does not run out behind immersion that began while it showed", () => {
+      const clock = createManualClock();
+      const notices = createNotices(clock);
+      const view = renderNotices(notices, false);
+      act(() => notices.show(deleted));
+      view.immersed(true);
+      act(() => clock.advance(60_000));
+      expect(shownTexts()).toEqual([]);
+      view.immersed(false);
+      expect(shownTexts()).toEqual(["已刪除「d」"]);
+      act(() => clock.advance(20_000));
+      expect(shownTexts()).toEqual([]);
+    });
   });
 
   test("offers each of a notice's actions as a button, in order", () => {
