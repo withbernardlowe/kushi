@@ -58,7 +58,7 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
 
 - 文字欄寬 `measure`，以中文字數計：預設 46em，可選 36em、42em。縮放字級時每行字數不變。上方留 `space-6`，下方留 `space-7`，兩側至少各留 `space-6`。
 - 段落之間空 `paragraph-gap`（1 字），不用首行縮排。標題上方留 `h1-gap-above`（28px）、`h2-gap-above`（20px）、`h3-gap-above`（12px，H3–H6），下方都留 `heading-gap-below`（4px），規則見 NoteText。清單、勾選框、引用每層縮排 `indent`（1.5 字），第一層也是。
-- 側欄寬 `sidebar-width`，是固定的一欄，不是浮動層。打開時文字欄在剩下的空間置中，開關側欄時文字欄會移動一次。頂列高 `topbar-height`。
+- 側欄預設寬 240px，可以在 200px 到 480px 之間調整，而且不超過視窗的一半（見 AppShell 的「側欄寬度」）。它是固定的一欄，不是浮動層。打開時文字欄在剩下的空間置中，開關側欄時文字欄會移動一次。頂列高 `topbar-height`。
 - 圖片無法顯示時換上的框高 `figure-failed-height`（3em，以框裡 `ui-body` 的字級計）。
 - 介面的間距用 `space-1`（4px）到 `space-5`（24px）。`apps/web/src/app/styles/` 裡的 `gap`、`row-gap`、`column-gap`、`margin*`、`padding*`、`inset*` 寫了 `px`，`scripts/css-spacing.test.ts` 會失敗；對齊用的微調、補 1px 邊框這類刻意寫死的值，在那一行或上一行加註解 `/* allow-px: 〈原因〉 */` 放行。
 - 子目錄的篩選鈕有自己的間距：內距 `chip-padding-block`（4px）、`chip-padding-inline`（10px），彼此相隔 `chip-gap`（6px）。這是照原本設計圖裡膠囊形的尺寸定的，不在 `space-*` 的級距上，換成最接近的級距形狀就變了，所以另設 token，不寫死。只給這種篩選鈕用，其他地方照樣用 `space-*`。
@@ -126,7 +126,11 @@ Kushi 是一個人用的知識整理系統，一切從筆記出發。這份設�
   - 頂列上的按鈕照 Button 的規則，不加外框，至少 `control-height` 見方。
 - **☰**：開關側欄的圖示按鈕，`aria-label`「側欄」，用 `aria-expanded` 表示側欄是否打開。它在視窗左上角，和筆記庫名稱、頂列同一列，側欄開關前後位置相同，可以連按兩下開了又關；在 Tab 順序裡是第一個。側欄開著時它屬於側欄，打字時不淡出；側欄收起時屬於頂列，跟著頂列淡出和淡入，麵包屑接在它後面。
 - **開關側欄**：按 ☰，或 ⌘⇧\（macOS）／Ctrl+Shift+\（其他系統），焦點在哪裡都可以，焦點不會移動。輸入法組字中按快速鍵不觸發。快速鍵的規則見 [keyboard-shortcuts.md](keyboard-shortcuts.md)。開關狀態存在 localStorage 的 `kushi-sidebar`，重新打開時維持上次的狀態；第一次是開的。
-- **側欄**寬 `sidebar-width`，是固定的一欄，不是疊在文字上的浮動層：Kushi 任務的入口在這裡，之後也拿它管理專案。底色 `paper-sunk`，右邊一條 `line`。
+- **側欄**是固定的一欄，不是疊在文字上的浮動層：Kushi 任務的入口在這裡，之後也拿它管理專案。底色 `paper-sunk`，右邊一條 `line`。
+- **側欄寬度**：預設 240px，最窄 200px，最寬 480px，而且不超過視窗的一半。程式是 `apps/web/src/app/shell/sidebar-width.tsx`，現在的寬度在 `.app-shell` 的 `--sidebar-width`。
+  - 拖側欄右邊的線調整，滑鼠和觸控都可以，版面即時跟著變。能抓的範圍寬 `space-2`（8px），以線為中心；平常只看得到線，滑鼠移到上面或拖曳時線變成 `line-strong`，游標是左右箭頭（`col-resize`）。拖到最窄就停住，不會收起側欄。按下後移動不到 3px 不算拖曳，寬度不變。拖曳時不選取文字，焦點和插入點不變。按兩下回到預設。
+  - 線是一個 Tab 停留點，排在側欄的內容之後，焦點框照 `focus-ring`。←／→ 每次調 16px，Home／End 到最窄／最寬。螢幕閱讀器：`role="separator"`、`aria-orientation="vertical"`、`aria-label`「側欄寬度」，用 `aria-valuenow`、`aria-valuemin`、`aria-valuemax` 說出現在的寬度和範圍。
+  - 寬度存在這台裝置 localStorage 的 `kushi-sidebar-width`，所有筆記庫、筆記清單和目錄樹共用。視窗縮小時只是暫時顯示得窄一點，記住的寬度不變，視窗拉大後恢復。側欄收起時沒有這條線，再打開時維持原本的寬度；手機版面沒有側欄，也沒有這條線。
 - **筆記庫選單**（Vault Menu）：側欄最上面一列、☰ 的右邊是目前筆記庫的名稱，高 `topbar-height`，下面的筆記清單或目錄樹捲動時它留在原地。名稱是一個按鈕（`aria-haspopup="menu"`、`aria-expanded`），`ui-body` 加粗、`ink`，右邊一個 14px 的向下箭頭（`ink-muted`）；內距 `space-1` `space-2`、圓角 `radius-item`，hover 與選單打開時 `label` 底。太長時用「…」截斷，`title` 顯示完整名稱，側欄寬度不變。點了打開選單，照 Menu 的規則（鍵盤、Esc 回到名稱、點外面關閉），放在名稱下方、靠左對齊，至少和名稱一樣寬。項目依序是：
   - 「離線存取…」：只有筆記庫在 Kushi 伺服器上時才有，打開離線存取的對話框（見 Dialog 的「選項」）。
   - 「活動紀錄」：同樣只有筆記庫在 Kushi 伺服器上時才有，在主區打開活動紀錄（見 ActivityLog）。
@@ -732,7 +736,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 
 #### 觸控尺寸
 
-- 可以點的東西至少 `touch-target`（44px），打字的地方 `ui-touch`（16px）；小於 16px 時 iPhone 會自動放大畫面。
+- 可以點的東西至少 `touch-target`（44px），打字的地方 `ui-touch`（16px）；小於 16px 時 iPhone 會自動放大畫面。例外是側欄右邊調整寬度的線，維持 8px：加寬會蓋到側欄的列和筆記的文字。
 - 統一寫在 `apps/web/src/app/styles/touch.css`，最後載入。`control-height` 變成 `touch-target`、`topbar-height` 變成 48px，用這兩個 token 的按鈕、欄位、頂列跟著放大；篩選鈕、選單項目、側欄的列、清單的選項在同一個檔案裡加大內距。新的元件先用這些 token，不夠才在那裡加。
 - 看起來是文字的也一樣，例如篩選鈕第一排的每一段：可以點的範圍撐到寬、高都至少 44px，文字的樣子不變。寬螢幕的觸控裝置（平板）也是，所以那裡路徑換行後每行 44px。
 - 例外：句子中間的連結，以及筆記內文裡的東西（連結、勾選框、「複製」）照原本的大小。
