@@ -2443,6 +2443,8 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
 });
 
 describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs", () => {
+  /** `expect.poll` for what waits on real files: longer than its second, as `synced` does. */
+  const soon = <T>(read: () => T | Promise<T>) => expect.poll(read, { timeout: 5000 });
   /** A log in memory, by a clock that moves only when the test says. */
   const newLog = () => {
     const clock = createManualClock();
@@ -2487,7 +2489,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     );
 
     await save(vault, "a.md", "甲改");
-    await expect.poll(() => syncs()).toHaveLength(2);
+    await soon(() => syncs()).toHaveLength(2);
     expect(syncs()[1]).toMatchObject({
       scope: "files",
       triggers: ["save"],
@@ -2497,7 +2499,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     });
 
     await textThere(memory.asDevice("手機"), "b.md", "乙改");
-    await expect.poll(() => syncs()).toHaveLength(3);
+    await soon(() => syncs()).toHaveLength(3);
     expect(syncs()[2]).toMatchObject({
       scope: "received",
       triggers: ["push"],
@@ -2515,8 +2517,8 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     await synced(vault);
 
     await vault.createNote(notePath("新/b.md"), "乙");
-    await expect.poll(() => textOn(server, "新/b.md")).toBe("乙");
-    await expect.poll(() => syncs()).toHaveLength(3);
+    await soon(() => textOn(server, "新/b.md")).toBe("乙");
+    await soon(() => syncs()).toHaveLength(3);
 
     expect(syncs().slice(1)).toMatchObject([
       { scope: "files", outcome: "needsFullSync", fullSyncReason: "newFolder" },
@@ -2547,7 +2549,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     expect(of("SyncStalled")).toMatchObject([{ step: "lock" }]);
     resolve();
 
-    await expect.poll(() => syncs()).toHaveLength(2);
+    await soon(() => syncs()).toHaveLength(2);
     expect(syncs()[1]).toMatchObject({
       scope: "full",
       triggers: ["save", "online", "manual"],
@@ -2567,7 +2569,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     await writeFile(folder, "b.md", "乙");
     events.dispatchEvent(new Event("focus"));
 
-    await expect.poll(() => syncs()).toHaveLength(2);
+    await soon(() => syncs()).toHaveLength(2);
     expect(syncs()[1]).toMatchObject({ scope: "full", triggers: ["return"], uploaded: 1 });
     expect(of("FolderLook")).toMatchObject([{ trigger: "return", changed: true }]);
   });
@@ -2581,9 +2583,9 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
       list: async () => (offline ? err(new ServerUnreachable("offline")) : memory.list()),
     };
     open(await newFolder(), server, { log, retryEvery: 50 });
-    await expect.poll(() => syncs().length).toBeGreaterThan(1);
+    await soon(() => syncs().length).toBeGreaterThan(1);
     offline = false;
-    await expect.poll(() => syncs().at(-1)?.outcome).toBe("ok");
+    await soon(() => syncs().at(-1)?.outcome).toBe("ok");
     expect(syncs()[0]).toMatchObject({ outcome: "failed", error: "ServerUnreachable" });
     expect(syncs().at(-1)).toMatchObject({ triggers: ["retry"] });
   });
@@ -2603,7 +2605,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     });
     onTestFinished(copy.capabilities.watch?.(() => undefined) ?? (() => undefined));
     await synced(copy.vault);
-    await expect.poll(() => memory.subscribers()).toBe(1);
+    await soon(() => memory.subscribers()).toBe(1);
     const hold = () => {
       const { promise, resolve, reject } = Promise.withResolvers<void>();
       held = promise;
@@ -2611,12 +2613,10 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     };
     /** Lets time pass until `count` syncs in all were told of as started: each waits over a second. */
     const startsTold = (count: number) =>
-      expect
-        .poll(() => {
-          told.advance(500);
-          return told.of("SyncStarted").length;
-        })
-        .toBe(count);
+      soon(() => {
+        told.advance(500);
+        return told.of("SyncStarted").length;
+      }).toBe(count);
     return { ...told, memory, copy, hold, startsTold };
   };
   /** The starts told of with no end told of. */
@@ -2641,11 +2641,11 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     for (let i = 0; i < 25; i += 1) {
       await phone.create(notePath(`n${i}.md`), encodeUtf8("新"));
     }
-    await expect.poll(() => told).toBe(25);
+    await soon(() => told).toBe(25);
     await startsTold(2);
     letGo();
 
-    await expect.poll(() => syncs().at(-1)?.downloaded).toBe(25);
+    await soon(() => syncs().at(-1)?.downloaded).toBe(25);
     expect(syncs().slice(1)).toMatchObject([
       { scope: "received", outcome: "needsFullSync", fullSyncReason: "manyChanges" },
       { scope: "full", outcome: "ok", fullSyncReason: "manyChanges" },
@@ -2661,7 +2661,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     await startsTold(2);
     state.broken = true;
     letGo();
-    await expect.poll(() => syncs().length).toBeGreaterThan(2);
+    await soon(() => syncs().length).toBeGreaterThan(2);
     expect(syncs()[1]).toMatchObject({ scope: "received", outcome: "failed" });
     expect(unended(events)).toEqual([]);
   });
@@ -2677,7 +2677,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     const stopping = copy.vault.remote.stopSync?.("opened");
     letGo();
     await stopping;
-    await expect.poll(() => syncs().at(-1)?.outcome).toBe("dropped");
+    await soon(() => syncs().at(-1)?.outcome).toBe("dropped");
     expect(unended(events)).toEqual([]);
   });
 
@@ -2702,7 +2702,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     await startsTold(3);
     breakLock();
 
-    await expect.poll(() => crashes.length).toBe(2);
+    await soon(() => crashes.length).toBe(2);
     const ends = syncs().slice(1);
     expect(ends.map((sync) => sync.outcome)).toEqual(["crashed", "crashed"]);
     expect(ends.flatMap((sync) => sync.triggers)).toEqual(
@@ -2725,7 +2725,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     });
     onTestFinished(() => reading.mockRestore());
     open(folder, createMemoryServerVault({ files: {} }), { log });
-    await expect.poll(() => syncs()).toHaveLength(1);
+    await soon(() => syncs()).toHaveLength(1);
     expect(syncs()).toMatchObject([{ outcome: "ok", uploaded: 6, hashCacheHits: 0 }]);
     expect(of("SyncStalled")).toEqual([]);
   });
@@ -2738,7 +2738,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     await synced(vault);
     const before = lists();
     vault.remote.retryNow?.();
-    await expect.poll(lists).toBeGreaterThan(before);
+    await soon(lists).toBeGreaterThan(before);
     await synced(vault);
     expect(of("IdleSyncs")).toEqual([]);
     events.dispatchEvent(new Event("visibilitychange"));
@@ -2758,15 +2758,15 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
       });
       await synced(vault);
       await save(vault, "a.md", "甲改");
-      await expect.poll(() => textOn(memory, "a.md")).toBe("甲改");
+      await soon(() => textOn(memory, "a.md")).toBe("甲改");
       await vault.createNote(notePath("新/d.md"), "丁");
-      await expect.poll(() => textOn(memory, "新/d.md")).toBe("丁");
+      await soon(() => textOn(memory, "新/d.md")).toBe("丁");
       // Changed on both sides: a conflict copy.
       await textThere(memory.asDevice("手機"), "b.md", "那裡");
       await writeFile(folder, "b.md", "這裡");
       vault.remote.retryNow?.();
-      await expect.poll(async () => (await pathsOn(memory)).length).toBe(5);
-      await expect.poll(() => vault.remote.syncing()).toBe(false);
+      await soon(async () => (await pathsOn(memory)).length).toBe(5);
+      await soon(() => vault.remote.syncing()).toBe(false);
       const { state } = await keptOf(folder);
       const activity = await memory.activity();
       return {
