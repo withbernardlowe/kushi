@@ -125,7 +125,7 @@ describe("標記問題…", () => {
     await expect.element(marked().getByText("7 天內有效", { exact: false })).toBeVisible();
     resolve(true);
     await expect
-      .element(marked().getByText("現在離線，連上之後會自動送出，送到之後 agent 才查得到。"))
+      .element(marked().getByText("還沒送出，之後會自動再試，送到之後 agent 才查得到。"))
       .toBeVisible();
     await expect.element(code()).toHaveTextContent("K7M-3QX");
   });

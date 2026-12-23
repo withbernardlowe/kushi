@@ -51,9 +51,11 @@ export const MarkProblemDialog = (props: MarkProblemDialogProps) => {
         />
       ) : (
         <Marked code={code} onClose={close}>
-          {props.offline || waiting
+          {props.offline
             ? "現在離線，連上之後會自動送出，送到之後 agent 才查得到。"
-            : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
+            : waiting
+              ? "還沒送出，之後會自動再試，送到之後 agent 才查得到。"
+              : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
         </Marked>
       )}
     </ProblemDialog>

@@ -457,6 +457,7 @@ describe("the app's requests to the API", () => {
 
 describe("a problem marker (問題標記)", () => {
   const OFFLINE = "現在離線，連上之後會自動送出，送到之後 agent 才查得到。";
+  const WAITING = "還沒送出，之後會自動再試，送到之後 agent 才查得到。";
   const markersOn = (server: FakeKushiServer) =>
     server.diagnostics().events.filter((event) => event._tag === "ProblemMarker");
   const markProblem = async (words: string): Promise<string> => {
@@ -508,7 +509,7 @@ describe("a problem marker (問題標記)", () => {
     server.revokeAll();
     server.expireAccessTokens();
     await markProblem("");
-    await expect.element(page.getByText(OFFLINE)).toBeVisible();
+    await expect.element(page.getByText(WAITING)).toBeVisible();
     expect(markersOn(server)).toEqual([]);
   });
 
