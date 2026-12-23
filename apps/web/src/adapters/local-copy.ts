@@ -101,6 +101,7 @@ import {
   spelledAs,
   stateAfterMove,
 } from "./local-copy-rename.ts";
+import { nextLookDelay } from "./local-copy-looks.ts";
 import {
   type FolderSnapshot,
   leftBySync,
@@ -156,12 +157,6 @@ export type LocalCopyOptions = {
    */
   readonly stopSync?: NonNullable<RemoteStatus["stopSync"]>;
 };
-
-/**
- * How long after a look the next comes, the last having taken `took` ms: at
- * least ten times that, so a big vault is not looked at nearly all the time.
- */
-const nextLookDelay = (lookEvery: number, took: number): number => Math.max(lookEvery, 10 * took);
 
 /** How long to wait before following the server again after the connection dropped. */
 const backOff = (attempt: number): Promise<void> =>
