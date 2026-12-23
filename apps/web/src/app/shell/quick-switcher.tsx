@@ -22,6 +22,7 @@ import {
   folderOf,
   isNote,
   type NameProblem,
+  nameOf,
   newNotePath,
   type NotePath,
   notePathOf,
@@ -41,6 +42,7 @@ import { useBackCloses } from "./back-closes.ts";
 import { useClickOutside } from "./click-outside.ts";
 import { availableCommands, type CommandActions, runnable } from "./commands.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
+import { useTokenSearch } from "./token-search.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
 const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
@@ -204,6 +206,8 @@ type QuickSwitcherProps = {
  * a click outside close it, the focus back where it was.
  * While an IME composes, its keys are its own and the list waits for the
  * composition to end.
+ * A whole path token (路徑代號, `f-…`) typed finds the file it stands for:
+ * a note opens as any other, another file only shows its path.
  *
  * 命令面板 (Command Palette) is the same box with a `>` typed first: it
  * matches the titles of the commands that can run now, by the same rules,
@@ -270,10 +274,17 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   }, [opening]);
 
   const mode = modeOf(query);
+  const byToken = useTokenSearch(query, files);
+  /** The files of the token typed; what a listing since no longer has is left out. */
+  const ofToken =
+    byToken._tag === "Searched" ? byToken.paths.filter((path) => targets.has(path)) : [];
+  const otherFiles = ofToken.filter((path) => !isNote(path));
 
   const found = (): readonly LinkSuggestion[] => {
     if (mode === "commands") return [];
-    if (query.trim() !== "") return search?.search(query) ?? [];
+    if (query.trim() !== "") {
+      return [...unmarked(ofToken.filter(isNote), targets), ...(search?.search(query) ?? [])];
+    }
     const recent = unmarked(recentToShow(recentNotes.list(), openNote), targets);
     return recent.length > 0 ? recent : unmarked(notesByName(files, openNote), targets);
   };
@@ -284,7 +295,11 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     mode === "commands"
       ? findCommands(listedCommands(commands), query.slice(COMMAND_PREFIX.length))
       : [];
-  const creating = mode === "notes" ? creatingFor(query, openNote, files, tree) : undefined;
+  // Not while a token is looked for: Enter right after pasting it would create a note.
+  const creating =
+    mode === "notes" && byToken._tag !== "Searching" && ofToken.length === 0
+      ? creatingFor(query, openNote, files, tree)
+      : undefined;
   /** Where the created note goes, when the create row can be chosen. */
   const creatable = creating?.path._tag === "Ok" ? creating.path.value : undefined;
   const choices =
@@ -450,6 +465,19 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             <Folder path={note.target.path} ranges={note.folderMatches} spaced={phone} />
           </li>
         ))}
+        {otherFiles.map((path) => (
+          <li
+            key={path}
+            role="option"
+            className="quick-switcher-option quick-switcher-file"
+            aria-selected={false}
+            aria-disabled
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <span className="quick-switcher-name">{nameOf(path)}</span>
+            <Folder path={path} spaced={phone} />
+          </li>
+        ))}
         {creating !== undefined && (
           <li
             id={optionId(notes.length)}
@@ -474,7 +502,12 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       {mode === "notes" &&
         shown._tag === "Found" &&
         notes.length === 0 &&
-        creating === undefined && <p className="quick-switcher-status">沒有相符的筆記</p>}
+        otherFiles.length === 0 &&
+        creating === undefined && (
+          <p className="quick-switcher-status">
+            {byToken._tag === "Searching" ? "正在找檔案…" : "沒有相符的筆記"}
+          </p>
+        )}
       {problem !== undefined && (
         <p id={problemId} className="quick-switcher-problem">
           {problem}
