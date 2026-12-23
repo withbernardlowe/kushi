@@ -531,6 +531,7 @@ export const localCopyAdapter = (
       lastLocal =
         after === undefined ? before : leftBySync(before ?? new Map(), after, base, next.base);
       settling = undefined;
+      leadOnceAble();
       return { report, sent };
     });
 
@@ -870,9 +871,21 @@ export const localCopyAdapter = (
     };
   };
 
+  /** Whether this tab looks at the folder, and how it stops asking to be the one that does now and then. */
+  let watchingFolder = false;
+  let stopLeading: (() => void) | undefined;
+  /**
+   * Asks to lead once this tab can look, a sync having got through: before
+   * that, one leading would only keep the others from looking.
+   */
+  const leadOnceAble = () => {
+    if (watchingFolder && lastLocal !== undefined) stopLeading ??= lead();
+  };
+
   /** Looks at the folder now and then, one tab for all, and in each on coming back to Kushi, while watched. */
   const startLooking = () => {
-    const stopLeading = lead();
+    watchingFolder = true;
+    leadOnceAble();
     const comingBack = () => {
       lookOwed = true;
       lookIfOwed();
@@ -884,7 +897,9 @@ export const localCopyAdapter = (
     events?.addEventListener("focus", comingBack);
     events?.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      stopLeading();
+      watchingFolder = false;
+      stopLeading?.();
+      stopLeading = undefined;
       wanted.removeEventListener("message", giveUpLook);
       events?.removeEventListener("focus", comingBack);
       events?.removeEventListener("visibilitychange", onVisibilityChange);

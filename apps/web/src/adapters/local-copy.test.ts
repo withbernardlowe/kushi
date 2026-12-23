@@ -192,6 +192,25 @@ const writeFile = async (folder: FileSystemDirectoryHandle, name: string, text: 
   await writable.close();
 };
 
+/** `folder` as another tab has it, which cannot use `.kushi/` while `broken`. */
+const breakable = async (folder: FileSystemDirectoryHandle) => {
+  const scratch = await (
+    await navigator.storage.getDirectory()
+  ).getDirectoryHandle(SCRATCH, { create: true });
+  const own = await scratch.getDirectoryHandle(folder.name);
+  const state = { broken: false, failures: 0 };
+  Object.defineProperty(own, "getDirectoryHandle", {
+    value: async (name: string, options?: FileSystemGetDirectoryOptions) => {
+      if (state.broken && name === ".kushi") {
+        state.failures += 1;
+        return Promise.reject(new DOMException("in use", "NoModificationAllowedError"));
+      }
+      return folder.getDirectoryHandle(name, options);
+    },
+  });
+  return { own, state };
+};
+
 /** Resolves once `vault` has synced and no sync is running. */
 const synced = (vault: RemoteVault) =>
   expect
@@ -890,6 +909,27 @@ describe("looking at the folder for changes made outside Kushi", () => {
     tab.close();
   });
 
+  test("a tab whose first sync failed on the folder leaves the looking to another", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const { own, state } = await breakable(folder);
+    state.broken = true;
+    const failed = open(own, server, { lookEvery: EVERY });
+    const close = failed.capabilities.watch?.(() => undefined);
+    await expect.poll(() => failed.vault.remote.syncing()).toBe(false);
+    expect(failed.vault.remote.lastSynced()).toBeUndefined();
+    const tab = await openTab(folder, server);
+
+    await writeFile(folder, "b.md", "乙");
+    await pass(folder, EVERY);
+    await pass(folder, EVERY);
+
+    expect(await textOn(server, "b.md")).toBe("乙");
+    tab.close();
+    close?.();
+  });
+
   test("the tab that looks stopping its sync, the other takes over", async () => {
     stopTheClock();
     const folder = await newFolder();
@@ -1542,25 +1582,6 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       return undefined;
     });
   });
-
-  /** `folder` as another tab has it, which cannot use `.kushi/` while `broken`. */
-  const breakable = async (folder: FileSystemDirectoryHandle) => {
-    const scratch = await (
-      await navigator.storage.getDirectory()
-    ).getDirectoryHandle(SCRATCH, { create: true });
-    const own = await scratch.getDirectoryHandle(folder.name);
-    const state = { broken: false, failures: 0 };
-    Object.defineProperty(own, "getDirectoryHandle", {
-      value: async (name: string, options?: FileSystemGetDirectoryOptions) => {
-        if (state.broken && name === ".kushi") {
-          state.failures += 1;
-          return Promise.reject(new DOMException("in use", "NoModificationAllowedError"));
-        }
-        return folder.getDirectoryHandle(name, options);
-      },
-    });
-    return { own, state };
-  };
 
   describe("a file another device changed, received alone (單檔同步)", () => {
     /** `folder` as a tab has it, counting the times it is walked whole. */
