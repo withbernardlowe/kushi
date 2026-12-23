@@ -10,13 +10,15 @@ import "../styles/bottom-sheet.css";
 import "../styles/phone.css";
 import "../styles/keyboard.css";
 import "../styles/touch.css";
-import type { OfflineAccess } from "../../adapters/remote-vault.ts";
+import { type OfflineAccess, remoteOf } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
 import { type AutosaveGroup, createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
 import type { AppRouterContext } from "../router.tsx";
+import { useBackCloses } from "../shell/back-closes.ts";
+import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { useVisibleArea } from "../shell/visible-area.ts";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
@@ -78,6 +80,8 @@ type ListShown = {
   readonly _tag: "List";
   readonly list: VaultList;
   readonly problem?: string | undefined;
+  /** The vault open before, from 切換筆記庫…; undefined when the app started here. */
+  readonly before?: OpenVault | undefined;
 };
 
 /** Until the source has answered, nothing is shown. */
@@ -241,8 +245,27 @@ const Workspace = () => {
   /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
   const showList = async (problem?: string) => {
     const list = await vaultSource.list();
-    setState({ _tag: "List", list, problem });
+    setState((last) => ({
+      _tag: "List",
+      list,
+      problem,
+      before: last._tag === "Ready" ? last : last._tag === "List" ? last.before : undefined,
+    }));
   };
+
+  // In the phone layout the list is over the vault open before, which back
+  // returns to; a computer's back leaves the page, as it always has.
+  const before = state._tag === "List" ? state.before : undefined;
+  const phone = usePhoneLayout();
+  useBackCloses(
+    () => {
+      if (before === undefined) return;
+      // Applied already, when it was opened.
+      const { applying: _applied, ...vault } = before;
+      setState(vault);
+    },
+    before !== undefined && phone,
+  );
 
   /**
    * Switches to `vault`, once every change in the vault open now is written;
@@ -342,6 +365,9 @@ const Workspace = () => {
                       return;
                     }
                     server.setOfflineAccess(vault, access);
+                    // Back goes to the vault as it was opened: it hears of it too.
+                    const wasOpen = before === undefined ? undefined : remoteOf(before.vault);
+                    if (phone && wasOpen?.vaultId === vault.id) wasOpen.setOfflineAccess(access);
                     void showList();
                   },
                   onRetry: () => void showList(),

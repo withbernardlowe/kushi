@@ -232,6 +232,21 @@ describe("‹ and the system's back", () => {
     await expect.element(topBar).toHaveAttribute("data-immersed", "false");
   });
 
+  test("back from the vault list, 切換筆記庫…, is the vault open before", async () => {
+    const { vault, router } = await openVaultOf(FILES);
+    await userEvent.click(vaultMenu());
+    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
+    vault.writeOutside("新的.md", "");
+    router.history.back();
+    await expect.element(row("想法")).toBeVisible();
+    await expect.element(row("新的")).toBeVisible();
+    expect(addressOf(router)).toBe("/");
+    expect(indexIn(router)).toBe(0);
+    await userEvent.click(row("想法"));
+    await expect.element(noteName("想法")).toBeVisible();
+  });
+
   test("a note picked in the search from the list comes right after the list", async () => {
     const { router } = await openVaultOf(FILES);
     await userEvent.click(page.getByRole("button", { name: "搜尋" }));

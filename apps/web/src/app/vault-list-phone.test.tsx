@@ -9,6 +9,7 @@ import {
   emulateTouchScreen,
   loggingFetch,
   renderApp,
+  showOnComputer,
   showOnPhone,
   signInProgress,
   textsOf,
@@ -99,7 +100,7 @@ const signIn = async (
     .toEqual(expect.objectContaining({ redirects: 1 }));
   const callback = server.approve(redirects[0] ?? "");
   unmountApps();
-  await open(callback);
+  return open(callback);
 };
 
 const twoVaults = () =>
@@ -153,6 +154,38 @@ describe("⋯ on a vault, in the phone layout", () => {
       .toBeVisible();
     expect(sheet.query()).toBeNull();
   });
+});
+
+test("離線存取… set in the list holds in the vault open before, once back is in it", async () => {
+  const server = twoVaults();
+  const { router } = await signIn(server, device(server, false));
+  await userEvent.click(button("日常"));
+  const expectSetTo = async (label: RegExp) => {
+    await userEvent.click(page.getByRole("menuitem", { name: "離線存取…" }));
+    await expect.element(page.getByRole("radio", { name: label })).toBeChecked();
+  };
+  await userEvent.click(button("日常"));
+  await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+  await userEvent.click(button("更多").last());
+  await expectSetTo(/^只存看過的筆記/);
+  await userEvent.click(page.getByRole("radio", { name: /^在這個瀏覽器存下全部筆記/ }));
+  await userEvent.click(button("套用"));
+  await expect.element(page.getByText("瀏覽器裡存全部筆記")).toBeVisible();
+  router.history.back();
+  await expect.element(page.getByRole("link", { name: /^散步 / })).toBeVisible();
+  await userEvent.click(button("日常"));
+  await expectSetTo(/^在這個瀏覽器存下全部筆記/);
+});
+
+test.runIf(inChromium)("⋯ on a vault shows without a hover on a tablet", async () => {
+  await showOnComputer();
+  const server = twoVaults();
+  await signIn(server, device(server, false));
+  const more = button("更多").last();
+  await expect.element(more).toBeInTheDocument();
+  expect(getComputedStyle(more.element()).opacity).toBe("0");
+  await emulateTouchScreen();
+  expect(getComputedStyle(more.element()).opacity).toBe("1");
 });
 
 test.runIf(inChromium).for([390, 320])(
