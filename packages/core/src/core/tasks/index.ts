@@ -24,6 +24,7 @@ export {
   type TaskStatus,
   type TaskValues,
 } from "./task.ts";
+export { type Merger, mergerFor, mergeTasks } from "./merge.ts";
 export { taskStorePath } from "./task-store-path.ts";
 export {
   CURRENT_VERSION,
