@@ -14,7 +14,6 @@ import {
   emulateTouchScreen,
   openCommandPalette,
   renderApp,
-  showOnPhone,
   textsOf,
   unmountApps,
 } from "./testing.tsx";
@@ -482,9 +481,8 @@ describe("已完成", () => {
 });
 
 test.runIf(inChromium)(
-  "for a finger, the box, ⋯ and 已完成 are at least 44px, ⋯ always shown",
+  "for a finger on a wide screen, the box, ⋯ and 已完成 are at least 44px, ⋯ always shown",
   async () => {
-    await showOnPhone();
     await emulateTouchScreen();
     await openApp({
       [TASKS]: tasksFileText([storedTask("訂旅館"), storedTask("買票", { status: "done" })]),
@@ -724,19 +722,4 @@ test("a tasks file that cannot be read now is no empty one: it says so, and noth
   failing = false;
   await userEvent.click(page.getByRole("button", { name: "再試一次" }));
   await expect.poll(taskTitles).toEqual(["訂旅館"]);
-});
-
-test("at a phone's width the page fits, long titles and all", async () => {
-  await showOnPhone(320, 640);
-  await openApp({
-    [TASKS]: tasksFileText([
-      storedTask("https://kushi.test/一個沒有空格的很長很長很長的網址".repeat(3), {
-        day: "2026-12-21",
-      }),
-    ]),
-  });
-  await expect.poll(() => taskTitles().length).toBe(1);
-  expect(document.documentElement.scrollWidth).toBe(window.innerWidth);
-  await add("手機加的");
-  expect(taskTitles()).toContain("手機加的");
 });

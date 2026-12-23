@@ -3,21 +3,22 @@ import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { type Day, groupTasks, openCount, type Task } from "@kushi/core/core/tasks/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
+import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { deleteTask } from "./delete-task.ts";
+import { EditTaskSheet } from "./edit-task-sheet.tsx";
 import { FinishedTasks } from "./finished-tasks.tsx";
-import { TaskInput } from "./task-input.tsx";
+import { NewTask } from "./new-task.tsx";
 import { type SetStatus, TaskRow } from "./task-row.tsx";
 import type { TitleEditing } from "./task-title.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
-import { TasksOffNotice } from "./tasks-off-notice.tsx";
 import { useTaskStatus } from "./use-task-status.ts";
 import { useTitleEditing } from "./use-title-editing.ts";
 import { useToday } from "./use-today.ts";
 import "../styles/tasks.css";
 
 /**
- * The task page (任務頁, TaskPage in docs/design-system.md): the box that
- * adds tasks, then 今天, 之後, 沒排日期 and 已完成, each only while it has any.
+ * The task page (任務頁, TaskPage in docs/design-system.md): what
+ * adds tasks (`NewTask`), then 今天, 之後, 沒排日期 and 已完成, each only while it has any.
  */
 export const TaskPage = (props: {
   /** Says what today is, and when the next day begins. */
@@ -33,8 +34,9 @@ export const TaskPage = (props: {
     return () => void store.flush();
   }, [store]);
   const today = useToday(props.clock);
+  const phone = usePhoneLayout();
   const { inPlace, setStatus } = useTaskStatus(store);
-  const { titles, listed } = useTitleEditing(store, { file, today });
+  const { titles, listed, editing } = useTitleEditing(store, { file, today });
   const groups = groupTasks(listed.file, listed.today, inPlace);
   const onDelete = (task: Task) => deleteTask(store, notices, task);
   const row = {
@@ -46,15 +48,20 @@ export const TaskPage = (props: {
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
-      {off === undefined ? (
-        <TaskInput today={today} onAdd={store.add} />
-      ) : (
-        <TasksOffNotice off={off} onRetry={() => void store.read()} />
-      )}
+      <NewTask today={today} />
       <TaskGroup name="今天" tasks={groups.today} {...row} />
       <TaskGroup name="之後" tasks={groups.later} {...row} />
       <TaskGroup name="沒排日期" tasks={groups.undated} {...row} />
       <FinishedTasks tasks={groups.finished} {...row} />
+      {phone && editing !== undefined && (
+        <EditTaskSheet
+          task={editing}
+          today={today}
+          titles={titles}
+          onSetStatus={setStatus}
+          onDelete={onDelete}
+        />
+      )}
     </div>
   );
 };

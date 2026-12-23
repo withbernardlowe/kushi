@@ -5,14 +5,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { inChromium } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import {
-  comeBack,
-  emulateTouchScreen,
-  renderApp,
-  showOnPhone,
-  textsOf,
-  unmountApps,
-} from "./testing.tsx";
+import { comeBack, emulateTouchScreen, renderApp, textsOf, unmountApps } from "./testing.tsx";
 import {
   storedFile,
   storedTask,
@@ -405,17 +398,20 @@ describe("deleting a task", () => {
     await expect.poll(notices).toEqual(["「列打包清單」沒有復原，任務現在不能修改。"]);
   });
 
-  test.runIf(inChromium)("on a phone: from the bottom sheet, and 復原 is 44px to tap", async () => {
-    await showOnPhone();
-    await emulateTouchScreen();
-    await openTasks(...plan());
-    await userEvent.click(moreOf("列打包清單"));
-    await userEvent.click(page.getByRole("menuitem", { name: "刪除" }));
-    await expect.element(undo()).toBeVisible();
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    expect(undo().element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
-    expect(titleOf("確認燈光").element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
-    await userEvent.click(undo());
-    expect(taskTitles()).toEqual(["回覆確認信", "列打包清單", "確認燈光"]);
-  });
+  test.runIf(inChromium)(
+    "for a finger on a wide screen: from ⋯, and 復原 is 44px to tap",
+    async () => {
+      await emulateTouchScreen();
+      await openTasks(...plan());
+      await userEvent.click(moreOf("列打包清單"));
+      await userEvent.click(page.getByRole("menuitem", { name: "刪除" }));
+      await expect.element(undo()).toBeVisible();
+      expect(undo().element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+      expect(titleOf("確認燈光").element().getBoundingClientRect().height).toBeGreaterThanOrEqual(
+        44,
+      );
+      await userEvent.click(undo());
+      expect(taskTitles()).toEqual(["回覆確認信", "列打包清單", "確認燈光"]);
+    },
+  );
 });

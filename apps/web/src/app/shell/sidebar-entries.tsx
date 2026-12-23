@@ -51,7 +51,7 @@ export const NewNoteEntry = (props: { readonly onNewNote: () => void }) => (
 export const NewNoteButton = (props: { readonly onNewNote: () => void }) => (
   <button
     type="button"
-    className="new-note-button"
+    className="add-button new-note-button"
     aria-label="新增筆記"
     {...onceEvenDoubleClicked(props.onNewNote)}
   >

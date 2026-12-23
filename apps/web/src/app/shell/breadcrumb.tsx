@@ -179,12 +179,21 @@ const PathToNote = (props: {
  * (MobileShell in docs/design-system.md): one button with its whole path,
  * cut from the outermost folder, for the same menu the breadcrumb's folders
  * open. The note's own name is right below, so it is not said here. For a
- * note at the root, and any other page, the vault's name.
+ * note at the root, and any other page, the vault's name; on the task page,
+ * 任務, which its heading says to a screen reader.
  */
 export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void }) => {
   const vault = useVault();
+  const onTasks = useMatch({ from: "/tasks", shouldThrow: false }) !== undefined;
   const path = useFileAddress();
   const folder = path === undefined ? undefined : folderOf(path);
+  if (onTasks) {
+    return (
+      <p className="folder-page-title" aria-hidden="true">
+        任務
+      </p>
+    );
+  }
   if (path === undefined || folder === undefined) return <p className="note-place">{vault.name}</p>;
   const above = folderOf(folder);
   const shown = (

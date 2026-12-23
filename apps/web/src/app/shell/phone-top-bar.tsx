@@ -1,7 +1,7 @@
 import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
 import type { RefObject } from "react";
 import { nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
-import { BackIcon, FolderIcon, SearchIcon } from "../icons.tsx";
+import { BackIcon, FolderIcon, SearchIcon, TasksIcon } from "../icons.tsx";
 import { type FolderPageHandle, FolderPageMenu, FolderPageTitle } from "../vault/folder-page.tsx";
 import { useVault } from "../vault/vault-context.ts";
 import { NotePlace } from "./breadcrumb.tsx";
@@ -75,6 +75,9 @@ export const PhoneTopBarEnd = (props: {
   if (page.kind === "list") {
     return (
       <>
+        <Link to="/tasks" className="top-bar-button" aria-label="任務">
+          <TasksIcon />
+        </Link>
         <Link
           to="/f/$"
           params={{ _splat: props.filterFolder ?? "" }}
