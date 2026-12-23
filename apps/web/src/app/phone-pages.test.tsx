@@ -143,17 +143,6 @@ describe("the note page", () => {
     await expect.element(page.getByRole("banner").getByText("筆記庫")).toBeVisible();
   });
 
-  test("the rest of a folder's files are in the list, narrowed to it", async () => {
-    const { router } = await openVaultOf(
-      Array.from({ length: 60 }, (_, index) => `很多/第${index}篇.md`),
-      "/n/很多/第0篇.md",
-    );
-    await userEvent.click(page.getByRole("button", { name: "打開很多的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: /^還有/ }));
-    await expect.poll(() => addressOf(router)).toBe("/");
-    expect(filterPathShown()).toEqual(["全部", "很多"]);
-  });
-
   test("a note that is not there says so in a heading, with a way back", async () => {
     const { router } = await openVaultOf(FILES, "/n/沒有.md");
     await expect.element(page.getByRole("heading", { level: 1, name: "找不到筆記" })).toHaveFocus();

@@ -47,3 +47,22 @@ export const ChevronIcon = () => (
     />
   </svg>
 );
+
+/** A folder: before its name in the phone layout, and for browsing them (Icons in docs/design-system.md). */
+export const FolderIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <path d="M2 12.5v-9h4L7.5 5.5H14v7z" strokeWidth="1.25" strokeLinejoin="round" />
+  </svg>
+);
+
+/** ›, after the name of a folder that can be gone down into (Icons in docs/design-system.md). */
+export const DownIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <path
+      d="m6 3.5 4.5 4.5L6 12.5"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
