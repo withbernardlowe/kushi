@@ -286,7 +286,7 @@ describe("the focus on a new page", () => {
   });
 });
 
-describe("the vault menu's end has what the corner has on a computer", () => {
+describe("the vault menu's end has 深色 and 版本, not the corner", () => {
   test("深色 switches the theme and says whether it is on", async () => {
     await openVaultOf(FILES);
     expect(

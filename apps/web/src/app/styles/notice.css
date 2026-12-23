@@ -1,6 +1,5 @@
-/* Notice (docs/design-system.md): bottom right, above the corner's theme
-   toggle and commit, outside the text column. The status region is always
-   in the page and takes no room while empty; it never takes focus. */
+/* Notice (docs/design-system.md): bottom right, outside the text
+   column. The status region is always in the page and takes no room while empty; it never takes focus. */
 .notice-area {
   position: fixed;
   inset-block-end: var(--above-corner);

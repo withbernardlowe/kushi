@@ -109,6 +109,8 @@ describe("opening the command palette", () => {
         ["新增筆記"],
         ["切換筆記庫…"],
         ["標記問題…"],
+        ["深色"],
+        ["版本"],
         ["列印…"],
       ]);
     expect(chosen()).toBe("開合側欄");
@@ -125,6 +127,8 @@ describe("opening the command palette", () => {
         "新增筆記",
         "切換筆記庫…",
         "標記問題…",
+        "深色",
+        "版本",
         "改名",
         "搬移到…",
         "列印…",
