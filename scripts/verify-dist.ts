@@ -3,7 +3,8 @@
 // service worker, plus the version.json the app reads to tell whether it is
 // out of date, and that no
 // dev-only code made it into the JavaScript (the agents' kushiDevEditor and
-// the editor's snapshot module, see docs/agents/testing.md). CI runs it
+// the editor's snapshot module, see docs/agents/testing.md), and that its
+// source maps are there but not precached. CI runs it
 // after `pnpm build`, before deploying. Installing and going offline are
 // checked by hand (see issue #7).
 import { readdir, readFile } from "node:fs/promises";
@@ -84,8 +85,24 @@ const devOnlyProblems = (files: DistFiles): readonly string[] =>
     );
 
 /**
+ * `pnpm diagnostics` reads stacks with the deployed source maps, and nobody
+ * else needs them: a device does not keep them for offline use.
+ */
+const sourceMapProblems = (files: DistFiles): readonly string[] => {
+  const entries = (files.get("index.html") ?? "").matchAll(/<script[^>]*\ssrc="\/([^"]+\.js)"/g);
+  const missing = [...entries].flatMap(([, entry]) =>
+    entry === undefined || files.has(`${entry}.map`) ? [] : [`${entry} has no source map`],
+  );
+  const precached = (files.get("sw.js") ?? "").matchAll(/["']([^"'\s]+\.map)["']/g);
+  return [
+    ...missing,
+    ...[...precached].map(([, path]) => `sw.js precaches a source map (${path})`),
+  ];
+};
+
+/**
  * What keeps the build from being an installable PWA, or puts dev-only code
- * in it; empty when nothing does.
+ * in it, or gets its source maps wrong; empty when nothing does.
  */
 export const findProblems = (files: DistFiles): readonly string[] => {
   const problems: string[] = [];
@@ -99,6 +116,7 @@ export const findProblems = (files: DistFiles): readonly string[] => {
     ...manifestProblems(files),
     ...versionProblems(files),
     ...devOnlyProblems(files),
+    ...sourceMapProblems(files),
   ];
 };
 
