@@ -661,13 +661,6 @@ p.breadcrumb,
   }
 }
 
-/* The page behind keeps still under a finger, as behind a Bottom Sheet. */
-@media screen and (width < 720px) and (pointer: coarse) {
-  :root:has(.quick-switcher:modal) {
-    overflow: hidden;
-  }
-}
-
 /* Quiet, as the top bar's buttons: no outline of its own. */
 .quick-switcher-cancel {
   flex: none;

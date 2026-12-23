@@ -40,10 +40,10 @@
   }
 }
 
-/* The page behind keeps still under a finger. With a mouse it stays as it
-   is: taking its scrollbar away would make its text wrap anew. */
-@media (pointer: coarse) {
-  :root:has(.bottom-sheet:modal) {
+/* The page behind a sheet or search keeps still under a finger. With a mouse
+   it stays as it is: taking its scrollbar away would make its text wrap anew. */
+@media screen and (width < 720px) and (pointer: coarse) {
+  :root:has(:is(.bottom-sheet, .quick-switcher):modal) {
     overflow: hidden;
   }
 }
