@@ -93,7 +93,7 @@ export const thumbnailResponse = async (env: Env, file: StoredContent): Promise<
   if (made._tag === "Err") {
     if (isAboutTheImage(made.error)) return none();
     // oxlint-disable-next-line no-console -- Workers Logs is where the owner sees the quota is used up
-    console.error(`Cloudflare Images made no thumbnail of ${hash} for now:`, made.error);
+    console.error("Cloudflare Images made no thumbnail for now:", made.error);
     return reply(503, { error: "thumbnail_unavailable" });
   }
   // Images hands back unchanged what it does not transform, such as a very large animation.

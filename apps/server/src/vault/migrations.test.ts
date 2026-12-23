@@ -171,6 +171,64 @@ describe("history", () => {
   });
 });
 
+describe("the key for path tokens (路徑代號)", () => {
+  /** The schema just before it, as it is on every vault deployed so far. */
+  const BEFORE = VAULT_MIGRATIONS.slice(0, 9);
+
+  test("a vault from before it gets one that stays, and keeps everything it held", async () => {
+    const vault = newVault();
+    const path = notePath("旅行/京都.md");
+    await vault.create(path, new TextEncoder().encode("第一天，見 [[行李]]"), "device");
+    const packed = notePath("行李.md");
+    await vault.create(packed, new TextEncoder().encode("雨傘"), "device");
+    const stored = await vault.read(packed);
+    await vault.deleteFile(packed, stored._tag === "Ok" ? stored.value.version : "", "device");
+    const everything = () =>
+      runInDurableObject(vault, (_vault, { storage: { sql } }) =>
+        ["files", "changes", "links", "history", "trash", "appends", "reports", "note_search"].map(
+          (table) => sql.exec(`SELECT * FROM ${table}`).toArray(),
+        ),
+      );
+    await runInDurableObject(vault, (_vault, { storage }) => {
+      // Undo the step: back to the schema the vault had before.
+      storage.sql.exec("DROP TABLE path_key");
+      storage.sql.exec("UPDATE schema_version SET version = ?", BEFORE.length);
+    });
+    const before = await everything();
+    expect(before.flat().length).toBeGreaterThan(5);
+
+    await evictDurableObject(vault);
+
+    const key = await vault.pathKey();
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(await everything()).toEqual(before);
+    expect(await runInDurableObject(vault, (_vault, { storage }) => schemaVersion(storage))).toBe(
+      VAULT_MIGRATIONS.length,
+    );
+
+    // Starting again neither runs the step again nor makes another key.
+    await evictDurableObject(vault);
+    expect(await vault.pathKey()).toBe(key);
+  });
+
+  test("a database built by the steps before it takes the step", async () => {
+    const vault = newVault();
+    await runInDurableObject(vault, (_vault, state) => {
+      wipe(state.storage);
+      migrate(state.storage, BEFORE);
+      expect(schemaVersion(state.storage)).toBe(9);
+    });
+
+    await evictDurableObject(vault);
+
+    expect(await vault.pathKey()).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("every vault has a key of its own", async () => {
+    expect(await newVault().pathKey()).not.toBe(await newVault().pathKey());
+  });
+});
+
 describe("modification times (修改時間)", () => {
   test("a file a vault held before them was modified when its current version was saved", async () => {
     const vault = newVault();

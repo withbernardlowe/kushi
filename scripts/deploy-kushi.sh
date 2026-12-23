@@ -358,13 +358,15 @@ done
 
 # ── Stage 5 ────────────────────────────────────────────────────────────────
 stage "部署"
+# Without git the server just does not say its commit.
+commit=$(git rev-parse HEAD 2>/dev/null || true)
 if [[ "$WITH_APP" == true ]]; then
   note "建置 Kushi app……"
-  KUSHI_COMMIT_SHA="$(git rev-parse HEAD)" pnpm --filter @kushi/web build >/dev/null
+  KUSHI_COMMIT_SHA="$commit" pnpm --filter @kushi/web build >/dev/null
 fi
 config=$(decide config)
 output=$(mktemp)
-WRANGLER_OUTPUT_FILE_PATH="$output" wrangler deploy --config "$config"
+WRANGLER_OUTPUT_FILE_PATH="$output" wrangler deploy --config "$config" ${commit:+--var "KUSHI_COMMIT:$commit"}
 origin=$(decide origin "$output")
 rm -f "$output"
 if [[ -n "$origin" ]]; then

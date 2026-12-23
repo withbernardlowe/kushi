@@ -6,6 +6,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
+import { loggingTools } from "../diagnostics/request-log.ts";
 import { grantCredential } from "../oauth/grant.ts";
 import { registerFileTools } from "./files.ts";
 import type { McpGrant } from "./grant.ts";
@@ -16,8 +17,9 @@ import { registerSearchTools } from "./search.ts";
 export const MCP_ROUTE = "/mcp";
 
 /** The MCP server for one request, with every tool the grant's client may call. */
-const kushiMcpServer = (grant: McpGrant): McpServer => {
+const kushiMcpServer = (grant: McpGrant, request: Request): McpServer => {
   const server = new McpServer({ name: "kushi", version: "1.0.0" });
+  loggingTools(server, request);
   registerNoteTools(server, grant);
   registerFileTools(server, grant);
   registerSearchTools(server, grant);
@@ -33,7 +35,7 @@ export class McpHandler extends WorkerEntrypoint {
     const credential = grantCredential(this.ctx.auth, this.ctx.props);
     if (credential === undefined) return Response.json({ error: "forbidden" }, { status: 403 });
     const grant: McpGrant = { env: this.env, credential };
-    const handler = createMcpHandler(() => kushiMcpServer(grant), {
+    const handler = createMcpHandler(() => kushiMcpServer(grant, request), {
       route: MCP_ROUTE,
       // The OAuth provider answers CORS for any origin, as for the API: a
       // bearer token is no ambient credential, so a page on another origin

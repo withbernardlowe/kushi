@@ -89,6 +89,18 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - 超過 20 MB、SVG、AVIF（要 Cloudflare 的企業方案）、壞掉的圖片沒有縮圖。
 - `wrangler dev` 用本機的模擬，不連 Cloudflare Images，也不算額度。
 
+### Workers Logs 裡有什麼
+
+伺服器的 log 都在 Cloudflare 的 Workers Logs（Worker 的 Observability 分頁），最多留 7 天，之後自己消失；伺服器不另外存一份。自架的伺服器寫在你自己的帳號裡，別人看不到。裡面有：
+
+- **診斷紀錄**（Diagnostic Log，[ADR 0019](adr/0019-kushi-keeps-its-own-diagnostic-log-on-the-owner-s-server.md)）：一筆一行 JSON，欄位是 `_tag` 和 `packages/core/src/sync/diagnostics/kinds/` 裡那個種類列出的。伺服器每回應一個請求記一筆 `ServerRequest`：操作種類（`route`）、method、路徑代號、狀態碼、耗時、請求大小、操作 ID 和請求 ID。登入和授權的路由只記種類、狀態碼和耗時，MCP 另外記工具名稱和結果。
+- **沒接住的例外**：訊息和 stack。
+- **幾種警告**：OAuth 拒絕請求的狀態碼和錯誤代碼、Cloudflare Images 暫時做不出縮圖、讀不到某個 MCP client 公開的描述檔（含那份描述檔的網址）。
+
+裡面沒有筆記內容、檔名、目錄名、筆記庫名稱、搜尋字詞、token 和請求的網址。檔名換成 `f-7k3m9qx2ab` 這樣的代號，要有那個筆記庫的密鑰才對得回去。Workers 本來會自動記下每個請求的網址（invocation log），`wrangler.jsonc` 的 `observability.logs.invocation_logs` 把它關掉，正式版、PR 預覽和自架都一樣，不要打開。升級之前已經留下的舊紀錄 7 天後自己過期。
+
+每筆事件說明來自哪個環境和哪個版本：環境是 `wrangler.jsonc` 的 `KUSHI_ENVIRONMENT`（正式版與自架是 `production`，PR 預覽是 `preview`），commit 由部署的指令用 `--var KUSHI_COMMIT:<sha>` 帶上。自己手動部署時沒帶也可以，只是事件裡沒有 commit。用 `wrangler dev` 在本機跑時加上 `--var KUSHI_ENVIRONMENT:development`。
+
 ### PR 預覽：Worker Previews
 
 PR 預覽用 Cloudflare 的 Worker Previews（`wrangler preview --name pr-<編號>`），網址是 `pr-<編號>.kushi-preview.yurenju.me`：`kushi-preview.yurenju.me` 這個 Custom Domain 關掉正式版（`enabled: false`）、打開預覽（`previews_enabled: true`），本身不回應，每個 Preview 掛在它底下的子網域。CI 用 PR 編號組出這個網址留言在 PR 上。以前用的 `wrangler versions upload --preview-alias`（Version URLs）不再適用，原因有二：Version URLs 和正式版共用同一組 binding，還在審的 PR 會碰到真正的筆記庫；有 Durable Object 的 Worker 也根本產生不了 Version URL。

@@ -10,6 +10,8 @@ declare const notePathBrand: unique symbol;
  */
 export type NotePath = string & { readonly [notePathBrand]: true };
 
+// The messages of defects may end up in a log, so none here holds the path.
+
 /** A string that cannot name anything inside a vault. */
 export class InvalidNotePath {
   readonly _tag = "InvalidNotePath";
@@ -40,13 +42,13 @@ export const folderOf = (path: NotePath): NotePath | undefined => {
   const slash = path.lastIndexOf("/");
   if (slash === -1) return undefined;
   const folder = path.slice(0, slash);
-  return isNotePath(folder) ? folder : panic(`"${path}" is not a note path`);
+  return isNotePath(folder) ? folder : panic("the folder of a note path is not one");
 };
 
 /** The path of `name` inside the folder at `parent` (the root when undefined). */
 export const childPath = (parent: NotePath | undefined, name: string): NotePath => {
   const path = parent === undefined ? name : `${parent}/${name}`;
-  return isNotePath(path) ? path : panic(`"${name}" is not a file or folder name`);
+  return isNotePath(path) ? path : panic("not a file or folder name");
 };
 
 /** Whether `path` is the folder `folder` itself or anything inside it, at any depth. */
@@ -64,7 +66,7 @@ export const pathInside = (path: NotePath, folder: NotePath): string =>
 export const movedAlong = (path: NotePath, from: NotePath, to: NotePath): NotePath => {
   if (!isWithin(path, from)) return path;
   const moved = `${to}${path.slice(from.length)}`;
-  return isNotePath(moved) ? moved : panic(`"${to}" is not a note path`);
+  return isNotePath(moved) ? moved : panic("a note path moved to something that is not one");
 };
 
 /** Every folder above `path`, outermost first: `a/b/c.md` → `a`, `a/b`. */
