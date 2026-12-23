@@ -6,7 +6,7 @@ export type MenuListItem = {
   readonly label: string;
   /** A key that does the same, shown after the label. */
   readonly shortcut?: string | undefined;
-  /** How what it changes stands now (深色: 開 or 關), said after the label. */
+  /** How what it changes stands now (深色: 開 or 關), or the date of a day, said after the label. */
   readonly value?: string;
   /** Why it is off now (offline, say); absent while it can be chosen. */
   readonly off?: string | undefined;

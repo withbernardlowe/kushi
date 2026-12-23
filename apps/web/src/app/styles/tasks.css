@@ -31,7 +31,8 @@
   background: var(--paper-raised);
   color: var(--ink-muted);
 
-  &:focus-within {
+  /* The input's own; the date beside it has one of its own. */
+  &:has(> input:focus) {
     outline: 2px solid var(--focus-ring);
     outline-offset: 0;
   }
@@ -42,7 +43,7 @@
     block-size: 14px;
   }
 
-  & input {
+  & > input {
     flex: 1;
     min-inline-size: 0;
     align-self: stretch;
@@ -58,6 +59,62 @@
       color: var(--ink-meta);
       opacity: 1;
     }
+  }
+}
+
+/* A date that opens the choice of a day (DayButton): text to look at, until it is pointed at. */
+:is(.task-date, .task-input-date):is(button) {
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--label);
+    color: var(--ink);
+  }
+}
+
+.task-input-date {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  /* The text ends where the page's other numbers do, a space-3 from the box's edge. */
+  margin-inline-end: calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  &:is(button):hover {
+    background: var(--label-raised);
+  }
+
+  @media (pointer: coarse) {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+}
+
+/* As wide as in the design: the dates stand apart from the names. */
+.day-menu {
+  box-sizing: border-box;
+  min-inline-size: 216px;
+}
+
+/* 選日期…: a date field in the menu's place. */
+.day-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+
+  .bottom-sheet & {
+    padding: var(--space-3) var(--space-5);
   }
 }
 
@@ -212,13 +269,30 @@
 }
 
 .task-date {
+  /* What it takes of the row above and below its line, for a pointer: the row stays as tall. */
+  --date-reach: 2px;
   flex: none;
+  margin-block: calc(-1 * var(--date-reach));
+  padding-block: var(--date-reach);
   padding-inline: var(--space-2);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 
-  &[data-overdue="true"] {
+  /* 排日期: nothing is there yet. */
+  &:is(button):not(:has(time), :hover, [aria-expanded="true"]) {
+    color: var(--ink-faint);
+  }
+
+  &:has([data-overdue="true"]) {
     color: var(--ink);
+  }
+
+  @media (pointer: coarse) {
+    --date-reach: var(--task-row-padding);
+
+    &:is(button) {
+      min-inline-size: var(--touch-target);
+    }
   }
 }
 
