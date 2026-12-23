@@ -6,59 +6,32 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { act } from "react";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
-import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { inChromium, mouse } from "../editor/view/testing.ts";
 import {
   emulateTouchScreen,
-  renderApp,
   showKeyboard,
   showOnComputer,
   showOnPhone,
   touchDrag,
   unmountApps,
 } from "./testing.tsx";
+import {
+  caretLine,
+  compose,
+  editor,
+  frame,
+  IN_SIGHT,
+  LAST,
+  line,
+  openLongNote,
+} from "./typing-testing.ts";
 
 beforeEach(() => showOnPhone());
 afterEach(unmountApps);
 
-const LAST = 79;
-const LONG = Array.from({ length: LAST + 1 }, (_, index) => `第${index}列`).join("\n");
-
-const line = (index: number) =>
-  page.getByRole("textbox").getByText(`第${index}列`, { exact: true });
-const editor = () =>
-  document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
 const topBar = () => page.getByRole("banner");
 const caretBox = () =>
   (document.querySelector(".kushi-caret") ?? panic("no caret")).getBoundingClientRect();
-const frame = () =>
-  new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-
-/** Opens a note longer than the screen. */
-const openLongNote = async () => {
-  const clock = createManualClock();
-  const vault = createMemoryVault({ name: "筆記庫", files: { "長文.md": LONG } });
-  const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
-  await renderApp("/n/長文.md", source, { clock });
-  await expect.element(line(0)).toBeVisible();
-  return { vault, clock };
-};
-
-/** The line the caret is on, against the part of the window the keyboard and the bars leave. */
-const caretLine = () => {
-  const selected = document.getSelection()?.focusNode ?? panic("no caret");
-  const element = selected instanceof Element ? selected : selected.parentElement;
-  const box = (element?.closest(".kushi-line") ?? panic("not in a line")).getBoundingClientRect();
-  const viewport = window.visualViewport ?? panic("no visual viewport");
-  const bar = topBar().element().getBoundingClientRect();
-  return {
-    belowTheTopBar: box.top >= Math.max(viewport.offsetTop, bar.bottom),
-    aboveTheKeyboard: box.bottom <= viewport.offsetTop + viewport.height,
-  };
-};
-const IN_SIGHT = { belowTheTopBar: true, aboveTheKeyboard: true };
 
 /** The two ways a browser makes room for a keyboard. */
 const KEYBOARDS = [
@@ -145,14 +118,6 @@ test("the link suggestions open where the keyboard does not cover them", async (
 });
 
 describe.runIf(inChromium)("composing with an IME while the line is out of sight", () => {
-  /** Shows `text` as the composition in progress, as an IME does for each key. */
-  const compose = (text: string) =>
-    cdp().send("Input.imeSetComposition", {
-      text,
-      selectionStart: text.length,
-      selectionEnd: text.length,
-    });
-
   test("scrolls to it, and the composition goes on to the word chosen", async () => {
     await openLongNote();
     await userEvent.click(line(LAST));

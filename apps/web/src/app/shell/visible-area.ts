@@ -17,6 +17,9 @@ const isTyping = (): boolean => {
   );
 };
 
+/** Whether the page is zoomed in, with two fingers or on a trackpad. */
+export const zoomedIn = (viewport: VisualViewport): boolean => viewport.scale > 1.01;
+
 /**
  * Keeps `--visible-height` and `--visible-top` (tokens.css) at the part of
  * the window that can be seen, above a phone's keyboard, for CSS to lay out
@@ -40,7 +43,7 @@ export const useVisibleArea = (): void => {
     /** The most that could be seen in a window this wide: with no keyboard. */
     let tallest = { width: 0, height: 0 };
     const update = () => {
-      const zoomed = viewport.scale > 1.01;
+      const zoomed = zoomedIn(viewport);
       const height = viewport.height * viewport.scale;
       root.style.setProperty("--visible-height", `${height}px`);
       root.style.setProperty("--visible-top", zoomed ? "0px" : `${viewport.offsetTop}px`);

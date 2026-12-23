@@ -228,6 +228,28 @@ export const mountEditor = (
   /** See `EditorView.pressing`. An edit or a selection set meanwhile ends it early. */
   let pressing = false;
 
+  /**
+   * Whether the last thing done in the editor was a press, not a key or a
+   * composition. The selection can still change once the button is released
+   * (a click in selected text).
+   */
+  let pressedLast = false;
+  /**
+   * Whether a composition's end still has to scroll to the caret: a key is
+   * down, or all of it came at once (an emoji picker, dictation). Otherwise
+   * the page has followed the composed text already, and what ends it may be
+   * a press elsewhere, on some platforms before its mousedown.
+   */
+  let followsCompositionEnd = false;
+
+  /**
+   * `caret.follow`, for what a press may have caused as well as typing: if
+   * not `typed`, only where the page follows presses.
+   */
+  const followIfTyped = (typed: boolean) => {
+    if (typed || options.typingArea?.followsPress() === true) caret.follow();
+  };
+
   const moveSelection = (selection: Selection) => {
     state = setSelection(state, selection);
     showSelection();
@@ -455,6 +477,7 @@ export const mountEditor = (
     select(
       extend ? { anchor: selection.anchor, focus: target } : caretAt(target.line, target.column),
     );
+    caret.follow();
     return true;
   };
 
@@ -493,7 +516,7 @@ export const mountEditor = (
       if (composition !== undefined || readDomSelection(element) === undefined) return;
       state = syncedState();
       settleSelection();
-      caret.follow();
+      followIfTyped(false);
       checkAfterInput([]);
     },
     onMarkerPress: (position, extend) => {
@@ -516,16 +539,19 @@ export const mountEditor = (
         // Setting the selection would lose the column ↑ and ↓ come back to.
         if (vertical || pressing) selectionMoved();
         else settleSelection();
-        if (moved && !pressing) caret.follow();
+        if (moved && !pressing) followIfTyped(!pressedLast);
         checkAfterInput([]);
       } else {
         caret.update();
-        caret.follow();
+        followIfTyped(!pressedLast);
+        followsCompositionEnd = false;
       }
       handled();
     },
     onCompositionStart: () => {
       pressing = false;
+      pressedLast = false;
+      followsCompositionEnd = true;
       state = syncedState();
       selectionMoved();
       composition = startComposition(state);
@@ -541,7 +567,7 @@ export const mountEditor = (
       // A cancelled composition typed nothing.
       const changed = changesText(before, ended.edit);
       drawChange(ended.redraw, () => showSelection(changed));
-      caret.follow();
+      followIfTyped(followsCompositionEnd);
       if (changed) textChanged();
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
       handled();
@@ -569,6 +595,22 @@ export const mountEditor = (
   };
   element.addEventListener("focus", onFocus);
   element.addEventListener("blur", onFocusChange);
+  const onPress = () => {
+    pressedLast = true;
+  };
+  const onKey = () => {
+    pressedLast = false;
+    followsCompositionEnd = true;
+  };
+  const onKeyUp = () => {
+    followsCompositionEnd = false;
+  };
+  // Before the input layer hears of the same press or key.
+  element.addEventListener("mousedown", onPress, { capture: true });
+  element.addEventListener("keydown", onKey, { capture: true });
+  element.addEventListener("keyup", onKeyUp);
+  // The key can be released elsewhere.
+  element.addEventListener("blur", onKeyUp);
   // A code block scrolling sideways moves the text under the caret.
   element.addEventListener("scroll", onFocusChange, { capture: true });
 
@@ -644,6 +686,10 @@ export const mountEditor = (
       detachLinkPreview();
       element.removeEventListener("focus", onFocus);
       element.removeEventListener("blur", onFocusChange);
+      element.removeEventListener("mousedown", onPress, { capture: true });
+      element.removeEventListener("keydown", onKey, { capture: true });
+      element.removeEventListener("keyup", onKeyUp);
+      element.removeEventListener("blur", onKeyUp);
       element.removeEventListener("scroll", onFocusChange, { capture: true });
       element.removeEventListener("mousedown", onMouseDown);
       element.removeEventListener("click", onClick);
