@@ -82,6 +82,26 @@ test("events wait on disk for a later command, oldest first, until they are sent
   expect(await waiting(open())).toEqual(["b"]);
 });
 
+test("a sync that was dropped is still told so once it was on disk", async () => {
+  const { open } = await world();
+  const dropped = parseDiagnosticEvent({
+    _tag: "Sync",
+    id: "dropped",
+    at: NOW,
+    source: "cli",
+    environment: "development",
+    vault: "vault-1",
+    triggers: ["look"],
+    outcome: "dropped",
+    durationMs: 5,
+  });
+  await open().events.add([{ event: dropped ?? panic("an event"), server: SERVER }]);
+
+  const store = open();
+  const read = await store.exclusively(() => store.events.read(SERVER, 100), SERVER);
+  expect(read).toMatchObject([{ _tag: "Sync", outcome: "dropped" }]);
+});
+
 test("a page follows the one before it", async () => {
   const { open } = await world();
   const store = open();

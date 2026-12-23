@@ -1,6 +1,7 @@
 // The `kushi` executable as a process of its own, bundled as npm gets it:
 // what only shows there, as when it ends.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { access, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import {
@@ -57,7 +58,9 @@ const listening = async (server: Server): Promise<number> => {
 };
 
 const bodyOf = async (request: IncomingMessage): Promise<Uint8Array<ArrayBuffer> | undefined> => {
-  const chunks: Uint8Array[] = await request.toArray();
+  const chunks: Buffer[] = [];
+  request.on("data", (chunk: Buffer) => chunks.push(chunk));
+  await once(request, "end");
   return chunks.length === 0 ? undefined : new Uint8Array(Buffer.concat(chunks));
 };
 
@@ -154,7 +157,8 @@ test("with the settings in the synced folder nothing is recorded, so none of it 
 
   for (let run = 0; run < 2; run += 1) {
     const { said, ended } = start(["sync"]);
-    expect(await ended, said.err).toEqual({ code: 0, signal: null });
+    expect(await ended).toEqual({ code: 0, signal: null });
+    expect(said.err).toBe("");
   }
 
   const listing = await vault.list();
