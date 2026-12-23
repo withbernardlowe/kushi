@@ -96,9 +96,31 @@
     padding: 0;
   }
 
+  & .filter-chips {
+    --path-line: var(--control-height);
+    --segment-reach: var(--space-2);
+  }
+
+  /* The path beside the count, which stays as the path is scrolled. */
+  & .filter-chips-where {
+    display: flex;
+
+    & > nav {
+      flex: 1;
+      min-inline-size: 0;
+    }
+  }
+
+  & .note-list-count {
+    flex: none;
+    order: 1;
+    padding-inline: var(--space-2) var(--space-4);
+  }
+
   /* Each row of chips on one line, which scrolls sideways from edge to edge. */
   & .filter-chips-path,
   & .filter-chips-subfolders {
+    display: flex;
     flex-wrap: nowrap;
     max-block-size: none;
     padding-inline: var(--space-4);
@@ -117,22 +139,22 @@
     }
   }
 
+  & .filter-chips-subfolders {
+    margin-block-start: var(--chip-gap);
+  }
+
   & .filter-chip {
+    white-space: nowrap;
+  }
+
+  & .filter-chips-subfolders .filter-chip {
     min-inline-size: var(--control-height);
     min-block-size: var(--control-height);
     padding: 0 var(--space-3);
     border-radius: var(--radius-full);
     text-align: center;
-    white-space: nowrap;
   }
 
-  /* The segments that lead back up have no outline to keep clear of. */
-  & .filter-chips-path .filter-chip:not([aria-current]) {
-    padding-inline: var(--space-1);
-  }
-
-  & .filter-chips-caption,
-  & .note-list-count,
   & .note-list-heading {
     padding-inline: var(--space-4);
   }

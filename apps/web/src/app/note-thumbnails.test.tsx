@@ -114,7 +114,18 @@ describe("the thumbnail of a note in the note list (縮圖)", () => {
     const box = shownFor("展場平面圖")?.getBoundingClientRect();
     expect([box?.width, box?.height]).toEqual([44, 44]);
     expect(shownFor("打包清單")).toBeUndefined();
-    expect(rowHeights()).toEqual([66, 66]);
+    expect(rowHeights()).toEqual([68, 68]);
+  });
+
+  test("takes room from the folder, which then shows less of itself", async () => {
+    const memory = vaultOf({ "a.png": RED });
+    memory.writeOutside("10-magazine/春季刊物/印刷/a.md", "![[a.png]]\n", new Date(2024, 2, 1));
+    memory.writeOutside("10-magazine/春季刊物/印刷/b.md", "一\n", new Date(2024, 2, 1));
+    await open(memory);
+    await expect.poll(() => shownFor("a"), DRAWN).toBeDefined();
+    const folders = () =>
+      Array.from(document.querySelectorAll(".note-list-folder"), (folder) => folder.textContent);
+    await expect.poll(folders).toEqual(["… / 春季刊物 / 印刷", "10-magazine / 春季刊物 / 印刷"]);
   });
 
   test("is not said by a screen reader", async () => {
