@@ -10,7 +10,7 @@ Kushi 為了查問題記下的事件叫**診斷紀錄**（Diagnostic Log，設�
 
 這些情況查不到：
 
-- 本機模式：事件不送到伺服器。
+- 本機模式：事件不送到伺服器。請使用者執行「標記問題…」下載**診斷檔**，再用 `--file` 讀，見下面。
 - 裝置還沒送出：離線時留在裝置上，連上之後才送。
 - 剛發生的事：Workers Logs 通常要 15 到 60 秒才查得到，等一下再查。
 - 伺服器沒接住的例外：它在 Workers Logs 裡，但不是診斷紀錄的事件，這個指令不列出來。看到 `status=500` 的 `ServerRequest` 時，請擁有者到 Cloudflare 的 Observability 分頁看同一個時間的錯誤。
@@ -24,12 +24,14 @@ pnpm diagnostics --from 3h --to 1h                 # 三小時前到一小時前
 pnpm diagnostics --from 2026-12-20T21:00+08:00     # 從那時到現在
 pnpm diagnostics --from 1d --device 3f2a91c0       # 一台裝置，和伺服器替它做的事
 pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
+pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡，標記的前後
 ```
 
 - 編號：列出標記的那台裝置，和伺服器在同一個筆記庫（或沒記是哪個筆記庫）的事件，不列別台裝置的。標記本身是 `ProblemMarker`，`words` 是使用者寫的話，沒寫就沒有。大小寫和中間的 `-` 都不拘，不能和 `--from`、`--to`、`--device`、`--kind` 一起用。找不到時，可能是裝置還沒送出，或已經超過 7 天。
 - `--from`、`--to`：多久以前（`30m`、`2h`、`3d`），或帶時區的時間。使用者說的時間通常是他當地的時間，換算時區由你來，指令不猜。
 - `--device`：裝置代號，或它的開頭。伺服器的事件不帶裝置，所以只列出和那台裝置同一次操作的。
 - `--kind`：事件種類（`ServerRequest`），或請求要做的事（`route`，例如 `files`、`search`）。種類列在 `packages/core/src/sync/diagnostics/kinds/`。
+- `--file`：讀一個診斷檔（本機模式的「標記問題…」下載的，一行一筆 JSON），不查伺服器，不需要 token。編號寫在檔名裡，加上它就只看標記的前後；其他選項也能一起用，沒給時間就列出整個檔案。檔案是那個瀏覽器當時留著的本機模式事件，最多 7 天，所有本機筆記庫的都在裡面，不分是哪一個。檔案裡沒有檔名和內容，但有使用者寫的那句話，不要 commit。
 - 一次操作裡只要有一筆在時間範圍內、有一筆是那台裝置、有一筆是那個種類，就整個列出來。
 - 什麼都沒找到時，它會說這段時間裡有哪些種類和裝置。
 - `--json`：一行一筆，給出 log 裡原本的事件，欄位最完整，ID 也不縮短。要統計或篩選就用它接 `jq`。
@@ -50,6 +52,17 @@ pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 - 伺服器的時鐘只在 I/O 之後前進，所以它的耗時主要是等 I/O 的時間，純運算會偏低。
 - `f-…`、`d-…` 是檔案和目錄的代號，同一個檔案在每台裝置和伺服器上都相同。事件裡沒有檔名；需要知道是哪個檔案時問使用者，見下面。
 - 不是正式版的事件會多一欄 `environment`。
+
+### app 的操作
+
+欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/` 各個檔案裡。
+
+- 啟動慢看 `AppStarted`，打開筆記慢看 `NoteOpened`，存檔失敗看 `NoteSaved`，改名和搬移看 `EntryMoved`，刪除看 `EntryDeleted`，匯入看 `FilesImported`。
+- `outcome` 是結果，`error` 是錯誤的 `_tag`，`cause` 是包在裡面的原因，例如 `VaultAccessFailed` 底下的 `ServerFailed`。
+- `AppStarted` 的 `list` 和 `note` 同時進行，都從筆記庫打開時起算，不能相加。
+- 遠端模式離線時，`NoteSaved` 的 `saved` 只表示存進待送清單。送出的結果看 `PendingSent`，斷線和恢復看 `ConnectionChanged`。
+- 衝突副本是 `ConflictCopyMade`，和產生它的 `NoteSaved` 或 `PendingSent` 有相同的操作 ID。
+- 這些操作發出的請求各有自己的操作 ID，要用時間和裝置對照。
 
 ### 同步
 

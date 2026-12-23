@@ -280,8 +280,8 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
       if (scope === "full") tellStart();
     };
     const tellWhenSlow = () => {
-      const left = waitedForOthers() + SLOW_MS - elapsed();
-      if (left > 0) cancelTellStart = after(left, tellWhenSlow);
+      const early = waitedForOthers() + SLOW_MS - elapsed();
+      if (early > 0) cancelTellStart = after(early, tellWhenSlow);
       else tellStart();
     };
     let cancelTellStart = after(SLOW_MS, tellWhenSlow);
@@ -295,7 +295,7 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
     let pausedMs = 0;
     let stalled = false;
     /** How far the folder is in listing itself, and how far it was when last looked at. */
-    let listing: (() => number) | undefined;
+    let listingProgress: (() => number) | undefined;
     let listedTo: number | undefined;
     const countTo = (now: number) => {
       waited += Math.min(now - countedTo, CHECK_MS);
@@ -313,7 +313,7 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
       if (others > countedTo) progressed(others);
       countTo(now);
       countPause(now);
-      const listed = listing?.();
+      const listed = listingProgress?.();
       if (listed !== listedTo) {
         listedTo = listed;
         progressed(now);
@@ -520,8 +520,8 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
       if (listing !== undefined) hashCacheHits ??= listing.files - listing.hashed;
     };
     const folder: SyncRun["folder"] = (watched) => {
-      listing = watched.listingProgress;
-      listedTo = listing?.();
+      ({ listingProgress } = watched);
+      listedTo = listingProgress?.();
       return watchedFolder(watched);
     };
     const watchedFolder: SyncRun["folder"] = (watched) => ({

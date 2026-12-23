@@ -20,6 +20,7 @@ import type { VaultSource } from "../adapters/vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import {
   fileAt,
@@ -28,7 +29,13 @@ import {
   REQUEST_HEADER,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import type { HttpInit } from "@kushi/core/sync/http-server-vault.ts";
-import { chooseInVaultMenu, paletteRows, renderApp, unmountApps } from "./testing.tsx";
+import {
+  chooseInVaultMenu,
+  openCommandPalette,
+  paletteRows,
+  renderApp,
+  unmountApps,
+} from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const NAME = "獨特的檔名";
@@ -52,6 +59,11 @@ const memorySettings = (): SettingStore => {
 
 type Asked = { readonly url: string; readonly init: HttpInit };
 
+/** The server source's options; without `openVault`, vaults open over HTTP. */
+type SourceOptions = Partial<Omit<KushiServerOptions, "openVault">> & {
+  readonly openVault?: KushiServerOptions["openVault"] | undefined;
+};
+
 /** A device, whose tabs share its settings and storage. */
 const newDevice = (server: FakeKushiServer) => {
   const settings = memorySettings();
@@ -67,6 +79,9 @@ const newDevice = (server: FakeKushiServer) => {
     asked.push({ url, init });
     return server.fetch(url, init);
   };
+  /** All that is kept to stay on this device. */
+  const keptHere = () =>
+    indexedDbDiagnosticStore({ database: databases.database }).events.read(undefined, 1_000);
   /** A tab, or a visit after a reload. */
   const tab = () => {
     const clock = createManualClock(new Date());
@@ -88,21 +103,23 @@ const newDevice = (server: FakeKushiServer) => {
     diagnostics: Diagnostics,
     callback?: string,
     redirects: string[] = [],
-    options: Partial<KushiServerOptions> = {},
-  ) =>
-    withKushiServer(fakeVaultSource({}), {
+    options: SourceOptions = {},
+  ) => {
+    const { openVault, ...others } = { openVault: server.openVault, ...options };
+    return withKushiServer(fakeVaultSource({}), {
       appOrigin: APP_ORIGIN,
       fetch,
-      openVault: server.openVault,
       settings,
       cache: databases.cache,
       redirect: (url) => redirects.push(url),
       callback,
       diagnostics,
-      ...options,
+      ...others,
+      ...(openVault === undefined ? {} : { openVault }),
     });
+  };
   /** Signs in, and opens the app on the server's one vault in a new tab. */
-  const signIn = async (options: Partial<KushiServerOptions> = {}) => {
+  const signIn = async (options: SourceOptions = {}) => {
     const opened = tab();
     const redirects: string[] = [];
     await source(opened.diagnostics, undefined, redirects).server?.signIn(server.origin);
@@ -116,7 +133,7 @@ const newDevice = (server: FakeKushiServer) => {
     await show(opened.diagnostics, source(opened.diagnostics));
     return opened;
   };
-  return { settings, asked, tab, signIn, comeBack };
+  return { settings, asked, keptHere, tab, signIn, comeBack };
 };
 
 const show = async (diagnostics: Diagnostics, vaultSource: VaultSource, path = "/") => {
@@ -484,6 +501,169 @@ describe("a problem marker (問題標記)", () => {
   });
 });
 
+/** What the page has the browser save, for the rest of the test: each file's name and text. */
+const downloads = () => {
+  const saved: { readonly name: string; readonly text: Promise<string> }[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    // Asked for at once: the page lets the file go once the browser has it.
+    saved.push({ name: this.download, text: fetch(this.href).then((file) => file.text()) });
+  });
+  return saved;
+};
+
+describe("the diagnostic file (診斷檔) of local mode", () => {
+  const FOLDER = "獨特的目錄";
+  const SEARCHED = "獨特的搜尋";
+  const FILE_NAME = /^kushi-diagnostics-([0-9A-Z]{3}-[0-9A-Z]{3})\.jsonl$/;
+
+  /** Opens a vault on this computer on its one note, in a new tab of `device`. */
+  const openLocal = async (device: ReturnType<typeof newDevice>) => {
+    const opened = device.tab();
+    const vault = createMemoryVault({
+      name: "筆記",
+      files: { [`${FOLDER}/${NAME}.md`]: `${CONTENT}\n` },
+    });
+    const path = `/n/${encodeURIComponent(FOLDER)}/${encodeURIComponent(`${NAME}.md`)}`;
+    await show(opened.diagnostics, fakeVaultSource({ start: { _tag: "Ready", vault } }), path);
+    return { ...opened, vault };
+  };
+  const download = async (words: string) => {
+    await chooseInVaultMenu("標記問題…");
+    await expect.element(page.getByRole("textbox", { name: /剛才發生了什麼/ })).toHaveFocus();
+    if (words !== "") await userEvent.keyboard(words);
+    await userEvent.click(page.getByRole("button", { name: "下載診斷檔", exact: true }));
+  };
+  const eventsIn = (text: string): unknown[] =>
+    text
+      .trimEnd()
+      .split("\n")
+      .map((line): unknown => JSON.parse(line));
+
+  const tagsIn = (text: string) =>
+    eventsIn(text).map((event) => (isRecord(event) ? event["_tag"] : undefined));
+
+  test("holds what this device keeps and the marker, one event on each line, asking no server", async () => {
+    const saved = downloads();
+    const device = newDevice(serverOf());
+    const { diagnostics } = await openLocal(device);
+    diagnostics.caught(thrown("之前"), "error");
+    await download("打開大筆記時停了好幾秒");
+
+    await expect.poll(() => saved.length).toBe(1);
+    const [file] = saved;
+    const code = FILE_NAME.exec(file?.name ?? "")?.[1];
+    expect(code).toBeDefined();
+    const text = (await file?.text) ?? "";
+    expect(text.endsWith("\n")).toBe(true);
+    const events = eventsIn(text);
+    expect(events).toContainEqual(
+      expect.objectContaining({ _tag: "UncaughtException", source: "app", environment: "preview" }),
+    );
+    expect(events).toHaveLength((await device.keptHere()).length);
+    expect(events.at(-1)).toMatchObject({
+      _tag: "ProblemMarker",
+      code,
+      words: "打開大筆記時停了好幾秒",
+    });
+    expect(device.asked).toEqual([]);
+
+    await expect.poll(() => page.getByRole("dialog").query()).toBeNull();
+    await expect
+      .poll(() => document.querySelector(".notice")?.textContent)
+      .toContain(`已下載診斷檔「${file?.name}」`);
+  });
+
+  test("leaves out what waits for a server: it is about another vault", async () => {
+    const saved = downloads();
+    const server = serverOf();
+    const device = newDevice(server);
+    const remote = await device.signIn();
+    server.setOffline(true);
+    remote.diagnostics.caught(thrown("遠端"), "error");
+    await remote.diagnostics.send();
+    unmountApps();
+
+    await openLocal(device);
+    await download("");
+    await expect.poll(() => saved.length).toBe(1);
+    const tags = tagsIn((await saved[0]?.text) ?? "");
+    expect(tags).toContain("ProblemMarker");
+    expect(tags).not.toContain("UncaughtException");
+  });
+
+  test("has no file name, folder name, content or search in it, whatever was recorded", async () => {
+    const saved = downloads();
+    const device = newDevice(serverOf());
+    const { diagnostics, clock, vault } = await openLocal(device);
+    const before = notePath(`${FOLDER}/${NAME}.md`);
+    const after = notePath(`${FOLDER}/${NAME}二.md`);
+    // Local mode's own operations: each kind they record is in the file.
+    const line = page.getByText(CONTENT, { exact: true }).last();
+    await userEvent.click(line);
+    await userEvent.keyboard(`{End}${CONTENT}`);
+    clock.advance(60_000);
+    await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+    await userEvent.keyboard(SEARCHED);
+    await userEvent.keyboard("{Escape}");
+    await openCommandPalette();
+    await userEvent.keyboard("改名{Enter}");
+    await expect.element(page.getByRole("textbox", { name: "筆記名稱" })).toHaveFocus();
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}獨特的新檔名{Enter}");
+    await expect
+      .poll(() => vault.readNote(notePath(`${FOLDER}/獨特的新檔名.md`)))
+      .toMatchObject({
+        _tag: "Ok",
+      });
+    diagnostics.caught(thrown(`${before} ${CONTENT}`), "error");
+    // One with every path an event can have, whatever the operations record.
+    diagnostics.recorder.record({
+      _tag: "ServerRequest",
+      route: "move",
+      durationMs: 1,
+      path: fileAt(before),
+      to: fileAt(after),
+    });
+    await download("");
+
+    await expect.poll(() => saved.length).toBe(1);
+    const text = (await saved[0]?.text) ?? "";
+    const events = eventsIn(text);
+    expect(events).toHaveLength((await device.keptHere()).length);
+    expect(tagsIn(text)).toEqual(
+      expect.arrayContaining(["NoteOpened", "NoteSaved", "EntryMoved", "UncaughtException"]),
+    );
+    expect(text).not.toMatch(/獨特/);
+    expect(text).not.toContain(encodeURIComponent("獨特"));
+
+    // The tokens are those this browser finds the files by.
+    const key = (await diagnostics.pathKey({})) ?? panic("no key");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        path: { token: pathToken(key, "file", before), extension: "md" },
+        to: { token: pathToken(key, "file", after), extension: "md" },
+      }),
+    );
+  });
+
+  test("still has the marker where the browser refuses storage", async () => {
+    const saved = downloads();
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
+      // oxlint-disable-next-line kushi/no-throw -- as a browser with site data blocked does
+      if (name.startsWith("diagnostics-")) throw new DOMException("refused", "SecurityError");
+      return open(name, version);
+    });
+    await openLocal(newDevice(serverOf()));
+    await download("很慢");
+    await expect.poll(() => saved.length).toBe(1);
+    expect(eventsIn((await saved[0]?.text) ?? "")).toMatchObject([
+      { _tag: "ProblemMarker", words: "很慢" },
+    ]);
+  });
+});
+
 describe("where nothing may leave", () => {
   test("local mode asks for nothing, whatever happens", async () => {
     const server = serverOf();
@@ -525,17 +705,6 @@ describe("where nothing may leave", () => {
 });
 
 describe("a Local Copy's syncs", () => {
-  /** Removes the folder `name` once the Local Copy, which nothing closes, writes nothing there. */
-  const removed = (root: FileSystemDirectoryHandle, name: string) =>
-    expect
-      .poll(() =>
-        root.removeEntry(name, { recursive: true }).then(
-          () => true,
-          () => false,
-        ),
-      )
-      .toBe(true);
-
   test("reach the server with their requests' ID, and without any name", async () => {
     const server = serverOf();
     const device = newDevice(server);
@@ -547,7 +716,8 @@ describe("a Local Copy's syncs", () => {
     onTestFinished(async () => {
       unmountApps();
       indexedDB.deleteDatabase(copies);
-      await removed(root, folder.name);
+      // A sync the closed app was in may still be writing: the folder is this test's alone.
+      await root.removeEntry(folder.name, { recursive: true }).catch(() => undefined);
     });
     const localCopies = indexedDbLocalCopyMemory(copies);
     await localCopies.remember(server.origin, "vault-1", folder);
@@ -585,7 +755,7 @@ describe("a Local Copy's syncs", () => {
     onTestFinished(async () => {
       unmountApps();
       indexedDB.deleteDatabase(copies);
-      await removed(root, folder.name);
+      await root.removeEntry(folder.name, { recursive: true }).catch(() => undefined);
     });
     const localCopies = indexedDbLocalCopyMemory(copies);
     await localCopies.remember(server.origin, "vault-1", folder);

@@ -9,6 +9,7 @@ import {
 import { stampOf } from "@kushi/core/core/saving/conflict-copy.ts";
 import { nameOf, type NotePath, type VaultEntry } from "@kushi/core/core/vault/index.ts";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
+import { failureOf, folderAt } from "@kushi/core/sync/diagnostics/index.ts";
 import { SIZE_LIMITS } from "@kushi/core/sync/index.ts";
 import { type DroppedEntry, isDroppedEntry } from "../../adapters/dropped-entries.ts";
 import { remoteOf } from "../../adapters/remote-vault.ts";
@@ -23,6 +24,7 @@ import {
   shownFolder,
   sourceText,
 } from "./importing.ts";
+import { useRecorder } from "./recording.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -57,6 +59,7 @@ export const DropImport = (props: { readonly children: ReactNode }) => {
   const notices = useNotices();
   const { clock } = useSaving();
   const importRun = useImportRun();
+  const recorder = useRecorder();
   /** A drop read and waiting for its confirmation, and the folder it was dropped on. */
   const [importing, setImporting] = useState<
     | {
@@ -67,19 +70,31 @@ export const DropImport = (props: { readonly children: ReactNode }) => {
     | undefined
   >(undefined);
 
-  const importDrop: ImportDrop = (dropped, folder, onImport) =>
+  const importDrop: ImportDrop = (dropped, folder, onImport) => {
+    const reading = recorder.start("FilesImported");
     void readDrop(vault, dropped, folder).then((read) =>
       match(read, {
         Ok: ({ value }) => setImporting({ pending: value, target: folder, onImport }),
-        Err: ({ error }) =>
+        Err: ({ error }) => {
+          reading.end({
+            outcome: "failed",
+            ...failureOf(error),
+            ...(folder === undefined ? {} : { path: folderAt(folder) }),
+            files: 0,
+            failed: dropped.length,
+            skipped: 0,
+            bytes: 0,
+          });
           notices.show({
             key: "import-unreadable",
             tone: "warn",
             text: `讀不到「${nameOf(error.path)}」，沒有匯入。`,
             actions: [{ label: "關閉", run: () => notices.dismiss("import-unreadable") }],
-          }),
+          });
+        },
       }),
     );
+  };
 
   /**
    * Imports the confirmed drop into `target` in the background, the sync
@@ -108,6 +123,7 @@ export const DropImport = (props: { readonly children: ReactNode }) => {
       // On a server each file is a request: a few at a time.
       concurrency: remote === undefined ? 1 : SERVER_IMPORT_CONCURRENCY,
       onProgress,
+      recorder,
       // Straight to a server, a file too large is held back before it is sent;
       // synced to a folder on this computer, it goes into the folder, and the
       // sync tells it apart.

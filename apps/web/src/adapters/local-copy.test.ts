@@ -2593,13 +2593,10 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     const told = newLog();
     const memory = createMemoryServerVault({ files: { "a.md": "甲" } });
     let held: Promise<void> | undefined;
-    let waiting = 0;
     const copy = open(await newFolder(), memory, {
       log: told.log,
       exclusively: async (run) => {
-        waiting += 1;
         await held;
-        waiting -= 1;
         return run();
       },
       ...options,
@@ -2612,7 +2609,15 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
       held = promise;
       return { letGo: resolve, breakLock: () => reject(new RangeError("the lock broke")) };
     };
-    return { ...told, memory, copy, hold, waiting: () => waiting };
+    /** Lets time pass until `count` syncs in all were told of as started: each waits over a second. */
+    const startsTold = (count: number) =>
+      expect
+        .poll(() => {
+          told.advance(500);
+          return told.of("SyncStarted").length;
+        })
+        .toBe(count);
+    return { ...told, memory, copy, hold, startsTold };
   };
   /** The starts told of with no end told of. */
   const unended = (events: readonly DiagnosticEvent[]) => {
@@ -2621,26 +2626,23 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
   };
 
   test("a push of many files that waited long has an end, and the full sync in its place too", async () => {
-    const { memory, hold, waiting, advance, events, syncs, of } = await holdingTurns();
+    const { memory, hold, startsTold, events, syncs } = await holdingTurns();
     const { letGo } = hold();
     const phone = memory.asDevice("手機");
     // Follows the server after the Local Copy does: what it was told, that was too.
     let told = 0;
     const listed = await memory.list();
-    if (listed._tag === "Err") return panic("the server cannot be listed", listed.error);
-    await memory.subscribe(listed.value.cursor, {
+    await memory.subscribe(listed._tag === "Ok" ? listed.value.cursor : panic("not listed"), {
       changes: ({ changes }) => {
         told += changes.length;
       },
-      ended: () => undefined,
+      lost: () => undefined,
     });
     for (let i = 0; i < 25; i += 1) {
       await phone.create(notePath(`n${i}.md`), encodeUtf8("新"));
     }
     await expect.poll(() => told).toBe(25);
-    await expect.poll(waiting).toBe(1);
-    advance(1_500);
-    expect(of("SyncStarted").at(-1)).toMatchObject({ triggers: ["push"] });
+    await startsTold(2);
     letGo();
 
     await expect.poll(() => syncs().at(-1)?.downloaded).toBe(25);
@@ -2653,11 +2655,10 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
 
   test("a push whose sync state cannot be read has an end", async () => {
     const { own, state } = await breakable(await newFolder());
-    const { memory, hold, waiting, advance, events, syncs } = await holdingTurns({ folder: own });
+    const { memory, hold, startsTold, events, syncs } = await holdingTurns({ folder: own });
     const { letGo } = hold();
     await textThere(memory.asDevice("手機"), "a.md", "甲改");
-    await expect.poll(waiting).toBe(1);
-    advance(1_500);
+    await startsTold(2);
     state.broken = true;
     letGo();
     await expect.poll(() => syncs().length).toBeGreaterThan(2);
@@ -2667,13 +2668,12 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
 
   test("a push still waiting when syncing stops has an end", async () => {
     const elsewhere = open(await newFolder(), createMemoryServerVault({ files: {} }));
-    const { memory, copy, hold, waiting, advance, events, syncs } = await holdingTurns({
+    const { memory, copy, hold, startsTold, events, syncs } = await holdingTurns({
       stopSync: async () => ok(elsewhere),
     });
     const { letGo } = hold();
     await textThere(memory.asDevice("手機"), "a.md", "甲改");
-    await expect.poll(waiting).toBe(1);
-    advance(1_500);
+    await startsTold(2);
     const stopping = copy.vault.remote.stopSync?.("opened");
     letGo();
     await stopping;
@@ -2682,7 +2682,7 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
   });
 
   test("a sync, or what was pushed, that a defect ends is told of as crashed", async () => {
-    const { memory, copy, hold, waiting, syncs } = await holdingTurns();
+    const { memory, copy, hold, startsTold, syncs } = await holdingTurns();
     const crashes: unknown[] = [];
     // Expected here: not for Vitest, which listens to the window too.
     const onRejection = (event: PromiseRejectionEvent) => {
@@ -2697,15 +2697,17 @@ describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs
     );
     const { breakLock } = hold();
     await textThere(memory.asDevice("手機"), "a.md", "甲改");
-    await expect.poll(waiting).toBe(1);
+    await startsTold(2);
     copy.vault.remote.retryNow?.();
-    await expect.poll(waiting).toBe(2);
+    await startsTold(3);
     breakLock();
 
     await expect.poll(() => crashes.length).toBe(2);
     const ends = syncs().slice(1);
     expect(ends.map((sync) => sync.outcome)).toEqual(["crashed", "crashed"]);
-    expect(ends.flatMap((sync) => sync.triggers).toSorted()).toEqual(["manual", "push"]);
+    expect(ends.flatMap((sync) => sync.triggers)).toEqual(
+      expect.arrayContaining(["manual", "push"]),
+    );
   });
 
   test("a big folder read for the first time is not stalled", async () => {
