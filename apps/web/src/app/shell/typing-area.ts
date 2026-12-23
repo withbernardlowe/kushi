@@ -1,7 +1,7 @@
 import type { TypingArea } from "../../editor/view/index.ts";
 import { inPhoneLayout } from "./phone-layout.ts";
 import { onTouchScreen } from "./touch-screen.ts";
-import { onVisibleAreaChange } from "./visible-area.ts";
+import { onVisibleAreaChange, zoomedIn } from "./visible-area.ts";
 
 /** What floats over the bottom of the note: notices and the update bar. */
 const floating = () => document.querySelectorAll(".notice-area, .update-bar");
@@ -38,7 +38,8 @@ export const typingArea: TypingArea = {
     const stop = onVisibleAreaChange(() => {
       // Zoomed in on a computer's trackpad, the visible area moves because
       // someone looks elsewhere, not because of a keyboard.
-      if (onPhoneKeyboard() || window.visualViewport?.scale === 1) listener();
+      const viewport = window.visualViewport;
+      if (onPhoneKeyboard() || viewport === null || !zoomedIn(viewport)) listener();
     });
     const resized = new ResizeObserver(listener);
     for (const element of floating()) resized.observe(element);

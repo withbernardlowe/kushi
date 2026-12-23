@@ -4,7 +4,12 @@
 import { afterEach, describe, expect, onTestFinished, test } from "vitest";
 import { cdp, userEvent } from "vitest/browser";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { inChromium, mouse } from "../editor/view/testing.ts";
+import {
+  inChromium,
+  mouse,
+  ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  whileRunning,
+} from "../editor/view/testing.ts";
 import { unmountApps } from "./testing.tsx";
 import {
   caretLine,
@@ -29,22 +34,28 @@ const cutAtTheBottom = async (index: number) => {
   return { x: left + 20, y: (top + innerHeight) / 2 };
 };
 
-test("the line typed in stays in sight at the window's bottom, only just scrolled to", async () => {
-  await openLongNote();
-  await tapLine(40);
-  await cutAtTheBottom(40);
-  await userEvent.keyboard("字");
-  await expect.poll(caretLine).toEqual(IN_SIGHT);
-  for (let count = 0; count < 12; count += 1) {
-    await userEvent.keyboard("{Enter}");
+// 26 key presses and clicks, one call at a time.
+test(
+  "the line typed in stays in sight at the window's bottom, only just scrolled to",
+  {
+    timeout: ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  },
+  async ({ signal }) => {
+    await openLongNote();
+    await tapLine(40);
+    await cutAtTheBottom(40);
+    await userEvent.keyboard("字");
     await expect.poll(caretLine).toEqual(IN_SIGHT);
-    await userEvent.keyboard("行");
-    await expect.poll(caretLine).toEqual(IN_SIGHT);
-  }
-  // Not to the middle, as typewriter scrolling would.
-  const caret = document.querySelector(".kushi-caret")?.getBoundingClientRect();
-  expect(caret?.bottom).toBeGreaterThan(innerHeight - 60);
-});
+    const keys = Array.from({ length: 12 }, () => ["{Enter}", "行"]).flat();
+    for (const key of whileRunning(signal, keys)) {
+      await userEvent.keyboard(key);
+      await expect.poll(caretLine).toEqual(IN_SIGHT);
+    }
+    // Not to the middle, as typewriter scrolling would.
+    const caret = document.querySelector(".kushi-caret")?.getBoundingClientRect();
+    expect(caret?.bottom).toBeGreaterThan(innerHeight - 60);
+  },
+);
 
 test("the page stays where it was scrolled to, until typing goes on", async () => {
   await openLongNote();
@@ -62,6 +73,15 @@ test("the page stays where it was scrolled to, until typing goes on", async () =
     await userEvent.keyboard("字");
     await expect.poll(caretLine).toEqual(IN_SIGHT);
   }
+});
+
+test("a key that the editor moves the caret for itself brings the page back too", async () => {
+  await openLongNote();
+  await tapLine(40);
+  await userEvent.keyboard("{Home}- ");
+  scrollTo(0, 0);
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.poll(caretLine).toEqual(IN_SIGHT);
 });
 
 describe("the page does not move", () => {
@@ -144,6 +164,22 @@ describe.runIf(inChromium)("composing with an IME", () => {
     await cdp().send("Input.insertText", { text: "注音" });
     await expect.poll(() => ended).toBe(1);
     await expect.poll(() => document.getSelection()?.focusNode?.textContent).toBe("注音");
+  });
+
+  // Some platforms end the composition before the page hears of the press.
+  test("ending with no key pressed, scrolled away, leaves the page there", async () => {
+    await openLongNote();
+    await tapLine(40);
+    await compose("ㄓ");
+    await expect.poll(caretLine).toEqual(IN_SIGHT);
+    let ended = 0;
+    editor().addEventListener("compositionend", () => (ended += 1));
+    scrollTo(0, 0);
+    await frame();
+    await cdp().send("Input.insertText", { text: "注" });
+    await expect.poll(() => ended).toBe(1);
+    await frame();
+    expect(scrollY).toBe(0);
   });
 
   test("a click that ends it elsewhere does not bring the page back to it", async () => {
