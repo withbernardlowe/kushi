@@ -3,6 +3,7 @@
 // command palette.
 import { afterEach, describe, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
@@ -297,6 +298,17 @@ describe("深色 and 版本", () => {
     answers.resolve();
     await expect.element(vaultName()).toBeVisible();
     expect(inCorner().elements()).toHaveLength(0);
+  });
+
+  test("the window's corner has them when starting takes long, so an app stuck there can be reset", async () => {
+    const clock = createManualClock(new Date(2026, 11, 10, 22, 0));
+    const stuck = { ...onThisComputer(), start: () => new Promise<never>(() => {}) };
+    await renderApp("/", stuck, { clock });
+    expect(inCorner().elements()).toHaveLength(0);
+    clock.advance(5000);
+    await expect.poll(() => inCorner().elements()).toHaveLength(2);
+    await userEvent.click(page.getByRole("button", { name: runningBuild.commit, exact: true }));
+    await expect.element(page.getByRole("button", { name: "強制重設" })).toBeVisible();
   });
 
   test("the window's corner has them only until a vault is open", async () => {

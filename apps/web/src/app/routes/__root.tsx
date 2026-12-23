@@ -85,7 +85,7 @@ type ListShown = {
   readonly before?: OpenVault | undefined;
 };
 
-/** Until the source has answered, nothing is shown. */
+/** `Starting`: until the source has answered. */
 type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
 /** What an open vault takes from the router's context. */
@@ -220,7 +220,7 @@ const useRecentListed = (
   }, [listing, recentNotes]);
 };
 
-/** The bottom-right corner of the vault list; once a vault is open, the vault menu has both. */
+/** The bottom-right corner until a vault is open; from then on the vault menu has both. */
 const PageCorner = () => {
   const updater = useContext(UpdaterContext);
   return (
@@ -229,6 +229,20 @@ const PageCorner = () => {
       <VersionPanel {...runningBuild} updater={updater} />
     </footer>
   );
+};
+
+/** How long starting takes before it counts as stuck. */
+const STUCK_AFTER_MS = 3000;
+
+/**
+ * Nothing while the app starts, which is mostly over at once; the corner when
+ * it takes long, as 強制重設 there is the way out of an app that is stuck.
+ */
+const Starting = () => {
+  const { clock } = Route.useRouteContext();
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => clock.after(STUCK_AFTER_MS, () => setStuck(true)), [clock]);
+  return stuck ? <PageCorner /> : null;
 };
 
 /** The writing screen once a vault is open, or the vault list until then. */
@@ -351,7 +365,7 @@ const Workspace = () => {
 
   switch (state._tag) {
     case "Starting":
-      return null;
+      return <Starting />;
     case "List":
       return (
         <>
