@@ -25,6 +25,8 @@ import {
   type ServerVault,
   type VaultAdapter,
 } from "@kushi/core/sync/index.ts";
+import type { DiagnosticId } from "@kushi/core/sync/diagnostics/index.ts";
+import { type Diagnostics, noDiagnostics } from "./diagnostics.ts";
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 import { offlineAccessSetting, readOfflineAccess, writeOfflineAccess } from "./offline-access.ts";
@@ -60,11 +62,15 @@ export type SettingStore = {
   readonly write: (key: string, value: string | undefined) => void;
 };
 
-/** Opens a vault on a server over the protocol. */
+/**
+ * Opens a vault on a server over the protocol. With `operation`, the ID of an
+ * operation of the Diagnostic Log, every request it makes is part of that one.
+ */
 export type OpenServerVault = (options: {
   readonly server: string;
   readonly vault: string;
   readonly accessToken: () => Promise<string>;
+  readonly operation?: DiagnosticId | undefined;
 }) => ServerVault;
 
 export type KushiServerOptions = {
@@ -97,6 +103,8 @@ export type KushiServerOptions = {
   readonly syncDelay?: number;
   /** How often a Local Copy looks at its folder for changes made outside Kushi (ms). */
   readonly lookEvery?: number;
+  /** Where what this does is recorded (診斷紀錄); nowhere by default. */
+  readonly diagnostics?: Diagnostics;
 };
 
 const CONNECTION_KEY = "kushi-server";
@@ -384,12 +392,17 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const now = options.now ?? Date.now;
   const clientId = `${options.appOrigin}${APP_CLIENT_PATH}`;
   const redirectUri = `${options.appOrigin}${OAUTH_CALLBACK_PATH}`;
+  const diagnostics = options.diagnostics ?? noDiagnostics;
+  const serverFetch = diagnostics.fetch(options.fetch);
   const openVault: OpenServerVault =
     options.openVault ??
-    ((vault) =>
+    (({ operation, ...at }) =>
       createHttpServerVault({
-        ...vault,
-        fetch: options.fetch,
+        ...at,
+        fetch: diagnostics.fetch(options.fetch, {
+          place: { server: at.server, vault: at.vault },
+          operation,
+        }),
         openSocket: standardSockets(WebSocket),
         hash: sha256Hex,
       }));
@@ -428,7 +441,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       // Another tab, or another request here, may have refreshed it meanwhile.
       const connection = loadConnection();
       if (connection === undefined || fresh(connection)) return connection?.tokens.access ?? "";
-      const refreshed = await serverAt(connection.server, options.fetch).tokens(
+      const refreshed = await serverAt(connection.server, serverFetch).tokens(
         connection.tokenEndpoint,
         {
           grant_type: "refresh_token",
@@ -443,6 +456,19 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
       return refreshed.value.access;
     });
   };
+
+  diagnostics.signedInWith(async (server) =>
+    loadConnection()?.server === server ? accessToken() : undefined,
+  );
+  // The vault this start goes to, when it is one on the server: what goes
+  // wrong before it opens is about it too, and is sent once anything can be.
+  const starting = loadConnection();
+  const lastOpened = loadLast();
+  const startingVault =
+    lastOpened?.kind === "local" ? undefined : (lastOpened?.vault ?? starting?.vault);
+  if (starting !== undefined && startingVault !== undefined) {
+    diagnostics.openVault({ server: starting.server, vault: startingVault.id });
+  }
 
   const cacheOf = (server: string, vault: VaultSummary): LocalCache =>
     indexedDbCache(options.cache ?? CACHE_DATABASE, `${server} ${vault.id}`);
@@ -488,7 +514,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     if (pending === undefined || params.get("state") !== pending.state) return undefined;
     const signedOut = { _tag: "Trouble", server: pending.server, trouble: "signedOut" } as const;
     if (code === null) return signedOut;
-    const tokens = await serverAt(pending.server, options.fetch).tokens(
+    const tokens = await serverAt(pending.server, serverFetch).tokens(
       pending.tokenEndpoint,
       {
         grant_type: "authorization_code",
@@ -521,10 +547,10 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   /** The vaults on the server signed in to, or why it cannot be used now. */
   const askServer = async (connection: Connection): Promise<ServerVaults> => {
     const server = connection.server;
-    const trouble = await serverAt(server, options.fetch).compatibility();
+    const trouble = await serverAt(server, serverFetch).compatibility();
     if (trouble !== undefined) return { _tag: "Trouble", server, trouble };
     // Listing the vaults also finds out whether the server still accepts this sign-in.
-    const vaults = await serverAt(server, options.fetch).vaults(await accessToken());
+    const vaults = await serverAt(server, serverFetch).vaults(await accessToken());
     if (vaults._tag === "Err") {
       const signedOut = vaults.error._tag === "Refused" && vaults.error.status === 401;
       return { _tag: "Trouble", server, trouble: signedOut ? "signedOut" : "unreachable" };
@@ -586,7 +612,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const signIn = async (address: string): AsyncResult<void, SignInFailed> => {
     const server = originOf(address);
     if (server === undefined) return err(new SignInFailed("invalidAddress"));
-    const at = serverAt(server, options.fetch);
+    const at = serverAt(server, serverFetch);
     const trouble = await at.compatibility();
     if (trouble !== undefined && trouble !== "signedOut") return err(new SignInFailed(trouble));
     const endpoints = await at.endpoints();
@@ -626,7 +652,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     create: async (name) => {
       const connection = signedInServer();
       if (connection._tag === "Err") return connection;
-      const created = await serverAt(connection.value.server, options.fetch).createVault(
+      const created = await serverAt(connection.value.server, serverFetch).createVault(
         await accessToken(),
         name,
       );

@@ -6,6 +6,7 @@
 // all that one request logs, not for each line; what is over is lost. So a
 // batch of events sent at once has to stay well below that together.
 import { isRecord } from "../../lib/record/index.ts";
+import type { SentEvent } from "./event.ts";
 import { parsePathKey, type PathKey } from "./path-token.ts";
 
 /** The request header with the ID of the operation a request is part of (`Operation.id`). */
@@ -21,7 +22,18 @@ export const diagnosticsPaths = {
    * before it answers 404 no_such_route.
    */
   pathKey: (vault: string) => `/api/vaults/${encodeURIComponent(vault)}/path-key`,
+  /**
+   * POST: a batch of a device's events of the vault, a `DiagnosticsBody` of at
+   * most `BATCH_EVENTS` and `BATCH_MAX_BYTES`, answering 204. For who may read
+   * the vault, but no integration key. The server leaves out what it does not
+   * know and what is older than `EVENT_AGE_MS`. One from before it answers
+   * 404 no_such_route.
+   */
+  events: (vault: string) => `/api/vaults/${encodeURIComponent(vault)}/diagnostics`,
 } as const;
+
+/** A batch of events, and the device's clock as it sent them, in milliseconds. */
+export type DiagnosticsBody = { readonly sentAt: number; readonly events: readonly SentEvent[] };
 
 export type PathKeyBody = { readonly key: PathKey };
 

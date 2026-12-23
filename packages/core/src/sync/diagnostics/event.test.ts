@@ -107,7 +107,7 @@ describe("an event leaving the device", () => {
 
     expect(sent).not.toHaveProperty("path");
     expect(hasPaths(recorded())).toBe(true);
-    expect(sent.status).toBe(200);
+    expect(sent).toHaveProperty("status", 200);
   });
 });
 

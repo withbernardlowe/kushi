@@ -1,11 +1,13 @@
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { createDiagnostics } from "./adapters/diagnostics.ts";
 import type { VaultSource } from "./adapters/vault-source.ts";
 import { indexedDbHandleMemory } from "./adapters/handle-memory.ts";
 import { OAUTH_CALLBACK_PATH, withKushiServer } from "./adapters/kushi-server-source.ts";
 import { localVaultSource } from "./adapters/local-vault-source.ts";
 import { indexedDbThumbnailCache } from "./adapters/thumbnail-cache.ts";
+import { reactErrors } from "./app/react-errors.ts";
 import { createAppRouter } from "./app/router.tsx";
 import { readSetting, writeSetting } from "./app/storage/local-settings.ts";
 import { fetchDeployedCommit } from "./app/update/deployed-version.ts";
@@ -16,6 +18,15 @@ import { watchForUpdates } from "./app/update/watch.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 
 const root = document.querySelector("#root") ?? panic("index.html has no #root element");
+
+// First, so that an exception anywhere after is recorded (診斷紀錄).
+const diagnostics = createDiagnostics({
+  environment: import.meta.env.PROD ? import.meta.env.VITE_ENVIRONMENT : "development",
+  commit: import.meta.env.VITE_COMMIT,
+  fetch: (url, init) => fetch(url, init),
+  settings: { read: readSetting, write: writeSetting },
+});
+diagnostics.start();
 
 // `pnpm dev` has no service worker, so nothing to update.
 const updater = import.meta.env.PROD
@@ -55,19 +66,21 @@ const vaultSource = async (): Promise<VaultSource> => {
       redirect: (url) => location.assign(url),
       callback: signInCallback(),
       picker,
+      diagnostics,
     });
   }
   const { devVaultSource } = await import("./app/vault/dev-vault-source.ts");
   return devVaultSource(fake);
 };
 
-createRoot(root).render(
+createRoot(root, reactErrors(diagnostics)).render(
   <StrictMode>
     <UpdaterContext value={updater}>
       <RouterProvider
         router={createAppRouter({
           vaultSource: await vaultSource(),
           thumbnailCache: indexedDbThumbnailCache(),
+          diagnostics,
         })}
       />
     </UpdaterContext>

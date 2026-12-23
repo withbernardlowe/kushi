@@ -21,7 +21,7 @@ export const captureLog = () => {
       lines.push(values.map(textOf).join(" "));
     });
   }
-  const events = (): SentEvent[] =>
+  const all = (): SentEvent[] =>
     lines.flatMap((line) => {
       const json = tryCatch(
         (): unknown => JSON.parse(line),
@@ -29,12 +29,17 @@ export const captureLog = () => {
       );
       return json._tag === "Ok" ? (parseSentEvent(json.value) ?? []) : [];
     });
+  /** The server's own events, one for each request. */
+  const events = (): SentEvent<"ServerRequest">[] =>
+    all().flatMap((event) => (event._tag === "ServerRequest" ? [event] : []));
   return {
     /** Each line printed, whole. */
     lines,
     events,
+    /** The events devices sent, as the server wrote them. */
+    fromDevices: (): SentEvent[] => all().filter((event) => event._tag !== "ServerRequest"),
     /** The events once there are `count` of them: they are written after the answer. */
-    settled: (count: number): Promise<SentEvent[]> =>
+    settled: (count: number): Promise<SentEvent<"ServerRequest">[]> =>
       vi.waitFor(() => {
         const seen = events();
         if (seen.length < count) return Promise.reject(new Error(`${seen.length} events so far`));

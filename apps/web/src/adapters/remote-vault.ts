@@ -5,6 +5,7 @@
 import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
+import type { VaultPlace } from "@kushi/core/sync/diagnostics/index.ts";
 import type { ReadActivity, ReportEvent } from "@kushi/core/sync/protocol.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/mirror.ts";
 
@@ -186,3 +187,11 @@ const isRemote = (vault: Vault): vault is RemoteVault => "remote" in vault;
 /** The remote status of `vault`; undefined for a vault that is not remote (a local folder). */
 export const remoteOf = (vault: Vault): RemoteStatus | undefined =>
   isRemote(vault) ? vault.remote : undefined;
+
+/** Where the events of the Diagnostic Log about `vault` go: to its server, or nowhere (本機模式). */
+export const placeOf = (vault: Vault): VaultPlace => {
+  const remote = remoteOf(vault);
+  return remote?.server === undefined || remote.vaultId === undefined
+    ? {}
+    : { server: remote.server, vault: remote.vaultId };
+};

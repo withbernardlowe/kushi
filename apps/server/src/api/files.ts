@@ -46,7 +46,7 @@ const digestOf = async (body: Body) => {
  * then it is read no further, so a body without a Content-Length is not
  * read to its end to be refused.
  */
-const readAtMost = async (
+export const readAtMost = async (
   body: Body,
   most: number,
 ): Promise<Uint8Array<ArrayBuffer> | undefined> => {

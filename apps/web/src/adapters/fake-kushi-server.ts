@@ -4,6 +4,12 @@
 // a test that signs in proves the app sends what a server needs.
 import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import { err, panic, type Result } from "@kushi/core/lib/result/index.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
+import {
+  parsePathKey,
+  parseSentEvents,
+  type SentEvent,
+} from "@kushi/core/sync/diagnostics/index.ts";
 import type { Fetch, HttpResponse } from "@kushi/core/sync/http-server-vault.ts";
 import {
   createMemoryServerVault,
@@ -41,6 +47,9 @@ type Issued = {
   readonly resource: string;
 };
 
+/** The key for path tokens (路徑代號) of every vault on the fake server. */
+export const FAKE_PATH_KEY = parsePathKey("5e".repeat(32)) ?? panic("64 hex digits are a path key");
+
 export type FakeKushiServer = ReturnType<typeof fakeKushiServer>;
 
 /**
@@ -53,6 +62,8 @@ export const fakeKushiServer = (options: {
   readonly vaults: Readonly<Record<string, MemoryServerSeed>>;
   /** The size limits its vaults hold uploads to; every deployment's by default. */
   readonly limits?: SizeLimits;
+  /** Whether it is from before the Diagnostic Log (診斷紀錄): it has no routes for it. */
+  readonly withoutDiagnostics?: boolean;
 }) => {
   const origin = options.origin ?? "https://kushi.test";
   const vaults = new Map<string, { name: string; vault: MemoryServerVault }>();
@@ -86,6 +97,12 @@ export const fakeKushiServer = (options: {
   let held: (() => void)[] = [];
   /** What happens once the next deletion of a file is asked for, before it is done. */
   let actBeforeDelete: (() => Promise<unknown>) | undefined;
+  /** Each batch of diagnostic events devices sent: the vault's ID, and the events as sent. */
+  const eventBatches: { readonly vault: string; readonly events: readonly SentEvent[] }[] = [];
+  /** The bodies of those batches, as they came. */
+  const eventBodies: string[] = [];
+  /** How often the Diagnostic Log's routes were asked for. */
+  let diagnosticsAsked = 0;
   let issued = 0;
 
   const newTokens = () => {
@@ -161,6 +178,19 @@ export const fakeKushiServer = (options: {
         ),
       );
     }
+    const diagnostics = /^\/api\/vaults\/([^/]+)\/(path-key|diagnostics)$/.exec(path);
+    if (diagnostics?.[1] !== undefined) {
+      diagnosticsAsked += 1;
+      if (options.withoutDiagnostics === true) return response(404, { error: "no_such_route" });
+      if (!signedIn(init.headers)) return response(401, { error: "invalid_token" });
+      if (diagnostics[2] === "path-key") return response(200, { key: FAKE_PATH_KEY });
+      const text = typeof init.body === "string" ? init.body : "{}";
+      const body: unknown = JSON.parse(text);
+      const events = isRecord(body) && Array.isArray(body["events"]) ? body["events"] : [];
+      eventBodies.push(text);
+      eventBatches.push({ vault: diagnostics[1], events: parseSentEvents(events) });
+      return response(204, undefined);
+    }
     return response(404, { error: "no_such_route" });
   };
 
@@ -232,6 +262,13 @@ export const fakeKushiServer = (options: {
     fetch,
     openVault,
     vault,
+    /** The diagnostic events (診斷紀錄) devices sent, oldest first, with what they were sent in. */
+    diagnostics: () => ({
+      batches: [...eventBatches],
+      events: eventBatches.flatMap(({ events }) => events),
+      bodies: [...eventBodies],
+      asked: diagnosticsAsked,
+    }),
     /** The paths of the files the app has read, oldest first. */
     reads: (): readonly string[] => [...reads],
     /** The paths of each batch read the app has made, oldest first. */

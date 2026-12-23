@@ -42,6 +42,7 @@ import {
   reachableVaults,
   reachedVaults,
 } from "../access/access.ts";
+import { deviceEvents } from "../diagnostics/device-events.ts";
 import { logAllowed, logMove } from "../diagnostics/request-log.ts";
 import type { Env } from "../env.ts";
 import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
@@ -60,20 +61,22 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|thumbnail|folders|live|move|notes|history|version|trash|append|activity|reports|path-key)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|thumbnail|folders|live|move|notes|history|version|trash|append|activity|reports|path-key|diagnostics)$/;
 
 /**
  * What a request needs: reading, appending, or changing something. A ticket
  * for a live connection only lets the client follow the changes, and a batch
  * read is POSTed but only reads: both are reading. Reports (回報) tell what
- * happened on a device that syncs, which a device that only reads does too.
+ * happened on a device that syncs, which a device that only reads does too;
+ * so do the events of the Diagnostic Log (診斷紀錄).
  */
 const abilityFor = (method: string, resource: string): Ability =>
   method === "GET" ||
   method === "HEAD" ||
   resource === "live" ||
   resource === "notes" ||
-  resource === "reports"
+  resource === "reports" ||
+  resource === "diagnostics"
     ? "read"
     : resource === "append"
       ? "append"
@@ -335,6 +338,7 @@ class Api {
     if (route === "GET path-key") {
       return reply(200, { key: await vault.pathKey() } satisfies PathKeyBody);
     }
+    if (route === "POST diagnostics") return deviceEvents(request, vaultId);
     if (route === "GET list") {
       const listing = await vault.list();
       const entries = listing.entries.filter((entry) => this.reaches(vaultId, entry.path));
