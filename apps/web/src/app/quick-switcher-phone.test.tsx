@@ -105,7 +105,7 @@ describe("search in the phone layout", () => {
     await userEvent.keyboard("清單");
     await showOnComputer();
     await expect.poll(() => boxOf(search().element()).width).toBe(560);
-    expect(cancel().query()).toBeNull();
+    await expect.element(cancel()).not.toBeInTheDocument();
     await expect.element(searchBox()).toHaveValue("清單");
     await expect.element(searchBox()).toHaveFocus();
   });
