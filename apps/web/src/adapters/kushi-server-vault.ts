@@ -11,12 +11,15 @@
 // change the server will not take (too large) holds the list up: it is
 // reported (回報) to the activity log when it starts and once it goes, as
 // the sync engine reports a file it leaves unsynced.
+// The tasks file is always kept on the device, and one changed here and on
+// another device is merged as it is sent, never made a conflict copy.
 // Beyond the `Vault` minimum it has the `watch` capability: the server
 // pushes what other devices change (即時推送); `readMany`, which keeps what it
 // reads in the local cache as opening a note does; `thumbnail`, made by the
 // server; moving a folder in one step
 // and renaming with links, done by the server; and `trashFile`: deleted
 // files go to the server's trash (垃圾桶), offline too, once it is reached.
+import { mergerFor } from "@kushi/core/core/tasks/index.ts";
 import {
   AlreadyExists,
   ChangedOutside,
@@ -77,6 +80,7 @@ import {
   type ListEntry,
   type RequestError,
   serverCapabilities,
+  ServerFailed,
   type ServerVault,
   type ServerVersion,
   exceededLimit,
@@ -287,6 +291,9 @@ export type KushiServerAdapterOptions = {
 
 /** How many notes one batch read asks for. */
 const BATCH = 200;
+
+/** How often in a row a file is merged again because it changed on the server meanwhile. */
+const MERGE_ATTEMPTS = 5;
 
 /** Whether `error` says the server could not be reached, rather than refused. */
 const isRequestError = (error: { readonly _tag: string }): error is RequestError =>
@@ -508,6 +515,7 @@ export const kushiServerAdapter = (
     }
     await cache.writeListing(listed);
     if (offlineAccess === "browser") void fetchAll();
+    void fetchMerged();
     return ok(undefined);
   };
 
@@ -784,8 +792,60 @@ export const kushiServerAdapter = (
   };
 
   /**
+   * Merges `text` into what the server has at `path`, another file or
+   * version than the change expected, for a file that is merged
+   * (`mergerFor`). Undefined for any other, or when either text cannot be.
+   * What the server has is always read and merged, even where it may be what
+   * this device sent with its answer lost: a merge once taken holds more
+   * than the app here knows, and must not be written over.
+   */
+  const sendMerged = async (
+    asked: ServerVault,
+    path: NotePath,
+    text: string,
+    token: string,
+  ): Promise<Sent | undefined> => {
+    const merge = mergerFor(path);
+    if (merge === undefined) return undefined;
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt += 1) {
+      const read = reached(await asked.read(path));
+      if (read._tag === "Err") {
+        if (read.error._tag === "FileNotFound") return createSent(asked, path, text, token);
+        return stopOn(read.error);
+      }
+      const theirs = decodeUtf8(read.value.content);
+      if (theirs._tag === "Err") return undefined;
+      const merged = merge(theirs.value, text);
+      if (merged._tag === "Err") return undefined;
+      const { version, hash } = read.value;
+      // Nothing here the server does not have: writing it again would have other devices do so too.
+      const written: Result<Written, VersionConflict | FileNotFound | TooLarge | RequestError> =
+        merged.value === theirs.value
+          ? ok({ version, hash })
+          : reached(await ownWrite(asked, path, merged.value, version));
+      if (written._tag === "Ok") {
+        if (merged.value === text) return noteSent(path, text, token, written.value);
+        listedNow({ kind: "file", path, ...written.value });
+        // The app has not seen what was merged: its version is not the server's.
+        sentAs.delete(path);
+        await keepNote({ path, text: merged.value, ...written.value });
+        changedHere.push(path);
+        // Without its version: a write made here meanwhile lacks what was merged, so it must
+        // not be built on this one, but found to clash and merged in its turn (`settle`).
+        return sent();
+      }
+      const { error } = written;
+      if (error._tag !== "VersionConflict" && error._tag !== "FileNotFound") return stopOn(error);
+    }
+    // Other devices got there first each time: it waits, for a while.
+    setTimeout(() => void sendPending(), retryEvery);
+    return stopOn(new ServerFailed(409));
+  };
+
+  /**
    * The server has another file, or version, at `path` than the change
-   * expected. One this device sent before is built on; else `otherwise`.
+   * expected. One that can be merged is; one this device sent before is
+   * built on; else `otherwise`.
    */
   const settleClash = async (
     asked: ServerVault,
@@ -794,6 +854,10 @@ export const kushiServerAdapter = (
     token: string,
     otherwise: () => Promise<Sent>,
   ): Promise<Sent> => {
+    const merged = await sendMerged(asked, path, text, token);
+    if (merged !== undefined) return merged;
+    // The app goes on showing its own text otherwise, as if the tasks file were still its.
+    if (mergerFor(path) !== undefined) changedHere.push(path);
     const taken = await alreadyTaken(asked, path, text);
     if (taken._tag === "Err") return stopOn(taken.error);
     if (taken.value === undefined) return otherwise();
@@ -858,7 +922,7 @@ export const kushiServerAdapter = (
           return sendOne(asked, { ...change, base: error.current });
         }
         reportChangedElsewhere(path);
-        keptFiles.push(path);
+        changedHere.push(path);
         return refusedForGood;
       }
       case "createFolder": {
@@ -919,7 +983,11 @@ export const kushiServerAdapter = (
     return true;
   };
 
-  /** Takes `change` off the list once sent; one written again meanwhile now builds on the server's version. */
+  /**
+   * Takes `change` off the list once sent; one written again meanwhile now
+   * builds on the server's version, or, without one, is created anew, which
+   * clashes with a file the server has.
+   */
   const settle = (change: PendingChange, outcome: Sent & { _tag: "sent" }) => {
     settleDeletion(change, outcome);
     const { version } = outcome;
@@ -1004,11 +1072,12 @@ export const kushiServerAdapter = (
   /** Who watches the vault (`watch`). */
   const watchers = new Set<(path: NotePath) => void>();
   /**
-   * The files whose deletion was dropped, to tell the watchers of once the
-   * list has them again: the change that kept them may have been pushed
-   * while the deletion still hid them.
+   * The files that sending the pending list left other than the app has
+   * them, to tell the watchers of once it is done: those whose deletion was
+   * dropped, as the change that kept them may have been pushed while the
+   * deletion still hid them, and those that were merged.
    */
-  const keptFiles: NotePath[] = [];
+  const changedHere: NotePath[] = [];
 
   /** Reports the change at `path`, reported as not synced, as no longer waiting: sent, or deleted. */
   const reportResolved = (path: NotePath, how: "synced" | "deleted") =>
@@ -1093,7 +1162,7 @@ export const kushiServerAdapter = (
     })().finally(() => {
       sending = undefined;
       notify();
-      for (const path of keptFiles.splice(0)) for (const tell of watchers) tell(path);
+      for (const path of changedHere.splice(0)) for (const tell of watchers) tell(path);
     });
     notify();
     return sending;
@@ -1146,6 +1215,32 @@ export const kushiServerAdapter = (
     return fetching;
   };
 
+  /** The version of the merged file being downloaded. */
+  let fetchingMerged: ServerVersion | undefined;
+  /**
+   * Downloads the file that is merged (the tasks file) when the cache has
+   * another version of it, so that it can be changed offline though it was
+   * never opened here. With `read`, as batch reads give notes only.
+   */
+  const fetchMerged = async (): Promise<void> => {
+    const entry = listed?.entries.find(({ path }) => mergerFor(path) !== undefined);
+    if (entry?.kind !== "file" || fetchingMerged === entry.version) return;
+    const { path, version: wanted } = entry;
+    fetchingMerged = wanted;
+    if ((await cache.readNote(path))?.version !== wanted) {
+      const read = reached(await server.read(path));
+      const text = read._tag === "Ok" ? decodeUtf8(read.value.content) : read;
+      // One written or changed since is kept as it is now, not put back.
+      if (read._tag === "Ok" && text._tag === "Ok") {
+        const { version, hash } = read.value;
+        if (isListedAt(listedByPath(), path, version)) {
+          await keepNote({ path, text: text.value, version, hash });
+        }
+      }
+    }
+    if (fetchingMerged === wanted) fetchingMerged = undefined;
+  };
+
   // The vault -------------------------------------------------------------
 
   const readFile = async (asked: ServerVault, path: NotePath) => {
@@ -1175,6 +1270,15 @@ export const kushiServerAdapter = (
           version: versionOf(shownVersion(path, note.version)),
         });
   };
+
+  /**
+   * Whether a write over `expected` can wait although the file list has a
+   * newer version: the file is merged once sent, and `expected` is the last
+   * this device has, as the connection went before the newer one came.
+   */
+  const mergesFrom = async (path: NotePath, expected: FileVersion): Promise<boolean> =>
+    mergerFor(path) !== undefined &&
+    (await cache.readNote(path))?.version === serverVersion(path, expected.token);
 
   /** Where to follow the change log from: where the file list is, listed first if need be. */
   const followFrom = async (): Promise<Cursor | undefined> => {
@@ -1342,9 +1446,12 @@ export const kushiServerAdapter = (
           if (!unreachableServer(written.error)) return err(writeError(written.error));
           await noAnswer(path, text);
         }
+        const mergedLater = await mergesFrom(path, expected);
         const current = localVersion(path);
         if (current === undefined) return err(new FileNotFound(path));
-        if (current !== expected.token) return err(new ChangedOutside(path));
+        if (current !== expected.token && !(mergedLater && waitingAt(path) === undefined)) {
+          return err(new ChangedOutside(path));
+        }
         const token = `offline-${crypto.randomUUID()}`;
         const modifiedAt = now().getTime();
         const waiting = waitingAt(path);

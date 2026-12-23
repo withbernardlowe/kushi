@@ -24,6 +24,7 @@ import {
   type Vault,
 } from "@kushi/core/core/vault/index.ts";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
+import { conflictCopyPath } from "@kushi/core/sync/index.ts";
 import type { Notices } from "../notice/notices.ts";
 import type { ComingBack } from "../vault/coming-back.ts";
 
@@ -72,7 +73,11 @@ if (PATH !== taskStorePath) panic("the tasks file is not where the task store lo
 /** How often in a row a save starts over because the file changed again meanwhile. */
 const SAVE_ATTEMPTS = 5;
 
+/** How many conflict copies made in the same minute are looked past for a name not taken. */
+const COPY_NAMES = 20;
+
 const NOT_SAVED = "tasks-not-saved";
+const KEPT_IN_COPY = "tasks-kept-in-copy";
 
 /** What the vault has at the tasks file's path. */
 type FileRead =
@@ -111,6 +116,8 @@ export const createTaskStore = (options: {
   /** The tasks with changes not written yet, as this device has them. */
   const unsaved = new Map<string, Task>();
   let saving: Promise<boolean> | undefined;
+  /** The tasks as last shown while they could be changed, those changes in them. */
+  let mine: TasksFile = emptyTasksFile;
   const listeners = new Set<() => void>();
 
   const show = (next: TasksShown) => {
@@ -142,6 +149,7 @@ export const createTaskStore = (options: {
         // Not readable for now: what was read before is still the best there is to go on from.
         if (read.off._tag === "ReadFailed" && shown.off === undefined) return;
         base = undefined;
+        if (changeable()) mine = shown.file;
         show({
           file:
             read.off._tag === "NewerTasksFile" ? (read.off.file ?? emptyTasksFile) : emptyTasksFile,
@@ -198,9 +206,38 @@ export const createTaskStore = (options: {
   };
 
   /**
+   * Keeps the tasks as they are here, with the changes not written, in a
+   * conflict copy (衝突副本): the file was changed by something else into one
+   * that cannot be merged, and must be left as it is. Says whether it did.
+   */
+  const keepInCopy = async (): Promise<boolean> => {
+    const text = writeTasksFile(mine);
+    // `listTree` does not list dot folders, so a name taken is only found by trying it.
+    const taken = new Set<string>();
+    while (taken.size < COPY_NAMES) {
+      const copy = conflictCopyPath(PATH, clock.now(), taken);
+      const created = await vault.createNote(copy, text, { conflictOf: PATH });
+      if (created._tag === "Ok") {
+        unsaved.clear();
+        notices.show({
+          key: KEPT_IN_COPY,
+          tone: "warn",
+          text: `任務檔案在別的地方被改過，現在不能修改。這裡的任務另存成「${copy}」。`,
+          actions: [{ label: "關閉", run: () => notices.dismiss(KEPT_IN_COPY) }],
+        });
+        return true;
+      }
+      if (created.error._tag !== "AlreadyExists") return false;
+      taken.add(copy);
+    }
+    return false;
+  };
+
+  /**
    * The one step that writes the file, never over a version not seen: a file
    * changed by something else is read again, the changes not written yet put
-   * into it, and that is written. Says whether every change is in the file.
+   * into it, and that is written. Into one that cannot be merged nothing is
+   * written, but a conflict copy. Says whether every change is kept.
    */
   const save = async (): Promise<boolean> => {
     if (shown.off !== undefined) take(await readFile(vault));
@@ -216,7 +253,9 @@ export const createTaskStore = (options: {
       }
       take(await readFile(vault));
     }
-    return unsaved.size === 0;
+    if (unsaved.size === 0) return true;
+    const cannotMerge = shown.off !== undefined && shown.off._tag !== "ReadFailed";
+    return cannotMerge ? keepInCopy() : false;
   };
 
   /** Lets go of the changes that could not be written (放棄修改). */

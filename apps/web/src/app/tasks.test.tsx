@@ -21,6 +21,7 @@ import {
 import {
   finishedTasks,
   storedFile,
+  storedIn,
   storedTask,
   taskGroups,
   tasksFileText,
@@ -611,25 +612,69 @@ describe("the file changed by something else", () => {
     await expect.poll(() => storedTitles(vault)).toEqual(["別處加的", "這裡加的"]);
   });
 
-  test("into one that cannot be read, it is left alone and what was added here waits", async () => {
-    const { vault, clock } = await openApp({ [TASKS]: tasksFileText([]) });
+  test.each([
+    ["one that cannot be read", "壞了"],
+    ["one of a newer version", '{"version":2,"tasks":[]}'],
+  ])(
+    "into %s, it is left alone, and the tasks as they are here go to a conflict copy",
+    async (_, there) => {
+      const { vault, clock } = await openApp({ [TASKS]: tasksFileText([storedTask("本來的")]) });
+      await expect.poll(taskTitles).toEqual(["本來的"]);
+      await add("這裡加的");
+      vault.changeBeforeNextWrite(TASKS, there);
+      const create = vi.spyOn(vault, "createNote");
+      clock.advance(1000);
+      const copy = ".kushi/tasks（Kushi 衝突 12-23 09.00）.json";
+      await expect
+        .element(page.getByText(`這裡的任務另存成「${copy}」`, { exact: false }))
+        .toBeVisible();
+      expect(storedIn(vault.textOf(copy)).tasks.map(({ title }) => title)).toEqual([
+        "本來的",
+        "這裡加的",
+      ]);
+      expect(create.mock.calls.at(-1)?.[2]).toEqual({ conflictOf: TASKS });
+      expect(vault.textOf(TASKS)).toBe(there);
+      await expect.element(input()).not.toBeInTheDocument();
+      expect(asksToConfirmLeaving()).toBe(false);
+    },
+  );
+
+  test("a conflict copy of the same minute is not written over", async () => {
+    const copy = ".kushi/tasks（Kushi 衝突 12-23 09.00）.json";
+    const { vault, clock } = await openApp({ [TASKS]: tasksFileText([]), [copy]: "之前的" });
     await add("這裡加的");
     vault.changeBeforeNextWrite(TASKS, "壞了");
     clock.advance(1000);
+    await expect
+      .poll(() => vault.textOf(".kushi/tasks（Kushi 衝突 12-23 09.00 2）.json"))
+      .toContain("這裡加的");
+    expect(vault.textOf(copy)).toBe("之前的");
+  });
+
+  /** The app with a task added here and not written, over a file broken outside, where nothing can be written. */
+  const brokenAndUnwritable = async () => {
+    const opened = await openApp({ [TASKS]: tasksFileText([]) });
+    await add("這裡加的");
+    opened.vault.failWrites(true);
+    opened.vault.writeOutside(TASKS, "壞了");
+    comeBack();
+    await expect.poll(problem).toMatch(/讀不懂/);
+    opened.clock.advance(1000);
     await expect.element(page.getByText("任務的修改沒有存進去。")).toBeVisible();
-    expect(vault.textOf(TASKS)).toBe("壞了");
     expect(asksToConfirmLeaving()).toBe(true);
-    // Mended, it takes what waited.
+    return opened;
+  };
+
+  test("into one that cannot be read, and no copy can be written: what was added waits until it is mended", async () => {
+    const { vault } = await brokenAndUnwritable();
+    vault.failWrites(false);
     vault.writeOutside(TASKS, tasksFileText([storedTask("別處加的")]));
     await userEvent.click(page.getByRole("button", { name: "再試一次" }).last());
     await expect.poll(() => storedTitles(vault)).toEqual(["別處加的", "這裡加的"]);
   });
 
-  test("while what was added here can be let go of, when it never will be written", async () => {
-    const { vault, clock } = await openApp({ [TASKS]: tasksFileText([]) });
-    await add("這裡加的");
-    vault.changeBeforeNextWrite(TASKS, "壞了");
-    clock.advance(1000);
+  test("or can be let go of", async () => {
+    const { vault } = await brokenAndUnwritable();
     await userEvent.click(page.getByRole("button", { name: "放棄修改" }));
     await expect.poll(asksToConfirmLeaving).toBe(false);
     expect(vault.textOf(TASKS)).toBe("壞了");
