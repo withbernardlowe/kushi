@@ -196,15 +196,15 @@ const versionWritten = (path: NotePath, handle: FileSystemFileHandle, text: stri
   });
 
 /**
- * Runs `write`, which looks at the file at `path` and then writes it. A file
+ * Runs `turn`, which looks at the file at `path`, and may then write it. A file
  * that is merged is written by every tab, and by the sync of a Local Copy
  * (本機副本) in any of them, so they take turns: none writes between another's
- * look and its write. `root` is the folder's name.
+ * look and its write, or looks at one half made. `root` is the folder's name.
  */
-export const inTurn = <T>(root: string, path: NotePath, write: () => Promise<T>): Promise<T> =>
+export const inTurn = <T>(root: string, path: NotePath, turn: () => Promise<T>): Promise<T> =>
   mergerFor(path) === undefined
-    ? write()
-    : navigator.locks.request(`kushi-write ${root}/${path}`, write);
+    ? turn()
+    : navigator.locks.request(`kushi-write ${root}/${path}`, turn);
 
 /** Ok when the file is still at the version a write was based on. */
 export const unchangedSince = (

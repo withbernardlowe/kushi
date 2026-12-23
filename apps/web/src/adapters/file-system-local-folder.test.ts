@@ -11,7 +11,9 @@ import {
 import { createMemoryServerVault } from "@kushi/core/sync/memory-server.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, syncMirror } from "@kushi/core/sync/mirror.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
+import { edited, TASKS, tasksIn } from "@kushi/core/sync/tasks-file-testing.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
+import { fileSystemVault } from "./file-system-vault.ts";
 import { sha256Hex } from "./sha256.ts";
 
 // The origin private file system gives real FileSystemDirectoryHandles in
@@ -252,6 +254,52 @@ test("the mirror syncs a folder in the browser with a vault on a server, both wa
   const after = { "日記/2026-12-10.md": "散步，然後下雨", "只在這台.md": "local" };
   expect(await filesUnder(root)).toEqual(after);
   expect(await serverFiles(server)).toEqual(after);
+});
+
+test("a full sync while another tab is making the tasks file waits for its text, and leaves no conflict copy", async () => {
+  const task = (title: string) =>
+    edited(undefined, { task: title, changeId: `made-${title}`, set: { title }, minute: 0 });
+  const server = createMemoryServerVault({ files: { [TASKS]: task("訂旅館") } });
+  const root = await seeded({});
+  const local = await opened(root);
+  const { promise: released, resolve: letWrite } = Promise.withResolvers<void>();
+  const { promise: making, resolve: begun } = Promise.withResolvers<void>();
+  // oxlint-disable-next-line typescript/unbound-method -- called with the handle as `this` below
+  const { createWritable } = FileSystemFileHandle.prototype;
+  const spy = vi
+    .spyOn(FileSystemFileHandle.prototype, "createWritable")
+    .mockImplementation(async function (this: FileSystemFileHandle) {
+      if (this.name === "tasks.json") {
+        spy.mockRestore();
+        begun();
+        await released;
+      }
+      return createWritable.call(this);
+    });
+  // The file is there by then, with nothing in it yet.
+  const made = fileSystemVault(root).createNote(TASKS, task("買票"));
+  await making;
+
+  const synced = await syncMirror({
+    local: {
+      ...local,
+      read: async (path) => {
+        const read = local.read(path);
+        if (path === TASKS) letWrite();
+        return read;
+      },
+    },
+    remote: server,
+    base: EMPTY_MIRROR_BASE,
+    now: () => new Date(),
+  });
+  expect(synced).toMatchObject({ _tag: "Ok", value: { conflictCopies: [] } });
+  expect((await made)._tag).toBe("Ok");
+
+  const files = await filesUnder(root);
+  expect(Object.keys(files)).toEqual([TASKS]);
+  expect(tasksIn(files[TASKS])).toEqual(["訂旅館", "買票"]);
+  expect(await serverFiles(server)).toEqual(files);
 });
 
 test("a listing tells how it gets on with each file it reads", async () => {
