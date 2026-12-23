@@ -32,8 +32,6 @@ export const useInPlaceBox = (options: {
     }
   };
   return {
-    /** Whether it has ended. */
-    ended,
     boxProps: {
       onKeyDown: (event: KeyboardEvent) => {
         if (isCompositionEvent(event.nativeEvent)) return;

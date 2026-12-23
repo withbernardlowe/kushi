@@ -20,7 +20,7 @@
   }
 
   /* Neither is for someone typing; both are back once the keyboard goes. */
-  & .new-note-button,
+  & .add-button,
   & .update-bar {
     visibility: hidden;
   }

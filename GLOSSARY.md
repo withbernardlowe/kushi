@@ -281,7 +281,8 @@ _Avoid_: Mod、Primary key、Meta key
 _Avoid_: 待辦、Todo、事項
 
 **任務庫 / Task Store**:
-筆記庫裡存放所有任務的檔案 `.kushi/tasks.json`，任務的唯一正本，跟著筆記庫同步。有了第一個任務才建立。
+筆記庫裡存放所有任務的檔案 `.kushi/tasks.json`，任務的唯一正本，跟著筆記庫同步。有了第一個任務才建立。只講檔案本身時（路徑、格式、讀不懂），也叫任務檔案。
+程式裡分成兩個名稱：`TasksFile` 是這個檔案的內容；`TaskStore` 是 app 打開筆記庫時放在記憶體裡的那一份，畫面都從它讀、由它寫回檔案。
 _Avoid_: 任務資料庫、任務清單
 
 **任務頁 / Task Page**:

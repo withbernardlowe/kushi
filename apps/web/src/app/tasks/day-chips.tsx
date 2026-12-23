@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { type Day, dayLabel, quickDays } from "@kushi/core/core/tasks/index.ts";
 import { DayField } from "./day-field.tsx";
 
@@ -30,6 +30,44 @@ export const DayChips = (props: {
 );
 
 /**
+ * 選日期…, the chip after those of `DayChips`: it opens the choice of any other
+ * day. Once the task is on one it says which, pressed;
+ * a click then lets go of it, if `onLetGo` is given.
+ */
+export const OtherDayChip = (
+  props: {
+    readonly today: Day;
+    readonly day: Day | null;
+    readonly onLetGo: (() => void) | undefined;
+    /** Clicked to choose a day, with a pointer or by a key. */
+    readonly onPick: (byPointer: boolean) => void;
+  } & Pick<ComponentProps<"button">, "aria-haspopup" | "aria-expanded" | "popoverTarget">,
+) => {
+  const { today, day, onLetGo, onPick, ...opens } = props;
+  const other = isOtherDay(day, today);
+  return (
+    <button
+      type="button"
+      className="day-chip"
+      aria-pressed={other ? true : undefined}
+      {...(onLetGo === undefined ? opens : {})}
+      onClick={(event) => {
+        if (onLetGo === undefined) {
+          // A click made by a key counts no presses.
+          onPick(event.detail > 0);
+          return;
+        }
+        // Or the button, by then 選日期… again, would open the field.
+        event.preventDefault();
+        onLetGo();
+      }}
+    >
+      {other ? dayLabel(day, today, "open") : "選日期…"}
+    </button>
+  );
+};
+
+/**
  * The choice of a day in a Bottom Sheet (TaskPage in docs/design-system.md):
  * the chips, and 選日期…, whose date field opens under them. Not in a
  * popover: a keyboard on the screen would be over it.
@@ -46,8 +84,6 @@ export const SheetDays = (props: {
 }) => {
   const { today, day, withNone } = props;
   const [picking, setPicking] = useState<{ readonly withCalendar: boolean }>();
-  const other = isOtherDay(day, today);
-  const letsGo = other && !withNone;
   const choose = (chosen: Day | null) => {
     setPicking(undefined);
     props.onChoose(!withNone && chosen === day ? null : chosen);
@@ -55,20 +91,15 @@ export const SheetDays = (props: {
   return (
     <>
       <DayChips today={today} day={day} onChoose={choose}>
-        <button
-          type="button"
-          className="day-chip"
-          aria-pressed={other ? true : undefined}
-          aria-expanded={letsGo ? undefined : picking !== undefined}
-          onClick={(event) => {
-            if (letsGo) choose(null);
-            else if (picking !== undefined) setPicking(undefined);
-            // A click made by a key counts no presses.
-            else setPicking({ withCalendar: event.detail > 0 });
-          }}
-        >
-          {other ? dayLabel(day, today, "open") : "選日期…"}
-        </button>
+        <OtherDayChip
+          today={today}
+          day={day}
+          onLetGo={isOtherDay(day, today) && !withNone ? () => choose(null) : undefined}
+          onPick={(byPointer) =>
+            setPicking(picking === undefined ? { withCalendar: byPointer } : undefined)
+          }
+          aria-expanded={picking !== undefined}
+        />
         {withNone && (
           <button
             type="button"

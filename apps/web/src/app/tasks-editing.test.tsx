@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import type { MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { inChromium } from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
-import { comeBack, emulateTouchScreen, renderApp, textsOf, unmountApps } from "./testing.tsx";
+import { comeBack, emulateTouchScreen, textsOf, unmountApps } from "./testing.tsx";
 import {
+  changesOf,
+  openAppOn,
+  vaultOf,
   storedFile,
   storedTask,
   type StoredTask,
@@ -15,27 +16,20 @@ import {
   finishedTasks,
   taskTitles,
 } from "./tasks/testing.ts";
-import { compose } from "./typing-testing.ts";
+import { compose, frame } from "./typing-testing.ts";
 
 const TASKS = ".kushi/tasks.json";
 
-beforeEach(() => localStorage.clear());
 afterEach(() => {
   unmountApps();
   vi.restoreAllMocks();
 });
 
-/** Opens the task page with a vault that has `tasks`, the clock at 23 December 2026 09:00. */
+/** Opens the task page with a vault that has `tasks`. */
 const openTasks = async (...tasks: readonly StoredTask[]) => {
-  const clock = createManualClock(new Date(2026, 11, 23, 9, 0));
-  const vault = createMemoryVault({
-    name: "筆記庫",
-    files: { "想法.md": "# 想法\n", [TASKS]: tasksFileText(tasks) },
-  });
-  const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
-  const { router } = await renderApp("/tasks", source, { clock });
+  const app = await openAppOn(vaultOf({ [TASKS]: tasksFileText(tasks) }));
   await expect.poll(taskTitles).not.toEqual([]);
-  return { vault, clock, router };
+  return app;
 };
 
 const plan = () => [
@@ -52,22 +46,20 @@ const input = () => page.getByRole("textbox", { name: "新增任務" });
 /** Replaces what the focused box holds with `text`. */
 const retype = (text: string) => userEvent.keyboard(`{ControlOrMeta>}a{/ControlOrMeta}${text}`);
 
-/** What the changes of the task made as `title` set, in order, without the one that made it. */
-const changesOf = (vault: MemoryVault, title: string) =>
-  storedFile(vault)
-    .tasks.find(({ changes }) => changes[0]?.set["title"] === title)
-    ?.changes.slice(1)
-    .map(({ set }) => set);
-
-/** Has another device add a change to the task made as `title`, which this one then sees. */
-const changeElsewhere = async (vault: MemoryVault, title: string, set: Record<string, unknown>) => {
+/** Has another device add a change to the task made as `title`, at `hour`, which this one then sees. */
+const changeElsewhere = async (
+  vault: MemoryVault,
+  title: string,
+  set: Record<string, unknown>,
+  hour = 8,
+) => {
   const tasks = storedFile(vault).tasks.map((task) =>
     task.changes[0]?.set["title"] === title
       ? {
           ...task,
           changes: [
             ...task.changes,
-            { id: crypto.randomUUID(), at: new Date(2026, 11, 23, 8).toISOString(), set },
+            { id: crypto.randomUUID(), at: new Date(2026, 11, 23, hour).toISOString(), set },
           ],
         }
       : task,
@@ -75,8 +67,9 @@ const changeElsewhere = async (vault: MemoryVault, title: string, set: Record<st
   const reads = vi.spyOn(vault, "readNote");
   vault.writeOutside(TASKS, tasksFileText([...tasks, storedTask("別處加的")]));
   comeBack();
-  await expect.poll(() => reads.mock.calls.length).toBeGreaterThan(0);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await expect.poll(() => reads.mock.settledResults.map(({ type }) => type)).toContain("fulfilled");
+  // The store has it by then, and the page is drawn with it.
+  await frame();
 };
 
 describe("editing a title", () => {
@@ -127,7 +120,7 @@ describe("editing a title", () => {
     await expect.element(titleOf("列打包清單")).toHaveFocus();
     await expect.element(box()).not.toBeInTheDocument();
     clock.advance(1000);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await frame();
     expect(changesOf(vault, "列打包清單")).toEqual([]);
   });
 
@@ -176,7 +169,7 @@ describe("editing a title", () => {
           .element()
           .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...composing }));
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await frame();
       await expect.element(box()).toHaveValue("列清單");
       await expect.element(box()).toHaveFocus();
       expect(changesOf(vault, "列打包清單")).toEqual([]);
@@ -256,6 +249,15 @@ describe("editing a title", () => {
       expect(changesOf(vault, "列打包清單")).toEqual([{ title: "別處改的" }]);
     });
 
+    test("a task gone meanwhile, the focus goes to the next one's box as Enter ends the editing", async () => {
+      const { vault } = await openTasks(...plan());
+      await userEvent.click(titleOf("列打包清單"));
+      await changeElsewhere(vault, "列打包清單", { deleted: true });
+      await userEvent.keyboard("{Enter}");
+      await expect.element(titleOf("列打包清單")).not.toBeInTheDocument();
+      await expect.element(page.getByRole("checkbox", { name: "確認燈光" })).toHaveFocus();
+    });
+
     test("a file that can no longer be changed leaves what is typed in its box", async () => {
       const { vault } = await openTasks(...plan());
       await userEvent.click(titleOf("列打包清單"));
@@ -268,6 +270,67 @@ describe("editing a title", () => {
       await userEvent.keyboard("{Escape}");
       await expect.element(box()).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("a task added with Quick Add while a title is edited", () => {
+  const quickAdd = () => page.getByRole("dialog", { name: "新增任務" });
+  const add = async (title: string) => {
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}k{/Shift}{/ControlOrMeta}");
+    await expect.element(quickAdd()).toBeVisible();
+    await userEvent.click(quickAdd().getByRole("button", { name: "今天" }));
+    await userEvent.keyboard(`${title}{Enter}`);
+    await expect.element(quickAdd()).not.toBeInTheDocument();
+  };
+
+  test("shows in its group at once, the box as it was; another device's still waits", async () => {
+    const { vault, clock } = await openTasks(...plan());
+    await userEvent.click(titleOf("列打包清單"));
+    await retype("列清");
+    const element = box().element();
+    const row = element.closest("li");
+    // Moved, even to where it was, it would lose the focus and a composition.
+    const moved: Node[] = [];
+    const observer = new MutationObserver((records) =>
+      moved.push(...records.flatMap(({ removedNodes }) => [...removedNodes])),
+    );
+    observer.observe(document.querySelector(".task-page") ?? panic("no task page"), {
+      childList: true,
+      subtree: true,
+    });
+    await add("訂旅館");
+    expect(taskGroups()[0]).toEqual([
+      "今天",
+      "3",
+      [
+        ["回覆確認信", "12/21 過期"],
+        ["", "今天"],
+        ["訂旅館", "今天"],
+      ],
+    ]);
+    expect(moved.filter((node) => node.contains(row))).toEqual([]);
+    observer.disconnect();
+    expect(document.activeElement).toBe(element);
+
+    clock.advance(1000);
+    await expect.poll(() => storedFile(vault).tasks).toHaveLength(4);
+    await changeElsewhere(vault, "訂旅館", { title: "訂民宿" }, 10);
+    expect(taskTitles()).toEqual(["回覆確認信", "訂旅館", "確認燈光"]);
+    await userEvent.keyboard("單{Enter}");
+    await expect.poll(taskTitles).toContain("別處加的");
+    expect(taskTitles()).toContain("訂民宿");
+    expect(taskTitles()).toContain("列清單");
+  });
+
+  test.runIf(inChromium)("goes past a composition begun after it, too", async () => {
+    await openTasks(...plan());
+    await userEvent.click(titleOf("列打包清單"));
+    await retype("訂");
+    await add("買票");
+    await compose("ㄌㄩˇ");
+    await cdp().send("Input.insertText", { text: "旅館" });
+    await expect.element(box()).toHaveValue("訂旅館");
+    expect(taskTitles()).toContain("買票");
   });
 });
 

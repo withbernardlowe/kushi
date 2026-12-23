@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { focusOnPage } from "../shell/page-focus.ts";
+import { focusAndShow, hasFocusOnScreen } from "../shell/page-focus.ts";
 import { taskCheckId } from "./task-check.tsx";
 import type { SetStatus } from "./task-row.tsx";
 import type { TaskStore } from "./task-store.ts";
@@ -23,9 +23,8 @@ export const useTaskStatus = (
     const { id, byKey } = changed.current;
     changed.current = undefined;
     const box = document.getElementById(taskCheckId(id));
-    focusOnPage(box);
-    // Someone using the mouse stays where they were looking.
-    if (byKey && document.activeElement === box) box?.scrollIntoView({ block: "nearest" });
+    if (box === null || (hasFocusOnScreen() && document.activeElement !== box)) return;
+    focusAndShow(box, byKey);
   });
 
   const setStatus: SetStatus = (task, status) => {

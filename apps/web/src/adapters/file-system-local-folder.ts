@@ -639,6 +639,21 @@ export const openFileSystemLocalFolder = async (
     return err(new LocalFolderFailed(path, removed.error));
   };
 
+  const read: LocalFolder["read"] = async (path) => {
+    const found = await entryAt(path);
+    if (found._tag === "Err") return found;
+    if (found.value?.kind !== "file") return err(new FileNotFound(path));
+    const { handle } = found.value;
+    const content = await fromPromise(
+      () => bytesOf(handle),
+      (cause) => cause,
+    );
+    if (content._tag === "Ok") return ok(content.value);
+    return isMissing(content.error)
+      ? err(new FileNotFound(path))
+      : err(new LocalFolderFailed(path, content.error));
+  };
+
   const caseSensitive = await probeCaseSensitive(tempFolder);
   if (caseSensitive._tag === "Err") return caseSensitive;
   return ok({
@@ -647,21 +662,9 @@ export const openFileSystemLocalFolder = async (
     lastListing: () => lastListing,
     listingProgress: () => listingProgress,
     rehash,
-    read: async (path) => {
-      const found = await entryAt(path);
-      if (found._tag === "Err") return found;
-      if (found.value?.kind !== "file") return err(new FileNotFound(path));
-      const { handle } = found.value;
-      const content = await fromPromise(
-        () => bytesOf(handle),
-        (cause) => cause,
-      );
-      if (content._tag === "Ok") return ok(content.value);
-      return isMissing(content.error)
-        ? err(new FileNotFound(path))
-        : err(new LocalFolderFailed(path, content.error));
-    },
-    // Kushi may be saving the file in another tab, where one is merged.
+    // Kushi may be saving the file in another tab, where one is merged: read
+    // while it is being made, it would be empty.
+    read: (path) => inTurn(root.name, path, () => read(path)),
     write: (path, ...rest) => inTurn(root.name, path, () => write(path, ...rest)),
     deleteFile: (path, expected) => inTurn(root.name, path, () => deleteFile(path, expected)),
     rename,

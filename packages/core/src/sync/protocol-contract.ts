@@ -954,6 +954,27 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       );
     });
 
+    test("an attachment's version restored once the file is a note is kept no longer than an attachment's", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.txt"), bytes("一")));
+      await later(11 * MINUTE);
+      await writeText(server, "a.txt", "二");
+      unwrap(await server.move(notePath("a.txt"), notePath("a.md"), { links: "keep" }));
+      const [, first] = unwrap(await server.history(notePath("a.md")));
+      unwrap(
+        await server.restoreVersion(
+          notePath("a.md"),
+          first?.id ?? panic("no older version"),
+          await versionAt(server, "a.md"),
+        ),
+      );
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "三");
+      await later(31 * DAY);
+      await writeText(server, "a.md", "四");
+      expect(await versionTexts(server, "a.md")).toEqual(["四", "三"]);
+    });
+
     test("an attachment's earlier version reads back byte for byte", async () => {
       const server = await open({ files: {} });
       const first = new Uint8Array([1, 2, 3, 0xff]);
@@ -1111,7 +1132,7 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
     const HOUR = 60 * 60 * 1000;
     const DAY = 24 * HOUR;
     const { limits } = hooks;
-    const store = notePath(taskStorePath);
+    const store = taskStorePath;
     const keep = { links: "keep" } as const;
 
     beforeEach(() => {
@@ -1301,6 +1322,34 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       expect(await textAt(server, taskStorePath)).toBe("訂大阪的旅館");
       await write(server, taskStorePath, "訂好了");
       expect(await versions(server, taskStorePath)).toEqual(["訂好了", "訂京都的旅館"].map(bytes));
+    });
+
+    test("a day's version is of the device that wrote it last, which goes on writing it once the file is moved away", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(store, bytes("一")));
+      await write(other, taskStorePath, "二");
+      const aside = notePath("舊.json");
+      unwrap(await server.move(store, aside, keep));
+
+      await write(other, aside, "三");
+      expect(await versions(server, aside)).toEqual([bytes("三")]);
+      await write(server, aside, "四");
+      expect(await versions(server, aside)).toEqual([bytes("四"), bytes("三")]);
+    });
+
+    test("a file moved to its place is written over without touching the last version of the one deleted there", async () => {
+      const server = await open({ files: { "匯入.json": "匯入的" } });
+      unwrap(await server.create(store, bytes("刪掉的")));
+      unwrap(await server.deleteFile(store, await versionAt(server, taskStorePath)));
+      unwrap(await server.move(notePath("匯入.json"), store, keep));
+
+      await write(server, taskStorePath, "改過的");
+      await write(server, taskStorePath, "又改過的");
+
+      expect(await versions(server, taskStorePath)).toEqual(
+        ["又改過的", "刪掉的", "匯入的"].map(bytes),
+      );
     });
 
     test("an attachment moved to its place reads the same, and is written over", async () => {

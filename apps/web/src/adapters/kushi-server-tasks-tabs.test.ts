@@ -2,15 +2,7 @@
 // the pending list (待送清單): nothing any of them changed is lost, whichever
 // closes, crashes or comes back first, and none makes a conflict copy.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import {
-  addTask,
-  emptyTasksFile,
-  parseTasksFile,
-  taskStorePath,
-  writeTasksFile,
-} from "@kushi/core/core/tasks/index.ts";
 import type { FileVersion } from "@kushi/core/core/vault/index.ts";
-import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
@@ -18,28 +10,14 @@ import {
   ServerUnreachable,
   type ServerVault,
 } from "@kushi/core/sync/index.ts";
+import { edited, TASKS, tasksIn } from "@kushi/core/sync/tasks-file-testing.ts";
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { indexedDbCache, type LocalCache } from "./local-cache.ts";
 
-const TASKS = notePath(taskStorePath);
-
 /** `text`, a tasks file's (none when undefined), with a task added, whose ID is its title. */
-const adding = (text: string | undefined, title: string): string => {
-  const parsed = text === undefined ? undefined : parseTasksFile(text);
-  if (parsed?._tag === "Err") return panic("not a tasks file", parsed.error);
-  return writeTasksFile(
-    addTask(
-      parsed?.value ?? emptyTasksFile,
-      { id: title, title, day: null },
-      { at: new Date("2026-12-23T09:00:00.000Z"), changeId: `c-${title}` },
-    ),
-  );
-};
-const titles = (text: string): string[] => {
-  const parsed = parseTasksFile(text);
-  if (parsed._tag === "Err") return panic("not a tasks file", parsed.error);
-  return parsed.value.tasks.map(({ title }) => title).toSorted();
-};
+const adding = (text: string | undefined, title: string): string =>
+  edited(text, { task: title, changeId: `c-${title}`, set: { title }, minute: 0 });
+const titles = (text: string) => tasksIn(text).toSorted();
 const HOTEL = adding(undefined, "訂旅館");
 
 const databases: string[] = [];

@@ -451,6 +451,9 @@ export class VaultObject extends DurableObject {
     modifiedAt = Date.now(),
   ): StoredWrite {
     const version = crypto.randomUUID();
+    const over = this.sql
+      .exec<{ hash: string | null }>("SELECT hash FROM files WHERE path = ?", path)
+      .toArray()[0]?.hash;
     this.sql.exec(
       "INSERT OR REPLACE INTO files (path, kind, version, hash, text, modified_at) VALUES (?, 'file', ?, ?, ?, ?)",
       path,
@@ -460,12 +463,13 @@ export class VaultObject extends DurableObject {
       modifiedAt,
     );
     indexLinks(this.sql, path, isNote(path) ? (text ?? "") : "");
-    this.remember(path, hash, text, device, fresh);
+    this.remember(path, over ?? undefined, hash, text, device, fresh);
     return { version, hash, modifiedAt };
   }
 
   private remember(
     path: NotePath,
+    over: ContentHash | undefined,
     hash: ContentHash,
     text: string | null,
     device: string,
@@ -478,7 +482,13 @@ export class VaultObject extends DurableObject {
     if (
       fresh ||
       newest === undefined ||
-      startsNewVersion(path, { startedAt: newest.started_at, device: newest.device }, device, now)
+      startsNewVersion(
+        path,
+        { startedAt: newest.started_at, device: newest.device, hash: newest.hash },
+        over,
+        device,
+        now,
+      )
     ) {
       this.sql.exec(
         "INSERT INTO history (path, started_at, saved_at, device, hash, text) VALUES (?, ?, ?, ?, ?, ?)",
@@ -496,8 +506,9 @@ export class VaultObject extends DurableObject {
       }
     } else {
       this.sql.exec(
-        "UPDATE history SET saved_at = ?, hash = ?, text = ? WHERE seq = ?",
+        "UPDATE history SET saved_at = ?, device = ?, hash = ?, text = ? WHERE seq = ?",
         now,
+        device,
         hash,
         text,
         newest.seq,

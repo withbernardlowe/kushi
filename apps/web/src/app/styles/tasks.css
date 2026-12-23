@@ -220,7 +220,7 @@
 }
 
 .task-group {
-  /* allow-px: between space-5 and space-6, as a note's first heading has above it. */
+  /* As a note's first heading has above it. */
   margin-block-start: var(--h1-gap-above);
 
   & ul {
@@ -247,7 +247,7 @@
 .task-row {
   /* The box is in proportion to the title, as in a note. */
   --task-title-size: 15px;
-  /* What a line of 24px leaves of a row 36px tall. */
+  /* allow-px: what a line of 24px leaves of a row 36px tall. */
   --task-row-padding: 6px;
   display: flex;
   align-items: flex-start;
@@ -263,7 +263,7 @@
   }
 
   @media (pointer: coarse) {
-    /* What a line of 24px leaves of touch-target. */
+    /* allow-px: what a line of 24px leaves of touch-target. */
     --task-row-padding: 10px;
   }
 }
@@ -390,7 +390,7 @@
 }
 
 .task-date {
-  /* What it takes of the row above and below its line, for a pointer: the row stays as tall. */
+  /* allow-px: what it takes of the row above and below its line, for a pointer: the row stays as tall. */
   --date-reach: 2px;
   flex: none;
   margin-block: calc(-1 * var(--date-reach));
@@ -528,6 +528,7 @@
   .task-row {
     --task-title-size: 16px;
     --task-box: 18px;
+    /* allow-px: the row has none, the button in it does; calc() takes no 0 without a unit. */
     --task-row-padding: 0px;
     align-items: center;
     gap: 0;

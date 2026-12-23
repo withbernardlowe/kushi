@@ -8,15 +8,7 @@ export {
   type QuickDay,
   quickDays,
 } from "./days.ts";
-export {
-  compareByDay,
-  compareNewestFirst,
-  dayGroupOf,
-  groupTasks,
-  openCount,
-  statusSince,
-  type TaskGroups,
-} from "./grouping.ts";
+export { groupTasks, openCount, statusSince, type TaskGroups } from "./grouping.ts";
 export {
   addTask,
   changeTask,

@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import type { MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { VaultAccessFailed } from "@kushi/core/core/vault/index.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { inChromium } from "../editor/view/testing.ts";
@@ -19,27 +18,25 @@ import {
   unmountApps,
   withHeldReads,
 } from "./testing.tsx";
-import { storedFile, storedTask, taskGroups, tasksFileText } from "./tasks/testing.ts";
-import { compose } from "./typing-testing.ts";
+import {
+  openAppOn,
+  vaultOf,
+  storedFile,
+  storedTask,
+  taskGroups,
+  tasksFileText,
+} from "./tasks/testing.ts";
+import { compose, frame } from "./typing-testing.ts";
 
 const TASKS = ".kushi/tasks.json";
 
-beforeEach(() => localStorage.clear());
 afterEach(() => {
   unmountApps();
   vi.restoreAllMocks();
 });
 
-const vaultOf = (files: Readonly<Record<string, string>> = {}) =>
-  createMemoryVault({ name: "筆記庫", files: { "想法.md": "# 想法\n", ...files } });
-
-/** Opens the app at `path` on `vault`, the clock at Wednesday 23 December 2026 09:00. */
-const openApp = async (path = "/", vault = vaultOf()) => {
-  const clock = createManualClock(new Date(2026, 11, 23, 9, 0));
-  const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
-  const { router } = await renderApp(path, source, { clock });
-  return { vault, clock, router };
-};
+/** Opens the app at `path` on `vault`. */
+const openApp = async (path = "/", vault = vaultOf()) => openAppOn(vault, path);
 
 const quickAdd = () => page.getByRole("dialog", { name: "新增任務" });
 const box = () => quickAdd().getByRole("textbox", { name: "新增任務" });
@@ -311,7 +308,7 @@ describe("with an input method", () => {
         .element()
         .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...composing }));
     }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await frame();
     await expect.element(box()).toHaveValue("訂旅館");
     expect(stored(vault)).toEqual([]);
   });
@@ -376,7 +373,7 @@ describe("with an input method", () => {
       windowsVirtualKeyCode: 229,
       nativeVirtualKeyCode: 229,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await frame();
     await expect.element(quickAdd()).not.toBeInTheDocument();
     await cdp().send("Input.insertText", { text: "旅" });
     await expect.poll(editorText).toBe("# 旅想法\n");

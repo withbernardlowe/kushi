@@ -2,6 +2,7 @@
 // each a time, a sentence whose paths are links, details, and who made it.
 // No React here, so the wording stays in one place as more kinds of entry
 // come (merged edits, conflict copies, reports).
+import { taskStorePath } from "@kushi/core/core/tasks/index.ts";
 import { folderOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import { isProblem } from "@kushi/core/sync/activity.ts";
@@ -15,10 +16,11 @@ import type {
   UnsyncedReason,
 } from "@kushi/core/sync/protocol.ts";
 
-/** A piece of an entry's sentence: text, or a path that opens its file. */
+/** A piece of an entry's sentence: text, a path that opens its file, or 任務, which opens the task page. */
 export type SentencePart =
   | { readonly _tag: "Text"; readonly text: string }
-  | { readonly _tag: "File"; readonly path: NotePath };
+  | { readonly _tag: "File"; readonly path: NotePath }
+  | { readonly _tag: "Tasks" };
 
 /** An entry as the screen shows it. */
 export type EntryView = {
@@ -49,7 +51,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TRASH_KEPT_MS = 30 * DAY_MS;
 
 const text = (value: string): SentencePart => ({ _tag: "Text", text: value });
-const file = (path: NotePath): SentencePart => ({ _tag: "File", path });
+const file = (path: NotePath): SentencePart => {
+  if (path === taskStorePath) return { _tag: "Tasks" };
+  // Kushi opens nothing else in there: a conflict copy of the tasks, say.
+  return path.startsWith(".kushi/") ? text(path) : { _tag: "File", path };
+};
+
+/** `sentence` without the spaces that set a path apart where 任務, a word, is in its place. */
+const spaced = (sentence: readonly SentencePart[]): readonly SentencePart[] =>
+  sentence.map((part, index) => {
+    if (part._tag !== "Text") return part;
+    const { text: value } = part;
+    const before = sentence[index - 1]?._tag === "Tasks" ? value.trimStart() : value;
+    return text(sentence[index + 1]?._tag === "Tasks" ? before.trimEnd() : before);
+  });
 
 const startOfDay = (date: Date): number =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -255,7 +270,7 @@ export const daysOf = (
     const view: EntryView = {
       id: entry.id,
       time: timeLabel(date),
-      sentence,
+      sentence: spaced(sentence),
       ...(detail === undefined ? {} : { detail }),
       ...(list === undefined ? {} : { list }),
       actor: actorLabel(entry.actor),
