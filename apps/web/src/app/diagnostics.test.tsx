@@ -8,7 +8,13 @@ import {
   type FakeKushiServer,
 } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { type SettingStore, withKushiServer } from "../adapters/kushi-server-source.ts";
+import {
+  type KushiServerOptions,
+  type SettingStore,
+  withKushiServer,
+} from "../adapters/kushi-server-source.ts";
+import { indexedDbLocalCopyMemory } from "../adapters/local-copy-memory.ts";
+import { offlineAccessSetting } from "../adapters/offline-access.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
@@ -21,7 +27,7 @@ import {
   REQUEST_HEADER,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import type { HttpInit } from "@kushi/core/sync/http-server-vault.ts";
-import { paletteRows, renderApp, unmountApps } from "./testing.tsx";
+import { chooseInVaultMenu, paletteRows, renderApp, unmountApps } from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const NAME = "獨特的檔名";
@@ -77,7 +83,12 @@ const newDevice = (server: FakeKushiServer) => {
     onTestFinished(diagnostics.start());
     return { diagnostics, clock };
   };
-  const source = (diagnostics: Diagnostics, callback?: string, redirects: string[] = []) =>
+  const source = (
+    diagnostics: Diagnostics,
+    callback?: string,
+    redirects: string[] = [],
+    options: Partial<KushiServerOptions> = {},
+  ) =>
     withKushiServer(fakeVaultSource({}), {
       appOrigin: APP_ORIGIN,
       fetch,
@@ -87,14 +98,15 @@ const newDevice = (server: FakeKushiServer) => {
       redirect: (url) => redirects.push(url),
       callback,
       diagnostics,
+      ...options,
     });
   /** Signs in, and opens the app on the server's one vault in a new tab. */
-  const signIn = async () => {
+  const signIn = async (options: Partial<KushiServerOptions> = {}) => {
     const opened = tab();
     const redirects: string[] = [];
     await source(opened.diagnostics, undefined, redirects).server?.signIn(server.origin);
     const callback = server.approve(redirects[0] ?? panic("never sent to sign in"));
-    await show(opened.diagnostics, source(opened.diagnostics, callback));
+    await show(opened.diagnostics, source(opened.diagnostics, callback, [], options));
     return opened;
   };
   /** Opens the app in another tab, signed in already. */
@@ -425,6 +437,52 @@ describe("the app's requests to the API", () => {
   });
 });
 
+describe("a problem marker (問題標記)", () => {
+  const OFFLINE = "現在離線，連上之後會自動送出，送到之後 agent 才查得到。";
+  const markersOn = (server: FakeKushiServer) =>
+    server.diagnostics().events.filter((event) => event._tag === "ProblemMarker");
+  const markProblem = async (words: string): Promise<string> => {
+    await chooseInVaultMenu("標記問題…");
+    await expect.element(page.getByRole("textbox", { name: /剛才發生了什麼/ })).toHaveFocus();
+    await userEvent.keyboard(`${words}{Enter}`);
+    const code = page.getByRole("status", { name: "編號" });
+    await expect.element(code).toBeVisible();
+    return code.element().textContent ?? "";
+  };
+
+  test("goes to the server at once, after all that was recorded before", async () => {
+    const server = serverOf();
+    const { diagnostics } = await newDevice(server).signIn();
+    await diagnostics.send();
+    diagnostics.caught(thrown("之前"), "error");
+    const code = await markProblem("剛剛同步很慢");
+
+    await expect
+      .poll(() => markersOn(server))
+      .toMatchObject([{ code, words: "剛剛同步很慢", vault: "vault-1", source: "app" }]);
+    expect(exceptionsOn(server)).toHaveLength(1);
+    expect(server.diagnostics().bodies.join()).not.toMatch(/獨特/);
+  });
+
+  test("made offline has its code at once, and goes by itself once back", async () => {
+    const server = serverOf();
+    const { diagnostics } = await newDevice(server).signIn();
+    await diagnostics.send();
+    server.setOffline(true);
+    window.dispatchEvent(new Event("offline"));
+
+    const code = await markProblem("");
+    await expect.element(page.getByText(OFFLINE)).toBeVisible();
+    expect(markersOn(server)).toEqual([]);
+
+    server.setOffline(false);
+    window.dispatchEvent(new Event("online"));
+    await expect.poll(() => markersOn(server)).toMatchObject([{ code }]);
+    expect(markersOn(server)[0]).not.toHaveProperty("words");
+    await expect.element(page.getByText("7 天內有效", { exact: false })).toBeVisible();
+  });
+});
+
 describe("where nothing may leave", () => {
   test("local mode asks for nothing, whatever happens", async () => {
     const server = serverOf();
@@ -462,5 +520,47 @@ describe("where nothing may leave", () => {
     expect(await diagnostics.send()).toBe("sent");
     expect(exceptionsOn(server)).toEqual([]);
     expect(document.querySelector(".notice")).toBeNull();
+  });
+});
+
+describe("a Local Copy's syncs", () => {
+  test("reach the server with their requests' ID, and without any name", async () => {
+    const server = serverOf();
+    const device = newDevice(server);
+    const copies = `copies-${crypto.randomUUID()}`;
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle(`獨特的目錄-${crypto.randomUUID()}`, {
+      create: true,
+    });
+    onTestFinished(async () => {
+      unmountApps();
+      indexedDB.deleteDatabase(copies);
+      await root.removeEntry(folder.name, { recursive: true });
+    });
+    const localCopies = indexedDbLocalCopyMemory(copies);
+    await localCopies.remember(server.origin, "vault-1", folder);
+    offlineAccessSetting(device.settings, server.origin, "vault-1").write("folder");
+    /** The operations the vault was opened for, and whether each was a sync. */
+    const opened: { readonly operation: string | undefined; readonly inSync?: boolean }[] = [];
+    const { diagnostics } = await device.signIn({
+      localCopies,
+      openVault: ({ operation, inSync, ...at }) => {
+        opened.push({ operation, ...(inSync === undefined ? {} : { inSync }) });
+        return server.openVault(at);
+      },
+    });
+    const syncs = async () => {
+      await diagnostics.send();
+      return server.diagnostics().events.flatMap((event) => (event._tag === "Sync" ? [event] : []));
+    };
+
+    await expect
+      .poll(syncs)
+      .toMatchObject([
+        { scope: "full", triggers: ["open"], outcome: "ok", downloaded: 1, vault: "vault-1" },
+      ]);
+    const [first] = await syncs();
+    expect(opened).toContainEqual({ operation: first?.operation, inSync: true });
+    expect(server.diagnostics().bodies.join()).not.toMatch(/獨特/);
   });
 });

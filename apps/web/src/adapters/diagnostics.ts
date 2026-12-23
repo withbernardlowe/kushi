@@ -11,10 +11,14 @@ import {
   type DiagnosticId,
   diagnosticId,
   type EventOrigin,
+  MARKER_CODE_BYTES,
+  type MarkerCode,
+  markerCodeOf,
   type ExceptionSource,
   noRecorder,
   parsePathKey,
   PATH_KEY_BYTES,
+  personsWords,
   type PathKey,
   type Recorder,
   recordingFetch,
@@ -22,6 +26,7 @@ import {
   stackFrame,
   type VaultPlace,
 } from "@kushi/core/sync/diagnostics/index.ts";
+import { SLOW_FILE_MS } from "@kushi/core/sync/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { type DiagnosticStore, indexedDbDiagnosticStore } from "./diagnostic-store.ts";
 
@@ -37,11 +42,16 @@ export type Diagnostics = {
   /**
    * `fetch` whose requests to a server's API are recorded, about the vault
    * at `place` or the open one, and carry the IDs the server logs too, as
-   * part of `operation` when given.
+   * part of `operation` when given. In a sync (`inSync`), a request for a
+   * file is recorded only when it failed or took very long.
    */
   readonly fetch: (
     fetch: Fetch,
-    about?: { readonly place?: VaultPlace; readonly operation?: DiagnosticId | undefined },
+    about?: {
+      readonly place?: VaultPlace;
+      readonly operation?: DiagnosticId | undefined;
+      readonly inSync?: boolean | undefined;
+    },
   ) => Fetch;
   /** Tells that the vault at `place` is the one open now. */
   readonly openVault: (place: VaultPlace) => void;
@@ -60,11 +70,21 @@ export type Diagnostics = {
   readonly pathKey: (place: VaultPlace) => Promise<PathKey | undefined>;
   /** Records an exception nothing caught. */
   readonly caught: (error: unknown, from: ExceptionSource) => void;
+  /**
+   * Marks a problem (問題標記) in the open vault, with what the person wrote,
+   * sent as it is; gives the marker's code at once. The marker and all that
+   * was recorded before go right after, or once the server can be reached.
+   */
+  readonly mark: (words: string) => MarkerCode;
   /** Sends what is recorded so far now, where it may go. */
   readonly send: () => Promise<SendOutcome>;
   /** Listens to the window for exceptions and for when to send; gives what ends it. */
   readonly start: () => () => void;
 };
+
+const newMarkerCode = (): MarkerCode =>
+  markerCodeOf(crypto.getRandomValues(new Uint8Array(MARKER_CODE_BYTES))) ??
+  panic("Random bytes make a code.");
 
 /** Records nothing and sends nothing: what the app uses when it was given none. */
 export const noDiagnostics: Diagnostics = {
@@ -75,6 +95,7 @@ export const noDiagnostics: Diagnostics = {
   signedInWith: () => undefined,
   pathKey: async () => undefined,
   caught: () => undefined,
+  mark: () => newMarkerCode(),
   send: async () => "idle",
   start: () => () => undefined,
 };
@@ -215,11 +236,12 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
   return {
     recorder,
     recorderFor: recording,
-    fetch: (fetch, { place, operation } = {}) =>
+    fetch: (fetch, { place, operation, inSync = false } = {}) =>
       recordingFetch(fetch, {
         recorder: place === undefined ? recorder : recording(place),
         newId,
         operation,
+        fileWithin: inSync ? { ms: SLOW_FILE_MS, elapsed: () => performance.now() } : undefined,
       }),
     openVault: (place) => {
       // Counted while the vault open before was: about that one.
@@ -233,6 +255,14 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     pathKey: (place) =>
       place.server === undefined ? store.keepKey(place, newPathKey()) : store.readKey(place),
     caught: (error, from) => exceptions.caught(error, from),
+    mark: (words) => {
+      const code = newMarkerCode();
+      // Those only counted so far are part of what went on.
+      exceptions.flush();
+      recorder.record({ _tag: "ProblemMarker", code, words: personsWords(words) });
+      void outbox.send();
+      return code;
+    },
     send: outbox.send,
     start,
   };

@@ -36,10 +36,16 @@ export const recordingFetch =
       recorder,
       newId,
       operation,
+      fileWithin,
     }: {
       readonly recorder: Recorder;
       readonly newId: () => DiagnosticId | undefined;
       readonly operation?: DiagnosticId | undefined;
+      /**
+       * Leaves out the requests for a file answered with success in `ms` by
+       * the clock `elapsed`: a sync, which makes many, tells of them in all.
+       */
+      readonly fileWithin?: { readonly ms: number; readonly elapsed: () => number } | undefined;
     },
   ): Fetch =>
   async (url, init) => {
@@ -50,6 +56,12 @@ export const recordingFetch =
       route === undefined ? undefined : recorder.start("ClientRequest", { operation });
     if (route === undefined || recorded?.id === undefined) return fetch(url, init);
     const request = newId();
+    const asked = fileWithin?.elapsed() ?? 0;
+    const leftOut = (status: number): boolean =>
+      fileWithin !== undefined &&
+      route === "files" &&
+      status < 400 &&
+      fileWithin.elapsed() - asked <= fileWithin.ms;
     const about = {
       route,
       method: METHODS.find((method) => method === init.method),
@@ -65,7 +77,9 @@ export const recordingFetch =
       },
     });
     void sent.then(
-      ({ status }) => recorded.end({ ...about, status }),
+      ({ status }) => {
+        if (!leftOut(status)) recorded.end({ ...about, status });
+      },
       (cause: unknown) =>
         recorded.end({ ...about, error: errorTagOf(new ServerUnreachable(cause)) }),
     );

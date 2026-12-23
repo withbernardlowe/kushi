@@ -3,9 +3,11 @@
 // error's tag, a place in the code, a path (which leaves the device only as a
 // token). No field takes any text, so a note's name or content put in one
 // does not compile, and what gets past the types is left out when the event
-// is recorded.
+// is recorded. The one exception is what the person writes about a problem
+// to have it sent (`personsWords`).
 import { type NotePath, parseNotePath } from "../../core/vault/index.ts";
 import { isRecord } from "../../lib/record/index.ts";
+import { type MarkerCode, parseMarkerCode } from "./marker-code.ts";
 import {
   type EntryKind,
   extensionOf,
@@ -113,6 +115,29 @@ const parseStack = (raw: unknown): readonly StackFrame[] | undefined =>
       })
     : undefined;
 
+// Problem markers --------------------------------------------------------
+
+declare const wordsBrand: unique symbol;
+
+/** What the person wrote about a problem, told that it is sent as it is. */
+export type PersonsWords = string & { readonly [wordsBrand]: true };
+
+/** The most of it, in UTF-16 code units, as a text field's `maxLength` counts. */
+export const MARKER_WORDS_MOST = 500;
+
+const isPersonsWords = (raw: string): raw is PersonsWords =>
+  raw !== "" && raw.length <= MARKER_WORDS_MOST;
+
+/**
+ * What the person wrote in 標記問題…, to be sent as it is; undefined when that
+ * is nothing. Only for that: no other text may leave the device.
+ */
+export const personsWords = (typed: unknown): PersonsWords | undefined => {
+  if (typeof typed !== "string") return undefined;
+  const words = typed.trim().slice(0, MARKER_WORDS_MOST);
+  return isPersonsWords(words) ? words : undefined;
+};
+
 // Paths ------------------------------------------------------------------
 
 /** A path as recorded. It stays on the device; what is sent is a `SentPath`. */
@@ -196,6 +221,10 @@ export const field = {
   oneOf: <const Word extends string>(words: readonly Word[]): Field<Word> =>
     plain((raw) => words.find((word) => word === raw)),
 
+  /** Some of a fixed list of words, in the list's order. */
+  someOf: <const Word extends string>(words: readonly Word[]): Field<readonly Word[]> =>
+    plain((raw) => (Array.isArray(raw) ? words.filter((word) => raw.includes(word)) : undefined)),
+
   /** An ID (`diagnosticId`). */
   id: plain(diagnosticId),
 
@@ -204,6 +233,12 @@ export const field = {
 
   /** Where an exception was thrown: up to `STACK_FRAMES` of `stackFrame`, and never its message. */
   stack: plain(parseStack),
+
+  /** The code of a problem marker (`markerCodeOf`). */
+  markerCode: plain<MarkerCode>(parseMarkerCode),
+
+  /** What the person wrote about a problem (`personsWords`): for `ProblemMarker` only. */
+  words: plain(personsWords),
 
   /** How long each step took, in milliseconds: what `Operation.step` counts. */
   steps: <const Step extends string>(
