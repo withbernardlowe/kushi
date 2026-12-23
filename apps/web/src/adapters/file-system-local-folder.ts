@@ -43,6 +43,7 @@ import {
   LocalFolderFailed,
 } from "@kushi/core/sync/local-folder.ts";
 import type { ContentHash } from "@kushi/core/sync/protocol.ts";
+import { inTurn } from "./file-system-vault.ts";
 import { sha256Hex } from "./sha256.ts";
 
 /** Where temporary files wait before they are moved into place. */
@@ -660,8 +661,9 @@ export const openFileSystemLocalFolder = async (
         ? err(new FileNotFound(path))
         : err(new LocalFolderFailed(path, content.error));
     },
-    write,
-    deleteFile,
+    // Kushi may be saving the file in another tab, where one is merged.
+    write: (path, ...rest) => inTurn(root.name, path, () => write(path, ...rest)),
+    deleteFile: (path, expected) => inTurn(root.name, path, () => deleteFile(path, expected)),
     rename,
     createFolder,
     deleteFolder,

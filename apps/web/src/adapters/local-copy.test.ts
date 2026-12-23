@@ -28,6 +28,8 @@ import {
   type VaultEntry,
   type VaultFile,
 } from "@kushi/core/core/vault/index.ts";
+import { taskStorePath } from "@kushi/core/core/tasks/index.ts";
+import { edited, tasksIn } from "@kushi/core/sync/tasks-file-testing.ts";
 import type { RemoteVault } from "./remote-vault.ts";
 import { fileSystemVault } from "./file-system-vault.ts";
 import { localCopyAdapter, type LocalCopyOptions } from "./local-copy.ts";
@@ -1956,6 +1958,92 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
 
       expect(await textOn(memory, "a.md")).toBe("這裡再改");
       expect(await pathsOn(memory)).toEqual(["a.md"]);
+    });
+  });
+
+  describe("the tasks file (任務庫) changed here and on another device", () => {
+    const withTask = (text: string | undefined, title: string, minute: number) =>
+      edited(text, { task: title, changeId: `made-${title}`, set: { title }, minute });
+    const hotel = withTask(undefined, "訂旅館", 0);
+
+    /** The tasks in `folder` and on `server`, and every file on `server`. */
+    const tasksKept = async (folder: FileSystemDirectoryHandle, server: ServerVault) => ({
+      here: tasksIn(await inFolder(folder, taskStorePath)),
+      there: tasksIn(await textOn(server, taskStorePath)),
+      paths: await pathsOn(server),
+    });
+    const all = ["訂旅館", "買票", "打包"];
+    const merged = { here: all, there: all, paths: [taskStorePath] };
+
+    /** `folder` as a tab has it, whose next save of the tasks file, once begun (`saving`), ends on `letSave`. */
+    const savingTasksSlowly = async (folder: FileSystemDirectoryHandle) => {
+      const scratch = await (await navigator.storage.getDirectory()).getDirectoryHandle(SCRATCH);
+      const own = await scratch.getDirectoryHandle(folder.name);
+      const { promise: released, resolve: letSave } = Promise.withResolvers<void>();
+      const { promise: saving, resolve: begun } = Promise.withResolvers<void>();
+      const state = { slow: false };
+      const slowly = async (name: string, options?: FileSystemGetDirectoryOptions) => {
+        const kushi = await folder.getDirectoryHandle(name, options);
+        if (name !== ".kushi") return kushi;
+        const getFileHandle = kushi.getFileHandle.bind(kushi);
+        Object.defineProperty(kushi, "getFileHandle", {
+          value: async (file: string, how?: FileSystemGetFileOptions) => {
+            const handle = await getFileHandle(file, how);
+            if (!state.slow || file !== "tasks.json") return handle;
+            const createWritable = handle.createWritable.bind(handle);
+            Object.defineProperty(handle, "createWritable", {
+              value: async () => {
+                state.slow = false;
+                begun();
+                await released;
+                return createWritable();
+              },
+            });
+            return handle;
+          },
+        });
+        return kushi;
+      };
+      Object.defineProperty(own, "getDirectoryHandle", { value: slowly });
+      const slowNextSave = () => {
+        state.slow = true;
+      };
+      return { own, slowNextSave, saving, letSave };
+    };
+
+    test("is merged on both, with no conflict copy, and the screen is told", async () => {
+      const { memory, server } = pushingServer({ [taskStorePath]: hotel });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      await writeElsewhere(memory.asDevice("手機"), taskStorePath, withTask(hotel, "打包", 20));
+
+      await save(tab.vault, taskStorePath, withTask(hotel, "買票", 10));
+
+      await expect.poll(() => tasksKept(folder, memory)).toEqual(merged);
+      await idle(folder, tab);
+      expect(tab.told).toContain(taskStorePath);
+      expect(tab.vault.remote.unsynced?.()).toEqual([]);
+    });
+
+    test("being saved in another tab right as it comes down, loses neither", async () => {
+      const { memory, server } = pushingServer({ [taskStorePath]: hotel });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const { own, slowNextSave, saving, letSave } = await savingTasksSlowly(folder);
+      const other = await openTab(own, server);
+      slowNextSave();
+      const saved = save(other.vault, taskStorePath, withTask(hotel, "買票", 10));
+      await saving;
+
+      await writeElsewhere(memory.asDevice("手機"), taskStorePath, withTask(hotel, "打包", 20));
+      // Time enough for it to come down in the first tab, were it not to wait for the save.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      letSave();
+      await saved;
+
+      await expect.poll(() => tasksKept(folder, memory)).toEqual(merged);
+      await idle(folder, tab, other);
+      expect(await tasksKept(folder, memory)).toEqual(merged);
     });
   });
 
