@@ -1,13 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import {
-  type ReactNode,
-  type ToggleEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type ToggleEvent, useEffect, useId, useState } from "react";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/index.ts";
 import type { ReadActivity } from "@kushi/core/sync/protocol.ts";
@@ -24,6 +16,7 @@ import {
   syncStateOf,
   syncTone,
 } from "./sync-state.ts";
+import { usePopover } from "./use-popover.ts";
 import { useSheetButton } from "./use-sheet-button.ts";
 
 /**
@@ -52,13 +45,7 @@ export const SyncStatus = (props: {
 }) => {
   const importing = useImportProgress();
   const detailsId = useId();
-  const details = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  // Taken away while open, as when the window narrows to the phone layout, it tells of no toggle.
-  const detailsRef = useCallback((element: HTMLDivElement | null) => {
-    details.current = element;
-    if (element === null) setOpen(false);
-  }, []);
+  const { open, setOpen, close: closeDetails, popoverRef } = usePopover();
   const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
   // Read when the details open, so 上次同步 is current each time.
   const [openedAt, setOpenedAt] = useState(() => new Date());
@@ -129,14 +116,14 @@ export const SyncStatus = (props: {
       ) : (
         <div
           id={detailsId}
-          ref={detailsRef}
+          ref={popoverRef}
           className="sync-details"
           popover="auto"
           role="dialog"
           aria-label="同步狀態"
           onToggle={onToggle}
         >
-          {open && <DetailsOf {...shown} onClose={() => details.current?.hidePopover()} />}
+          {open && <DetailsOf {...shown} onClose={closeDetails} />}
         </div>
       )}
     </>

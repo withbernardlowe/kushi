@@ -1,14 +1,7 @@
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  type ToggleEvent,
-  useCallback,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type MouseEvent, type ToggleEvent, useId, useRef } from "react";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn } from "./menu.ts";
+import { usePopover } from "./use-popover.ts";
 
 /**
  * How a button opens a Menu (docs/design-system.md), the same for every
@@ -25,15 +18,8 @@ export const useMenuButton = (
 ) => {
   const { canOpen = true } = options;
   const menuId = useId();
-  const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, close, popover: menu, popoverRef } = usePopover();
   const byPointer = useRef(false);
-  const close = useCallback(() => menu.current?.hidePopover(), []);
-  // Taken away while open, as when the window narrows to the phone layout, it tells of no toggle.
-  const menuRef = useCallback((element: HTMLDivElement | null) => {
-    menu.current = element;
-    if (element === null) setOpen(false);
-  }, []);
   const focusFirst = () => itemsIn(menu.current)[0]?.focus();
 
   return {
@@ -63,7 +49,7 @@ export const useMenuButton = (
     },
     menuProps: {
       id: menuId,
-      ref: menuRef,
+      ref: popoverRef,
       popover: "auto",
       // Items drawn only while open are there by the time the menu is on
       // screen, and taken away only once it is closed, for the focus in it
