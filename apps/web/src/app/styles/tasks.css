@@ -104,24 +104,58 @@
 .task-row {
   /* The box is in proportion to the title, as in a note. */
   --task-title-size: 15px;
+  /* What a line of 24px leaves of a row 36px tall. */
+  --task-row-padding: 6px;
   display: flex;
   align-items: flex-start;
   gap: var(--space-1);
-  /* allow-px: what a line of 24px leaves of a row 36px tall. */
-  padding-block: 6px;
+  padding-block: var(--task-row-padding);
   border-block-end: 1px solid var(--line);
   line-height: 24px;
+
+  &:hover,
+  &:has(:focus-visible),
+  &:has([aria-expanded="true"]) {
+    background: var(--paper-sunk);
+  }
+
+  @media (pointer: coarse) {
+    /* What a line of 24px leaves of touch-target. */
+    --task-row-padding: 10px;
+  }
 }
 
-/* The box with its check or dash: the look and proportions of a task line's
+/* The box with its check or dash, all of the row's height to click: the look and proportions of a task line's
    (.kushi-task-mark in editor.css), which hangs beside a line of a note. */
 .task-check {
   flex: none;
   position: relative;
   box-sizing: border-box;
   inline-size: 28px;
-  block-size: 24px;
+  block-size: calc(24px + 2 * var(--task-row-padding));
+  margin-block: calc(-1 * var(--task-row-padding));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
   font-size: var(--task-title-size);
+
+  &:is(button) {
+    cursor: pointer;
+
+    &:hover::before {
+      border-color: var(--ink-muted);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    inline-size: var(--touch-target);
+  }
 
   &::before,
   &::after {
@@ -190,4 +224,96 @@
 
 .task-row:not([data-task-state="open"]) > .task-date {
   color: var(--ink-meta);
+}
+
+/* In 已完成, in the day's place: when the task was finished. */
+.task-finished-day {
+  flex: none;
+  padding-inline: var(--space-2);
+  color: var(--ink-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ⋯: its place is always kept; shown while the row is hovered, has the
+   keyboard's focus or its menu open. */
+.task-more {
+  --task-more-size: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: var(--task-more-size);
+  block-size: var(--task-more-size);
+  /* allow-px: the title's line of 24px, which ⋯ is centred on without making the row taller. */
+  margin-block: calc((24px - var(--task-more-size)) / 2);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  opacity: 0;
+
+  & svg {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+
+  .task-row:hover &,
+  .task-row:has(:focus-visible) &,
+  &[aria-expanded="true"] {
+    opacity: 1;
+  }
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--label);
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    --task-more-size: var(--touch-target);
+    opacity: 1;
+  }
+}
+
+.finished-tasks-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-block-end: var(--space-1);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: var(--ui-section);
+  color: var(--ink-muted);
+  cursor: pointer;
+
+  & svg {
+    inline-size: 14px;
+    block-size: 14px;
+  }
+
+  /* › turned to point down. */
+  &[aria-expanded="true"] svg {
+    rotate: 90deg;
+  }
+
+  &:hover {
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+  }
+
+  @media (pointer: coarse) {
+    min-block-size: var(--touch-target);
+    padding-inline-end: var(--space-3);
+  }
 }
