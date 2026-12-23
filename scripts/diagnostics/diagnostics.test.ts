@@ -255,6 +255,93 @@ describe("choosing events", () => {
   });
 });
 
+describe("looking up a problem marker", () => {
+  const MARKED = NOW - 3 * HOUR;
+  const marker = appEvent("marker", MARKED, {
+    _tag: "ProblemMarker",
+    code: "K7M-3QX",
+    words: "剛剛同步很慢",
+    vault: "vault-1",
+  });
+  const around = [
+    appEvent("before", MARKED - 14 * MINUTE),
+    appEvent("too-early", MARKED - 16 * MINUTE),
+    appEvent("after", MARKED + 4 * MINUTE),
+    appEvent("too-late", MARKED + 6 * MINUTE),
+  ];
+
+  test("prints what the device and the server did from 15 minutes before to 5 after", async () => {
+    const { code, stdout } = await runOn(
+      ["K7M-3QX", "--json"],
+      [
+        marker,
+        ...around,
+        serverEvent("for-it", MARKED - 2 * MINUTE, { operation: "op-1", vault: "vault-1" }),
+        appEvent("its", MARKED - MINUTE, { operation: "op-1" }),
+      ],
+    );
+    expect(code).toBe(0);
+    expect(idsOf(stdout)).toEqual(["before", "for-it", "its", "marker", "after"]);
+  });
+
+  test("shows the person's words, and takes the code however it is typed", async () => {
+    const { stdout } = await runOn(["k7m3qx"], [marker]);
+    expect(stdout).toContain('ProblemMarker  code=K7M-3QX words="剛剛同步很慢"');
+  });
+
+  test("takes the server's other events of the vault, and of none, and never another device's", async () => {
+    const { stdout } = await runOn(
+      ["K7M-3QX", "--json"],
+      [
+        marker,
+        serverEvent("same-vault", MARKED - 5000, { vault: "vault-1" }),
+        serverEvent("no-vault", MARKED - 4000, { route: "sign-in" }),
+        serverEvent("other-vault", MARKED - 3000, { vault: "vault-2" }),
+        appEvent("other-device", MARKED - 2000, { device: "device-two", operation: "op-2" }),
+        serverEvent("for-other", MARKED - 2500, { operation: "op-2", vault: "vault-1" }),
+      ],
+    );
+    expect(idsOf(stdout)).toEqual(["same-vault", "no-vault", "marker"]);
+  });
+
+  test("finds one of days ago, sent only today, on a device whose clock is wrong", async () => {
+    const wrong = { sentAt: NOW - 5 * HOUR - 10 * MINUTE, receivedAt: NOW - 10 * MINUTE };
+    const time = NOW - 4 * 24 * HOUR;
+    const { stdout } = await runOn(
+      ["K7M-3QX", "--json"],
+      [
+        { ...marker, at: time - 5 * HOUR, ...wrong },
+        appEvent("its", time - 5 * HOUR - MINUTE, wrong),
+        serverEvent("then", time - 2 * MINUTE, { vault: "vault-1" }),
+        serverEvent("now", NOW - MINUTE, { vault: "vault-1" }),
+      ],
+    );
+    expect(idsOf(stdout)).toEqual(["then", "its", "marker"]);
+  });
+
+  test("says why when it is not there", async () => {
+    const { code, stdout } = await runOn(["K7M-3QX"], around);
+    expect(code).toBe(0);
+    expect(stdout).toContain("K7M-3QX");
+    expect(stdout).toContain("not have been sent yet");
+    expect(stdout).toContain("7 days");
+    const json = await runOn(["K7M-3QX", "--json"], around);
+    expect(json.stdout).toBe("");
+    expect(json.stderr).toContain("not have been sent yet");
+  });
+
+  test.each([
+    [["K7M-3QX", "--from", "2h"], "--from"],
+    [["K7M-3QX", "--device", "device-one"], "--device"],
+    [["K7M-3QX", "K7M-3QY"], "Usage"],
+    [["K0M-3QX"], "Usage"],
+  ])("refuses %j before asking anything", async (args, message) => {
+    const { code, stderr } = await run(args, noFetch);
+    expect(code).toBe(2);
+    expect(stderr).toContain(message);
+  });
+});
+
 describe("putting events in order", () => {
   test("by time, those of one operation or one request together, each once", async () => {
     const { stdout } = await runOn(

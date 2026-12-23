@@ -89,18 +89,19 @@ describe("the vault menu, for a folder on this computer", () => {
     await expect.element(vaultName()).toHaveFocus();
   });
 
-  test("the command palette has 切換筆記庫… but not 離線存取… or 活動紀錄", async () => {
+  test("the command palette has 切換筆記庫… but not 離線存取…, 活動紀錄 or 標記問題…", async () => {
     await renderApp("/", onThisComputer());
     await expect.element(vaultName()).toBeVisible();
     await openCommandPalette();
     expect(paletteRows()).toContain("切換筆記庫…");
     expect(paletteRows()).not.toContain("離線存取…");
     expect(paletteRows()).not.toContain("活動紀錄");
+    expect(paletteRows()).not.toContain("標記問題…");
   });
 });
 
 describe("the vault menu, for a vault on a server", () => {
-  test("has 離線存取…, 活動紀錄 and 切換筆記庫…, in that order", async () => {
+  test("has 離線存取…, 活動紀錄 and 切換筆記庫…, then 標記問題… apart", async () => {
     await renderApp("/", onServer());
     await userEvent.click(vaultName());
     await expect.element(item("切換筆記庫…")).toBeVisible();
@@ -108,7 +109,9 @@ describe("the vault menu, for a vault on a server", () => {
       "離線存取…",
       "活動紀錄",
       "切換筆記庫…",
+      "標記問題…",
     ]);
+    expect(item("標記問題…").element().previousElementSibling?.tagName).toBe("HR");
   });
 
   test("離線存取… opens the offline access dialog", async () => {
@@ -139,7 +142,9 @@ describe("the vault menu, for a vault on a server", () => {
     await userEvent.click(page.getByRole("button", { name: "側欄" }));
 
     await openCommandPalette();
-    expect(paletteRows()).toEqual(expect.arrayContaining(["離線存取…", "活動紀錄", "切換筆記庫…"]));
+    expect(paletteRows()).toEqual(
+      expect.arrayContaining(["離線存取…", "活動紀錄", "切換筆記庫…", "標記問題…"]),
+    );
     await userEvent.keyboard("離線存取{Enter}");
     const dialog = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
     await expect.element(dialog).toBeVisible();

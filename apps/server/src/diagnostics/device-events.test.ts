@@ -86,6 +86,13 @@ describe("a batch of a device's events", () => {
     expect(log.lines).toHaveLength(3);
   });
 
+  test("has a problem marker's code and what the person wrote, as they wrote it", async () => {
+    const log = captureLog();
+    const marker = { _tag: "ProblemMarker", code: "K7M-3QX", words: "剛剛「同步」很慢 / 停住" };
+    await send({ sentAt: Date.now(), events: [event("e1", marker)] });
+    expect(log.fromDevices()).toMatchObject([{ id: "e1", ...marker, vault }]);
+  });
+
   test("sent again has the same event IDs", async () => {
     const log = captureLog();
     const batch = { sentAt: Date.now(), events: [event("e1")] };

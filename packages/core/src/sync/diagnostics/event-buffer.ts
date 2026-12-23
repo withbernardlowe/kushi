@@ -2,7 +2,14 @@
 // days where there is nowhere to send them. Where they are kept is each
 // platform's: IndexedDB in the app, a file for the CLI.
 import type { DiagnosticEvent } from "./event.ts";
-import { BUFFER_BYTES, bytesOf, EVENT_AGE_MS, overCapacity } from "./limits.ts";
+import {
+  BUFFER_BYTES,
+  bytesOf,
+  EVENT_AGE_MS,
+  isMarker,
+  overCapacity,
+  type Weighed,
+} from "./limits.ts";
 
 /**
  * The vault events are about, as far as where they go: on the server at the
@@ -19,7 +26,7 @@ export type KeptEvent = { readonly event: DiagnosticEvent; readonly server: stri
 /**
  * Keeps events. Storage that refuses keeps nothing and gives nothing; none of
  * these ever rejects. Events older than `EVENT_AGE_MS` go, and once there are
- * more than `BUFFER_BYTES`, the oldest do (`overCapacity`).
+ * more than `BUFFER_BYTES`, the oldest do, problem markers last (`overCapacity`).
  */
 export interface EventBuffer {
   readonly add: (kept: readonly KeptEvent[]) => Promise<void>;
@@ -49,7 +56,7 @@ export const createMemoryEventBuffer = ({
   /** All it keeps, oldest first. */
   readonly all: () => readonly KeptEvent[];
 } => {
-  type Entry = KeptEvent & { readonly at: number; readonly bytes: number };
+  type Entry = KeptEvent & Weighed;
   let entries: readonly Entry[] = [];
   const clear = () => {
     const recent = entries.filter((entry) => entry.at >= now() - EVENT_AGE_MS);
@@ -66,6 +73,7 @@ export const createMemoryEventBuffer = ({
         ...each,
         at: each.event.at,
         bytes: bytesOf(each.event),
+        marker: isMarker(each.event),
       }));
       entries = [...entries, ...added].toSorted((a, b) => compareEvents(a.event, b.event));
       clear();
