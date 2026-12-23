@@ -1,9 +1,12 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { useBackCloses } from "./back-closes.ts";
+import { usePhoneLayout } from "./phone-layout.ts";
 
 /**
  * A `<dialog>` shown modal as it mounts (Dialog in docs/design-system.md):
  * put `dialog` on it. `end` closes it and runs `then`, once: closing fires
- * `close`, which may end it too.
+ * `close`, which may end it too. In the phone
+ * layout the system's back closes it too.
  */
 export const useModalDialog = () => {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -12,6 +15,7 @@ export const useModalDialog = () => {
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+  useBackClosesDialog(dialog);
 
   const end = (then: () => void) => {
     if (ended.current) return;
@@ -21,6 +25,18 @@ export const useModalDialog = () => {
   };
 
   return { dialog, end };
+};
+
+/**
+ * Has the system's back close `dialog`, as Esc does, in the phone layout
+ * while it is `open`; a computer's back leaves the page, as it always has.
+ */
+export const useBackClosesDialog = (
+  dialog: RefObject<HTMLDialogElement | null>,
+  open = true,
+): void => {
+  const phone = usePhoneLayout();
+  useBackCloses(() => dialog.current?.close(), open && phone);
 };
 
 /** A warning inside a dialog, before what it says: the warn icon, then the words. */

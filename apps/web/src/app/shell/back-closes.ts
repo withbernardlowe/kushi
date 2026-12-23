@@ -168,9 +168,15 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
   };
 };
 
-/** Has the system's back run `close` for as long as the component is there. */
-export const useBackCloses = (close: () => void): void => {
+/**
+ * Has the system's back run `close` for as long as the component is there
+ * and `open`: what is always there and opened by its props says when.
+ */
+export const useBackCloses = (close: () => void, open = true): void => {
   const { backCloses } = useRouteContext({ from: "__root__" });
   const onBack = useEffectEvent(close);
-  useLayoutEffect(() => backCloses.opened(() => onBack()), [backCloses]);
+  useLayoutEffect(
+    () => (open ? backCloses.opened(() => onBack()) : undefined),
+    [backCloses, open],
+  );
 };

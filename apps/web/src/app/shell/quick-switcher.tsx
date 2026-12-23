@@ -174,12 +174,6 @@ const MODES = {
 const modeOf = (query: string): QuickSwitcherMode =>
   query.startsWith(COMMAND_PREFIX) ? "commands" : "notes";
 
-/** Has the system's back close it, for as long as this is rendered. */
-const BackCloses = (props: { readonly close: () => void }) => {
-  useBackCloses(props.close);
-  return null;
-};
-
 /** The commands the command palette lists: those that can run now, but itself. */
 const listedCommands = (actions: CommandActions): readonly CommandName[] =>
   availableCommands(actions).filter((command) => command !== "commandPalette");
@@ -314,6 +308,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       void navigate({ to: "/n/$", params: { _splat: path } });
     }
   };
+  useBackCloses(close, open && phone);
 
   /** Creates an empty note at `path` and opens it, the caret at its start. */
   const create = async (path: NotePath) => {
@@ -363,7 +358,6 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
         else close();
       }}
     >
-      {open && phone && <BackCloses close={close} />}
       <div className="quick-switcher-head">
         <input
           ref={box}

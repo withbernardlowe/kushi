@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { inChromium } from "../editor/view/testing.ts";
 import {
+  addressOf,
   canBeTapped,
   emulateTouchScreen,
   openVaultOf,
@@ -63,5 +64,21 @@ describe("a dialog that is typed in, in the phone layout", () => {
     await showOnPhone(390, 420);
     await expect.poll(() => canBeTapped(button("搬移"))).toBe(true);
     expect(canBeTapped(lastFolder())).toBe(true);
+  });
+});
+
+describe("the system's back with a dialog open", () => {
+  test("closes 搬移到… opened from ⋯'s sheet and stays on the note", async () => {
+    const { router } = await openMoveDialog();
+    router.history.back();
+    await expect.poll(() => dialog().query()).toBeNull();
+    expect(addressOf(router)).toBe("/n/想法.md");
+    // Only the dialog's own entry was taken: ⋯ and 搬移到… open again as before.
+    await userEvent.click(page.getByRole("button", { name: "這篇筆記的選單" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "搬移到…" }));
+    await expect.element(dialog().getByRole("combobox")).toHaveFocus();
+    await userEvent.click(button("取消"));
+    await expect.poll(() => dialog().query()).toBeNull();
+    expect(addressOf(router)).toBe("/n/想法.md");
   });
 });
