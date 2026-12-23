@@ -441,7 +441,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
   - 子目錄前面是 18px 的目錄圖示、右邊是「›」（電腦上是「▸」），退回上一層的「‹」也是 18px 的圖示，都是 `ink-muted`、不念出來。
   - **往上不限於點的那個目錄**：電腦上走到點的那一段就停，因為上層在麵包屑裡有自己的選單；手機的面板蓋住了麵包屑，所以「‹」可以一直退到最外層的目錄。關掉再打開時仍從點的那個目錄開始。
 - **換版面**：視窗跨過 720px 時，打開的選單或面板直接關掉。
-- **程式**：按鈕打開面板要接的東西在 `apps/web/src/app/shell/use-sheet-button.ts` 的 `useSheetButton`，和電腦的 `useMenuButton` 並用；項目是命令的選單用 `MenuButton`，兩種版面都接好了。
+- **程式**：按鈕打開面板要接的東西在 `apps/web/src/app/shell/use-sheet-button.ts` 的 `useSheetButton`，和電腦的 `useMenuButton` 並用；選單按鈕用 `menu-button.tsx`，兩種版面都接好了：項目是命令的用 `MenuButton`，其他的用 `ItemsMenuButton`。
 
 ### Dialog
 

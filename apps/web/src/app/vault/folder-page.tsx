@@ -21,11 +21,9 @@ import {
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { DownIcon, FolderIcon, MoreIcon } from "../icons.tsx";
-import { BottomSheet } from "../shell/bottom-sheet.tsx";
-import { MenuList } from "../shell/menu-list.tsx";
+import { ItemsMenuButton } from "../shell/menu-button.tsx";
 import { focusOnPage, useHeadingFocus } from "../shell/page-focus.ts";
 import { NewNoteButton } from "../shell/sidebar-entries.tsx";
-import { useSheetButton } from "../shell/use-sheet-button.ts";
 import { DeleteDialog } from "./delete-dialog.tsx";
 import { aboutFolder, type DeleteQuestion } from "./delete-question.ts";
 import { useDeleteEntry, useTrash } from "./deleting.ts";
@@ -84,7 +82,6 @@ export const FolderPageMenu = (props: {
   const vault = useVault();
   const off = renamingOff(useRemoteStatus(vault), folder);
   const newKey = useNewKeyPage();
-  const { sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton(props.buttonRef);
   const groups = menuGroups(
     folder === undefined ? { kind: "root" } : { kind: "folder", path: folder },
     {
@@ -98,35 +95,16 @@ export const FolderPageMenu = (props: {
     },
   );
   return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className="top-bar-button"
-        aria-label="這個目錄的選單"
-        {...sheetButtonProps}
-      >
-        <MoreIcon />
-      </button>
-      {sheetOpen && (
-        <BottomSheet
-          {...sheetProps}
-          label="這個目錄的選單"
-          title={folder === undefined ? vault.name : nameOf(folder)}
-        >
-          {(close) => (
-            <MenuList
-              groups={groups}
-              label="目錄"
-              onChoose={(item) => {
-                close();
-                item.choose();
-              }}
-            />
-          )}
-        </BottomSheet>
-      )}
-    </>
+    <ItemsMenuButton
+      buttonRef={props.buttonRef}
+      className="top-bar-button"
+      label="這個目錄的選單"
+      sheetLabel="這個目錄的選單"
+      sheetTitle={folder === undefined ? vault.name : nameOf(folder)}
+      groups={groups.map((group) => group.map((item) => ({ ...item, run: item.choose })))}
+    >
+      <MoreIcon />
+    </ItemsMenuButton>
   );
 };
 

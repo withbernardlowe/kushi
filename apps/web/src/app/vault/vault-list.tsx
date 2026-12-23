@@ -8,10 +8,7 @@ import type {
 } from "../../adapters/vault-source.ts";
 import { unreachable } from "@kushi/core/lib/result/index.ts";
 import type { LocalCopyRecord } from "../../adapters/local-copy-memory.ts";
-import { BottomSheet } from "../shell/bottom-sheet.tsx";
-import { MenuList } from "../shell/menu-list.tsx";
-import { useMenuButton } from "../shell/use-menu-button.ts";
-import { useSheetButton } from "../shell/use-sheet-button.ts";
+import { ItemsMenuButton } from "../shell/menu-button.tsx";
 import { MoreIcon } from "../icons.tsx";
 import { agoLabel } from "../shell/sync-state.ts";
 import { OfflineAccessDialog } from "../shell/offline-access-dialog.tsx";
@@ -247,7 +244,7 @@ const ServerGroup = (props: {
 /**
  * One vault: a button that opens it, named by the vault, with how this
  * device keeps it as its description. A vault on a server has ⋯ at its
- * end, with 打開 and 離線存取….
+ * end, with 打開 and 離線存取…, in the phone layout under the vault's name.
  */
 const Row = (props: {
   readonly name: string;
@@ -276,71 +273,22 @@ const Row = (props: {
         </span>
       </button>
       {onOfflineAccess !== undefined && (
-        <RowMenu name={props.name} onOpen={props.onOpen} onOfflineAccess={onOfflineAccess} />
+        <ItemsMenuButton
+          className="vault-list-more"
+          label="更多"
+          sheetLabel="更多"
+          sheetTitle={props.name}
+          groups={[
+            [
+              { label: "打開", run: props.onOpen },
+              { label: "離線存取…", run: onOfflineAccess },
+            ],
+          ]}
+        >
+          <MoreIcon />
+        </ItemsMenuButton>
       )}
     </li>
-  );
-};
-
-/**
- * A row's ⋯ menu (Menu in docs/design-system.md), as the top bar's works; in
- * the phone layout a Bottom Sheet under the vault's name.
- */
-const RowMenu = (props: {
-  readonly name: string;
-  readonly onOpen: () => void;
-  readonly onOfflineAccess: () => void;
-}) => {
-  const triggerId = useId();
-  const { close, buttonProps, menuProps } = useMenuButton();
-  const { inSheet, sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton();
-
-  const groups = [
-    [
-      { label: "打開", run: props.onOpen },
-      { label: "離線存取…", run: props.onOfflineAccess },
-    ],
-  ];
-  return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        id={triggerId}
-        className="vault-list-more"
-        aria-label="更多"
-        {...(inSheet ? sheetButtonProps : buttonProps)}
-      >
-        <MoreIcon />
-      </button>
-      {inSheet ? (
-        sheetOpen && (
-          <BottomSheet {...sheetProps} label="更多" title={props.name}>
-            {(closeSheet) => (
-              <MenuList
-                groups={groups}
-                labelledBy={triggerId}
-                onChoose={(item) => {
-                  closeSheet();
-                  item.run();
-                }}
-              />
-            )}
-          </BottomSheet>
-        )
-      ) : (
-        <div {...menuProps} className="menu">
-          <MenuList
-            groups={groups}
-            labelledBy={triggerId}
-            onChoose={(item) => {
-              item.run();
-              close();
-            }}
-          />
-        </div>
-      )}
-    </>
   );
 };
 
