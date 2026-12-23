@@ -1,22 +1,7 @@
-import {
-  Link,
-  Outlet,
-  useMatch,
-  useNavigate,
-  useRouteContext,
-  useRouter,
-} from "@tanstack/react-router";
+import { Outlet, useMatch, useNavigate, useRouteContext } from "@tanstack/react-router";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import {
-  folderOf,
-  foldersTo,
-  isNote,
-  isWithin,
-  nameOf,
-  type NotePath,
-  type Vault,
-} from "@kushi/core/core/vault/index.ts";
+import { foldersTo, isNote, type NotePath, type Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
 import {
@@ -32,14 +17,7 @@ import { useNotices } from "../notice/notices.ts";
 import { DropImport } from "../vault/drop-import.tsx";
 import { useExpandedFolders } from "../vault/expanded-folders.ts";
 import { FileTree, type FileTreeHandle } from "../vault/file-tree.tsx";
-import {
-  FolderGone,
-  FolderPage,
-  type FolderPageHandle,
-  FolderPageMenu,
-  FolderPageTitle,
-  type FolderTrail,
-} from "../vault/folder-page.tsx";
+import { FolderGone, FolderPage, type FolderPageHandle } from "../vault/folder-page.tsx";
 import { useFilterFolder } from "../vault/filter-folder.ts";
 import {
   createImportRun,
@@ -48,22 +26,21 @@ import {
 } from "../vault/import-progress.ts";
 import { createLeftListPlace } from "../vault/list-place.ts";
 import { MoveEntryDialog } from "../vault/move-dialog.tsx";
-import { useMoves } from "../vault/moves.ts";
 import { useNewNote } from "../vault/new-note.ts";
 import { NoteList } from "../vault/note-list.tsx";
 import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { loadSidebarView, type SidebarView, storeSidebarView } from "../vault/sidebar-view.ts";
 import { VaultContext } from "../vault/vault-context.ts";
-import { BackIcon, FolderIcon, SearchIcon } from "../icons.tsx";
-import { useFileAddress, useFolderAddress } from "./addresses.ts";
-import { Breadcrumb, NotePlace } from "./breadcrumb.tsx";
+import { useFileAddress } from "./addresses.ts";
+import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { NoteMenu } from "./note-menu.tsx";
 import { useListFocus, useTopBarLetsGo } from "./page-focus.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
+import { type PhonePage, PhoneTopBarEnd, PhoneTopBarStart } from "./phone-top-bar.tsx";
 import {
   BrowseFoldersEntry,
   NewNoteButton,
@@ -77,6 +54,7 @@ import { QuickSwitcher, type QuickSwitcherOpening } from "./quick-switcher.tsx";
 import { useSidebarOpen } from "./sidebar-open.ts";
 import { StopSyncDialog } from "./stop-sync-dialog.tsx";
 import { SyncStatus } from "./sync-status.tsx";
+import { useFolderPage } from "./use-folder-page.ts";
 
 /**
  * The writing screen with a vault open (AppShell in docs/design-system.md):
@@ -132,7 +110,7 @@ export const VaultShell = (props: {
   const main = useRef<HTMLElement>(null);
   const [typing, reveal] = useImmersion(main);
   const navigate = useNavigate();
-  const { clock, listEntry } = useRouteContext({ from: "__root__" });
+  const { clock } = useRouteContext({ from: "__root__" });
   const readActivity = remoteOf(props.vault)?.activity;
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
@@ -149,50 +127,21 @@ export const VaultShell = (props: {
   useListFocus(listPage, onListPage, note);
   const topBar = useRef<HTMLElement>(null);
   useTopBarLetsGo(topBar);
-  /** The folder the address names (`/f/…`), which the phone layout has a page for. */
-  const atFolder = useFolderAddress(useMoves());
+  /** The folder the address names, which the phone layout has a page for. */
+  const { address: atFolder, folder, trail, goUp, leaveDeleted } = useFolderPage(note);
   const onFolderPage = phone && atFolder !== undefined;
-  // Naming a folder on its page is not writing.
-  const immersed = typing && !onFolderPage;
-  /** The folder the address names, wherever it was moved to; undefined for the root, and with none. */
-  const folder = atFolder?._tag === "There" ? atFolder.folder : undefined;
   const folderPage = useRef<FolderPageHandle>(null);
   const folderMenu = useRef<HTMLButtonElement>(null);
-  const folderTrail = useRef<FolderTrail>({ last: undefined, scrolled: new Map() });
-  useEffect(() => {
-    folderTrail.current.last = note ?? folder;
-  }, [note, folder]);
-  const router = useRouter();
-  // Moved in Kushi, the folder's address follows it, once it is listed there.
-  useEffect(() => {
-    if (folder === undefined) return;
-    const matched = router.matchRoute({ to: "/f/$" });
-    if (matched === false) return;
-    const { _splat: path } = matched;
-    if (path === folder) return;
-    void navigate({ to: "/f/$", params: { _splat: folder }, replace: true });
-  }, [folder, navigate, router]);
-  /** Goes up to the page of the folder `to`, the root when undefined. */
-  const goUpTo = (to: NotePath | undefined) =>
-    listEntry.goUpTo(router.buildLocation({ to: "/f/$", params: { _splat: to ?? "" } }).href);
-  /** ‹ on the folder page: undefined at the root, which has only the list above it. */
-  const goUp = !onFolderPage
+  /** The page the phone layout shows; undefined in the computer's. */
+  const phonePage: PhonePage | undefined = !phone
     ? undefined
-    : atFolder._tag === "Gone"
-      ? () => goUpTo(atFolder.above)
-      : folder === undefined
-        ? undefined
-        : () => goUpTo(folderOf(folder));
-  /** The folder shown, deleted from its page: goes up, unless another page was opened meanwhile. */
-  const leaveDeleted = (deleted: NotePath) => {
-    const matched = router.matchRoute({ to: "/f/$" });
-    if (matched === false) return;
-    const { _splat: path = "" } = matched;
-    if (!isWithin(path, deleted)) return;
-    // Its row is still listed above, but is about to go.
-    folderTrail.current.last = undefined;
-    goUpTo(folderOf(deleted));
-  };
+    : onListPage
+      ? { kind: "list" }
+      : atFolder === undefined
+        ? { kind: "note" }
+        : { kind: "folder", folder, gone: atFolder._tag === "Gone", goUp };
+  // Naming a folder on its page is not writing.
+  const immersed = typing && !onFolderPage;
   // The computer's layout has the file tree for the folder the address names:
   // shown, and open down to it, as the address or the layout comes to be so.
   const inTree = phone ? undefined : atFolder;
@@ -336,53 +285,25 @@ export const VaultShell = (props: {
         <div
           className="app-shell"
           data-sidebar={sidebarOpen ? "open" : "closed"}
-          data-page={phone ? (onListPage ? "list" : onFolderPage ? "folder" : "note") : undefined}
+          data-page={phonePage?.kind}
         >
           {/* ⋯ and the sync status keep their places in both layouts, and so their open menus' focus. */}
           <header ref={topBar} className="top-bar" data-immersed={immersed} onFocus={reveal}>
-            {phone ? (
-              onListPage ? (
-                <VaultMenu vaultName={props.vault.name} actions={actions} />
-              ) : (
+            {phonePage !== undefined ? (
+              <PhoneTopBarStart page={phonePage} actions={actions} />
+            ) : (
+              <>
                 <button
-                  // Made again for each folder, so that the focus goes to the new page.
-                  key={onFolderPage ? `folder:${folder ?? ""}` : "note"}
                   type="button"
                   className="top-bar-button"
-                  aria-label={goUp === undefined ? "回到清單" : "回到上一層"}
-                  onClick={goUp ?? listEntry.goToList}
+                  aria-label="側欄"
+                  aria-expanded={sidebarOpen}
+                  onClick={toggleSidebar}
                 >
-                  <BackIcon />
+                  <SidebarIcon />
                 </button>
-              )
-            ) : (
-              <button
-                type="button"
-                className="top-bar-button"
-                aria-label="側欄"
-                aria-expanded={sidebarOpen}
-                onClick={toggleSidebar}
-              >
-                <SidebarIcon />
-              </button>
-            )}
-            {phone ? (
-              onFolderPage ? (
-                atFolder._tag === "There" && (
-                  <FolderPageTitle
-                    key={folder ?? ""}
-                    name={folder === undefined ? props.vault.name : nameOf(folder)}
-                  />
-                )
-              ) : (
-                !onListPage && (
-                  <NotePlace
-                    onBrowse={(to) => void navigate({ to: "/f/$", params: { _splat: to } })}
-                  />
-                )
-              )
-            ) : (
-              <Breadcrumb onBrowse={browse} />
+                <Breadcrumb onBrowse={browse} />
+              </>
             )}
             <SyncStatus
               vaultName={props.vault.name}
@@ -394,36 +315,17 @@ export const VaultShell = (props: {
                 : { activity: { read: readActivity, now: clock.now } })}
               {...(phone ? { quiet: onListPage ? "dot" : "hidden" } : {})}
             />
-            {onListPage && (
-              <Link
-                to="/f/$"
-                params={{ _splat: filterFolder ?? "" }}
-                className="top-bar-button"
-                aria-label="瀏覽目錄"
-              >
-                <FolderIcon />
-              </Link>
-            )}
-            {onListPage && (
-              <button
-                type="button"
-                className="top-bar-button"
-                aria-label="搜尋"
-                aria-haspopup="dialog"
-                onClick={openSwitcher}
-              >
-                <SearchIcon />
-              </button>
-            )}
-            {note !== undefined && <NoteMenu note={note} actions={actions} />}
-            {onFolderPage && atFolder._tag === "There" && (
-              <FolderPageMenu
-                folder={folder}
-                page={folderPage}
-                buttonRef={folderMenu}
+            {phonePage !== undefined && (
+              <PhoneTopBarEnd
+                page={phonePage}
+                filterFolder={filterFolder}
+                onSearch={openSwitcher}
                 onNewNote={newNote}
+                folderPage={folderPage}
+                folderMenu={folderMenu}
               />
             )}
+            {note !== undefined && <NoteMenu note={note} actions={actions} />}
           </header>
           <DropImport>
             {/* Not an <aside>: in the phone layout it is the page itself. */}
@@ -484,7 +386,7 @@ export const VaultShell = (props: {
                 key={folder ?? ""}
                 ref={folderPage}
                 folder={folder}
-                trail={folderTrail}
+                trail={trail}
                 menuButton={folderMenu}
                 onNewNote={newNote}
                 onMoved={(from, to) => {
