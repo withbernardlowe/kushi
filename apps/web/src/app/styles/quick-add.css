@@ -1,0 +1,47 @@
+/* QuickAdd (docs/design-system.md): the quick switcher's dialog in its place,
+   with a box for a title and, under it, the days to choose from. */
+.quick-add:modal {
+  inline-size: min(520px, 100% - 2 * var(--space-4));
+  margin-block: var(--space-7) auto;
+  padding: 0;
+
+  @media screen and (width < 720px) {
+    margin-block-start: var(--space-4);
+  }
+}
+
+.quick-add-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+}
+
+.quick-add-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-4) var(--space-3);
+
+  & > .day-chips {
+    flex: 1;
+  }
+}
+
+.quick-add-hint {
+  flex: none;
+  font: var(--ui-section);
+  color: var(--ink-meta);
+
+  /* The keyboard on the screen has its own word for it. */
+  @media (pointer: coarse) {
+    display: none;
+  }
+}
+
+/* The date field under 選日期…, from its left edge. */
+.quick-add-other-day {
+  position-area: block-end span-inline-end;
+  box-sizing: border-box;
+  min-inline-size: 216px;
+}

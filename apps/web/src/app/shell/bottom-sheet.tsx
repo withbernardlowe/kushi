@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useLayoutEffect } from "react";
+import { type ReactNode, type RefObject, useEffectEvent, useLayoutEffect } from "react";
 import { useBackCloses } from "./back-closes.ts";
 import { useClickOutside } from "./click-outside.ts";
 import { useDragDown } from "./drag-down.ts";
@@ -23,6 +23,8 @@ export const BottomSheet = (props: {
   readonly title?: ReactNode;
   /** The button that opened it. */
   readonly opener: RefObject<HTMLElement | null>;
+  /** What in it has the focus as it opens; the first thing that can, when left out. */
+  readonly focusOn?: () => HTMLElement | null;
   /** It is closed: render it no more. */
   readonly onClose: () => void;
   /**
@@ -33,6 +35,7 @@ export const BottomSheet = (props: {
   readonly children: (close: () => void) => ReactNode;
 }) => {
   const { opener } = props;
+  const focusFirst = useEffectEvent(() => props.focusOn?.()?.focus());
 
   const {
     sheet: dialog,
@@ -50,6 +53,7 @@ export const BottomSheet = (props: {
     const element = dialog.current;
     if (element === null) return undefined;
     element.showModal();
+    focusFirst();
     return () => element.close();
   }, [dialog]);
   useBackCloses(close);

@@ -3,21 +3,45 @@ import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { inPhoneLayout } from "./phone-layout.ts";
 
+/** Whether the focus is on something still on screen: a name to be typed, an open dialog. */
+export const hasFocusOnScreen = (): boolean => {
+  const { activeElement } = document;
+  return (
+    activeElement !== null &&
+    activeElement !== document.body &&
+    activeElement.checkVisibility({ visibilityProperty: true })
+  );
+};
+
+/** Puts the focus on `target`, one that cannot have it by itself too, and scrolls nothing. */
+const giveFocus = (target: HTMLElement): void => {
+  // Only what cannot have the focus by itself: a button given it would leave the Tab order.
+  if (target.tabIndex < 0) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+};
+
 /**
  * Puts the focus on `target`, its page's heading, say, unless the focus is
- * on something still on screen: a name to be typed, an open dialog. Without
+ * on something still on screen (`hasFocusOnScreen`). Without
  * it, a page put away would take the focus with it, and a screen reader
  * would say nothing of the new one.
  */
 export const focusOnPage = (target: HTMLElement | null | undefined): void => {
-  const { activeElement } = document;
-  const onScreen =
-    activeElement !== null &&
-    activeElement !== document.body &&
-    activeElement.checkVisibility({ visibilityProperty: true });
-  if (onScreen || target === null || target === undefined) return;
-  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
+  if (target === null || target === undefined || hasFocusOnScreen()) return;
+  giveFocus(target);
+};
+
+/**
+ * Puts the focus on `target`, and brings it into view for someone using the
+ * keyboard; someone using the mouse stays where they were looking.
+ */
+export const focusAndShow = (
+  target: HTMLElement,
+  /** Whether the keyboard is used; what the browser makes of it, when left out. */
+  byKey?: boolean,
+): void => {
+  giveFocus(target);
+  if (byKey ?? target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest" });
 };
 
 /**

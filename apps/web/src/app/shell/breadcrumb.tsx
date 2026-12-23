@@ -179,12 +179,21 @@ const PathToNote = (props: {
  * (MobileShell in docs/design-system.md): one button with its whole path,
  * cut from the outermost folder, for the same menu the breadcrumb's folders
  * open. The note's own name is right below, so it is not said here. For a
- * note at the root, and any other page, the vault's name.
+ * note at the root, and any other page, the vault's name; on the task page,
+ * 任務, which its heading says to a screen reader.
  */
 export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void }) => {
   const vault = useVault();
+  const onTasks = useMatch({ from: "/tasks", shouldThrow: false }) !== undefined;
   const path = useFileAddress();
   const folder = path === undefined ? undefined : folderOf(path);
+  if (onTasks) {
+    return (
+      <p className="folder-page-title" aria-hidden="true">
+        任務
+      </p>
+    );
+  }
   if (path === undefined || folder === undefined) return <p className="note-place">{vault.name}</p>;
   const above = folderOf(folder);
   const shown = (
@@ -211,7 +220,7 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
  * each a button for a menu of what is in it (only text in a dot folder, which
  * is never listed), then its name, which is only text, drawn only once the
  * page no longer shows it, but always said to a screen reader. Before a note is
- * picked, or at a folder's address, the vault's name; on the activity log, 活動紀錄.
+ * picked, or at a folder's address, the vault's name; on the activity log, 活動紀錄, and on the task page, 任務.
  */
 export const Breadcrumb = (props: {
   /** The page does not show the note's name now (`PageScroll`). */
@@ -222,7 +231,9 @@ export const Breadcrumb = (props: {
   const vault = useVault();
   const path = useFileAddress();
   const onActivity = useMatch({ from: "/activity", shouldThrow: false }) !== undefined;
+  const onTasks = useMatch({ from: "/tasks", shouldThrow: false }) !== undefined;
   if (onActivity) return <p className="breadcrumb">活動紀錄</p>;
+  if (onTasks) return <p className="breadcrumb">任務</p>;
   if (path === undefined) return <p className="breadcrumb">{vault.name}</p>;
   return (
     <nav className="breadcrumb" aria-label="麵包屑">

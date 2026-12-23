@@ -22,6 +22,13 @@ import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { useVisibleArea } from "../shell/visible-area.ts";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import type { Startup } from "../startup.ts";
+import { NewTaskNeedsVault } from "../tasks/new-task-needs-vault.tsx";
+import {
+  createTaskStore,
+  type TaskStore,
+  TaskStoreContext,
+  useTasksOnComingBack,
+} from "../tasks/task-store.ts";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
 import { runningBuild } from "../update/running-build.ts";
 import { UpdateBar } from "../update/update-bar.tsx";
@@ -72,6 +79,7 @@ type OpenVault = {
   readonly openNotes: OpenNotes;
   readonly recentNotes: RecentNotesStore;
   readonly moves: Moves;
+  readonly tasks: TaskStore;
   /** 離線存取 chosen in the vault list, applied once the vault is open. */
   readonly applying?: OfflineAccess;
 };
@@ -99,19 +107,22 @@ const openVault = (
 ): OpenVault => {
   diagnostics.openVault(placeOf(vault));
   const listing = createVaultListing(vault);
+  const autosaves = createAutosaveGroup();
+  const notices = createNotices(clock);
   return {
     _tag: "Ready",
     ...(applying === undefined ? {} : { applying }),
     vault,
     capabilities,
-    autosaves: createAutosaveGroup(),
-    notices: createNotices(clock),
+    autosaves,
+    notices,
     listing,
     previews: createNotePreviews(vault, listing, capabilities, { clock, thumbnailCache }),
     comingBack: createComingBack(),
     openNotes: createOpenNotes(),
     recentNotes: createRecentNotes(vault.name),
     moves: createMoves(),
+    tasks: createTaskStore({ vault, clock, autosaves, notices }),
   };
 };
 
@@ -261,6 +272,7 @@ const Workspace = () => {
   useCheckOnComingBack(ready?.comingBack);
   useRecentListed(ready?.listing, ready?.recentNotes);
   useListing(ready?.listing, ready?.comingBack, startup);
+  useTasksOnComingBack(ready?.tasks, ready?.comingBack);
   useLiveChanges(ready?.capabilities.watch, ready?.comingBack);
 
   useEffect(() => {
@@ -410,6 +422,7 @@ const Workspace = () => {
                 })}
           />
           <PageCorner />
+          <NewTaskNeedsVault clock={clock} />
         </>
       );
     case "Ready":
@@ -421,15 +434,19 @@ const Workspace = () => {
                 <ComingBackContext value={state.comingBack}>
                   <RecentNotesContext value={state.recentNotes}>
                     <MovesContext value={state.moves}>
-                      <CapabilitiesContext value={state.capabilities}>
-                        <VaultShell
-                          key={generation}
-                          vault={state.vault}
-                          onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
-                          onSwitchVault={() => void switchVault()}
-                          {...(state.applying === undefined ? {} : { applying: state.applying })}
-                        />
-                      </CapabilitiesContext>
+                      <TaskStoreContext value={state.tasks}>
+                        <CapabilitiesContext value={state.capabilities}>
+                          <VaultShell
+                            key={generation}
+                            vault={state.vault}
+                            onSwitch={(adapter) =>
+                              void switchTo(adapter.vault, adapter.capabilities)
+                            }
+                            onSwitchVault={() => void switchVault()}
+                            {...(state.applying === undefined ? {} : { applying: state.applying })}
+                          />
+                        </CapabilitiesContext>
+                      </TaskStoreContext>
                     </MovesContext>
                   </RecentNotesContext>
                 </ComingBackContext>

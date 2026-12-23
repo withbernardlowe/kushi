@@ -200,6 +200,33 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       .join("");
     sql.exec("INSERT INTO path_key (key) VALUES (?)", key);
   },
+  // Text here is no longer only a note's: the task store (任務庫) keeps its
+  // text too, and only notes are searched and have links. The search index's
+  // triggers leave every other file alone, by its path as `isNote` tells it,
+  // which also spares a write of one the scan of the whole index a DELETE by
+  // path takes. A note renamed to something else, still indexed until now,
+  // leaves both indexes.
+  (sql) => {
+    sql.exec("DROP TRIGGER note_search_insert");
+    sql.exec("DROP TRIGGER note_search_update");
+    sql.exec(`
+      CREATE TRIGGER note_search_insert AFTER INSERT ON files
+      WHEN substr(new.path, -3) = '.md' BEGIN
+        DELETE FROM note_search WHERE path = new.path;
+        INSERT INTO note_search (path, text) SELECT new.path, new.text WHERE new.text IS NOT NULL;
+      END
+    `);
+    sql.exec(`
+      CREATE TRIGGER note_search_update AFTER UPDATE OF path, text ON files
+      WHEN substr(old.path, -3) = '.md' OR substr(new.path, -3) = '.md' BEGIN
+        DELETE FROM note_search WHERE path = old.path;
+        INSERT INTO note_search (path, text) SELECT new.path, new.text
+          WHERE new.text IS NOT NULL AND substr(new.path, -3) = '.md';
+      END
+    `);
+    sql.exec("DELETE FROM note_search WHERE substr(path, -3) <> '.md'");
+    sql.exec("DELETE FROM links WHERE substr(source, -3) <> '.md'");
+  },
 ];
 
 // Workers do not allow `PRAGMA user_version`, so the version has a table.

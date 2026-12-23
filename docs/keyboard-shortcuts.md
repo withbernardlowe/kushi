@@ -127,6 +127,8 @@
 | 快速切換     | `quickSwitcher`  | ⌘O    | Ctrl+O               | 全域   | 同       | 取代瀏覽器的「開啟檔案」                                                                |
 | 命令面板     | `commandPalette` | ⌘P    | Ctrl+P               | 全域   | 同       | 取代瀏覽器的列印；列印改從 ⋯ 或命令面板的「列印…」                                      |
 | 新增筆記     | `newNote`        | 無    | 無                   |        | 命令鍵+N | 瀏覽器保留了命令鍵+N；從側欄底部的「＋ 新增筆記」、手機版面右下角的「＋」或命令面板執行 |
+| 新增任務     | `newTask`        | ⌘⇧K   | Ctrl+Shift+K         | 全域   | 無預設鍵 | 叫出快速新增。Edge 用它複製分頁，Firefox 用它開網頁主控台，見最下面                     |
+| 任務         | `tasks`          | 無    | 無                   |        | 無預設鍵 | 打開任務頁；從側欄的「任務」或命令面板執行                                              |
 | 深色         | `toggleTheme`    | 無    | 無                   |        | 無預設鍵 | 切換深淺色；從筆記庫選單或命令面板執行                                                  |
 | 版本         | `version`        | 無    | 無                   |        | 無預設鍵 | 看目前版本與更新；從筆記庫選單或命令面板執行                                            |
 | 快速鍵清單   | `showShortcuts`  | ⌘/    | Ctrl+/               | 全域   | 無預設鍵 | 保留，還沒做                                                                            |
@@ -157,8 +159,19 @@
 | 刪除對話框：取消               | Esc                           | 同左           | 元件   |          | 焦點先在「取消」        |
 | 搬移對話框：選擇、確認         | ↑↓、Enter                     | 同左           | 元件   |          |                         |
 | 快速切換：選擇、打開、關閉     | ↑↓、Enter、Esc                | 同左           | 元件   | 同       |                         |
+| 快速新增：新增、關閉           | Enter、Esc                    | 同左           | 元件   |          | 先關日期欄位            |
 | 命令面板：選擇、執行、關閉     | ↑↓、Enter、Esc                | 同左           | 元件   | 同       |                         |
 
 ## 其他瀏覽器的已知衝突
 
+- **Firefox**（Windows、Linux）：Ctrl+Shift+K 是[網頁主控台](https://firefox-source-docs.mozilla.org/devtools-user/web_console/)，會撞到新增任務。macOS 上主控台是 ⌘⌥K，沒有衝突。改從命令面板的「新增任務」打開。
 - **Safari**：⌘⇧\ 是「顯示所有分頁」，會撞到開合側欄。
+
+### Edge 的 Ctrl+Shift+K
+
+Edge 用 Ctrl+Shift+K [複製分頁](https://learn.microsoft.com/en-us/deployedge/edge-learnmore-configurable-edge-commands)。查到的資料都指出網頁攔得到它，所以不列在「不能用的鍵」：
+
+- Chromium 只有少數命令不讓網頁先處理（`chrome/browser/ui/accelerator_table.cc` 的 `kReservedCommandIds`：開新分頁、關分頁、開新視窗等），複製分頁不在裡面。Edge 自己的程式碼沒有公開，這一點只能算推論。
+- GitHub 的命令面板用過同一個鍵，Edge 的使用者[回報](https://github.com/orgs/community/discussions/7904)在 GitHub 的頁面上按下去就不再複製分頁。
+
+代價是 Kushi 開著時，在 Edge 不能用這個鍵複製分頁。

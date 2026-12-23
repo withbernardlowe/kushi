@@ -55,6 +55,35 @@ describe("the latest entry, summed up for the sync status", () => {
   });
 });
 
+describe("the task store (任務庫)", () => {
+  const TASKS = notePath(".kushi/tasks.json");
+  const COPY = notePath(".kushi/tasks（Kushi 衝突 12-10 09.05）.json");
+  const sentence = (event: ActivityEvent) =>
+    daysOf(
+      [{ id: "1", at: NOW.getTime(), actor: { kind: "device", name: "手機" }, event }],
+      NOW,
+      "筆記",
+    )[0]?.entries[0]?.sentence;
+
+  test("is called 任務, and opens the task page", () => {
+    expect(sentence({ type: "write", path: TASKS, reason: "edit" })).toEqual([
+      { _tag: "Text", text: "改了" },
+      { _tag: "Tasks" },
+    ]);
+    expect(
+      sentence({ type: "unsynced", path: TASKS, reason: { _tag: "ServerFailed", status: 503 } }),
+    ).toEqual([{ _tag: "Tasks" }, { _tag: "Text", text: "同步失敗" }]);
+  });
+
+  test("its conflict copy, which Kushi cannot open, is no link", () => {
+    expect(sentence({ type: "conflictCopy", path: COPY, from: TASKS })).toEqual([
+      { _tag: "Tasks" },
+      { _tag: "Text", text: "兩邊都改過，這台裝置的版本另存成 " },
+      { _tag: "Text", text: COPY },
+    ]);
+  });
+});
+
 describe("a report (回報) of a file that did not sync", () => {
   /** The one entry `event` makes: its sentence as text, paths in 〈〉, its detail, whether a problem. */
   const shown = (event: ActivityEvent) => {
@@ -66,7 +95,9 @@ describe("a report (回報) of a file that did not sync", () => {
     };
     const view = daysOf([entry], NOW, "筆記")[0]?.entries[0];
     const sentence = (view?.sentence ?? [])
-      .map((part: SentencePart) => (part._tag === "File" ? `〈${part.path}〉` : part.text))
+      .map((part: SentencePart) =>
+        part._tag === "File" ? `〈${part.path}〉` : part._tag === "Text" ? part.text : "任務",
+      )
       .join("");
     return { sentence, detail: view?.detail, problem: view?.problem };
   };

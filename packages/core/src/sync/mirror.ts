@@ -4,10 +4,13 @@
 // folder, the server, and the base, what both sides held after the last sync.
 // A side that differs from the base changed; when both changed, the server's
 // version stays at the path and the local one goes to a conflict copy
-// (衝突副本), so no change is lost.
+// (衝突副本), so no change is lost. A file that can be merged (`mergerFor`: the
+// tasks file, 任務庫) is merged onto both sides instead.
 import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
+import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { conflictCopyName, isConflictCopyName } from "../core/saving/index.ts";
+import { type Merger, mergerFor } from "../core/tasks/index.ts";
 import {
   type AlreadyExists,
   childPath,
@@ -212,6 +215,12 @@ const soft = <T, E extends Tagged>(
   return panic(`${error._tag} is neither fatal nor soft`);
 };
 
+/**
+ * How many times one sync merges a file that keeps changing meanwhile; the
+ * next sync goes on from there.
+ */
+const MERGE_TRIES = 3;
+
 /** Compares paths by code point, so the order is the same everywhere. */
 export const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -371,23 +380,22 @@ export const syncMirror = async (
     keepBase(path);
   };
 
-  /** Sends the local file at `path` to the server. Ok(true) when it got there. */
-  const upload = (
+  /**
+   * Sends `content` to `path` on the server: over `remoteFile`, only while it
+   * is still that version, or as a new file when undefined. "left" when the
+   * server takes no such file, noted as unsynced.
+   */
+  const send = (
     path: NotePath,
+    content: Uint8Array<ArrayBuffer>,
     remoteFile: ServerFile | undefined,
-  ): AsyncResult<boolean, MirrorError> =>
+  ): AsyncResult<Written | "changedThere" | "left", MirrorError> =>
     gen(async function* () {
-      const read = yield* soft(await local.read(path));
-      if (read._tag === "Err") {
-        skip(path, "changedDuringSync");
-        return false;
-      }
-      const content = read.value;
       const size = content.byteLength;
       const limit = exceededLimit(path, content, limits);
       if (limit !== undefined) {
         leaveUnsynced(path, { _tag: "TooLarge", size, limit });
-        return false;
+        return "left" as const;
       }
       const copyOf = unsentCopies.get(path);
       const conflictOf = copyOf === undefined ? undefined : toPath(copyOf);
@@ -399,15 +407,29 @@ export const syncMirror = async (
           ? await remote.create(path, content, conflictOf === undefined ? {} : { conflictOf })
           : await remote.write(remoteFile.path, content, remoteFile.version);
       const sent = yield* soft(response);
-      if (sent._tag === "Err") {
-        const problem = sent.error;
-        // The server's word on the limit is final.
-        if (problem._tag === "TooLarge") {
-          leaveUnsynced(path, { _tag: "TooLarge", size, limit: problem.limit });
-        } else skip(path, "changedDuringSync");
+      if (sent._tag === "Ok") return sent.value;
+      const problem = sent.error;
+      if (problem._tag !== "TooLarge") return "changedThere" as const;
+      // The server's word on the limit is final.
+      leaveUnsynced(path, { _tag: "TooLarge", size, limit: problem.limit });
+      return "left" as const;
+    });
+
+  /** Sends the local file at `path` to the server. Ok(true) when it got there. */
+  const upload = (
+    path: NotePath,
+    remoteFile: ServerFile | undefined,
+  ): AsyncResult<boolean, MirrorError> =>
+    gen(async function* () {
+      const read = yield* soft(await local.read(path));
+      if (read._tag === "Err") {
+        skip(path, "changedDuringSync");
         return false;
       }
-      nextFiles.set(path, sent.value.hash);
+      const sent = yield* await send(path, read.value, remoteFile);
+      if (sent === "changedThere") skip(path, "changedDuringSync");
+      if (sent === "changedThere" || sent === "left") return false;
+      nextFiles.set(path, sent.hash);
       uploaded.push(path);
       return true;
     });
@@ -480,6 +502,72 @@ export const syncMirror = async (
       run.conflictCopy();
       const fetched = yield* await download(path, remoteFile, hash);
       if (fetched === "localChanged") skip(path, "changedDuringSync");
+    });
+
+  /**
+   * Both sides changed the file at `path`, which `merge` can merge: the
+   * result goes to each side that lacks something of it. False when it cannot
+   * be, one side being unreadable, say, and nothing was done.
+   *
+   * Either side may change again at any moment, so each is written only while
+   * it is as it was read, else both are read and merged anew. The base takes
+   * the result only once both sides hold it: until then both count as
+   * changed, so a sync that stops halfway leaves the next one to merge again,
+   * never to send one side over the other.
+   */
+  const mergeBoth = (
+    path: NotePath,
+    { path: there }: ServerFile,
+    merge: Merger,
+  ): AsyncResult<boolean, MirrorError> =>
+    gen(async function* () {
+      let sentBefore = false;
+      for (let tries = 0; tries < MERGE_TRIES; tries += 1) {
+        const ours = yield* soft(await local.read(path));
+        const theirs = yield* soft(await remote.read(there));
+        // Gone from one side meanwhile: the next sync knows what to do.
+        if (ours._tag === "Err" || theirs._tag === "Err") break;
+        const texts = [decodeUtf8(theirs.value.content), decodeUtf8(ours.value)] as const;
+        if (texts[0]._tag === "Err" || texts[1]._tag === "Err") return false;
+        const [theirText, ourText] = [texts[0].value, texts[1].value];
+        const merged = merge(theirText, ourText);
+        if (merged._tag === "Err") return false;
+
+        let { hash } = theirs.value;
+        const { version } = theirs.value;
+        if (merged.value !== theirText) {
+          const content = encodeUtf8(merged.value);
+          const sent = yield* await send(path, content, { path: there, version, hash });
+          if (sent === "changedThere") continue;
+          if (sent === "left") return true;
+          hash = sent.hash;
+          if (!sentBefore) uploaded.push(path);
+          sentBefore = true;
+        }
+        if (merged.value !== ourText) {
+          const content = encodeUtf8(merged.value);
+          const written = yield* soft(await local.write(path, content, sha256Hex(ours.value)));
+          if (written._tag === "Err") {
+            const problem = written.error;
+            if (problem._tag === "LocalChanged") continue;
+            skip(path, "cannotHold", problem.reason);
+            return true;
+          }
+          downloaded.push(path);
+        }
+        nextFiles.set(path, hash);
+        return true;
+      }
+      skip(path, "changedDuringSync");
+      return true;
+    });
+
+  /** Both sides changed the file at `path`: merges it where it can be, else keeps both. */
+  const settleBoth = (path: NotePath, remoteFile: ServerFile): AsyncResult<void, MirrorError> =>
+    gen(async function* () {
+      const merge = mergerFor(path);
+      if (merge !== undefined && (yield* await mergeBoth(path, remoteFile, merge))) return;
+      yield* await resolveConflict(path, remoteFile);
     });
 
   /** Records that the file at `from` is at `to` on the server now, as in the base. */
@@ -708,12 +796,12 @@ export const syncMirror = async (
       // Only the server changed the file, or this device deleted one changed there.
       const fetched = await download(path, remoteFile, localHash);
       if (fetched._tag === "Err") return fetched;
-      // Another program wrote the file while this sync ran: keep both.
-      if (fetched.value === "localChanged") return resolveConflict(path, remoteFile);
+      // Another program wrote the file while this sync ran.
+      if (fetched.value === "localChanged") return settleBoth(path, remoteFile);
       return DONE;
     }
 
-    return resolveConflict(path, remoteFile);
+    return settleBoth(path, remoteFile);
   };
 
   run.step("transfer");

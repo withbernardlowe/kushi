@@ -186,8 +186,8 @@
   }
 }
 
-/* ＋: round, solid ink, over the end of the list. */
-.new-note-button {
+/* ＋: round, solid ink, over the end of a list of notes or of the tasks. */
+.add-button {
   position: fixed;
   inset-block-end: calc(var(--space-5) + var(--safe-bottom));
   inset-inline-end: calc(var(--space-4) + var(--safe-right));
@@ -398,7 +398,7 @@
 }
 
 /* Clear of ＋. */
-:root:has(.app-shell:is([data-page="list"], [data-page="folder"])) {
+:root:has(.app-shell:is([data-page="list"], [data-page="folder"]), .task-page > .add-button) {
   --above-corner: calc(var(--space-5) + var(--new-note-size) + var(--space-2) + var(--safe-bottom));
 }
 

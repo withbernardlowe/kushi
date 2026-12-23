@@ -72,8 +72,9 @@ type WaitingText = {
 /**
  * A note sent from the pending list: the version Kushi was given for it
  * offline, and what the server made of it. `relinked` when its links were
- * rewritten for a rename as it was sent (衝突時重做改寫連結), so a tab holding
- * the offline version does not have the text the server has.
+ * rewritten for a rename as it was sent (衝突時重做改寫連結), or another
+ * device's changes were merged into it (the tasks file), so a tab holding the
+ * offline version does not have the text the server has.
  */
 export type SentNote = Written & { readonly token: string; readonly relinked?: true };
 

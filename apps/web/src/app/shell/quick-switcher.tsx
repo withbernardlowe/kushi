@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import {
   createLinkSearch,
   hasNoteNamed,
@@ -29,7 +29,7 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { isCompositionEvent, MATCH_CLASS, platform } from "../../editor/view/index.ts";
+import { MATCH_CLASS, platform } from "../../editor/view/index.ts";
 import { match, type Result } from "@kushi/core/lib/result/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "../vault/not-created.ts";
@@ -38,9 +38,9 @@ import { useSaving } from "../vault/saving-context.ts";
 import { spacedPath } from "../vault/spaced-path.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
-import { useBackCloses } from "./back-closes.ts";
-import { useClickOutside } from "./click-outside.ts";
+import { useBoxDialog } from "./box-dialog.ts";
 import { availableCommands, type CommandActions, runnable } from "./commands.ts";
+import { useComposition } from "./composition.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
 import { useTokenSearch } from "./token-search.ts";
 
@@ -219,10 +219,7 @@ type QuickSwitcherProps = {
  */
 export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const { opening, commands, onClose } = props;
-  const open = opening !== undefined;
   const phone = usePhoneLayout();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const box = useRef<HTMLInputElement>(null);
   const ids = useId();
   const listing = useVaultListing();
   const files = useSyncExternalStore(listing.subscribe, listing.files);
@@ -241,15 +238,14 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   /** What the list is filtered by: what was typed, as of the last composition's end. */
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const composing = useRef(false);
-  /** Whether it is being closed by `close`, whose close event then needs nothing more. */
-  const closing = useRef(false);
-  /** What had the focus before it opened, to give it back. */
-  const before = useRef<Element | null>(null);
+  const { isComposing, isInputMethodKey, compositionProps } = useComposition((value) => {
+    setQuery(value);
+    setActive(0);
+  });
 
   /** The opening the box was last started for. */
   const [started, setStarted] = useState<QuickSwitcherOpening | undefined>(undefined);
-  // Started while rendering, not in the effect below: the effect focuses the
+  // Started while rendering, not in an effect: `useBoxDialog`'s focuses the
   // box, and a key typed right after would land in it before a `>` set there
   // showed, going to notes.
   if (opening !== started) {
@@ -262,16 +258,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     }
   }
 
-  useEffect(() => {
-    const element = dialog.current;
-    if (opening === undefined || element === null) return;
-    if (!element.open) {
-      before.current = document.activeElement;
-      element.showModal();
-    }
-    // React keeps `autoFocus` to itself, so the dialog would focus its first control.
-    box.current?.focus();
-  }, [opening]);
+  const { box, close, dialogProps } = useBoxDialog(opening, onClose);
 
   const mode = modeOf(query);
   const byToken = useTokenSearch(query, files);
@@ -310,21 +297,11 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const problemId = `${ids}-problem`;
   const problem = creating?.path._tag === "Err" ? problemText(creating.path.error) : undefined;
 
-  /** Closes it and gives the focus back, then opens `path` if it is not the note open now. */
-  const close = (path?: NotePath) => {
-    if (!open) return;
-    if (dialog.current?.open === true) {
-      closing.current = true;
-      dialog.current.close();
-    }
-    if (before.current instanceof HTMLElement) before.current.focus({ preventScroll: true });
-    onClose();
-    if (path !== undefined && path !== current) {
-      void navigate({ to: "/n/$", params: { _splat: path } });
-    }
+  /** Closes it, the focus given back, then opens `path` if it is not the note open now. */
+  const openAt = (path: NotePath) => {
+    close();
+    if (path !== current) void navigate({ to: "/n/$", params: { _splat: path } });
   };
-  useBackCloses(close, open);
-  const outside = useClickOutside(dialog, () => close());
 
   /** Creates an empty note at `path` and opens it, the caret at its start. */
   const create = async (path: NotePath) => {
@@ -355,25 +332,14 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       return;
     }
     const note = notes[index];
-    if (note !== undefined) close(note.target.path);
+    if (note !== undefined) openAt(note.target.path);
     else if (creatable !== undefined) void create(creatable);
   };
 
   const step = (by: number) => setActive(Math.max(0, Math.min(choices - 1, activeIndex + by)));
 
   return (
-    <dialog
-      ref={dialog}
-      className="dialog quick-switcher"
-      aria-label={MODES[mode].dialog}
-      {...outside}
-      // Esc: `close` again, to give the focus back. The event
-      // comes later: after a command that opened it again (快速切換…), it is not for now.
-      onClose={() => {
-        if (closing.current) closing.current = false;
-        else close();
-      }}
-    >
+    <dialog className="dialog quick-switcher" aria-label={MODES[mode].dialog} {...dialogProps}>
       <div className="quick-switcher-head">
         <input
           ref={box}
@@ -391,21 +357,14 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
           autoComplete="off"
           onChange={(event) => {
             setTyped(event.currentTarget.value);
-            if (composing.current) return;
+            if (isComposing()) return;
             setQuery(event.currentTarget.value);
             setActive(0);
           }}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={(event) => {
-            composing.current = false;
-            setQuery(event.currentTarget.value);
-            setActive(0);
-          }}
+          {...compositionProps}
           onKeyDown={(event) => {
             // An input method's keys pick its candidates; they do not choose a note.
-            if (composing.current || isCompositionEvent(event.nativeEvent)) return;
+            if (isInputMethodKey(event)) return;
             const keys: Record<string, (() => void) | undefined> = {
               ArrowDown: () => step(1),
               ArrowUp: () => step(-1),
@@ -418,7 +377,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
           }}
         />
         {phone && (
-          <button type="button" className="quick-switcher-cancel" onClick={() => close()}>
+          <button type="button" className="quick-switcher-cancel" onClick={close}>
             取消
           </button>
         )}
@@ -457,7 +416,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             aria-selected={index === chosen}
             // Keeps focus in the box, so typing goes on filtering.
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => close(note.target.path)}
+            onClick={() => openAt(note.target.path)}
           >
             <span className="quick-switcher-name">
               <Marked text={note.name.text} ranges={note.nameMatches} />

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
+import { taskStorePath } from "../core/tasks/task-store-path.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
 import {
   API_VERSION,
@@ -953,6 +954,27 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       );
     });
 
+    test("an attachment's version restored once the file is a note is kept no longer than an attachment's", async () => {
+      const server = await open({ files: {} });
+      unwrap(await server.create(notePath("a.txt"), bytes("一")));
+      await later(11 * MINUTE);
+      await writeText(server, "a.txt", "二");
+      unwrap(await server.move(notePath("a.txt"), notePath("a.md"), { links: "keep" }));
+      const [, first] = unwrap(await server.history(notePath("a.md")));
+      unwrap(
+        await server.restoreVersion(
+          notePath("a.md"),
+          first?.id ?? panic("no older version"),
+          await versionAt(server, "a.md"),
+        ),
+      );
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "三");
+      await later(31 * DAY);
+      await writeText(server, "a.md", "四");
+      expect(await versionTexts(server, "a.md")).toEqual(["四", "三"]);
+    });
+
     test("an attachment's earlier version reads back byte for byte", async () => {
       const server = await open({ files: {} });
       const first = new Uint8Array([1, 2, 3, 0xff]);
@@ -1080,6 +1102,16 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
       );
     });
 
+    test("a note renamed to something else keeps the versions it had for good, and is found no more", async () => {
+      const server = await open({ files: { "a.md": "帶雨傘" } });
+      await later(11 * MINUTE);
+      await writeText(server, "a.md", "帶雨傘和外套");
+      unwrap(await server.move(notePath("a.md"), notePath("a.txt"), { links: "keep" }));
+      expect(unwrap(await server.search("帶雨傘"))).toEqual([]);
+      await later(31 * DAY);
+      expect(await versionTexts(server, "a.txt")).toEqual(["帶雨傘和外套", "帶雨傘"]);
+    });
+
     test("a note's versions are kept for good, an attachment's older ones for 30 days", async () => {
       const server = await open({ files: { "a.md": "一", "a.png": new Uint8Array([1]) } });
       await later(11 * MINUTE);
@@ -1093,6 +1125,261 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
         written.hash,
       ]);
       expect(await versionTexts(server, "a.md")).toEqual(["二", "一"]);
+    });
+  });
+
+  describe("the task store (任務庫)", () => {
+    const HOUR = 60 * 60 * 1000;
+    const DAY = 24 * HOUR;
+    const { limits } = hooks;
+    const store = taskStorePath;
+    const keep = { links: "keep" } as const;
+
+    beforeEach(() => {
+      // From now: a server may hold tokens issued at the real time.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const later = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+
+    const write = async (server: ServerVault, raw: string, content: string | Uint8Array) =>
+      unwrap(
+        await server.write(
+          notePath(raw),
+          typeof content === "string" ? bytes(content) : content.slice(),
+          await versionAt(server, raw),
+        ),
+      );
+
+    /** The bytes of every version of the file at `raw`, newest first. */
+    const versions = async (server: ServerVault, raw: string) =>
+      Promise.all(
+        unwrap(await server.history(notePath(raw))).map(
+          async ({ id }) => unwrap(await server.readVersion(notePath(raw), id)).content,
+        ),
+      );
+
+    const foundIn = async (server: ServerVault, query: string) =>
+      unwrap(await server.search(query)).map((hit) => hit.path);
+
+    test.each([
+      ["text", bytes('{"version":1,\r\n"tasks":["訂旅館 🏨"]}  \n\n')],
+      ["text with a byte order mark", new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d])],
+      ["text with a NUL inside", bytes("訂\u0000旅館")],
+      ["nothing", new Uint8Array()],
+      ["bytes that are not UTF-8", new Uint8Array([0x7b, 0xe9, 0xff, 0x00, 0x7d])],
+    ])("%s reads back byte for byte, created and written over", async (_, content) => {
+      const created = await open({ files: {} });
+      const { hash } = unwrap(await created.create(store, content.slice()));
+      expect(unwrap(await created.read(store))).toEqual(expect.objectContaining({ content, hash }));
+
+      const written = await open({ files: { [taskStorePath]: "{}" } });
+      await write(written, taskStorePath, content);
+      expect(unwrap(await written.read(store))).toEqual(expect.objectContaining({ content, hash }));
+      expect(await versions(written, taskStorePath)).toEqual([content]);
+    });
+
+    test("is written only at the version it holds", async () => {
+      const server = await open({ files: { [taskStorePath]: "一" } });
+      const old = await versionAt(server, taskStorePath);
+      const { version } = await write(server, taskStorePath, "二");
+
+      expect(failure(await server.write(store, bytes("三"), old))).toEqual(
+        expect.objectContaining({ _tag: "VersionConflict", current: version }),
+      );
+      expect(failure(await server.create(store, bytes("三")))).toEqual(
+        expect.objectContaining({ _tag: "AlreadyExists" }),
+      );
+      expect(await textAt(server, taskStorePath)).toBe("二");
+    });
+
+    test("is not a note: no search finds it, and a batch read leaves it out", async () => {
+      const server = await open({ files: { [taskStorePath]: "訂京都的旅館", "a.md": "" } });
+      expect(await foundIn(server, "京都的旅館")).toEqual([]);
+      expect(await foundIn(server, "旅館")).toEqual([]);
+
+      await write(server, taskStorePath, "改訂大阪的旅館");
+      expect(await foundIn(server, "大阪的旅館")).toEqual([]);
+      expect(await foundIn(server, "旅館")).toEqual([]);
+      expect(
+        unwrap(await server.readMany([store, notePath("a.md")])).map(({ path }) => path),
+      ).toEqual(["a.md"]);
+    });
+
+    test("what looks like a link in it is left alone when the file it names moves", async () => {
+      const server = await open({ files: { [taskStorePath]: "看 [[行李]]", "行李.md": "" } });
+      const moved = await server.move(notePath("行李.md"), notePath("清單.md"), {
+        links: "rewrite",
+      });
+      expect(unwrap(moved)).toEqual({ rewritten: [] });
+      expect(await textAt(server, taskStorePath)).toBe("看 [[行李]]");
+    });
+
+    test("has at most one history version a day, whichever device writes", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(store, bytes("一")));
+      later(HOUR);
+      await write(other, taskStorePath, "二");
+      later(22 * HOUR);
+      await write(server, taskStorePath, "三");
+      expect(await versions(server, taskStorePath)).toEqual([bytes("三")]);
+      expect(unwrap(await server.history(store))[0]?.savedAt).toBe(Date.now());
+      // A day after the version started.
+      later(HOUR);
+      await write(other, taskStorePath, "四");
+      await write(server, taskStorePath, "五");
+      expect(await versions(server, taskStorePath)).toEqual([bytes("五"), bytes("三")]);
+    });
+
+    test("keeps its older versions for 30 days", async () => {
+      const server = await open({ files: { [taskStorePath]: "一" } });
+      later(DAY);
+      await write(server, taskStorePath, "二");
+      later(29 * DAY - HOUR);
+      expect(await versions(server, taskStorePath)).toEqual([bytes("二"), bytes("一")]);
+      later(2 * HOUR);
+      expect(await versions(server, taskStorePath)).toEqual([bytes("二")]);
+    });
+
+    test("restoring a version of it keeps the one restored over", async () => {
+      const server = await open({ files: { [taskStorePath]: "好的" } });
+      later(DAY);
+      await write(server, taskStorePath, "改壞的");
+      const [, good] = unwrap(await server.history(store));
+      unwrap(
+        await server.restoreVersion(
+          store,
+          good?.id ?? panic("no older version"),
+          await versionAt(server, taskStorePath),
+        ),
+      );
+      expect(await versions(server, taskStorePath)).toEqual(["好的", "改壞的", "好的"].map(bytes));
+    });
+
+    test("other files named the same, or beside it, keep an attachment's history", async () => {
+      const others = ["tasks.json", ".kushi/other.json"];
+      const server = await open({ files: Object.fromEntries(others.map((raw) => [raw, "一"])) });
+      later(11 * 60 * 1000);
+      for (const raw of others) {
+        await write(server, raw, "二");
+        expect(await versions(server, raw)).toEqual([bytes("二"), bytes("一")]);
+      }
+    });
+
+    test("over a note's limit it is taken as an attachment is, and is written small again", async () => {
+      const big = bytes("a".repeat(limits.note + 1));
+      const right = bytes("b".repeat(limits.note));
+      const server = await open({ files: {} });
+      unwrap(await server.create(store, big.slice()));
+      expect(unwrap(await server.read(store)).content).toEqual(big);
+
+      later(DAY);
+      await write(server, taskStorePath, right);
+      expect(unwrap(await server.read(store)).content).toEqual(right);
+      later(DAY);
+      await write(server, taskStorePath, big);
+      // The same day, so in the version the large content started.
+      await write(server, taskStorePath, "小");
+      expect(await textAt(server, taskStorePath)).toBe("小");
+      expect(await versions(server, taskStorePath)).toEqual([bytes("小"), right, big]);
+
+      const over = new Uint8Array(limits.attachment + 1);
+      expect(
+        failure(await server.write(store, over, await versionAt(server, taskStorePath))),
+      ).toEqual(new TooLarge(store, limits.attachment));
+    });
+
+    test.each([
+      ["small", "訂旅館"],
+      ["over a note's limit", "訂".repeat(Math.ceil(limits.note / 3) + 1)],
+    ])("deleted while %s, it comes back from the trash the same", async (_, text) => {
+      const server = await open({ files: { [taskStorePath]: text } });
+      unwrap(await server.deleteFile(store, await versionAt(server, taskStorePath)));
+      const [trashed] = unwrap(await server.trash());
+      unwrap(await server.restoreTrashed(trashed?.id ?? panic("not in the trash")));
+      expect(await textAt(server, taskStorePath)).toBe(text);
+      expect(await foundIn(server, "訂旅館")).toEqual([]);
+    });
+
+    test("moved away it is an attachment like any other, with its history, and back again", async () => {
+      const server = await open({ files: { [taskStorePath]: "訂京都的旅館" } });
+      const aside = notePath("舊/tasks.json");
+      unwrap(await server.move(notePath(".kushi"), notePath("舊"), keep));
+      expect(await textAt(server, aside)).toBe("訂京都的旅館");
+      expect(await foundIn(server, "京都的旅館")).toEqual([]);
+      expect(await foundIn(server, "旅館")).toEqual([]);
+
+      later(HOUR);
+      await write(server, aside, "訂大阪的旅館");
+      expect(await versions(server, aside)).toEqual(["訂大阪的旅館", "訂京都的旅館"].map(bytes));
+      unwrap(await server.move(aside, store, keep));
+      expect(await textAt(server, taskStorePath)).toBe("訂大阪的旅館");
+      await write(server, taskStorePath, "訂好了");
+      expect(await versions(server, taskStorePath)).toEqual(["訂好了", "訂京都的旅館"].map(bytes));
+    });
+
+    test("a day's version is of the device that wrote it last, which goes on writing it once the file is moved away", async () => {
+      const server = await open({ files: {} });
+      const other = await hooks.anotherDevice(server);
+      unwrap(await server.create(store, bytes("一")));
+      await write(other, taskStorePath, "二");
+      const aside = notePath("舊.json");
+      unwrap(await server.move(store, aside, keep));
+
+      await write(other, aside, "三");
+      expect(await versions(server, aside)).toEqual([bytes("三")]);
+      await write(server, aside, "四");
+      expect(await versions(server, aside)).toEqual([bytes("四"), bytes("三")]);
+    });
+
+    test("a file moved to its place is written over without touching the last version of the one deleted there", async () => {
+      const server = await open({ files: { "匯入.json": "匯入的" } });
+      unwrap(await server.create(store, bytes("刪掉的")));
+      unwrap(await server.deleteFile(store, await versionAt(server, taskStorePath)));
+      unwrap(await server.move(notePath("匯入.json"), store, keep));
+
+      await write(server, taskStorePath, "改過的");
+      await write(server, taskStorePath, "又改過的");
+
+      expect(await versions(server, taskStorePath)).toEqual(
+        ["又改過的", "刪掉的", "匯入的"].map(bytes),
+      );
+    });
+
+    test("an attachment moved to its place reads the same, and is written over", async () => {
+      const server = await open({
+        files: { "匯出.json": "一", "bytes.json": new Uint8Array([0xff]) },
+      });
+      unwrap(await server.move(notePath("匯出.json"), store, keep));
+      expect(await textAt(server, taskStorePath)).toBe("一");
+      await write(server, taskStorePath, "二");
+      expect(await textAt(server, taskStorePath)).toBe("二");
+
+      unwrap(await server.deleteFile(store, await versionAt(server, taskStorePath)));
+      unwrap(await server.move(notePath("bytes.json"), store, keep));
+      expect(unwrap(await server.read(store)).content).toEqual(new Uint8Array([0xff]));
+    });
+
+    test("renamed to a note it is found and its links are followed, and no longer once it is the task store again", async () => {
+      const server = await open({ files: { [taskStorePath]: "帶雨傘 [[行李]]", "行李.md": "" } });
+      const note = notePath("想法.md");
+      unwrap(await server.move(store, note, keep));
+      expect(await foundIn(server, "帶雨傘")).toEqual([note]);
+      expect(await foundIn(server, "雨傘")).toEqual([note]);
+      unwrap(await server.move(notePath("行李.md"), notePath("清單.md"), { links: "rewrite" }));
+      expect(await textAt(server, note)).toBe("帶雨傘 [[清單]]");
+
+      unwrap(await server.move(note, store, keep));
+      expect(await foundIn(server, "帶雨傘")).toEqual([]);
+      expect(await foundIn(server, "雨傘")).toEqual([]);
+      unwrap(await server.move(notePath("清單.md"), notePath("行李.md"), { links: "rewrite" }));
+      expect(await textAt(server, taskStorePath)).toBe("帶雨傘 [[清單]]");
     });
   });
 

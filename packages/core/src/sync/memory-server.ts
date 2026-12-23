@@ -41,6 +41,8 @@ import {
   TooLarge,
   VersionConflict,
 } from "./protocol.ts";
+import { taskStorePath } from "../core/tasks/task-store-path.ts";
+import { isKeptAsText } from "./kept-text.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { changesKeptSince, HISTORY_STEP_MS, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
@@ -67,6 +69,8 @@ type StoredFile = {
   readonly version: ServerVersion;
   readonly hash: ContentHash;
   readonly modifiedAt: number;
+  /** Whether the real server keeps it as text, not as an attachment. */
+  readonly text: boolean;
 };
 
 const parsePath = (raw: string): NotePath =>
@@ -83,6 +87,8 @@ type StoredVersion = {
   readonly device: string;
   readonly content: Uint8Array<ArrayBuffer>;
   readonly hash: ContentHash;
+  /** Whether the real server keeps it as text, not as an attachment. */
+  readonly text: boolean;
 };
 
 /** A deleted file in the trash. */
@@ -92,6 +98,7 @@ type TrashedEntry = {
   readonly deletedAt: number;
   readonly content: Uint8Array<ArrayBuffer>;
   readonly hash: ContentHash;
+  readonly text: boolean;
 };
 
 /** How a memory server behaves beyond its seed. */
@@ -210,6 +217,8 @@ export const createMemoryServerVault = (
     lastId += 1;
     return `h${lastId}`;
   };
+  /** Which one a version was, of all the IDs given. */
+  const madeAs = ({ id }: StoredVersion): number => Number(id.slice(1));
   /** Counts up each time the cursors given so far are forgotten. */
   let era = 0;
   /** The cursor after the first `seen` events of the log. */
@@ -270,40 +279,48 @@ export const createMemoryServerVault = (
       : err(new CursorExpired(cursor));
   };
 
-  /** Keeps `file`, just written at `path` by `device`, in the history: see `startsNewVersion`. */
-  const remember = (path: NotePath, file: StoredFile, device: string, fresh: boolean) => {
+  /** Keeps `file`, just written at `path` over `over` by `device`, in the history: see `startsNewVersion`. */
+  const remember = (
+    path: NotePath,
+    over: ContentHash | undefined,
+    file: StoredFile,
+    device: string,
+    fresh: boolean,
+  ) => {
     const now = clock();
     const versions = history.get(path) ?? [];
     const newest = versions.at(-1);
-    const saved = { savedAt: now, content: file.content, hash: file.hash };
-    if (fresh || newest === undefined || startsNewVersion(newest, device, now)) {
-      versions.push({ id: newId(), startedAt: now, device, ...saved });
+    const saved = {
+      savedAt: now,
+      device,
+      content: file.content,
+      hash: file.hash,
+      text: file.text,
+    };
+    if (fresh || newest === undefined || startsNewVersion(path, newest, over, device, now)) {
+      versions.push({ id: newId(), startedAt: now, ...saved });
     } else {
       versions[versions.length - 1] = { ...newest, ...saved };
     }
     history.set(path, versions);
   };
 
-  /** Whether the server would keep `content` at `path` as a note's text: a `.md` file in UTF-8. */
-  const isText = (path: NotePath, content: Uint8Array<ArrayBuffer>) =>
-    isNote(path) && decodeUtf8(content)._tag === "Ok";
-
   /**
-   * Forgets what is kept no longer: the trash and attachments' old versions
-   * past 30 days, and the changes and reports past 90.
+   * Forgets what is kept no longer: the trash and the old versions of
+   * attachments and the task store past 30 days, and the changes and reports past 90.
    */
   const purge = () => {
     forgetOldChanges();
     const since = keptSince(clock());
     trash = trash.filter((entry) => entry.deletedAt >= since);
     for (const [path, versions] of history) {
-      if (versions.length === 0 || isText(path, versions.at(-1)?.content ?? new Uint8Array())) {
-        continue;
-      }
       history.set(
         path,
         versions.filter(
-          (version, index) => index === versions.length - 1 || version.savedAt >= since,
+          (version, index) =>
+            index === versions.length - 1 ||
+            version.savedAt >= since ||
+            (version.text && path !== taskStorePath),
         ),
       );
     }
@@ -312,7 +329,8 @@ export const createMemoryServerVault = (
   /**
    * Stores `content` at `path` as written by `device`; `fresh` starts a new
    * history version whatever the rule says. `modifiedAt` is now, unless the
-   * write is the server's own and keeps the time the file had.
+   * write is the server's own and keeps the time the file had. `text` is
+   * what the path and the content make it, unless it was kept before.
    */
   const store = (
     path: NotePath,
@@ -320,6 +338,7 @@ export const createMemoryServerVault = (
     device: string,
     fresh = false,
     modifiedAt = clock(),
+    text = isKeptAsText(path, content, limits),
   ): StoredFile => {
     lastVersion += 1;
     // Copied, so a caller changing its array later does not change the file.
@@ -328,9 +347,11 @@ export const createMemoryServerVault = (
       version: String(lastVersion),
       hash: sha256Hex(content),
       modifiedAt,
+      text,
     };
+    const over = files.get(path)?.hash;
     files.set(path, file);
-    remember(path, file, device, fresh);
+    remember(path, over, file, device, fresh);
     return file;
   };
 
@@ -398,7 +419,12 @@ export const createMemoryServerVault = (
     }
     for (const [path, versions] of [...history].filter(([each]) => isWithin(each, from))) {
       history.delete(path);
-      history.set(movedAlong(path, from, to), versions);
+      const moved = movedAlong(path, from, to);
+      // With those of a file deleted there, in the order they were made.
+      history.set(
+        moved,
+        [...(history.get(moved) ?? []), ...versions].toSorted((a, b) => madeAs(a) - madeAs(b)),
+      );
     }
     logged({ type: folder ? "moveFolder" : "moveFile", from, to }, actor);
   };
@@ -495,6 +521,7 @@ export const createMemoryServerVault = (
           deletedAt: clock(),
           content: file.content,
           hash: file.hash,
+          text: file.text,
         });
         logged({ type: "delete", path }, actor, "file");
         return ok(undefined);
@@ -569,7 +596,14 @@ export const createMemoryServerVault = (
         const found = history.get(path)?.find((each) => each.id === id);
         if (file === undefined || found === undefined) return err(new FileNotFound(path));
         if (file.version !== expected) return err(new VersionConflict(path, file.version));
-        const { version, hash, modifiedAt } = store(path, found.content, device, true);
+        const { version, hash, modifiedAt } = store(
+          path,
+          found.content,
+          device,
+          true,
+          clock(),
+          found.text,
+        );
         logged({ type: "write", path, version, hash, modifiedAt, reason: "edit" }, actor);
         return ok({ version, hash, modifiedAt });
       },
@@ -590,7 +624,14 @@ export const createMemoryServerVault = (
         addFolders(place.value, actor);
         trash = trash.filter((each) => each !== entry);
         const { path } = entry;
-        const { version, hash, modifiedAt } = store(path, entry.content, device, true);
+        const { version, hash, modifiedAt } = store(
+          path,
+          entry.content,
+          device,
+          true,
+          clock(),
+          entry.text,
+        );
         logged({ type: "create", entry: { kind: "file", path, version, hash, modifiedAt } }, actor);
         return ok({ path, version, hash, modifiedAt });
       },
