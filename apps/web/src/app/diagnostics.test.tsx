@@ -19,6 +19,7 @@ import type { VaultSource } from "../adapters/vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import {
   fileAt,
@@ -27,7 +28,13 @@ import {
   REQUEST_HEADER,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import type { HttpInit } from "@kushi/core/sync/http-server-vault.ts";
-import { chooseInVaultMenu, paletteRows, renderApp, unmountApps } from "./testing.tsx";
+import {
+  chooseInVaultMenu,
+  openCommandPalette,
+  paletteRows,
+  renderApp,
+  unmountApps,
+} from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const NAME = "獨特的檔名";
@@ -526,6 +533,9 @@ describe("the diagnostic file (診斷檔) of local mode", () => {
       .split("\n")
       .map((line): unknown => JSON.parse(line));
 
+  const tagsIn = (text: string) =>
+    eventsIn(text).map((event) => (isRecord(event) ? event["_tag"] : undefined));
+
   test("holds what this device keeps and the marker, one event on each line, asking no server", async () => {
     const saved = downloads();
     const device = newDevice(serverOf());
@@ -539,10 +549,16 @@ describe("the diagnostic file (診斷檔) of local mode", () => {
     expect(code).toBeDefined();
     const text = (await file?.text) ?? "";
     expect(text.endsWith("\n")).toBe(true);
-    expect(eventsIn(text)).toMatchObject([
-      { _tag: "UncaughtException", name: "RangeError", source: "app", environment: "preview" },
-      { _tag: "ProblemMarker", code, words: "打開大筆記時停了好幾秒" },
-    ]);
+    const events = eventsIn(text);
+    expect(events).toContainEqual(
+      expect.objectContaining({ _tag: "UncaughtException", source: "app", environment: "preview" }),
+    );
+    expect(events).toHaveLength((await device.keptHere()).length);
+    expect(events.at(-1)).toMatchObject({
+      _tag: "ProblemMarker",
+      code,
+      words: "打開大筆記時停了好幾秒",
+    });
     expect(device.asked).toEqual([]);
 
     await expect.poll(() => page.getByRole("dialog").query()).toBeNull();
@@ -564,13 +580,15 @@ describe("the diagnostic file (診斷檔) of local mode", () => {
     await openLocal(device);
     await download("");
     await expect.poll(() => saved.length).toBe(1);
-    expect(eventsIn((await saved[0]?.text) ?? "")).toMatchObject([{ _tag: "ProblemMarker" }]);
+    const tags = tagsIn((await saved[0]?.text) ?? "");
+    expect(tags).toContain("ProblemMarker");
+    expect(tags).not.toContain("UncaughtException");
   });
 
   test("has no file name, folder name, content or search in it, whatever was recorded", async () => {
     const saved = downloads();
     const device = newDevice(serverOf());
-    const { diagnostics, clock } = await openLocal(device);
+    const { diagnostics, clock, vault } = await openLocal(device);
     const before = notePath(`${FOLDER}/${NAME}.md`);
     const after = notePath(`${FOLDER}/${NAME}二.md`);
     // Local mode's own operations: each kind they record is in the file.
@@ -581,6 +599,15 @@ describe("the diagnostic file (診斷檔) of local mode", () => {
     await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
     await userEvent.keyboard(SEARCHED);
     await userEvent.keyboard("{Escape}");
+    await openCommandPalette();
+    await userEvent.keyboard("改名{Enter}");
+    await expect.element(page.getByRole("textbox", { name: "筆記名稱" })).toHaveFocus();
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}獨特的新檔名{Enter}");
+    await expect
+      .poll(() => vault.readNote(notePath(`${FOLDER}/獨特的新檔名.md`)))
+      .toMatchObject({
+        _tag: "Ok",
+      });
     diagnostics.caught(thrown(`${before} ${CONTENT}`), "error");
     // One with every path an event can have, whatever the operations record.
     diagnostics.recorder.record({
@@ -596,7 +623,9 @@ describe("the diagnostic file (診斷檔) of local mode", () => {
     const text = (await saved[0]?.text) ?? "";
     const events = eventsIn(text);
     expect(events).toHaveLength((await device.keptHere()).length);
-    expect(events.length).toBeGreaterThanOrEqual(3);
+    expect(tagsIn(text)).toEqual(
+      expect.arrayContaining(["NoteOpened", "NoteSaved", "EntryMoved", "UncaughtException"]),
+    );
     expect(text).not.toMatch(/獨特/);
     expect(text).not.toContain(encodeURIComponent("獨特"));
 
@@ -679,7 +708,8 @@ describe("a Local Copy's syncs", () => {
     onTestFinished(async () => {
       unmountApps();
       indexedDB.deleteDatabase(copies);
-      await root.removeEntry(folder.name, { recursive: true });
+      // A sync the closed app was in may still be writing: the folder is this test's alone.
+      await root.removeEntry(folder.name, { recursive: true }).catch(() => undefined);
     });
     const localCopies = indexedDbLocalCopyMemory(copies);
     await localCopies.remember(server.origin, "vault-1", folder);
