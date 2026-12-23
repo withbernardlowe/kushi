@@ -51,6 +51,17 @@ pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 - `f-…`、`d-…` 是檔案和目錄的代號，同一個檔案在每台裝置和伺服器上都相同。事件裡沒有檔名；需要知道是哪個檔案時問使用者，見下面。
 - 不是正式版的事件會多一欄 `environment`。
 
+### app 的操作
+
+欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/` 各個檔案裡。
+
+- 啟動慢看 `AppStarted`，打開筆記慢看 `NoteOpened`，存檔失敗看 `NoteSaved`，改名和搬移看 `EntryMoved`，刪除看 `EntryDeleted`，匯入看 `FilesImported`。
+- `outcome` 是結果，`error` 是錯誤的 `_tag`，`cause` 是包在裡面的原因，例如 `VaultAccessFailed` 底下的 `ServerFailed`。
+- `AppStarted` 的 `list` 和 `note` 同時進行，都從筆記庫打開時起算，不能相加。
+- 遠端模式離線時，`NoteSaved` 的 `saved` 只表示存進待送清單。送出的結果看 `PendingSent`，斷線和恢復看 `ConnectionChanged`。
+- 衝突副本是 `ConflictCopyMade`，和產生它的 `NoteSaved` 或 `PendingSent` 有相同的操作 ID。
+- 這些操作發出的請求各有自己的操作 ID，要用時間和裝置對照。
+
 ### 同步
 
 本機副本的同步，種類和欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/sync.ts`：

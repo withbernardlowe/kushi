@@ -24,6 +24,7 @@ import {
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
+import { failureOf, fileAt, folderAt as folderPath } from "@kushi/core/sync/diagnostics/index.ts";
 import { CannotTakeName } from "../../adapters/local-copy-rename.ts";
 import { NotOnServer } from "../../adapters/local-copy.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
@@ -35,6 +36,7 @@ import {
 } from "./link-rewriting.ts";
 import { useMoves } from "./moves.ts";
 import { useRecentNotes } from "./recent-notes.ts";
+import { useRecorder } from "./recording.ts";
 import { useSaving } from "./saving-context.ts";
 import { useCapabilities, useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -198,10 +200,14 @@ export const useMoveEntry = (): ((
   const moves = useMoves();
   const notices = useNotices();
   const router = useRouter();
+  const recorder = useRecorder();
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw);
   return async (from, to, onMoved, onNotMoved) => {
+    const operation = recorder.start("EntryMoved");
+    operation.step("save");
     await autosaves.flush();
+    operation.step("move");
     const folder = folderAt(listing.tree() ?? [], from);
     const { moves: paths, move } =
       folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
@@ -229,9 +235,26 @@ export const useMoveEntry = (): ((
             renameWithLinks: (beforeMove) => renameWithLinks(from, to, beforeMove),
             editorAt: openNotes.get,
           });
+    const pathOf = folder === undefined ? fileAt : folderPath;
+    const about = {
+      how: folderOf(from) === folderOf(to) ? "rename" : "move",
+      path: pathOf(from),
+      to: pathOf(to),
+      planned: paths.size,
+    } as const;
     switch (result._tag) {
       case "Ok": {
-        const { moved, stopped } = result.value;
+        const { moved, stopped, rewritten, notRewritten } = result.value;
+        operation.end({
+          ...about,
+          outcome: stopped === undefined ? "moved" : "partly",
+          files: moved.size,
+          rewritten,
+          notRewritten: notRewritten.length,
+          ...(stopped === undefined
+            ? {}
+            : { ...failureOf(stopped.error), stoppedAt: fileAt(stopped.failed) }),
+        });
         recentNotes.moved(moved);
         moves.add(stopped === undefined ? [[from, to]] : moved);
         showRewritten(notices, result.value, (path) => {
@@ -247,6 +270,14 @@ export const useMoveEntry = (): ((
         return stopped === undefined;
       }
       case "Err":
+        operation.end({
+          ...about,
+          outcome: "failed",
+          files: 0,
+          rewritten: 0,
+          notRewritten: 0,
+          ...failureOf(result.error),
+        });
         notices.dismiss(LINKS_NOTICE);
         // Some of it may have changed all the same (a folder created before a move failed).
         await listing.list();

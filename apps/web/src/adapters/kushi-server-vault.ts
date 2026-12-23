@@ -30,6 +30,7 @@ import {
   isNote,
   isWithin,
   nameOf,
+  type NoteFile,
   type NotePath,
   NoteTooLarge,
   NotUtf8,
@@ -47,6 +48,14 @@ import {
   unreachable,
 } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import {
+  failureOf,
+  fileAt,
+  folderAt as folderPath,
+  type NOTE_SOURCES,
+  noRecorder,
+  type Recorder,
+} from "@kushi/core/sync/diagnostics/index.ts";
 import {
   type BatchNote,
   type ChangeEvent,
@@ -270,6 +279,8 @@ export type KushiServerAdapterOptions = {
   readonly syncToFolder?: RemoteStatus["syncToFolder"];
   /** The size limits the server holds files to; tests make them small. Every deployment's by default. */
   readonly limits?: SizeLimits;
+  /** Where losing and finding the server, and sending what waited, are recorded (診斷紀錄); nowhere by default. */
+  readonly recorder?: Recorder;
 };
 
 /** How many notes one batch read asks for. */
@@ -372,6 +383,7 @@ export const kushiServerAdapter = (
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
   const retryEvery = options.retryEvery ?? 15_000;
   const limits = options.limits ?? SIZE_LIMITS;
+  const recorder = options.recorder ?? noRecorder;
 
   /** The file list as the server last gave it. */
   let listed: CachedListing | undefined;
@@ -415,9 +427,15 @@ export const kushiServerAdapter = (
   // The connection --------------------------------------------------------
 
   let retry: ReturnType<typeof setTimeout> | undefined;
-  const setOnline = (value: boolean) => {
+  const setOnline = (value: boolean, why?: RequestError) => {
     if (value === online) return;
     online = value;
+    recorder.record({
+      _tag: "ConnectionChanged",
+      server: value ? "reached" : "unreachable",
+      ...(why === undefined ? {} : failureOf(why)),
+      waiting: pending.length,
+    });
     clearTimeout(retry);
     retry = undefined;
     if (!online) retry = setTimeout(() => void reconnect(), retryEvery);
@@ -431,7 +449,9 @@ export const kushiServerAdapter = (
     scope: Scope = "vault",
   ): Result<T, E> => {
     if (result._tag === "Ok") setOnline(true);
-    else if (unreachableServer(result.error, scope)) setOnline(false);
+    else if (unreachableServer(result.error, scope)) {
+      setOnline(false, isRequestError(result.error) ? result.error : undefined);
+    }
     return result;
   };
 
@@ -647,10 +667,13 @@ export const kushiServerAdapter = (
         readonly version?: ServerVersion;
         readonly copy?: { readonly path: NotePath; readonly version: ServerVersion };
       }
-    | { readonly _tag: "stop"; readonly tooLarge?: number };
+    | {
+        readonly _tag: "stop";
+        readonly why: RequestError | TooLarge;
+        readonly tooLarge?: number;
+      };
   const sent = (version?: ServerVersion): Sent =>
     version === undefined ? { _tag: "sent" } : { _tag: "sent", version };
-  const stop: Sent = { _tag: "stop" };
   /**
    * What an error every request may give does to the change being sent: it
    * stays waiting, as the server never took it. A file too large does too.
@@ -658,13 +681,13 @@ export const kushiServerAdapter = (
   const stopOn = (error: RequestError | TooLarge): Sent => {
     switch (error._tag) {
       case "TooLarge":
-        return { _tag: "stop", tooLarge: error.limit };
+        return { _tag: "stop", why: error, tooLarge: error.limit };
       case "Unauthenticated":
       case "Forbidden":
       case "IncompatibleApiVersion":
       case "ServerUnreachable":
       case "ServerFailed":
-        return stop;
+        return { _tag: "stop", why: error };
       default:
         return unreachable(error);
     }
@@ -979,6 +1002,10 @@ export const kushiServerAdapter = (
     sending = (async () => {
       await loaded();
       let sentAny = false;
+      const operation = pending.length === 0 ? undefined : recorder.start("PendingSent");
+      const waiting = pending.length;
+      let sentCount = 0;
+      let conflictCopies = 0;
       for (;;) {
         const change = pending[0];
         if (change === undefined) break;
@@ -993,7 +1020,27 @@ export const kushiServerAdapter = (
             const size = encodeUtf8(change.text).byteLength;
             reportUnsynced(change.path, { _tag: "TooLarge", size, limit: outcome.tooLarge });
           }
+          const isFolder = change.type === "createFolder" || change.type === "removeFolder";
+          operation?.end({
+            outcome: "stopped",
+            ...failureOf(outcome.why),
+            waiting,
+            sent: sentCount,
+            left: pending.length,
+            conflictCopies,
+            stoppedAt: isFolder ? folderPath(change.path) : fileAt(change.path),
+          });
           return;
+        }
+        sentCount += 1;
+        if (outcome.copy !== undefined) {
+          conflictCopies += 1;
+          recorder.record({
+            _tag: "ConflictCopyMade",
+            operation: operation?.id,
+            path: fileAt(change.path),
+            copy: fileAt(outcome.copy.path),
+          });
         }
         settle(change, outcome);
         if ("text" in change) reportResolved(change.path, "synced");
@@ -1001,6 +1048,13 @@ export const kushiServerAdapter = (
         sentAny = true;
         await savePending();
       }
+      operation?.end({
+        outcome: "sent",
+        waiting,
+        sent: sentCount,
+        left: pending.length,
+        conflictCopies,
+      });
       if (sentAny) {
         await refresh();
         notify();
@@ -1069,6 +1123,14 @@ export const kushiServerAdapter = (
     return err(read.error._tag === "FileNotFound" ? read.error : accessFailed(read.error));
   };
 
+  /** Where each note given by `readNote` was read from. */
+  const noteFrom = new WeakMap<NoteFile, (typeof NOTE_SOURCES)[number]>();
+  /** `file`, read from `source`. */
+  const readFrom = (source: (typeof NOTE_SOURCES)[number], file: NoteFile) => {
+    noteFrom.set(file, source);
+    return ok(file);
+  };
+
   /** The note at `path` as the cache holds it, for when the server cannot be reached. */
   const cachedNote = async (path: NotePath) => {
     if (listed !== undefined && localEntries().get(path)?.kind !== "file") {
@@ -1077,7 +1139,10 @@ export const kushiServerAdapter = (
     const note = await cache.readNote(path);
     return note === undefined
       ? err(new VaultAccessFailed(new Offline()))
-      : ok({ text: note.text, version: versionOf(shownVersion(path, note.version)) });
+      : readFrom("cache", {
+          text: note.text,
+          version: versionOf(shownVersion(path, note.version)),
+        });
   };
 
   /** Where to follow the change log from: where the file list is, listed first if need be. */
@@ -1204,7 +1269,7 @@ export const kushiServerAdapter = (
       const waiting = lastWaitingAt(path);
       if (waiting?.type === "delete") return err(new FileNotFound(path));
       if (waiting !== undefined && "text" in waiting) {
-        return ok({ text: waiting.text, version: versionOf(waiting.token) });
+        return readFrom("waiting", { text: waiting.text, version: versionOf(waiting.token) });
       }
       const read = await server.read(path);
       reached(read);
@@ -1216,7 +1281,10 @@ export const kushiServerAdapter = (
       if (text._tag === "Err") return err(new NotUtf8(path));
       const { version, hash } = read.value;
       await keepNote({ path, text: text.value, version, hash });
-      return ok({ text: text.value, version: versionOf(shownVersion(path, version)) });
+      return readFrom("server", {
+        text: text.value,
+        version: versionOf(shownVersion(path, version)),
+      });
     },
     readBytes: async (path) => {
       const read = await readFile(path);
@@ -1488,6 +1556,7 @@ export const kushiServerAdapter = (
       ...(options.syncToFolder === undefined ? {} : { syncToFolder: options.syncToFolder }),
       activity: (query) => server.activity(query),
       report: (event) => void reportsKept.report(event),
+      noteFrom: (file) => noteFrom.get(file),
     },
   };
   /** Offline, a move by the server waits for the connection too. */
