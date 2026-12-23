@@ -3,7 +3,7 @@ import type { Day, Task, TaskStatus } from "@kushi/core/core/tasks/index.ts";
 import { TaskCheck } from "./task-check.tsx";
 import { TaskDate } from "./task-date.tsx";
 import { TaskMenu } from "./task-menu.tsx";
-import { TaskTitle } from "./task-title.tsx";
+import { TaskTitle, type TitleEditing } from "./task-title.tsx";
 
 /** Gives a task another status. */
 export type SetStatus = (task: Task, status: TaskStatus) => void;
@@ -14,6 +14,7 @@ export const TaskRow = (props: {
   readonly today: Day;
   /** Absent while tasks cannot be changed. */
   readonly onSetStatus: SetStatus | undefined;
+  readonly titles: TitleEditing;
   /** What the row says in place of the task's day. */
   readonly insteadOfDate?: ReactNode;
 }) => {
@@ -22,7 +23,7 @@ export const TaskRow = (props: {
   return (
     <li className="task-row" data-task-state={task.status}>
       <TaskCheck task={task} onSetStatus={onSetStatus} />
-      <TaskTitle title={task.title} />
+      <TaskTitle task={task} editable={onSetStatus !== undefined} titles={props.titles} />
       {props.insteadOfDate ?? <TaskDate task={task} today={today} />}
       {onSetStatus !== undefined && <TaskMenu task={task} onSetStatus={onSetStatus} />}
     </li>

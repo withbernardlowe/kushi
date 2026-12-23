@@ -10,9 +10,11 @@ import { useHeadingFocus } from "../shell/page-focus.ts";
 import { FinishedTasks } from "./finished-tasks.tsx";
 import { TaskInput } from "./task-input.tsx";
 import { type SetStatus, TaskRow } from "./task-row.tsx";
+import type { TitleEditing } from "./task-title.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
 import { TasksOffNotice } from "./tasks-off-notice.tsx";
 import { useTaskStatus } from "./use-task-status.ts";
+import { useTitleEditing } from "./use-title-editing.ts";
 import "../styles/tasks.css";
 
 /**
@@ -31,10 +33,11 @@ export const TaskPage = (props: {
     void store.read();
     return () => void store.flush();
   }, [store]);
-  const today = localDay(props.now());
   const { inPlace, setStatus } = useTaskStatus(store);
-  const groups = groupTasks(file, today, inPlace);
-  const row = { today, onSetStatus: off === undefined ? setStatus : undefined };
+  const { titles, listed } = useTitleEditing(store, { file, today: localDay(props.now()) });
+  const { today } = listed;
+  const groups = groupTasks(listed.file, today, inPlace);
+  const row = { today, titles, onSetStatus: off === undefined ? setStatus : undefined };
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
@@ -57,6 +60,7 @@ const TaskGroup = (props: {
   readonly tasks: readonly Task[];
   readonly today: Day;
   readonly onSetStatus: SetStatus | undefined;
+  readonly titles: TitleEditing;
 }) => {
   if (props.tasks.length === 0) return null;
   const open = openCount(props.tasks);
@@ -70,7 +74,13 @@ const TaskGroup = (props: {
       </header>
       <ul>
         {props.tasks.map((task) => (
-          <TaskRow key={task.id} task={task} today={props.today} onSetStatus={props.onSetStatus} />
+          <TaskRow
+            key={task.id}
+            task={task}
+            today={props.today}
+            onSetStatus={props.onSetStatus}
+            titles={props.titles}
+          />
         ))}
       </ul>
     </section>
