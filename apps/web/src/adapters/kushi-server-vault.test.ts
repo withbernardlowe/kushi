@@ -6,10 +6,19 @@ import {
   type Vault,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
-import { describeVaultContract, notePath } from "@kushi/core/core/vault/vault-contract.ts";
+import {
+  describeVaultContract,
+  notePath,
+  type VaultSeed,
+} from "@kushi/core/core/vault/vault-contract.ts";
 import { describeCapabilitiesContract } from "@kushi/core/sync/capabilities-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import {
+  createMemoryRecorder,
+  diagnosticId,
+  type EventTag,
+} from "@kushi/core/sync/diagnostics/index.ts";
 import { openForEditing, saveNote } from "@kushi/core/core/saving/index.ts";
 import {
   createMemoryServerVault,
@@ -37,6 +46,16 @@ describeCapabilitiesContract(async (seed) =>
     createMemoryServerVault({ files: seed.files, folders: seed.folders ?? [] }),
   ),
 );
+
+// The same vault, its requests told as part of an operation (`RemoteStatus.inOperation`).
+const inOperation = (seed: VaultSeed) => {
+  const server = createMemoryServerVault({ files: seed.files, folders: seed.folders ?? [] });
+  const { vault } = kushiServerAdapter(seed.name, server, { serverFor: () => ({ ...server }) });
+  const operation = diagnosticId("operation-1") ?? panic("not an ID");
+  return vault.remote.inOperation?.(operation) ?? panic("no inOperation");
+};
+describeVaultContract(async (seed) => inOperation(seed).vault);
+describeCapabilitiesContract(async (seed) => inOperation(seed));
 
 describe("watching a vault on a Kushi server", () => {
   test("tells of the paths another device changes, and not of what this device wrote", async () => {
@@ -1395,5 +1414,106 @@ describe("the thumbnail of an image (縮圖)", () => {
     expect(vault.remote.online()).toBe(false);
     expect(await thumbnail("a.png")).toMatchObject({ error: { _tag: "VaultAccessFailed" } });
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("what is recorded (診斷紀錄) of the connection and of sending what waited", () => {
+  /**
+   * A vault read once, then written and deleted in offline as `offline` says;
+   * `failing` has the server fail (503) on each write.
+   */
+  const offlineWith = async (
+    files: Record<string, string>,
+    offline: (vault: RemoteVault, trash: (raw: string) => Promise<unknown>) => Promise<unknown>,
+  ) => {
+    const memory = createMemoryServerVault({ files });
+    const state = { reachable: true, failing: false };
+    const reaching =
+      <A extends unknown[], T>(call: (...args: A) => Promise<T>) =>
+      async (...args: A) =>
+        state.reachable ? call(...args) : err(new ServerUnreachable("offline"));
+    const write = reaching(memory.write);
+    const server: ServerVault = {
+      ...memory,
+      list: reaching(memory.list),
+      changesSince: reaching(memory.changesSince),
+      read: reaching(memory.read),
+      deleteFile: reaching(memory.deleteFile),
+      write: async (...args) => (state.failing ? err(new ServerFailed(503)) : write(...args)),
+    };
+    const recorder = createMemoryRecorder();
+    const events = new EventTarget();
+    const { vault, capabilities } = kushiServerAdapter("筆記", server, { recorder, events });
+    await vault.listTree();
+    for (const path of Object.keys(files)) await vault.readNote(notePath(path));
+    state.reachable = false;
+    await offline(vault, async (raw) => {
+      const version = await vault.readVersion(notePath(raw));
+      if (version._tag === "Err") return panic(`${raw} has no version`, version.error);
+      return capabilities.trashFile?.(notePath(raw), version.value);
+    });
+    const reconnect = () => {
+      state.reachable = true;
+      events.dispatchEvent(new Event("online"));
+    };
+    const of = (tag: EventTag) => recorder.events.filter((event) => event._tag === tag);
+    return { vault, memory, state, reconnect, of };
+  };
+
+  test("a request that did not get through tells why the server was lost", async () => {
+    const { of } = await offlineWith({ "a.md": "一" }, (vault) => vault.listTree());
+    expect(of("ConnectionChanged")).toMatchObject([
+      { server: "unreachable", error: "ServerUnreachable", waiting: 0 },
+    ]);
+  });
+
+  test("a change the server fails on stops the list, told with why and where", async () => {
+    const { state, reconnect, of } = await offlineWith({ "a.md": "一" }, async (vault) => {
+      const read = await vault.readNote(notePath("a.md"));
+      if (read._tag === "Err") return panic("a.md is not readable");
+      return vault.writeNote(notePath("a.md"), "二", read.value.version);
+    });
+    state.failing = true;
+    reconnect();
+    await vi.waitFor(() => expect(of("PendingSent")).toHaveLength(1));
+    expect(of("PendingSent")).toMatchObject([
+      {
+        outcome: "stopped",
+        error: "ServerFailed",
+        status: 503,
+        waiting: 1,
+        sent: 0,
+        refused: 0,
+        left: 1,
+        stoppedAt: { kind: "file", path: "a.md" },
+      },
+    ]);
+    expect(of("ConnectionChanged").at(-1)).toMatchObject({
+      server: "unreachable",
+      error: "ServerFailed",
+      status: 503,
+      waiting: 1,
+    });
+  });
+
+  test("a deletion the server refused, as another device changed the file, is not counted as sent", async () => {
+    const { vault, memory, reconnect, of } = await offlineWith(
+      { "a.md": "一", "b.md": "二" },
+      async (_vault, trash) => {
+        await trash("a.md");
+        await trash("b.md");
+      },
+    );
+    const phone = memory.asDevice("phone");
+    const there = await phone.read(notePath("a.md"));
+    if (there._tag === "Err") return panic("a.md is not readable");
+    await phone.write(notePath("a.md"), encodeUtf8("手機"), there.value.version);
+    reconnect();
+    await vi.waitFor(() => expect(of("PendingSent")).toHaveLength(1));
+    expect(of("PendingSent")).toMatchObject([
+      { outcome: "sent", waiting: 2, sent: 1, refused: 1, left: 0 },
+    ]);
+    expect(vault.remote.pending()).toBe(0);
+    return undefined;
   });
 });

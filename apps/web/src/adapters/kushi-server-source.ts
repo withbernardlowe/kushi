@@ -502,8 +502,10 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     ...(options.lookEvery === undefined ? {} : { lookEvery: options.lookEvery }),
   });
 
-  const vaultOn = (server: string, vault: VaultSummary): SyncedAdapter =>
-    kushiServerAdapter(vault.name, openVault({ server, vault: vault.id, accessToken }), {
+  const vaultOn = (server: string, vault: VaultSummary): SyncedAdapter => {
+    const at = { server, vault: vault.id, accessToken };
+    return kushiServerAdapter(vault.name, openVault(at), {
+      serverFor: (operation) => openVault({ ...at, operation }),
       cache: cacheOf(server, vault),
       server,
       vaultId: vault.id,
@@ -514,6 +516,7 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
         ? {}
         : { syncToFolder: copies.syncToFolder(server, vault) }),
     });
+  };
 
   /**
    * `vault` on `server` as this device keeps it: from its folder on this

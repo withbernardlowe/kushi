@@ -60,7 +60,11 @@ pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 - `AppStarted` 的 `list` 和 `note` 同時進行，都從筆記庫打開時起算，不能相加。
 - 遠端模式離線時，`NoteSaved` 的 `saved` 只表示存進待送清單。送出的結果看 `PendingSent`，斷線和恢復看 `ConnectionChanged`。
 - 衝突副本是 `ConflictCopyMade`，和產生它的 `NoteSaved` 或 `PendingSent` 有相同的操作 ID。
-- 這些操作發出的請求各有自己的操作 ID，要用時間和裝置對照。
+- `status` 是伺服器失敗時的 HTTP 狀態碼（`ServerFailed`），用來分辨 500 和 503。
+- `NoteOpened` 的 `render` 包含建立編輯器和瀏覽器第一次排版、繪製。繪製完成之前就能打字，所以會比 `AppStarted` 的 `note` 多一點。分頁在背景時不會繪製，只算到能打字為止。
+- `PendingSent` 的 `refused` 是伺服器沒有接受、也不會再送的變更，例如離線時刪除的檔案已經被別的裝置改過。它不算在 `sent` 裡。
+- 直接讀寫伺服器時（沒有本機副本），打開筆記、存檔、改名、搬移、刪除、匯入和 `PendingSent` 發出的請求（`ClientRequest`、`ServerRequest`）和操作有相同的操作 ID。例外要用時間和裝置對照：打開筆記前先存檔的請求屬於那次 `NoteSaved`，操作前後重新列出檔案、刪除前檢查連結、讀取拖進來的檔案時的請求，各有自己的操作 ID。
+- 有本機副本時，這些操作讀寫的是電腦上的目錄，送到伺服器的請求屬於後面的 `Sync`。第一次同步完成前直接向伺服器讀寫的請求，各有自己的操作 ID。
 
 ### 同步
 

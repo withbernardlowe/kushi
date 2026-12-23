@@ -27,6 +27,7 @@ import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import { failureOf, fileAt, folderAt as folderPath } from "@kushi/core/sync/diagnostics/index.ts";
 import { CannotTakeName } from "../../adapters/local-copy-rename.ts";
 import { NotOnServer } from "../../adapters/local-copy.ts";
+import { adapterIn } from "../../adapters/remote-vault.ts";
 import { type Notices, useNotices } from "../notice/notices.ts";
 import {
   type LinkProgress,
@@ -193,7 +194,7 @@ export const useMoveEntry = (): ((
   onNotMoved?: (error: CreateFolderError | MoveError) => NotMovedSaid,
 ) => Promise<boolean>) => {
   const vault = useVault();
-  const { renameWithLinks } = useCapabilities();
+  const capabilities = useCapabilities();
   const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const recentNotes = useRecentNotes();
@@ -205,6 +206,8 @@ export const useMoveEntry = (): ((
   const current = notePathOf(raw);
   return async (from, to, onMoved, onNotMoved) => {
     const operation = recorder.start("EntryMoved");
+    const adapter = adapterIn({ vault, capabilities }, operation.id);
+    const { renameWithLinks } = adapter.capabilities;
     operation.step("save");
     await autosaves.flush();
     operation.step("move");
@@ -216,10 +219,10 @@ export const useMoveEntry = (): ((
     const result =
       renameWithLinks === undefined
         ? await moveRewritingLinks({
-            vault,
+            vault: adapter.vault,
             files,
             moves: paths,
-            move: () => move(vault),
+            move: () => move(adapter.vault),
             editorAt: openNotes.get,
             onProgress: (progress) => {
               // Reads come fast and many; rewrites, fewer and slower, each show.
