@@ -165,19 +165,32 @@ export const emulateTouchScreen = async (): Promise<void> => {
   });
 };
 
-/** A finger put down at `from`, moved to `to` in steps and lifted. Chromium only. */
-export const touchDrag = async (from: Point, to: Point): Promise<void> => {
+/** Sends one touch event with a finger at `point`, or none left. Chromium only. */
+const sendTouch = async (type: "touchStart" | "touchMove" | "touchEnd", point?: Point) => {
   // The tests run in an iframe; CDP counts from the page around it.
   const frame = window.frameElement?.getBoundingClientRect();
-  const at = (share: number) => ({
-    x: (frame?.x ?? 0) + from.x + (to.x - from.x) * share,
-    y: (frame?.y ?? 0) + from.y + (to.y - from.y) * share,
-  });
-  const send = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: Point[]) =>
-    cdp().send("Input.dispatchTouchEvent", { type, touchPoints });
-  await send("touchStart", [at(0)]);
-  for (const share of [0.1, 0.25, 0.5, 0.75, 1]) await send("touchMove", [at(share)]);
-  await send("touchEnd", []);
+  const touchPoints =
+    point === undefined ? [] : [{ x: (frame?.x ?? 0) + point.x, y: (frame?.y ?? 0) + point.y }];
+  await cdp().send("Input.dispatchTouchEvent", { type, touchPoints });
+};
+
+/** A finger put down at `from`, moved to `to` in steps and lifted. Chromium only. */
+export const touchDrag = async (from: Point, to: Point): Promise<void> => {
+  await sendTouch("touchStart", from);
+  for (const share of [0.1, 0.25, 0.5, 0.75, 1]) {
+    await sendTouch("touchMove", {
+      x: from.x + (to.x - from.x) * share,
+      y: from.y + (to.y - from.y) * share,
+    });
+  }
+  await sendTouch("touchEnd");
+};
+
+/** A finger put down at `point` and lifted, after `heldMs` when it rests there. Chromium only. */
+export const touchTap = async (point: Point, heldMs = 0): Promise<void> => {
+  await sendTouch("touchStart", point);
+  if (heldMs > 0) await new Promise((resolve) => setTimeout(resolve, heldMs));
+  await sendTouch("touchEnd");
 };
 
 /** A point in the window, as `getBoundingClientRect` counts. */

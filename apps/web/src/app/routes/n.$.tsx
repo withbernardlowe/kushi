@@ -43,6 +43,7 @@ import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
 import { NoteName, type NoteNameHandle } from "../vault/note-name.tsx";
+import { createLinkOpener } from "../vault/link-opener.ts";
 import { type Moves, useMoves } from "../vault/moves.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
@@ -251,11 +252,18 @@ const editAndSave = (
   /** Where the note's file is: where it was opened, until Kushi moves it (`OpenNote.movedTo`). */
   let path = openedAt;
   const opened = openForEditing(path, file);
+  const links = createLinkOpener({
+    files: linkFiles,
+    writer: () => path,
+    open: (to) => void openAfterComposing(to),
+    notices,
+  });
   // The editor reads the images the note embeds from the vault, by path.
   const editorOptions = {
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
     onUpFromTop: focusNoteName,
+    onOpenLink: links.open,
     typingArea,
     ...devEditorOptions,
   };
@@ -280,6 +288,19 @@ const editAndSave = (
   /** The editor's text when it went; until then the editor has it. */
   let closedWith: string | undefined;
   const textNow = () => closedWith ?? view.text();
+
+  /**
+   * Opens the note at `to`. Opening a link leaves the focus in the editor, so
+   * a composition may still be in progress; its text is only in the editor's
+   * once it ends, which losing the focus makes it do.
+   */
+  const openAfterComposing = async (to: NotePath) => {
+    if (view.composing()) {
+      view.element.blur();
+      await view.settled();
+    }
+    if (closedWith === undefined) open(to);
+  };
 
   /** Shows `text` in a new editor in place of the old one, keeping focus there and the caret's line. */
   const showInstead = (text: string) => {
@@ -507,6 +528,7 @@ const editAndSave = (
   return () => {
     removeOpenNote();
     stopChecking();
+    links.close();
     unsubscribe();
     hideInDev();
     closedWith = view.text();

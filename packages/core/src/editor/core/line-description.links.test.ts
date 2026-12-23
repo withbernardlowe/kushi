@@ -139,6 +139,7 @@ describe("internal links", () => {
       to: 8,
       text: { from: 4, to: 6 },
       destination: { from: 4, to: 6 },
+      target: "筆記",
       separators: [],
     };
     expect(describeLine("前面[[筆記]]後面")).toEqual({
