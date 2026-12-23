@@ -1,16 +1,12 @@
 import { useEffect } from "react";
-import {
-  type Day,
-  groupTasks,
-  localDay,
-  openCount,
-  type Task,
-} from "@kushi/core/core/tasks/index.ts";
+import type { Clock } from "@kushi/core/core/saving/index.ts";
+import { type Day, groupTasks, openCount, type Task } from "@kushi/core/core/tasks/index.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
 import { TaskInput } from "./task-input.tsx";
 import { TaskRow } from "./task-row.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
 import { TasksOffNotice } from "./tasks-off-notice.tsx";
+import { useToday } from "./use-today.ts";
 import "../styles/tasks.css";
 
 /**
@@ -18,8 +14,8 @@ import "../styles/tasks.css";
  * adds tasks, then 今天, 之後 and 沒排日期, each only while it has any.
  */
 export const TaskPage = (props: {
-  /** The time now, which says what today is. */
-  readonly now: () => Date;
+  /** Says what today is, and when the next day begins. */
+  readonly clock: Clock;
 }) => {
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const store = useTaskStore();
@@ -29,13 +25,13 @@ export const TaskPage = (props: {
     void store.read();
     return () => void store.flush();
   }, [store]);
-  const today = localDay(props.now());
+  const today = useToday(props.clock);
   const groups = groupTasks(file, today);
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
       {off === undefined ? (
-        <TaskInput onAdd={(title) => store.add(title, null)} />
+        <TaskInput today={today} onAdd={store.add} />
       ) : (
         <TasksOffNotice off={off} onRetry={() => void store.read()} />
       )}

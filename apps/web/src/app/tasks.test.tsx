@@ -202,8 +202,8 @@ test("tasks are in the group of their day, in order, each group with the number 
       "沒排日期",
       "2",
       [
-        ["找露營地點", ""],
-        ["整理舊照片", ""],
+        ["找露營地點", "排日期"],
+        ["整理舊照片", "排日期"],
       ],
     ],
   ]);
