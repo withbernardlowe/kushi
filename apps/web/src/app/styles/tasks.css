@@ -251,11 +251,46 @@
   background: var(--ink-meta);
 }
 
-.task-title {
+/* All of the row's height to click. Edited, it is a box of the same measures, so no line moves. */
+.task-title,
+.task-title-box {
   flex: 1;
   min-inline-size: 0;
+  box-sizing: border-box;
+  margin: calc(-1 * var(--task-row-padding)) calc(-1 * var(--space-1));
+  padding: var(--task-row-padding) var(--space-1);
+  border: none;
+  border-radius: var(--radius-item);
+  background: none;
+  font: inherit;
   font-size: var(--task-title-size);
+  color: inherit;
+  text-align: start;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+.task-title:is(button) {
+  cursor: text;
+}
+
+.task-title-box {
+  field-sizing: content;
+  align-self: flex-start;
+  overflow: hidden;
+  background: var(--paper-raised);
+  caret-color: var(--caret);
+  resize: none;
+
+  @media (pointer: coarse) {
+    /* Anything smaller, and an iPhone zooms the page in. */
+    font-size: 16px;
+  }
 }
 
 .task-row[data-task-state="done"] > .task-title {

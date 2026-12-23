@@ -8,12 +8,15 @@ import {
 } from "@kushi/core/core/tasks/index.ts";
 import { ChevronRightIcon } from "../icons.tsx";
 import { type SetStatus, TaskRow } from "./task-row.tsx";
+import type { TitleEditing } from "./task-title.tsx";
 
 /** 已完成, at the end of the task page: the done and cancelled tasks, closed until it is opened. */
 export const FinishedTasks = (props: {
   readonly tasks: readonly Task[];
   readonly today: Day;
   readonly onSetStatus: SetStatus | undefined;
+  readonly onDelete: (task: Task) => void;
+  readonly titles: TitleEditing;
 }) => {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -40,6 +43,8 @@ export const FinishedTasks = (props: {
               task={task}
               today={props.today}
               onSetStatus={props.onSetStatus}
+              onDelete={props.onDelete}
+              titles={props.titles}
               insteadOfDate={<FinishedDay task={task} today={props.today} />}
             />
           ))}

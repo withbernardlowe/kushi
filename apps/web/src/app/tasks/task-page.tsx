@@ -1,13 +1,17 @@
 import { useEffect } from "react";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { type Day, groupTasks, openCount, type Task } from "@kushi/core/core/tasks/index.ts";
+import { useNotices } from "../notice/notices.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
+import { deleteTask } from "./delete-task.ts";
 import { FinishedTasks } from "./finished-tasks.tsx";
 import { TaskInput } from "./task-input.tsx";
 import { type SetStatus, TaskRow } from "./task-row.tsx";
+import type { TitleEditing } from "./task-title.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
 import { TasksOffNotice } from "./tasks-off-notice.tsx";
 import { useTaskStatus } from "./use-task-status.ts";
+import { useTitleEditing } from "./use-title-editing.ts";
 import { useToday } from "./use-today.ts";
 import "../styles/tasks.css";
 
@@ -22,6 +26,7 @@ export const TaskPage = (props: {
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const store = useTaskStore();
   const { file, off } = useTasks();
+  const notices = useNotices();
   // Leaving the page does not wait for the autosave.
   useEffect(() => {
     void store.read();
@@ -29,8 +34,15 @@ export const TaskPage = (props: {
   }, [store]);
   const today = useToday(props.clock);
   const { inPlace, setStatus } = useTaskStatus(store);
-  const groups = groupTasks(file, today, inPlace);
-  const row = { today, onSetStatus: off === undefined ? setStatus : undefined };
+  const { titles, listed } = useTitleEditing(store, { file, today });
+  const groups = groupTasks(listed.file, listed.today, inPlace);
+  const onDelete = (task: Task) => deleteTask(store, notices, task);
+  const row = {
+    today: listed.today,
+    titles,
+    onDelete,
+    onSetStatus: off === undefined ? setStatus : undefined,
+  };
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
@@ -53,6 +65,8 @@ const TaskGroup = (props: {
   readonly tasks: readonly Task[];
   readonly today: Day;
   readonly onSetStatus: SetStatus | undefined;
+  readonly onDelete: (task: Task) => void;
+  readonly titles: TitleEditing;
 }) => {
   if (props.tasks.length === 0) return null;
   const open = openCount(props.tasks);
@@ -66,7 +80,14 @@ const TaskGroup = (props: {
       </header>
       <ul>
         {props.tasks.map((task) => (
-          <TaskRow key={task.id} task={task} today={props.today} onSetStatus={props.onSetStatus} />
+          <TaskRow
+            key={task.id}
+            task={task}
+            today={props.today}
+            onSetStatus={props.onSetStatus}
+            onDelete={props.onDelete}
+            titles={props.titles}
+          />
         ))}
       </ul>
     </section>

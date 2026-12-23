@@ -32,7 +32,17 @@ export const NoticeArea = (props: { readonly notices: Notices; readonly immersed
   return (
     <div role="status" aria-label="通知" className="notice-area">
       {shown.map((notice) => (
-        <div key={notice.key} className="notice" data-tone={notice.tone}>
+        <div
+          key={notice.key}
+          className="notice"
+          data-tone={notice.tone}
+          onMouseEnter={() => notices.use(notice.key, true)}
+          onMouseLeave={({ currentTarget }) =>
+            notices.use(notice.key, currentTarget.contains(document.activeElement))
+          }
+          onFocus={() => notices.use(notice.key, true)}
+          onBlur={({ currentTarget }) => notices.use(notice.key, currentTarget.matches(":hover"))}
+        >
           <NoticeIcon tone={notice.tone} />
           <p className="notice-text">
             {notice.note !== undefined && (
