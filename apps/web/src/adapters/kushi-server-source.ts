@@ -24,6 +24,7 @@ import {
   checkApiVersion,
   type ServerVault,
   type VaultAdapter,
+  createSyncLog,
 } from "@kushi/core/sync/index.ts";
 import type { DiagnosticId } from "@kushi/core/sync/diagnostics/index.ts";
 import { type Diagnostics, noDiagnostics } from "./diagnostics.ts";
@@ -64,13 +65,15 @@ export type SettingStore = {
 
 /**
  * Opens a vault on a server over the protocol. With `operation`, the ID of an
- * operation of the Diagnostic Log, every request it makes is part of that one.
+ * operation of the Diagnostic Log, every request it makes is part of that one;
+ * `inSync` when that is a sync, which tells of the files it sends and fetches.
  */
 export type OpenServerVault = (options: {
   readonly server: string;
   readonly vault: string;
   readonly accessToken: () => Promise<string>;
   readonly operation?: DiagnosticId | undefined;
+  readonly inSync?: boolean;
 }) => ServerVault;
 
 export type KushiServerOptions = {
@@ -396,12 +399,13 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
   const serverFetch = diagnostics.fetch(options.fetch);
   const openVault: OpenServerVault =
     options.openVault ??
-    (({ operation, ...at }) =>
+    (({ operation, inSync, ...at }) =>
       createHttpServerVault({
         ...at,
         fetch: diagnostics.fetch(options.fetch, {
           place: { server: at.server, vault: at.vault },
           operation,
+          inSync,
         }),
         openSocket: standardSockets(WebSocket),
         hash: sha256Hex,
@@ -477,7 +481,22 @@ export const withKushiServer = (local: VaultSource, options: KushiServerOptions)
     settings: options.settings,
     localCopies: options.localCopies ?? indexedDbLocalCopyMemory(),
     showDirectoryPicker: options.picker?.showDirectoryPicker,
-    serverVault: (server, vault) => openVault({ server, vault: vault.id, accessToken }),
+    serverVault: (server, vault, sync) =>
+      openVault({
+        server,
+        vault: vault.id,
+        accessToken,
+        ...(sync === undefined ? {} : { operation: sync, inSync: true }),
+      }),
+    syncLog: (server, vault) =>
+      createSyncLog({
+        recorder: diagnostics.recorderFor({ server, vault: vault.id }),
+        elapsed: () => performance.now(),
+        after: (ms, run) => {
+          const timer = setTimeout(run, ms);
+          return () => clearTimeout(timer);
+        },
+      }),
     fromServer: (server, vault) => vaultOn(server, vault),
     ...(options.syncDelay === undefined ? {} : { syncDelay: options.syncDelay }),
     ...(options.lookEvery === undefined ? {} : { lookEvery: options.lookEvery }),

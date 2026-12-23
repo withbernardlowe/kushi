@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { MARKER_WORDS_MOST, type MarkerCode } from "@kushi/core/sync/diagnostics/index.ts";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
@@ -20,25 +20,29 @@ type MarkProblemDialogProps = {
  * opens as it mounts; unmount it once it closes.
  */
 export const MarkProblemDialog = (props: MarkProblemDialogProps) => {
+  const { dialog } = useModalDialog();
   const [code, setCode] = useState<MarkerCode | undefined>(undefined);
+  const close = () => dialog.current?.close();
   return (
-    <ProblemDialog title={code === undefined ? "標記問題" : "已標記"} onClose={props.onClose}>
-      {(close) =>
-        code === undefined ? (
-          <WhatHappened
-            explanation="這句話會原樣送出。筆記內容和檔名不會。"
-            action="標記"
-            onSubmit={(words) => setCode(props.onMark(words))}
-            onCancel={close}
-          />
-        ) : (
-          <Marked code={code} onClose={close}>
-            {props.offline
-              ? "現在離線，連上之後會自動送出，送到之後 agent 才查得到。"
-              : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
-          </Marked>
-        )
-      }
+    <ProblemDialog
+      ref={dialog}
+      title={code === undefined ? "標記問題" : "已標記"}
+      onClose={props.onClose}
+    >
+      {code === undefined ? (
+        <WhatHappened
+          explanation="這句話會原樣送出。筆記內容和檔名不會。"
+          action="標記"
+          onSubmit={(words) => setCode(props.onMark(words))}
+          onCancel={close}
+        />
+      ) : (
+        <Marked code={code} onClose={close}>
+          {props.offline
+            ? "現在離線，連上之後會自動送出，送到之後 agent 才查得到。"
+            : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
+        </Marked>
+      )}
     </ProblemDialog>
   );
 };
@@ -52,9 +56,11 @@ export const MarkProblemInFileDialog = (props: {
   /** The person asked for the file, with what they wrote. */
   readonly onDownload: (words: string) => void;
   readonly onClose: () => void;
-}) => (
-  <ProblemDialog title="標記問題" onClose={props.onClose}>
-    {(close) => (
+}) => {
+  const { dialog } = useModalDialog();
+  const close = () => dialog.current?.close();
+  return (
+    <ProblemDialog ref={dialog} title="標記問題" onClose={props.onClose}>
       <WhatHappened
         explanation="這個筆記庫只在這台電腦上，所以不會送出，改成下載一個診斷檔。裡面有這句話，沒有筆記內容和檔名。"
         action="下載診斷檔"
@@ -64,20 +70,20 @@ export const MarkProblemInFileDialog = (props: {
         }}
         onCancel={close}
       />
-    )}
-  </ProblemDialog>
-);
+    </ProblemDialog>
+  );
+};
 
 const ProblemDialog = (props: {
+  readonly ref: RefObject<HTMLDialogElement | null>;
   readonly title: string;
-  readonly children: (close: () => void) => ReactNode;
+  readonly children: ReactNode;
   readonly onClose: () => void;
 }) => {
-  const { dialog } = useModalDialog();
   const title = useId();
   return (
     <dialog
-      ref={dialog}
+      ref={props.ref}
       className="dialog mark-problem-dialog"
       aria-labelledby={title}
       closedby="any"
@@ -86,7 +92,7 @@ const ProblemDialog = (props: {
       <h1 id={title} className="dialog-title">
         {props.title}
       </h1>
-      {props.children(() => dialog.current?.close())}
+      {props.children}
     </dialog>
   );
 };

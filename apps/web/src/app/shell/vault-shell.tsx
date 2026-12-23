@@ -236,12 +236,12 @@ export const VaultShell = (props: {
   const applyChosen = useEffectEvent((access: OfflineAccess) => applyOfflineAccess(access));
   /** Marks a problem in local mode: in a file for the person to hand on, as nothing may be sent. */
   const downloadDiagnostics = async (words: string) => {
-    const file = await diagnostics.markInFile(words);
-    downloadFile(file);
+    const saved = await diagnostics.markInFile(words);
+    downloadFile(saved);
     notices.show({
       key: "diagnostic-file",
       tone: "info",
-      text: `已下載診斷檔「${file.name}」。`,
+      text: `已下載診斷檔「${saved.name}」。`,
     });
   };
   const ready = remote !== undefined;

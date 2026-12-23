@@ -51,6 +51,7 @@ import type {
   Written,
 } from "./protocol.ts";
 import { sendReports } from "./reports.ts";
+import { noSyncRun, type SyncRun } from "./sync-log.ts";
 import { noSentChanges, notingSent, type SentChanges } from "./sent-changes.ts";
 
 /** Why the single-file sync leaves a file to the full sync. */
@@ -122,6 +123,8 @@ export type SyncFilesOptions = {
   readonly limits?: SizeLimits;
   /** Where to note what this sends, for the next full sync, until the state is kept. */
   readonly sent?: SentChanges;
+  /** Told how the sync goes, for the Diagnostic Log. The caller started it, and ends it. */
+  readonly run?: SyncRun;
 };
 
 /** What a single-file sync did, whether it got through every path or not. */
@@ -325,9 +328,11 @@ export const withReportsSent = async (
  * at the first the server does not take, or that fails. The state's cursor stays: the changes after it, those made here
  * too, are told again to whoever follows from it, and known by content.
  */
-export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced> => {
-  const { local } = options;
-  const remote = notingSent(options.remote, options.sent ?? noSentChanges());
+export const syncFiles = async (given: SyncFilesOptions): Promise<FilesSynced> => {
+  const { run = noSyncRun } = given;
+  const local = run.folder(given.local);
+  const options: SyncFilesOptions = { ...given, local };
+  const remote = notingSent(run.server(options.remote), options.sent ?? noSentChanges());
   let state = options.state;
   const sent: ServerFile[] = [];
   const deleted: NotePath[] = [];
@@ -345,6 +350,7 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
     sent.push({ path: spelled, version: written.version, hash: written.hash });
   };
 
+  run.step("compare");
   if (state.cursor === undefined) return ended(err(new NeedsFullSync("neverSynced")));
   const [copy] = Object.keys(state.unsentConflictCopies);
   if (copy !== undefined) return ended(err(new NeedsFullSync("unsentConflictCopy", copy)));
@@ -352,6 +358,7 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
   if (rules._tag === "Err") return ended(rules);
 
   const paths = [...new Set(options.paths.map(nfc))].flatMap((raw) => toPath(raw) ?? []);
+  run.found(paths.length);
   // One file alone is looked at once, below.
   if (paths.length > 1) {
     const certain = await allCertain(options, rules.value, paths);
@@ -359,9 +366,11 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
   }
 
   for (const path of paths) {
+    run.step("compare");
     const decided = await decide(options, state, rules.value, path);
     if (decided._tag === "Err") return ended(decided);
     const change = decided.value;
+    run.step("transfer");
     switch (change._tag) {
       case "Nothing":
         break;
@@ -390,8 +399,10 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
         return unreachable(change);
     }
     settled.push(path);
+    run.fileDone();
   }
 
+  run.step("reports");
   state = await withReportsSent(remote, state);
   return ended(ok(undefined));
 };

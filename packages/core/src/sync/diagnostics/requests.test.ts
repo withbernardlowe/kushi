@@ -110,3 +110,47 @@ test("what is not the API is sent as it is: it answers no preflight, or holds a 
   expect(asked.map((each) => each.init)).toEqual([init, init]);
   expect(recorder.events).toEqual([]);
 });
+
+test("the requests of a sync for a file are recorded only when they failed or took long; the rest always", async () => {
+  let status = 200;
+  let took = 10;
+  let now = 0;
+  const recorder = createMemoryRecorder({ clock: { now: () => 0, elapsed: () => now } });
+  const asked: HttpInit[] = [];
+  const fetch: Fetch = async (_url, init) => {
+    asked.push(init);
+    now += took;
+    return {
+      status,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(0),
+      json: async () => ({}),
+    };
+  };
+  const syncing = recordingFetch(fetch, {
+    recorder,
+    newId,
+    operation: diagnosticId("sync-1"),
+    fileWithin: { ms: 5_000, elapsed: () => now },
+  });
+  const file = `${SERVER}/api/vaults/v1/files?path=a.md`;
+  const init: HttpInit = { method: "GET", headers: {} };
+
+  await syncing(file, init);
+  expect(recorder.events).toEqual([]);
+  // The server logs it all the same, as part of the sync.
+  expect(asked[0]?.headers).toMatchObject({ [OPERATION_HEADER]: "sync-1" });
+
+  await syncing(`${SERVER}/api/vaults/v1/list`, init);
+  took = 6_000;
+  await syncing(file, init);
+  took = 10;
+  status = 502;
+  await syncing(file, init);
+
+  expect(recorder.events).toMatchObject([
+    { route: "list", status: 200 },
+    { route: "files", status: 200, durationMs: 6_000 },
+    { route: "files", status: 502 },
+  ]);
+});

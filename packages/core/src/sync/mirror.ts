@@ -29,6 +29,7 @@ import {
   type ReportState,
   sendReports,
 } from "./reports.ts";
+import { noSyncRun, type SyncRun } from "./sync-log.ts";
 import { forgetSent, noSentChanges, notingSent, type SentChanges } from "./sent-changes.ts";
 import {
   type ContentHash,
@@ -175,6 +176,8 @@ export type MirrorOptions = {
    * (`settleSent`).
    */
   readonly sent?: SentChanges;
+  /** Told how the sync goes, for the Diagnostic Log. The caller started it, and ends it. */
+  readonly run?: SyncRun;
 };
 
 /** What stops a sync: the server or the local folder cannot be used at all. */
@@ -284,15 +287,20 @@ const loadRules = async (
 export const syncMirror = async (
   options: MirrorOptions,
 ): AsyncResult<MirrorReport, MirrorError> => {
-  const { local, now } = options;
+  const { now, run = noSyncRun } = options;
+  const local = run.folder(options.local);
+  const server = run.server(options.remote);
   const unkept = options.sent ?? noSentChanges();
-  const remote = notingSent(options.remote, unkept);
+  const remote = notingSent(server, unkept);
   const limits = options.limits ?? SIZE_LIMITS;
 
+  run.step("listServer");
   const listing = await remote.list();
   if (listing._tag === "Err") return listing;
+  run.step("listFolder");
   const localListing = await local.list();
   if (localListing._tag === "Err") return localListing;
+  run.step("compare");
 
   // Every remote path in NFC, keeping the server's own spelling to send back.
   const remoteFiles = new Map<string, ServerFile>();
@@ -349,10 +357,12 @@ export const syncMirror = async (
   };
   const skip = (path: string, reason: SkipReason, detail?: string) => {
     skipped.push(detail === undefined ? { path, reason } : { path, reason, detail });
+    run.left(path, reason);
     keepBase(path);
   };
   const leaveUnsynced = (path: string, reason: UnsyncedReason) => {
     unsynced.push({ path, reason });
+    run.left(path, reason._tag);
     keepBase(path);
   };
 
@@ -462,6 +472,7 @@ export const syncMirror = async (
       // Ok or not, the copy is local; the next sync sends it, marked, if it did not get there.
       if (keptRemotely._tag === "Ok") nextFiles.set(copy, keptRemotely.value.hash);
       conflictCopies.push(copy);
+      run.conflictCopy();
       const fetched = yield* await download(path, remoteFile, hash);
       if (fetched === "localChanged") skip(path, "changedDuringSync");
     });
@@ -535,6 +546,7 @@ export const syncMirror = async (
   const byDepth = (a: string, b: string) =>
     a.split("/").length - b.split("/").length || byPath(a, b);
 
+  run.step("move");
   for (const from of [...baseFolders].toSorted(byDepth)) {
     const to = folderRenamedTo(from, localSide, remoteSide);
     const remoteFolder = remoteFolders.get(from);
@@ -612,6 +624,7 @@ export const syncMirror = async (
     movedOnServer.push({ from, to });
   }
 
+  run.step("compare");
   const allFiles = new Set([...localFiles.keys(), ...remoteFiles.keys(), ...baseFiles.keys()]);
   /**
    * Whether the file at `raw` differs between the two sides, and is synced:
@@ -623,6 +636,7 @@ export const syncMirror = async (
     !excluded(raw, "file");
   const total = [...allFiles].filter(differs).length;
   let done = 0;
+  run.found(total, allFiles.size);
   options.onProgress?.(done, total);
   const DONE = ok(undefined);
 
@@ -697,15 +711,20 @@ export const syncMirror = async (
     return resolveConflict(path, remoteFile);
   };
 
+  run.step("transfer");
   for (const raw of [...allFiles].toSorted(byPath)) {
-    if (differs(raw)) {
+    const counted = differs(raw);
+    if (counted) {
       if (done > 0) options.onProgress?.(done, total);
       done += 1;
     }
     const path = toPath(raw);
     if (path === undefined || excluded(raw, "file")) continue;
     const synced = await syncFile(raw, path);
-    if (synced._tag === "Ok") continue;
+    if (synced._tag === "Ok") {
+      if (counted) run.fileDone();
+      continue;
+    }
     // The server failed on this file alone: the others go on, it is tried again later.
     if (synced.error._tag !== "ServerFailed") return synced;
     leaveUnsynced(raw, { _tag: "ServerFailed", status: synced.error.status });
@@ -713,7 +732,15 @@ export const syncMirror = async (
 
   if (total > 0) options.onProgress?.(total, total);
 
-  const folders = await syncFolders(options, excluded, skipped);
+  run.step("folders");
+  const folders = await syncFolders(
+    { local, remote: server, base: options.base },
+    excluded,
+    (folder) => {
+      skipped.push(folder);
+      run.left(folder.path, folder.reason, "folder");
+    },
+  );
   if (folders._tag === "Err") return folders;
 
   // From the list as it is after the sync, so what it uploaded has its time too.
@@ -744,6 +771,7 @@ export const syncMirror = async (
     now().getTime(),
     options.folderName,
   );
+  run.step("reports");
   const unsent = await sendReports(remote, reports.unsent);
 
   return ok({
@@ -834,9 +862,9 @@ const reportsAfter = (
  * server's list it worked from, taken once the files were synced.
  */
 const syncFolders = async (
-  options: MirrorOptions,
+  options: Pick<MirrorOptions, "local" | "remote" | "base">,
   excluded: (path: string, kind: "file" | "folder") => boolean,
-  skipped: SkippedPath[],
+  skip: (folder: SkippedPath) => void,
 ): AsyncResult<
   { readonly folders: string[]; readonly listed: readonly ListEntry[] },
   MirrorError
@@ -885,7 +913,7 @@ const syncFolders = async (
         const made = soft(await local.createFolder(path));
         if (made._tag === "Err") return made;
         if (made.value._tag === "Err")
-          skipped.push({ path: raw, reason: "cannotHold", detail: made.value.error.reason });
+          skip({ path: raw, reason: "cannotHold", detail: made.value.error.reason });
         else result.push(raw);
       }
     }
