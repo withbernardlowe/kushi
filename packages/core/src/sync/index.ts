@@ -51,6 +51,7 @@ export { MAX_MATCHES_PER_NOTE, MAX_SEARCH_HITS, type SearchMatch, searchNotes } 
 export { serverCapabilities } from "./server-capabilities.ts";
 export {
   conflictCopyPath,
+  isConflictCopyPath,
   EMPTY_MIRROR_BASE,
   type KnownFiles,
   type MirrorBase,

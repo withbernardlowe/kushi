@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { panic } from "../../lib/result/index.ts";
 import {
   addTask,
   changeTask,
@@ -7,6 +8,7 @@ import {
   reapplyTasks,
   type TasksFile,
 } from "./task.ts";
+import { parseTasksFile, writeTasksFile } from "./tasks-file.ts";
 
 const at = (time: string) => new Date(`2026-12-23T${time}:00.000Z`);
 const hotel = (): TasksFile =>
@@ -74,6 +76,26 @@ describe("changing a task", () => {
       changes: [{ id: "c-1" }, { id: "c-0", at: "2026-12-23T09:00:00.001Z" }],
     });
   });
+
+  test.each(["9999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999-12:00"])(
+    "after a change at %s, the last a file can hold, the file still reads, and the edit counts",
+    (last) => {
+      const text = writeTasksFile(hotel()).replace("2026-12-23T09:00:00.000Z", last);
+      expect(text).toContain(last);
+      const edit = (from: string, title: string) => {
+        const parsed = parseTasksFile(from);
+        if (parsed._tag === "Err") return panic("does not read", parsed.error);
+        // The ID sorts before the one the task has.
+        const stamp = { at: at("10:00"), changeId: `a-${title}` };
+        return writeTasksFile(changeTask(parsed.value, "t-1", { title }, stamp));
+      };
+      const parsed = parseTasksFile(edit(edit(text, "訂民宿"), "訂青年旅館"));
+      expect(parsed._tag === "Ok" && parsed.value.tasks[0]).toMatchObject({
+        title: "訂青年旅館",
+        changes: [{}, {}, {}],
+      });
+    },
+  );
 
   test("deleting and bringing back are changes too", () => {
     const deleted = changeTask(

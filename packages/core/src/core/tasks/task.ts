@@ -109,6 +109,25 @@ const differenceFrom = (task: Task, { title, status, day, deleted }: TaskEdit): 
   ...(deleted === undefined || deleted === task.deleted ? {} : { deleted }),
 });
 
+/** The last time a tasks file can hold: a year has four digits there. */
+const LAST_TIME = Date.parse("9999-12-31T23:59:59.999Z");
+
+/**
+ * The time and ID that make a change the last one, after `last` (see
+ * `compareChanges`): made at `at`, or just after `last` when the clock is
+ * behind, or, when no later time can be written, at the same one with an ID
+ * that sorts after.
+ */
+const stampAfter = (last: TaskChange, { at, changeId }: ChangeStamp) => {
+  const next = Date.parse(last.at) + 1;
+  return next > LAST_TIME
+    ? { id: `${last.id}${changeId}`, at: last.at }
+    : {
+        id: changeId,
+        at: new Date(Math.max(Math.min(at.getTime(), LAST_TIME), next)).toISOString(),
+      };
+};
+
 /**
  * `file` with the task `id` edited: the one way to change a title, a
  * status or a day, to delete a task and to bring it back. It adds one
@@ -119,15 +138,14 @@ export const changeTask = (
   file: TasksFile,
   id: string,
   edit: TaskEdit,
-  { at, changeId }: ChangeStamp,
+  stamp: ChangeStamp,
 ): TasksFile => {
   const task = file.tasks.find((one) => one.id === id);
   if (task === undefined) return file;
   const set = differenceFrom(task, edit);
   if (Object.keys(set).length === 0) return file;
   const last = task.changes.at(-1) ?? panic("a task has no changes");
-  const time = new Date(Math.max(at.getTime(), Date.parse(last.at) + 1));
-  const change = { id: changeId, at: time.toISOString(), set, unknown: {}, unknownInSet: {} };
+  const change = { ...stampAfter(last, stamp), set, unknown: {}, unknownInSet: {} };
   const changed = withChanges(task, [change]);
   return { ...file, tasks: file.tasks.map((one) => (one === task ? changed : one)) };
 };
