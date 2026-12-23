@@ -68,6 +68,26 @@ const charRect = (view: EditorView, line: number, column: number): DOMRect => {
 const charTop = (view: EditorView, line: number, column: number): number =>
   Math.round(charRect(view, line, column).top);
 
+/** How tall one row of `line`'s text is. */
+const rowHeight = (view: EditorView, line: number): number =>
+  Number.parseFloat(getComputedStyle(lineAt(view, line)).lineHeight);
+
+/**
+ * Where the first row of `line`'s plain text starts and its last one ends:
+ * glyphs are centred in their row, within a pixel, as the glyph box is not
+ * quite the font's ascent and descent.
+ */
+const rowsOf = (view: EditorView, line: number): { top: number; bottom: number } => {
+  const text =
+    Array.from(lineAt(view, line).childNodes).findLast((node) => node instanceof Text) ??
+    panic(`line ${line} has no text`);
+  const length = lineAt(view, line).textContent?.length ?? 0;
+  const first = charRect(view, line, length - text.length);
+  const last = charRect(view, line, length - 1);
+  const leading = (rowHeight(view, line) - first.height) / 2;
+  return { top: first.top - leading, bottom: last.bottom + leading };
+};
+
 /** Whether a heading shows its raw `#`s, its hanging level marker, or neither. */
 const showsSource = (view: EditorView, line: number) => {
   const mark = markOf(view, line);
@@ -110,64 +130,65 @@ describe("headings", () => {
     expect(getComputedStyle(lineAt(view, 0)).fontSize).toBe("16px");
   });
 
-  test("H3 is muted and H4 to H6 fainter, all four in spaced capitals; H1 and H2 keep ink and their case", () => {
+  test("H1 to H3 keep ink and their letter spacing; H4 to H6 are fainter and spaced; H3 to H6 show capitals", () => {
     const view = mount("# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\nBody");
     const style = (line: number) => getComputedStyle(lineAt(view, line));
     const INK = "rgb(54, 52, 49)";
-    const INK_MUTED = "rgb(117, 115, 112)";
     const INK_META = "rgb(146, 144, 141)";
     expect([0, 1, 2, 3, 4, 5, 6].map((line) => style(line).color)).toEqual([
       INK,
       INK,
-      INK_MUTED,
+      INK,
       INK_META,
       INK_META,
       INK_META,
       INK,
     ]);
-    for (const line of [0, 1, 6]) {
-      expect(style(line).textTransform).toBe("none");
-      expect(style(line).letterSpacing).toBe("normal");
-    }
+    for (const line of [0, 1, 6]) expect(style(line).textTransform).toBe("none");
+    for (const line of [0, 1, 2, 6]) expect(style(line).letterSpacing).toBe("normal");
     for (const line of [2, 3, 4, 5]) {
       expect(style(line).textTransform).toBe("uppercase");
-      // 0.06em of the 16px body.
-      expect(Number.parseFloat(style(line).letterSpacing)).toBeCloseTo(0.96, 2);
       expect(style(line).fontSize).toBe("16px");
       expect(style(line).fontWeight).toBe("700");
+    }
+    // 0.06em of the 16px body.
+    for (const line of [3, 4, 5]) {
+      expect(Number.parseFloat(style(line).letterSpacing)).toBeCloseTo(0.96, 2);
     }
     // The file keeps the case it was written in.
     expect(view.text()).toBe("# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\nBody");
   });
 
-  test.each([1, 2, 3, 6])(
-    "an H%i has space-2 above and below its text, and its ## and level marker sit on its first line",
-    async (level) => {
+  test.each([
+    { level: 1, above: 28 },
+    { level: 2, above: 20 },
+    { level: 3, above: 12 },
+    { level: 6, above: 12 },
+  ])(
+    "the ## and level marker of a wrapped H$level sit on its first row, $above px below the line before",
+    async ({ level, above }) => {
       // Narrow enough for the heading to wrap.
       await page.viewport(414, 896);
-      const hashes = "#".repeat(level);
-      const view = mount(
-        `正文\n${hashes} 標題寫得很長很長，長到一行放不下，要換到第二行才寫得完，再多寫幾個字。\n正文`,
-      );
-      const line = lineAt(view, 1).getBoundingClientRect();
-      const lineHeight = Number.parseFloat(getComputedStyle(lineAt(view, 1)).lineHeight);
-      const glyphs = charRect(view, 1, level + 1);
-      // The first row's line box starts half its leading above the glyphs,
-      // within a pixel: the glyph box is not quite the font's ascent and descent.
-      const firstRowTop = glyphs.top - (lineHeight - glyphs.height) / 2;
-      expect(Math.abs(firstRowTop - line.top - 8)).toBeLessThan(1);
-      const length = view.state().note.lines[1]?.text.length ?? 0;
-      const rows = Math.round((charRect(view, 1, length - 1).top - glyphs.top) / lineHeight) + 1;
-      expect(rows).toBeGreaterThanOrEqual(2);
-      expect(line.height).toBeCloseTo(rows * lineHeight + 16, 0);
-      expect(lineAt(view, 0).getBoundingClientRect().bottom).toBeCloseTo(line.top, 0);
-      expect(lineAt(view, 2).getBoundingClientRect().top).toBeCloseTo(line.bottom, 0);
-      await placeCaret(view, 1, level + 3);
-      expect(showsSource(view, 1)).toEqual(MARKER);
-      expect(markOf(view, 1).getBoundingClientRect().top).toBeCloseTo(line.top + 8, 0);
-      await placeCaret(view, 1, 0);
-      expect(showsSource(view, 1)).toEqual(SOURCE);
-      expect(markOf(view, 1).getBoundingClientRect().top).toBeCloseTo(line.top + 8, 0);
+      const heading = `${"#".repeat(level)} 標題寫得很長很長，長到一行放不下，要換到第二行才寫得完，再多寫幾個字。`;
+      const view = mount(`${heading}\n正文\n${heading}\n正文`);
+      // The note's first line leaves no room above.
+      for (const [index, gap] of [
+        [0, 0],
+        [2, above],
+      ] as const) {
+        const line = lineAt(view, index).getBoundingClientRect();
+        const rows = rowsOf(view, index);
+        expect(rows.bottom - rows.top).toBeGreaterThan(rowHeight(view, index) * 1.5);
+        await placeCaret(view, index, level + 3);
+        expect(showsSource(view, index)).toEqual(MARKER);
+        expect(markOf(view, index).getBoundingClientRect().top).toBeCloseTo(line.top + gap, 0);
+        await placeCaret(view, index, 0);
+        expect(showsSource(view, index)).toEqual(SOURCE);
+        const mark = markOf(view, index).getBoundingClientRect();
+        expect(mark.top).toBeCloseTo(line.top + gap, 0);
+        expect(mark.height).toBeCloseTo(rowHeight(view, index), 0);
+        expect(Math.abs(mark.top - rows.top)).toBeLessThan(1);
+      }
     },
   );
 
@@ -217,6 +238,85 @@ describe("headings", () => {
     await view.settled();
     expect(view.state().selection.focus.line).toBe(1);
     expect(showsSource(view, 0)).toEqual({ source: false, marker: false });
+  });
+});
+
+describe("a heading is far from the text before it and close to its own", () => {
+  const LEVELS = [
+    { level: 1, above: 28 },
+    { level: 2, above: 20 },
+    { level: 3, above: 12 },
+    { level: 4, above: 12 },
+    { level: 5, above: 12 },
+    { level: 6, above: 12 },
+  ];
+
+  /** From the last row of `line`'s text to the first row of `next`'s. */
+  const gapBetween = (view: EditorView, line: number, next: number) =>
+    rowsOf(view, next).top - rowsOf(view, line).bottom;
+
+  /** How far `actual` is from `expected`; within 1 is as near as glyph boxes, rounded to a pixel, tell. */
+  const off = (actual: number, expected: number) => Math.abs(actual - expected);
+
+  test.each(LEVELS)(
+    "with no blank lines around it, an H$level is $above px below and 4px above the text",
+    ({ level, above }) => {
+      const view = mount(`上一段\n${"#".repeat(level)} 標題\n內文`);
+      expect(off(gapBetween(view, 0, 1), above)).toBeLessThan(1);
+      expect(off(gapBetween(view, 1, 2), 4)).toBeLessThan(1);
+    },
+  );
+
+  test.each(LEVELS)(
+    "with blank lines around it, an H$level has their 16px on top of its own room",
+    ({ level, above }) => {
+      const view = mount(`上一段\n\n${"#".repeat(level)} 標題\n\n內文`);
+      expect(off(gapBetween(view, 0, 2), above + 16)).toBeLessThan(1);
+      expect(off(gapBetween(view, 2, 4), 20)).toBeLessThan(1);
+    },
+  );
+
+  test("a heading right under another keeps both headings' room", () => {
+    const view = mount("上一段\n# 一\n## 二\n### 三\n內文");
+    expect(off(gapBetween(view, 1, 2), 4 + 20)).toBeLessThan(1);
+    expect(off(gapBetween(view, 2, 3), 4 + 12)).toBeLessThan(1);
+  });
+
+  test.each([1, 2, 3])("an H%i on the note's first line leaves no room above it", (level) => {
+    const view = mount(`${"#".repeat(level)} 標題\n內文\n${"#".repeat(level)} 標題`);
+    expect(off(rowsOf(view, 0).top - view.element.getBoundingClientRect().top, 0)).toBeLessThan(1);
+    expect(off(gapBetween(view, 0, 1), 4)).toBeLessThan(1);
+  });
+
+  test("a heading gains its room when a line goes in above it, and loses it once first again", async () => {
+    const view = mount("## 標題\n內文");
+    const top = () => rowsOf(view, view.state().note.lines.length - 2).top;
+    const first = top();
+    await placeCaret(view, 0, 0);
+    await userEvent.keyboard("{Enter}");
+    await view.settled();
+    expect(view.text()).toBe("\n## 標題\n內文");
+    expect(off(top() - first, 16 + 20)).toBeLessThan(1);
+    await userEvent.keyboard("{Backspace}");
+    await view.settled();
+    expect(view.text()).toBe("## 標題\n內文");
+    expect(off(top() - first, 0)).toBeLessThan(1);
+  });
+
+  test("a blank line put before or after a heading moves the text below by that line only", async () => {
+    const view = mount("上一段\n## 標題\n內文");
+    const last = () => rowsOf(view, view.state().note.lines.length - 1).top;
+    const before = last();
+    await placeCaret(view, 0, 3);
+    await userEvent.keyboard("{Enter}");
+    await view.settled();
+    expect(view.text()).toBe("上一段\n\n## 標題\n內文");
+    expect(off(last() - before, 16)).toBeLessThan(1);
+    await placeCaret(view, 2, 5);
+    await userEvent.keyboard("{Enter}");
+    await view.settled();
+    expect(view.text()).toBe("上一段\n\n## 標題\n\n內文");
+    expect(off(last() - before, 32)).toBeLessThan(1);
   });
 });
 
