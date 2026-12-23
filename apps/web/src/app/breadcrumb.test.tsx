@@ -372,7 +372,7 @@ describe("the breadcrumb", () => {
   });
 
   test("too long, is cut with …, the whole path in its title; tabbing to a folder cut off shows it", async () => {
-    await page.viewport(700, 600);
+    await page.viewport(740, 600);
     const deep = `${Array.from({ length: 12 }, (_, index) => `很深的目錄 ${index + 1}`).join("/")}/筆記.md`;
     await openVaultOf([deep], `/n/${deep}`);
     await expect.element(segment("很深的目錄 1")).toBeVisible();
@@ -394,7 +394,7 @@ describe("the breadcrumb", () => {
   test("fades out with the top bar while typing, and comes back when tabbed into", async () => {
     await openVaultOf(FILES, "/n/專案/Kushi/設計.md");
     await expect.poll(() => document.querySelector(".kushi-line")).not.toBeNull();
-    await userEvent.click(document.querySelector(".kushi-line") ?? panic("no line"));
+    await userEvent.click(page.getByRole("main").getByText("原本的"));
     await userEvent.keyboard("字");
     const opacity = () =>
       getComputedStyle(document.querySelector(".top-bar") ?? panic("no bar")).opacity;

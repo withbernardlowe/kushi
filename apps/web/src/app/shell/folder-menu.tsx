@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type FolderContents, folderContents } from "@kushi/core/core/note-list/index.ts";
-import { folderOf, nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
+import { folderOf, foldersTo, nameOf, type NotePath } from "@kushi/core/core/vault/index.ts";
 import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
+import { BackIcon, ChevronRightIcon, FolderIcon } from "../icons.tsx";
 
 /** The most notes and other files the menu lists; folders do not count. */
 const MOST_FILES = 30;
@@ -25,15 +26,22 @@ const nearestThere = (
  * docs/design-system.md): what is right in `folder`, under a line saying so:
  * its folders, its notes, last modified first, then its other files, which
  * cannot be opened. With more files than it lists, a last row says how many
- * and goes on to the file tree. A folder chosen takes the place of the one
+ * and goes on to
+ * the file tree, or the folder page in the phone layout. A folder chosen takes the place of the one
  * shown, and the line at the top then goes back up, as ← does, as far as
  * `folder`. It follows the vault as it is listed again. Rendered only while
  * the menu is open, so it always opens at `folder`.
+ *
+ * In a Bottom Sheet (the phone layout) the line at the top goes up past
+ * `folder`, as far as the outermost: the sheet covers the breadcrumb, whose
+ * other folders have menus of their own on a computer.
  */
 export const FolderMenu = (props: {
   readonly folder: NotePath;
   /** The note open now. */
   readonly current: NotePath;
+  /** Whether it is in a Bottom Sheet, not in a popover. */
+  readonly inSheet: boolean;
   /** A note was chosen; its link opens it. */
   readonly onChoose: () => void;
   /** The last row was chosen: the rest of the files in `folder`, the one listed, are wanted. */
@@ -44,14 +52,16 @@ export const FolderMenu = (props: {
     readonly folder: NotePath;
     readonly from?: NotePath;
   }>({ folder: props.folder });
-  /** Where going up leads; the breadcrumb's own folder is as far as it goes. */
-  const parent = folder === props.folder ? undefined : folderOf(folder);
+  /** As far up as it goes. */
+  const top = (props.inSheet ? foldersTo(props.folder)[0] : undefined) ?? props.folder;
+  /** Where going up leads. */
+  const parent = folder === top ? undefined : folderOf(folder);
   const listing = useVaultListing();
   const files = useSyncExternalStore(listing.subscribeNoteListFiles, listing.noteListFiles);
   const folders = useSyncExternalStore(listing.subscribeNoteListFiles, listing.folders);
   // Gone from the vault, it gives way to the nearest level still there. Set,
   // not worked out each time: the menu does not go down again by itself.
-  const there = nearestThere(folder, props.folder, folders);
+  const there = nearestThere(folder, top, folders);
   if (there !== folder) setShown({ folder: there });
   const captionId = useId();
   const emptyId = useId();
@@ -84,7 +94,7 @@ export const FolderMenu = (props: {
   useLayoutEffect(() => {
     if (drawn.current === folder) return;
     drawn.current = folder;
-    // The popover around the menu is what scrolls.
+    // The popover or the sheet, right around the menu, is what scrolls.
     menu.current?.parentElement?.scrollTo(0, 0);
     if (!moving.current) return;
     moving.current = false;
@@ -134,9 +144,13 @@ export const FolderMenu = (props: {
             aria-label={`${nameOf(folder)}裡，退回${nameOf(parent)}`}
             onClick={goUp}
           >
-            <span className="folder-menu-mark" aria-hidden="true">
-              ‹
-            </span>
+            {props.inSheet ? (
+              <BackIcon />
+            ) : (
+              <span className="folder-menu-mark" aria-hidden="true">
+                ‹
+              </span>
+            )}
             <span id={captionId}>{nameOf(folder)}裡</span>
           </button>
         )}
@@ -150,10 +164,20 @@ export const FolderMenu = (props: {
             title={subfolder.name}
             onClick={() => show({ folder: subfolder.folder })}
           >
-            <span className="folder-menu-mark" aria-hidden="true">
-              ▸
-            </span>
-            {subfolder.name}
+            {props.inSheet ? (
+              <>
+                <FolderIcon />
+                <span className="folder-menu-name">{subfolder.name}</span>
+                <ChevronRightIcon />
+              </>
+            ) : (
+              <>
+                <span className="folder-menu-mark" aria-hidden="true">
+                  ▸
+                </span>
+                {subfolder.name}
+              </>
+            )}
           </button>
         ))}
         {contents?.notes.map((note) => (

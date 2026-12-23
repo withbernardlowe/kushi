@@ -6,16 +6,23 @@ import "../styles/base.css";
 import "../styles/vault.css";
 import "../styles/notice.css";
 import "../styles/shell.css";
-import type { OfflineAccess } from "../../adapters/remote-vault.ts";
+import "../styles/bottom-sheet.css";
+import "../styles/phone.css";
+import "../styles/keyboard.css";
+import "../styles/touch.css";
+import { type OfflineAccess, remoteOf } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
 import { type AutosaveGroup, createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
 import { match, unreachable } from "@kushi/core/lib/result/index.ts";
 import type { Capabilities } from "@kushi/core/sync/capabilities.ts";
 import type { AppRouterContext } from "../router.tsx";
+import { useBackCloses } from "../shell/back-closes.ts";
+import { usePhoneLayout } from "../shell/phone-layout.ts";
+import { useVisibleArea } from "../shell/visible-area.ts";
 import { VaultShell } from "../shell/vault-shell.tsx";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
-import { resetApp } from "../update/reset.ts";
+import { runningBuild } from "../update/running-build.ts";
 import { UpdateBar } from "../update/update-bar.tsx";
 import { UpdaterContext } from "../update/update-context.ts";
 import { VersionPanel } from "../update/version-panel.tsx";
@@ -27,6 +34,7 @@ import {
   type NotePreviews,
   NotePreviewsContext,
 } from "../vault/note-previews.ts";
+import { createMoves, type Moves, MovesContext } from "../vault/moves.ts";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
   createRecentNotes,
@@ -50,8 +58,6 @@ const NotFound = () => (
   </>
 );
 
-const reloadPage = (): void => location.reload();
-
 /** An open vault, with the autosaves of its open notes and the notices about them. */
 type OpenVault = {
   readonly _tag: "Ready";
@@ -64,6 +70,7 @@ type OpenVault = {
   readonly comingBack: ComingBack;
   readonly openNotes: OpenNotes;
   readonly recentNotes: RecentNotesStore;
+  readonly moves: Moves;
   /** 離線存取 chosen in the vault list, applied once the vault is open. */
   readonly applying?: OfflineAccess;
 };
@@ -73,6 +80,8 @@ type ListShown = {
   readonly _tag: "List";
   readonly list: VaultList;
   readonly problem?: string | undefined;
+  /** The vault open before, from 切換筆記庫…; undefined when the app started here. */
+  readonly before?: OpenVault | undefined;
 };
 
 /** Until the source has answered, nothing is shown. */
@@ -100,6 +109,7 @@ const openVault = (
     comingBack: createComingBack(),
     openNotes: createOpenNotes(),
     recentNotes: createRecentNotes(vault.name),
+    moves: createMoves(),
   };
 };
 
@@ -214,6 +224,7 @@ const Workspace = () => {
   const [generation, setGeneration] = useState(0);
   const ready = state._tag === "Ready" ? state : undefined;
   const autosaves = ready?.autosaves;
+  useVisibleArea();
   useSaveOnLeaving(autosaves);
   useCheckOnComingBack(ready?.comingBack);
   useRecentListed(ready?.listing, ready?.recentNotes);
@@ -234,8 +245,24 @@ const Workspace = () => {
   /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
   const showList = async (problem?: string) => {
     const list = await vaultSource.list();
-    setState({ _tag: "List", list, problem });
+    setState((last) => ({
+      _tag: "List",
+      list,
+      problem,
+      before: last._tag === "Ready" ? last : last._tag === "List" ? last.before : undefined,
+    }));
   };
+
+  // In the phone layout the list is over the vault open before, which back
+  // returns to; a computer's back leaves the page, as it always has.
+  const before = state._tag === "List" ? state.before : undefined;
+  const phone = usePhoneLayout();
+  useBackCloses(() => {
+    if (before === undefined) return;
+    // Applied already, when it was opened.
+    const { applying: _applied, ...vault } = before;
+    setState(vault);
+  }, before !== undefined);
 
   /**
    * Switches to `vault`, once every change in the vault open now is written;
@@ -335,6 +362,9 @@ const Workspace = () => {
                       return;
                     }
                     server.setOfflineAccess(vault, access);
+                    // Back goes to the vault as it was opened: it hears of it too.
+                    const wasOpen = before === undefined ? undefined : remoteOf(before.vault);
+                    if (phone && wasOpen?.vaultId === vault.id) wasOpen.setOfflineAccess(access);
                     void showList();
                   },
                   onRetry: () => void showList(),
@@ -350,15 +380,17 @@ const Workspace = () => {
               <NotePreviewsContext value={state.previews}>
                 <ComingBackContext value={state.comingBack}>
                   <RecentNotesContext value={state.recentNotes}>
-                    <CapabilitiesContext value={state.capabilities}>
-                      <VaultShell
-                        key={generation}
-                        vault={state.vault}
-                        onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
-                        onSwitchVault={() => void switchVault()}
-                        {...(state.applying === undefined ? {} : { applying: state.applying })}
-                      />
-                    </CapabilitiesContext>
+                    <MovesContext value={state.moves}>
+                      <CapabilitiesContext value={state.capabilities}>
+                        <VaultShell
+                          key={generation}
+                          vault={state.vault}
+                          onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
+                          onSwitchVault={() => void switchVault()}
+                          {...(state.applying === undefined ? {} : { applying: state.applying })}
+                        />
+                      </CapabilitiesContext>
+                    </MovesContext>
                   </RecentNotesContext>
                 </ComingBackContext>
               </NotePreviewsContext>
@@ -379,11 +411,7 @@ const AppShell = () => {
       {updater !== undefined && <UpdateBar updater={updater} />}
       <footer className="page-corner">
         <ThemeToggle />
-        <VersionPanel
-          commit={import.meta.env.VITE_COMMIT_SHORT}
-          updater={updater}
-          reset={() => resetApp(reloadPage)}
-        />
+        <VersionPanel {...runningBuild} updater={updater} />
       </footer>
     </>
   );

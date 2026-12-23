@@ -422,6 +422,8 @@ describe("a vault of many notes", () => {
 
 describe("the keyboard", () => {
   test("the list is one Tab stop, moved in with ↑ ↓ Home End, Enter opening the note", async () => {
+    // Tall enough for every row: Firefox makes what scrolls a Tab stop of its own.
+    await page.viewport(1280, 1000);
     const { router } = await open("/", vaultWith(EVERY_GROUP));
     await expect.poll(names).toHaveLength(6);
     search().element().focus();

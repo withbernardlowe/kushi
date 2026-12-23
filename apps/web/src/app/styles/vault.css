@@ -8,7 +8,12 @@
   inline-size: min(100%, 34rem);
   min-block-size: 100dvh;
   margin-inline: auto;
-  padding: var(--space-7) var(--space-5);
+  --vault-list-block: var(--space-7);
+  --vault-list-inline: var(--space-5);
+  padding: calc(var(--vault-list-block) + var(--safe-top))
+    max(var(--vault-list-inline), var(--safe-right))
+    calc(var(--vault-list-block) + var(--safe-bottom))
+    max(var(--vault-list-inline), var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -170,6 +175,43 @@
   color: var(--ink-muted);
 }
 
+/* On a phone the list starts near the top, and how this device keeps a vault
+   is under its name, which so has the row's width. */
+@media screen and (width < 720px) {
+  .vault-list {
+    --vault-list-block: var(--space-6);
+    --vault-list-inline: var(--space-3);
+  }
+
+  .vault-list-open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 var(--space-3);
+
+    &:only-child {
+      padding-inline-end: var(--space-3);
+    }
+  }
+
+  .vault-list-name {
+    font: var(--ui-touch);
+  }
+
+  .vault-list-access {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .vault-list-more {
+    opacity: 1;
+  }
+
+  .server-connect {
+    box-sizing: border-box;
+    inline-size: 100%;
+  }
+}
+
 /* AppShell: the top bar across the top, then the sidebar, a fixed column
    rather than a layer over the text, and the main area. With the sidebar
    closed the main area takes the whole width, so the text column, centred
@@ -177,11 +219,14 @@
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+  grid-template-rows: var(--bar-height) minmax(0, 1fr);
   grid-template-areas:
     "bar bar"
     "side main";
+  box-sizing: border-box;
   min-block-size: 100dvh;
+  /* A phone on its side has the notch beside the page. */
+  padding-inline: var(--safe-left) var(--safe-right);
 
   &[data-sidebar="closed"] {
     grid-template-columns: minmax(0, 1fr);
@@ -193,14 +238,16 @@
 
 .app-main {
   grid-area: main;
+  padding-block-end: var(--safe-bottom);
 }
 
 .sidebar {
   grid-area: side;
   position: sticky;
-  inset-block-start: var(--topbar-height);
-  block-size: calc(100dvh - var(--topbar-height));
+  inset-block-start: var(--bar-height);
+  block-size: calc(100dvh - var(--bar-height));
   box-sizing: border-box;
+  padding-block-end: var(--safe-bottom);
   display: flex;
   flex-direction: column;
   border-inline-end: 1px solid var(--line);
@@ -380,7 +427,8 @@
   padding: var(--space-6) var(--space-6) 0;
   font: var(--note-body);
 
-  & p {
+  & p,
+  & h1 {
     margin: 0;
     font: var(--ui-body);
     color: var(--ink-meta);
@@ -846,6 +894,26 @@
   list-style: none;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* On a phone, right under the top: the list gives way for the buttons to stay
+   above the keyboard, down to two rows; lower than that, the dialog scrolls. */
+@media screen and (width < 720px) {
+  .move-dialog[open] {
+    margin-block: var(--space-4) auto;
+
+    & > * {
+      flex: none;
+    }
+
+    & > .move-dialog-list {
+      flex: 0 1 auto;
+
+      &:has(> :nth-child(2)) {
+        min-block-size: calc(2 * var(--touch-target));
+      }
+    }
+  }
 }
 
 .move-dialog-option {

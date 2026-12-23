@@ -34,9 +34,13 @@ import { useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "../vault/not-created.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
+import { spacedPath } from "../vault/spaced-path.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
+import { useBackCloses } from "./back-closes.ts";
+import { useClickOutside } from "./click-outside.ts";
 import { availableCommands, type CommandActions, runnable } from "./commands.ts";
+import { usePhoneLayout } from "./phone-layout.ts";
 
 /** How the quick switcher shows a note's folder: its path from the root, the root itself as `/`. */
 const shownFolder = (path: NotePath): string => folderOf(path) ?? "/";
@@ -71,16 +75,40 @@ const problemText = (problem: NameProblem): string =>
   });
 
 /** `text`, what matched in it bold. */
-const Marked = (props: { readonly text: string; readonly ranges: readonly MatchRange[] }) =>
-  markedPieces(props.text, props.ranges).map((piece, index) =>
-    piece.matched ? (
+const Marked = (props: {
+  readonly text: string;
+  readonly ranges: readonly MatchRange[];
+  /** How each piece is written, when not as it is in `text`. */
+  readonly write?: (piece: string) => string;
+}) =>
+  markedPieces(props.text, props.ranges).map(({ text, matched }, index) => {
+    const written = props.write?.(text) ?? text;
+    return matched ? (
       <mark key={index} className={MATCH_CLASS}>
-        {piece.text}
+        {written}
       </mark>
     ) : (
-      piece.text
-    ),
+      written
+    );
+  });
+
+/** A row's folder; on its own line in the phone layout, `專案 / 搬家` as the note list has it. */
+const Folder = (props: {
+  readonly path: NotePath;
+  readonly ranges?: readonly MatchRange[];
+  readonly spaced: boolean;
+}) => {
+  const shown = shownFolder(props.path);
+  return (
+    <span className="quick-switcher-folder">
+      <Marked
+        text={shown}
+        ranges={props.ranges ?? []}
+        {...(props.spaced && shown !== "/" ? { write: spacedPath } : {})}
+      />
+    </span>
   );
+};
 
 /** What the quick switcher lists: nothing yet while the vault is first listed, then the notes found. */
 type Shown =
@@ -181,10 +209,14 @@ type QuickSwitcherProps = {
  * matches the titles of the commands that can run now, by the same rules,
  * each with its shortcut; Enter or a click closes it and runs the command.
  * Deleting the `>` goes back to notes, typing one goes to commands.
+ *
+ * In the phone layout it is search (搜尋), over the whole window above the
+ * keyboard: 取消 at the box's right and the system's back close it too.
  */
 export const QuickSwitcher = (props: QuickSwitcherProps) => {
   const { opening, commands, onClose } = props;
   const open = opening !== undefined;
+  const phone = usePhoneLayout();
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLInputElement>(null);
   const ids = useId();
@@ -276,6 +308,8 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       void navigate({ to: "/n/$", params: { _splat: path } });
     }
   };
+  useBackCloses(close, open);
+  const outside = useClickOutside(dialog, () => close());
 
   /** Creates an empty note at `path` and opens it, the caret at its start. */
   const create = async (path: NotePath) => {
@@ -317,56 +351,63 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       ref={dialog}
       className="dialog quick-switcher"
       aria-label={MODES[mode].dialog}
-      closedby="any"
-      // Esc, a click outside: `close` again, to give the focus back. The event
+      {...outside}
+      // Esc: `close` again, to give the focus back. The event
       // comes later: after a command that opened it again (快速切換…), it is not for now.
       onClose={() => {
         if (closing.current) closing.current = false;
         else close();
       }}
     >
-      <input
-        ref={box}
-        className="text-field quick-switcher-box"
-        role="combobox"
-        aria-label={MODES[mode].box}
-        aria-expanded
-        aria-controls={`${ids}-list`}
-        aria-autocomplete="list"
-        aria-activedescendant={chosen === undefined ? undefined : optionId(chosen)}
-        aria-describedby={problem === undefined ? undefined : problemId}
-        placeholder="輸入筆記名稱，或打 > 找命令"
-        value={typed}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(event) => {
-          setTyped(event.currentTarget.value);
-          if (composing.current) return;
-          setQuery(event.currentTarget.value);
-          setActive(0);
-        }}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={(event) => {
-          composing.current = false;
-          setQuery(event.currentTarget.value);
-          setActive(0);
-        }}
-        onKeyDown={(event) => {
-          // An input method's keys pick its candidates; they do not choose a note.
-          if (composing.current || isCompositionEvent(event.nativeEvent)) return;
-          const keys: Record<string, (() => void) | undefined> = {
-            ArrowDown: () => step(1),
-            ArrowUp: () => step(-1),
-            Enter: () => choose(chosen),
-          };
-          const action = keys[event.key];
-          if (action === undefined) return;
-          event.preventDefault();
-          action();
-        }}
-      />
+      <div className="quick-switcher-head">
+        <input
+          ref={box}
+          className="text-field quick-switcher-box"
+          role="combobox"
+          aria-label={MODES[mode].box}
+          aria-expanded
+          aria-controls={`${ids}-list`}
+          aria-autocomplete="list"
+          aria-activedescendant={chosen === undefined ? undefined : optionId(chosen)}
+          aria-describedby={problem === undefined ? undefined : problemId}
+          placeholder="輸入筆記名稱，或打 > 找命令"
+          value={typed}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => {
+            setTyped(event.currentTarget.value);
+            if (composing.current) return;
+            setQuery(event.currentTarget.value);
+            setActive(0);
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            setQuery(event.currentTarget.value);
+            setActive(0);
+          }}
+          onKeyDown={(event) => {
+            // An input method's keys pick its candidates; they do not choose a note.
+            if (composing.current || isCompositionEvent(event.nativeEvent)) return;
+            const keys: Record<string, (() => void) | undefined> = {
+              ArrowDown: () => step(1),
+              ArrowUp: () => step(-1),
+              Enter: () => choose(chosen),
+            };
+            const action = keys[event.key];
+            if (action === undefined) return;
+            event.preventDefault();
+            action();
+          }}
+        />
+        {phone && (
+          <button type="button" className="quick-switcher-cancel" onClick={() => close()}>
+            取消
+          </button>
+        )}
+      </div>
       <ul
         id={`${ids}-list`}
         role="listbox"
@@ -406,9 +447,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             <span className="quick-switcher-name">
               <Marked text={note.name.text} ranges={note.nameMatches} />
             </span>
-            <span className="quick-switcher-folder">
-              <Marked text={shownFolder(note.target.path)} ranges={note.folderMatches} />
-            </span>
+            <Folder path={note.target.path} ranges={note.folderMatches} spaced={phone} />
           </li>
         ))}
         {creating !== undefined && (
@@ -422,9 +461,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
             onClick={() => choose(notes.length)}
           >
             <span className="quick-switcher-name">建立〈{creating.name}〉</span>
-            {creatable !== undefined && (
-              <span className="quick-switcher-folder">{shownFolder(creatable)}</span>
-            )}
+            {creatable !== undefined && <Folder path={creatable} spaced={phone} />}
           </li>
         )}
       </ul>

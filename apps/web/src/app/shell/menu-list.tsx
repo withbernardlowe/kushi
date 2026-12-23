@@ -6,6 +6,8 @@ export type MenuListItem = {
   readonly label: string;
   /** A key that does the same, shown after the label. */
   readonly shortcut?: string | undefined;
+  /** How what it changes stands now (深色: 開 or 關), said after the label. */
+  readonly value?: string;
   /** Why it is off now (offline, say); absent while it can be chosen. */
   readonly off?: string | undefined;
   /** In the danger colour: deleting. */
@@ -54,6 +56,12 @@ export const MenuList = <Item extends MenuListItem>(
       }}
     >
       {item.label}
+      {item.value !== undefined && (
+        <>
+          {" "}
+          <span className="menu-value">{item.value}</span>
+        </>
+      )}
       {item.shortcut !== undefined && item.shortcut !== "" && (
         <span className="menu-shortcut">{item.shortcut}</span>
       )}

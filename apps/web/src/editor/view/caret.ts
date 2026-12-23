@@ -1,6 +1,17 @@
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { LINE_CLASS } from "./render.ts";
 
+/** The part of the window what is typed can be seen in: not under a phone's keyboard, or bars. */
+export type TypingArea = {
+  /**
+   * Its top and bottom now, as `getBoundingClientRect` counts; undefined to
+   * leave the page where it is.
+   */
+  readonly now: () => { readonly top: number; readonly bottom: number } | undefined;
+  /** Calls `listener` each time it may have changed. Returns a function that unsubscribes. */
+  readonly onChange: (listener: () => void) => () => void;
+};
+
 /**
  * The drawn caret: 2px wide and blinking at `duration-blink`, which the
  * native caret cannot do. The native caret stays in place but transparent,
@@ -11,12 +22,25 @@ export type Caret = {
   readonly update: () => void;
   /** Scrolls the caret into view. False when no caret is drawn, as for a selected range. */
   readonly reveal: () => boolean;
+  /**
+   * Scrolls the page so the caret is in the typing area; not at all when it
+   * is there, or none is drawn. Only the page moves, not the selection, so
+   * an IME goes on composing.
+   */
+  readonly follow: () => void;
   readonly destroy: () => void;
 };
 
 export const CARET_CLASS = "kushi-caret";
 
-export const createCaret = (container: HTMLElement, root: HTMLElement): Caret => {
+/** What the caret keeps to the typing area's edges: the rest of its line, and a little air. */
+const AIR = 12;
+
+export const createCaret = (
+  container: HTMLElement,
+  root: HTMLElement,
+  typingArea?: TypingArea,
+): Caret => {
   const element = document.createElement("div");
   element.className = CARET_CLASS;
   element.setAttribute("aria-hidden", "true");
@@ -43,7 +67,38 @@ export const createCaret = (container: HTMLElement, root: HTMLElement): Caret =>
     return true;
   };
 
-  return { update, reveal, destroy: () => element.remove() };
+  const follow = () => {
+    area = typingArea?.now();
+    if (area === undefined || element.hidden) return;
+    const { top, bottom } = element.getBoundingClientRect();
+    const below = bottom + AIR - area.bottom;
+    const above = top - AIR - area.top;
+    // Too low an area for both: the top is what counts.
+    const by = above < 0 ? above : Math.min(Math.max(below, 0), above);
+    if (by !== 0) scrollBy({ top: by, behavior: "instant" });
+  };
+
+  /** The typing area as last heard of. */
+  let area = typingArea?.now();
+  // A keyboard coming up over the caret, or a notice. Someone who scrolled
+  // away from the caret to read stays there.
+  const stopWatching = typingArea?.onChange(() => {
+    const before = area;
+    area = typingArea.now();
+    if (before === undefined || element.hidden) return;
+    const { top, bottom } = element.getBoundingClientRect();
+    if (bottom > before.top && top < before.bottom) follow();
+  });
+
+  return {
+    update,
+    reveal,
+    follow,
+    destroy: () => {
+      stopWatching?.();
+      element.remove();
+    },
+  };
 };
 
 /** Where the collapsed selection is drawn, or undefined when there is no caret to draw. */

@@ -3,13 +3,16 @@
    in the page and takes no room while empty; it never takes focus. */
 .notice-area {
   position: fixed;
-  inset-block-end: calc(var(--space-2) + var(--control-height) + var(--space-2));
-  inset-inline-end: var(--space-3);
+  inset-block-end: var(--above-corner);
+  inset-inline-end: calc(var(--space-3) + var(--safe-right));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: var(--space-2);
-  max-inline-size: min(320px, calc(100vw - 2 * var(--space-3)));
+  max-inline-size: min(
+    320px,
+    calc(100vw - 2 * var(--space-3) - var(--safe-left) - var(--safe-right))
+  );
   /* Clicks between and around notices reach the page below. */
   pointer-events: none;
 }

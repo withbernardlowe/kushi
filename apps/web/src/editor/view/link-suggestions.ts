@@ -50,6 +50,8 @@ export const SUGGESTION_FOLDER_CLASS = `${LINK_SUGGESTIONS_CLASS}-folder`;
 
 /** What the editor gives the link suggestions. */
 export type LinkSuggestionsHost = {
+  /** Where what can be seen ends, as `getBoundingClientRect` counts; undefined for the window. */
+  readonly bottom: () => number | undefined;
   readonly files: LinkFiles;
   /** The editor's state as the model has it. */
   readonly state: () => EditorState;
@@ -294,7 +296,8 @@ export const attachLinkSuggestions = (
     const leading = Number.isNaN(lineHeight) ? 0 : Math.max(0, (lineHeight - anchor.height) / 2);
     const room = document.documentElement.clientWidth - list.offsetWidth;
     const below = anchor.bottom + leading;
-    const fitsBelow = below + list.offsetHeight <= document.documentElement.clientHeight;
+    const fitsBelow =
+      below + list.offsetHeight <= (host.bottom() ?? document.documentElement.clientHeight);
     // Above, the list's top margin would push it onto the row: leave as much room again.
     const margin = Number.parseFloat(getComputedStyle(list).marginTop) || 0;
     const above = anchor.top - leading - list.offsetHeight - 2 * margin;

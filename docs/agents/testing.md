@@ -56,6 +56,18 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - **真剪貼簿要用 `withClipboard`**：瀏覽器只有一個剪貼簿，好幾個測試檔同時在跑，一個測試複製之後、貼上之前，可能被別的檔案的複製蓋掉。所以碰真剪貼簿的測試（`userEvent.copy()`、`cut()`、`paste()`，或其他寫入真剪貼簿再讀回的做法）要把整段從第一次複製到最後一次貼上包在 `testing.ts` 的 `withClipboard(async () => …)` 裡。它向 Node 端取一把鎖（`scripts/browser-commands.ts`，各測試檔共用同一個 Node 程序，鎖才能跨檔案），執行完不論成敗都釋放；測試逾時、裡面的程式一直沒結束時，測試結束時也會釋放。持有鎖的只有那一段，其他測試檔照樣平行跑。只 mock `navigator.clipboard`，或只用事件本身的 `clipboardData`（自己發的 `ClipboardEvent`）的測試不需要。
 - **計算後的樣式**：不要比對 Chromium 序列化出來的字串。`font-family` 用 `testing.ts` 的 `fontFamilies` 比對字型名稱（Firefox 不加引號）；長度用 `toBeCloseTo`（Firefox 把字級捨入到 1/60 px）；Firefox 不支援的屬性（例如 `text-spacing-trim`）用 `CSS.supports` 決定預期值。
 
+### 手機尺寸的測試
+
+`browser` project 的測試一律從電腦的視窗（1280×800）開始，設定在 `scripts/test-projects.ts`。手機版面看的是寬度，觸控尺寸看的是指標，兩者分開模擬，都用 `apps/web/src/app/testing.tsx` 的函式：
+
+- `showOnPhone()`：視窗換成 390×844，也可以給別的尺寸，例如 `showOnPhone(320, 640)`。整個檔案都測手機時寫成 `beforeEach(() => showOnPhone())`。`showOnComputer()` 換回電腦的視窗，用來測寬度跨過 720px。不用自己還原：`test-setup.ts` 在下一個測試前換回來。
+- `emulateTouchScreen()`：讓 `pointer: coarse` 成立，量 44px、16px 時用，測試結束時自動還原。它走 CDP，測試標 `runIf(inChromium)`。`touchDrag(起點, 終點)` 用一隻手指拖曳，也只能在 Chromium 跑；滑鼠的拖曳用 `mouse`，兩個瀏覽器都能跑。
+- **鍵盤**：`showKeyboard(看得到的高度, 往下移多少)` 模擬鍵盤升起：視窗大小不變，只有 `visualViewport` 變矮。把整個視窗變矮的瀏覽器用 `showOnPhone(390, 高度)`，兩種都要測。`canBeTapped(元素)` 檢查元素完整落在鍵盤上方、沒有被別的東西蓋住；要捲動才看得到的，先 `scrollIntoView`。
+- **安全區**：`showSafeAreas({ top: 47, bottom: 34 })` 給畫面瀏海與底部橫條，直接設 `--safe-*`，兩個瀏覽器都能跑。`env()` 本身有沒有讀到，自己開 app 時用 CDP 的 `Emulation.setSafeAreaInsetsOverride` 看。
+- **系統返回**：呼叫 `renderApp` 回傳的 `router.history.back()`。Android 的返回鍵先關對話框、iPhone 滑動返回的動畫、真的鍵盤（升起的動畫、iPhone 自己怎麼移動畫面、鍵盤上方的候選字列）、手機輸入法的組字與真的安全區模擬不出來，要在真機上確認。
+
+寫法見 `apps/web/src/app/note-menu-phone.test.tsx`（底部面板）和 `apps/web/src/app/phone-pages.test.tsx`（換頁、「‹」、44px）、`phone-typing.test.tsx`（鍵盤升起時打字）和 `safe-area.test.tsx`。手機打字後頂列會淡出、點不到，測試要先用 `mouse.move` 讓它回來。
+
 ### 只能在 Chromium 跑的測試
 
 透過 CDP 驅動瀏覽器的測試只能在 Chromium 跑：輸入法組字（`Input.imeSetComposition`、`Input.insertText`）、裝置像素比（`Emulation.setDeviceMetricsOverride`）、實際用到的字型（`CSS.getPlatformFontsForNode`，用 `testing.ts` 的 `drawnFonts`）。`editor.perf.test.ts` 的時間關卡也只在 Chromium 跑（見下面的「編輯器的效能關卡」）。這些測試用 `testing.ts` 的 `inChromium` 標記，寫成 `test.runIf(inChromium)(…)` 或 `describe.runIf(inChromium)(…)`，在其他瀏覽器上會顯示為 skipped。判斷目前是哪個瀏覽器只寫在 `inChromium` 一處，測試裡不要自己再判斷一次。
@@ -219,6 +231,7 @@ wait
 機器能確認的，自己先確認、先修好，再交給人。
 
 - **外觀**：改了 UI 或樣式，就用 `pnpm dev` 跑起來（網址加上 `?fake-vault=empty`、`ready`、`needs-permission` 或 `unsupported`，就用記憶體裡的範例筆記庫打開 app，不用點真的目錄選擇器；只在 `pnpm dev` 有效；`ready` 時這個記憶體筆記庫也是 `globalThis.kushiDevVault`，可以在 Playwright 的 `page.evaluate` 裡用 `writeOutside`、`failWrites` 做出衝突和存檔失敗），用 Playwright 截圖，自己打開截圖看，對照 `docs/design-system.md`，有不對的先修，修完再截一次。淺色和深色都截（Playwright 的 `colorScheme`），也截出相關的狀態，例如游標停在某處、選取範圍、hover。要確認某個樣式有沒有生效，就截開和關兩個版本，再用 `getBoundingClientRect` 量出差距。最後把截圖附在 PR 裡（見下面的「PR 附截圖」），附上你看過、修過什麼。
+- **手機**：用 Playwright 的 `newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })` 開頁面，用 `tap()` 點，淺色和深色都截；再用 320px 寬看一次，確認沒有橫向捲動（`document.documentElement.scrollWidth` 等於 `innerWidth`）。改到觸控尺寸時也看平板（1024×768）。和 Safari 有關的行為可以用 Playwright 的 WebKit（`pnpm exec playwright install webkit`）先跑一次同樣的 script；它不是 iPhone，不能代替真機。
 - **操作**：點擊、按鍵、選取、剪貼簿、組字這類行為，用 Playwright 在真的頁面上操作一次，檢查結果。會重複用到的確認寫成瀏覽器測試；一次性的確認，script 放在 repo 外的暫存目錄。編輯器的行為用下面的 `kushiDevEditor` 讀結果，截圖只留給外觀。
 - **手感**才需要人親自試：打字的節奏和延遲感、真實輸入法的表現（候選視窗的位置與閃動、各平台的事件順序）、讀起來舒不舒服。報告或 PR 裡「需要人親自試」的項目只列這些。
 - repo 外的 script 解析不到 `playwright` 這個套件名稱，要用絕對路徑載入 repo 裡的：`import { chromium } from "<repo>/node_modules/playwright/index.mjs"`。
@@ -227,7 +240,7 @@ wait
 
 改了 UI 或樣式、畫面看起來會不一樣的 PR，一定要附截圖（screenshot）。只改行為、外觀沒變的，用測試結果當證據，不附截圖。
 
-- **附哪些**：改完後的淺色與深色各一張，加上相關的狀態（hover、選取範圍等）。修改既有外觀時，再附改之前的截圖對照；新功能不用。
+- **附哪些**：改完後的淺色與深色各一張（改到手機版面時，用 390px 寬的），加上相關的狀態（hover、選取範圍等）。修改既有外觀時，再附改之前的截圖對照；新功能不用。
 - **只用範例筆記庫**：repo 是公開的，上傳的截圖誰都看得到。只用 `?fake-vault=…` 的記憶體筆記庫截圖，畫面裡不能出現本機真的筆記。
 - **檔案放 repo 外**：截圖存在 repo 外的暫存目錄，不 commit。
 - **怎麼附**：用 gh 的 `--attach`（需要支援它的 gh，2.108.0 可以）。PR 內文寫在檔案裡，在 Evidence 段用相對於內文檔案的路徑引用截圖，gh 上傳後會把路徑換成上傳後的網址：

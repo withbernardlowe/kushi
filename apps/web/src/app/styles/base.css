@@ -5,12 +5,20 @@ body {
   color: var(--ink);
 }
 
+/* What floats above the bottom-right corner (the update bar, notices) starts
+   this far up. The phone layout has other things there (phone.css). */
+:root {
+  --above-corner: calc(
+    var(--space-2) + var(--control-height) + var(--space-2) + var(--safe-bottom)
+  );
+}
+
 /* Bottom-right corner: the theme toggle and which build is deployed
    (docs/deploy.md), out of the way, in the faintest UI ink. */
 .page-corner {
   position: fixed;
-  inset-block-end: var(--space-2);
-  inset-inline-end: var(--space-3);
+  inset-block-end: calc(var(--space-2) + var(--safe-bottom));
+  inset-inline-end: calc(var(--space-3) + var(--safe-right));
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -127,8 +135,8 @@ body {
    region is always in the page, so it only takes up room when it has text. */
 .update-bar {
   position: fixed;
-  inset-inline: var(--space-3);
-  inset-block-end: calc(var(--space-2) + var(--control-height) + var(--space-2));
+  inset-inline: calc(var(--space-3) + var(--safe-left)) calc(var(--space-3) + var(--safe-right));
+  inset-block-end: var(--above-corner);
   inline-size: fit-content;
   margin-inline: auto;
   display: flex;
@@ -148,8 +156,10 @@ body {
 /* Opened from the commit hash: just above the bottom-right corner. */
 .version-panel {
   inset: auto;
-  inset-block-end: calc(var(--space-2) + var(--control-height) + var(--space-1));
-  inset-inline-end: var(--space-3);
+  inset-block-end: calc(
+    var(--space-2) + var(--control-height) + var(--space-1) + var(--safe-bottom)
+  );
+  inset-inline-end: calc(var(--space-3) + var(--safe-right));
   margin: 0;
   box-sizing: border-box;
   max-inline-size: calc(100vw - 2 * var(--space-3));
@@ -213,6 +223,17 @@ body {
     background: var(--scrim);
     overflow: hidden;
     overscroll-behavior: contain;
+  }
+}
+
+/* On a phone it keeps to what is above the keyboard. */
+@media screen and (width < 720px) {
+  .dialog:modal {
+    inset-block: calc(var(--visible-top) + var(--safe-top))
+      calc(100% - var(--visible-top) - var(--visible-height) + var(--safe-bottom));
+    max-block-size: calc(
+      var(--visible-height) - var(--safe-top) - var(--safe-bottom) - 2 * var(--space-4)
+    );
   }
 }
 

@@ -11,7 +11,7 @@ import type { MemoryServerSeed } from "@kushi/core/sync/index.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { mouse } from "../editor/view/testing.ts";
-import { loggingFetch, renderApp, signInProgress, unmountApps } from "./testing.tsx";
+import { loggingFetch, renderApp, showOnPhone, signInProgress, unmountApps } from "./testing.tsx";
 
 /** The IndexedDB databases the tests made, deleted after each test. */
 const caches: string[] = [];
@@ -216,5 +216,38 @@ describe("the sync status on the top bar", () => {
     );
     await expect.element(page.getByRole("button", { name: "這篇筆記的選單" })).toBeVisible();
     expect(document.querySelector(".sync-status")).toBeNull();
+  });
+});
+
+describe("in the phone layout", () => {
+  const phoneStatus = () => page.getByRole("banner").getByRole("button", { name: /同步|離線/ });
+
+  test("the list page has only a dot while synced, which a screen reader hears in words", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server);
+    await showOnPhone();
+    await expect.element(phoneStatus()).toHaveAccessibleName("已同步");
+    expect(phoneStatus().element().getBoundingClientRect().width).toBeLessThan(48);
+    await userEvent.click(phoneStatus());
+    await expect.element(page.getByRole("dialog", { name: "同步狀態" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    goOffline(server);
+    await expect.element(phoneStatus()).toHaveAccessibleName("離線");
+    expect(phoneStatus().element().getBoundingClientRect().width).toBeGreaterThan(48);
+  });
+
+  test("a note's page has none while synced, and has it offline", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    await signIn(server, "/n/a.md");
+    await expect.element(phoneStatus()).toHaveAccessibleName("已同步");
+    const heading = page.getByRole("heading", { level: 1, name: "a", exact: true });
+    await expect.element(heading).toBeVisible();
+    await showOnPhone();
+    await expect.element(phoneStatus()).not.toBeInTheDocument();
+    goOffline(server);
+    await expect.element(phoneStatus()).toHaveAccessibleName("離線");
+    await expect.element(heading).toBeVisible();
+    goOnline(server);
+    await expect.element(phoneStatus()).not.toBeInTheDocument();
   });
 });

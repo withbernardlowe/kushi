@@ -8,6 +8,7 @@ import {
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
+import { useBackCloses } from "../shell/back-closes.ts";
 import { useMoveEntry } from "./moving.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -95,6 +96,7 @@ export const MoveDialog = (props: MoveDialogProps) => {
   const { moving, entries } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLInputElement>(null);
+  useBackCloses(() => dialog.current?.close(), moving !== undefined);
   const ids = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);

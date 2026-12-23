@@ -1,6 +1,6 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { expect } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { expect, onTestFinished } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
@@ -9,6 +9,7 @@ import type { VaultSource } from "../adapters/vault-source.ts";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { createAppRouter } from "./router.tsx";
 import { storeSidebarView } from "./vault/sidebar-view.ts";
@@ -87,6 +88,100 @@ export const openVaultOf = async (files: readonly string[], path = "/") => {
   const { router } = await renderApp(path, source, { clock });
   return { vault, router };
 };
+
+/**
+ * Makes the window a phone's, 390×844 unless told otherwise, for the rest of
+ * the test: narrow enough for the phone layout. The next test starts on a
+ * computer's window again (test-setup.ts).
+ */
+export const showOnPhone = (width = 390, height = 844): Promise<void> =>
+  page.viewport(width, height);
+
+/** Makes the window as wide as a computer's again, within a test. */
+export const showOnComputer = (): Promise<void> => page.viewport(1280, 800);
+
+/**
+ * Has a phone's keyboard cover the window but its top `visibleHeight`, for
+ * the rest of the test, as iPhone and Android's Chrome do: the window keeps
+ * its size and only the visual viewport shrinks, moved down by `top` where
+ * the browser scrolled it to what is typed in. A browser that makes the
+ * window itself smaller is `showOnPhone(390, visibleHeight)`.
+ */
+export const showKeyboard = async (visibleHeight: number, top = 0): Promise<void> => {
+  const viewport = window.visualViewport ?? panic("no visual viewport");
+  const tell = () => act(() => void viewport.dispatchEvent(new Event("resize")));
+  Object.defineProperties(viewport, {
+    height: { configurable: true, value: visibleHeight },
+    offsetTop: { configurable: true, value: top },
+  });
+  onTestFinished(() => {
+    // The browser's own again, from the prototype.
+    Reflect.deleteProperty(viewport, "height");
+    Reflect.deleteProperty(viewport, "offsetTop");
+    tell();
+  });
+  tell();
+};
+
+/**
+ * Gives the window the safe areas (安全區) of a phone with a notch and a
+ * home bar, for the rest of the test: what CSS otherwise reads from
+ * `env(safe-area-inset-*)`, which no browser lets a page set.
+ */
+export const showSafeAreas = (insets: {
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+  readonly left?: number;
+}): void => {
+  const { style } = document.documentElement;
+  for (const [edge, inset] of Object.entries(insets)) {
+    style.setProperty(`--safe-${edge}`, `${inset}px`);
+    onTestFinished(() => void style.removeProperty(`--safe-${edge}`));
+  }
+};
+
+/**
+ * Whether `element` is all in the part of the window a phone's keyboard
+ * leaves (`showKeyboard`), and a tap in its middle would reach it.
+ */
+export const canBeTapped = (element: Element): boolean => {
+  const { top, bottom, left, right } = element.getBoundingClientRect();
+  const visible = window.visualViewport ?? panic("no visual viewport");
+  const inSight = top >= visible.offsetTop && bottom <= visible.offsetTop + visible.height;
+  const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+  return inSight && element.contains(hit);
+};
+
+/**
+ * Makes the pointer a finger (`pointer: coarse`) for the rest of the test,
+ * for the touch sizes, which do not depend on the width. Chromium only:
+ * mark the test `runIf(inChromium)`.
+ */
+export const emulateTouchScreen = async (): Promise<void> => {
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  });
+};
+
+/** A finger put down at `from`, moved to `to` in steps and lifted. Chromium only. */
+export const touchDrag = async (from: Point, to: Point): Promise<void> => {
+  // The tests run in an iframe; CDP counts from the page around it.
+  const frame = window.frameElement?.getBoundingClientRect();
+  const at = (share: number) => ({
+    x: (frame?.x ?? 0) + from.x + (to.x - from.x) * share,
+    y: (frame?.y ?? 0) + from.y + (to.y - from.y) * share,
+  });
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: Point[]) =>
+    cdp().send("Input.dispatchTouchEvent", { type, touchPoints });
+  await send("touchStart", [at(0)]);
+  for (const share of [0.1, 0.25, 0.5, 0.75, 1]) await send("touchMove", [at(share)]);
+  await send("touchEnd", []);
+};
+
+/** A point in the window, as `getBoundingClientRect` counts. */
+type Point = { readonly x: number; readonly y: number };
 
 /** The text of each element `selector` matches, in the page's order. */
 export const textsOf = (selector: string): (string | null)[] =>

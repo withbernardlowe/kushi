@@ -43,12 +43,16 @@ import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
 import { NoteName, type NoteNameHandle } from "../vault/note-name.tsx";
+import { type Moves, useMoves } from "../vault/moves.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
+import { useHeadingFocus } from "../shell/page-focus.ts";
+import { inPhoneLayout } from "../shell/phone-layout.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
+import { typingArea } from "../shell/typing-area.ts";
 import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
@@ -252,6 +256,7 @@ const editAndSave = (
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
     onUpFromTop: focusNoteName,
+    typingArea,
     ...devEditorOptions,
   };
   // Changes the note was closed with, over the size limit: the editor starts from them and writes them.
@@ -566,14 +571,23 @@ const noteToOpen = (raw: string): Result<NotePath, InvalidNotePath | NotANote> =
 
 /**
  * Reads the note the address names, once the notes being left are written,
- * so it reads what was just typed in them.
+ * so it reads what was just typed in them. In the phone layout, where
+ * folders are moved from pages of their own and back leads to the notes
+ * before them, a note no longer there that Kushi moved is read where it is
+ * now (`moved`); a computer says it is not there.
  */
-const openNote = (vault: Vault, autosaves: AutosaveGroup, raw: string) =>
+const openNote = (vault: Vault, autosaves: AutosaveGroup, moves: Moves, raw: string) =>
   gen(async function* () {
     const path = yield* noteToOpen(raw);
     await autosaves.flush();
-    const file = yield* await vault.readNote(path);
-    return { path, file };
+    const read = await vault.readNote(path);
+    if (read._tag === "Err" && read.error._tag === "FileNotFound" && inPhoneLayout()) {
+      for (const place of moves.placesOf(path)) {
+        const there = await vault.readNote(place);
+        if (there._tag === "Ok") return { path: place, file: there.value, moved: true };
+      }
+    }
+    return { path, file: yield* read, moved: false };
   });
 
 type Loaded =
@@ -586,22 +600,39 @@ type Loaded =
  * A file the sync to the folder on this computer left out for being too
  * large, opened: it is only in that folder, and other devices do not see it.
  */
-const OnlyOnThisComputer = (props: { readonly file: UnsyncedFile; readonly folder: string }) => (
-  <div className="main-hint main-hint-file">
-    <p className="main-hint-name">{props.file.path.split("/").at(-1)}</p>
-    <p>
-      {reasonLabel(props.file.reason)}，沒有同步到伺服器。
-      <br />
-      只在這台電腦上的「{props.folder}」目錄裡，別的裝置看不到。
-    </p>
-  </div>
-);
+const OnlyOnThisComputer = (props: { readonly file: UnsyncedFile; readonly folder: string }) => {
+  const heading = useHeadingFocus<HTMLHeadingElement>();
+  return (
+    <div className="main-hint main-hint-file">
+      <h1 ref={heading} className="main-hint-name">
+        {props.file.path.split("/").at(-1)}
+      </h1>
+      <p>
+        {reasonLabel(props.file.reason)}，沒有同步到伺服器。
+        <br />
+        只在這台電腦上的「{props.folder}」目錄裡，別的裝置看不到。
+      </p>
+    </div>
+  );
+};
+
+/** What the page says in the note's place when it cannot be opened: the page's heading. */
+const NoNote = (props: { readonly children: string }) => {
+  const heading = useHeadingFocus<HTMLHeadingElement>();
+  return (
+    <div className="main-hint">
+      <h1 ref={heading}>{props.children}</h1>
+    </div>
+  );
+};
 
 /** The note at `/n/<note path>` (ADR 0004), in the editor. */
 const NotePage = () => {
   const vault = useVault();
   const { autosaves } = useSaving();
   const recentNotes = useRecentNotes();
+  const moves = useMoves();
+  const router = useRouter();
   const remote = useRemoteStatus(vault);
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
@@ -611,8 +642,17 @@ const NotePage = () => {
 
   useEffect(() => {
     let live = true;
-    void openNote(vault, autosaves, raw).then((read) => {
+    void openNote(vault, autosaves, moves, raw).then((read) => {
       if (!live) return;
+      if (read._tag === "Ok" && read.value.moved) {
+        // Its own address opens it.
+        void router.navigate({
+          to: "/n/$",
+          params: { _splat: read.value.path },
+          replace: true,
+        });
+        return;
+      }
       const state = match(read, {
         Ok: ({ value }): Loaded => ({ _tag: "Opened", ...value }),
         Err: ({ error }): Loaded =>
@@ -631,7 +671,7 @@ const NotePage = () => {
     return () => {
       live = false;
     };
-  }, [vault, autosaves, recentNotes, raw]);
+  }, [vault, autosaves, moves, router, recentNotes, raw]);
 
   // Until this path is read, show nothing rather than the previous note.
   const state = loaded.raw === raw ? loaded.state : { _tag: "Loading" as const };
@@ -647,18 +687,10 @@ const NotePage = () => {
       if (tooLarge !== undefined && remote?.localFolder !== undefined) {
         return <OnlyOnThisComputer file={tooLarge} folder={remote.localFolder} />;
       }
-      return (
-        <div className="main-hint">
-          <p>找不到筆記</p>
-        </div>
-      );
+      return <NoNote key={raw}>找不到筆記</NoNote>;
     }
     case "Unreadable":
-      return (
-        <div className="main-hint">
-          <p>打不開這篇筆記。</p>
-        </div>
-      );
+      return <NoNote key={raw}>打不開這篇筆記。</NoNote>;
     default:
       return unreachable(state);
   }

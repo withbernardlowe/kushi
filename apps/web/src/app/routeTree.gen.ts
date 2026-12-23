@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
+import { Route as FSplatRouteImport } from './routes/f.$'
 import { Route as NSplatRouteImport } from './routes/n.$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -23,6 +24,11 @@ const ActivityRoute = ActivityRouteImport.update({
   path: '/activity',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FSplatRoute = FSplatRouteImport.update({
+  id: '/f/$',
+  path: '/f/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NSplatRoute = NSplatRouteImport.update({
   id: '/n/$',
   path: '/n/$',
@@ -32,30 +38,34 @@ const NSplatRoute = NSplatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/f/$': typeof FSplatRoute
   '/n/$': typeof NSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/f/$': typeof FSplatRoute
   '/n/$': typeof NSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/f/$': typeof FSplatRoute
   '/n/$': typeof NSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/activity' | '/n/$'
+  fullPaths: '/' | '/activity' | '/f/$' | '/n/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/activity' | '/n/$'
-  id: '__root__' | '/' | '/activity' | '/n/$'
+  to: '/' | '/activity' | '/f/$' | '/n/$'
+  id: '__root__' | '/' | '/activity' | '/f/$' | '/n/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivityRoute: typeof ActivityRoute
+  FSplatRoute: typeof FSplatRoute
   NSplatRoute: typeof NSplatRoute
 }
 
@@ -75,6 +85,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ActivityRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/f/$': {
+      id: '/f/$'
+      path: '/f/$'
+      fullPath: '/f/$'
+      preLoaderRoute: typeof FSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/n/$': {
       id: '/n/$'
       path: '/n/$'
@@ -88,6 +105,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivityRoute: ActivityRoute,
+  FSplatRoute: FSplatRoute,
   NSplatRoute: NSplatRoute,
 }
 export const routeTree = rootRouteImport

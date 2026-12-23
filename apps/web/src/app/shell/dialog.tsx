@@ -1,9 +1,11 @@
 import { type ReactNode, useEffect, useRef } from "react";
+import { useBackCloses } from "./back-closes.ts";
 
 /**
  * A `<dialog>` shown modal as it mounts (Dialog in docs/design-system.md):
  * put `dialog` on it. `end` closes it and runs `then`, once: closing fires
- * `close`, which may end it too.
+ * `close`, which may end it too. In the phone
+ * layout the system's back closes it too.
  */
 export const useModalDialog = () => {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -12,6 +14,7 @@ export const useModalDialog = () => {
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+  useBackCloses(() => dialog.current?.close());
 
   const end = (then: () => void) => {
     if (ended.current) return;
