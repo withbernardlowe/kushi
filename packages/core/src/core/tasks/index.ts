@@ -1,4 +1,13 @@
-export { type Day, dayLabel, isDay, localDay } from "./days.ts";
+export {
+  type Day,
+  dayLabel,
+  isDay,
+  localDay,
+  monthAndDay,
+  nextMidnight,
+  type QuickDay,
+  quickDays,
+} from "./days.ts";
 export {
   compareByDay,
   compareNewestFirst,

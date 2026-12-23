@@ -1,11 +1,6 @@
 import { useEffect } from "react";
-import {
-  type Day,
-  groupTasks,
-  localDay,
-  openCount,
-  type Task,
-} from "@kushi/core/core/tasks/index.ts";
+import type { Clock } from "@kushi/core/core/saving/index.ts";
+import { type Day, groupTasks, openCount, type Task } from "@kushi/core/core/tasks/index.ts";
 import { useNotices } from "../notice/notices.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
 import { deleteTask } from "./delete-task.ts";
@@ -17,6 +12,7 @@ import { useTasks, useTaskStore } from "./task-store.ts";
 import { TasksOffNotice } from "./tasks-off-notice.tsx";
 import { useTaskStatus } from "./use-task-status.ts";
 import { useTitleEditing } from "./use-title-editing.ts";
+import { useToday } from "./use-today.ts";
 import "../styles/tasks.css";
 
 /**
@@ -24,8 +20,8 @@ import "../styles/tasks.css";
  * adds tasks, then 今天, 之後, 沒排日期 and 已完成, each only while it has any.
  */
 export const TaskPage = (props: {
-  /** The time now, which says what today is. */
-  readonly now: () => Date;
+  /** Says what today is, and when the next day begins. */
+  readonly clock: Clock;
 }) => {
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const store = useTaskStore();
@@ -36,17 +32,22 @@ export const TaskPage = (props: {
     void store.read();
     return () => void store.flush();
   }, [store]);
+  const today = useToday(props.clock);
   const { inPlace, setStatus } = useTaskStatus(store);
-  const { titles, listed } = useTitleEditing(store, { file, today: localDay(props.now()) });
-  const { today } = listed;
-  const groups = groupTasks(listed.file, today, inPlace);
+  const { titles, listed } = useTitleEditing(store, { file, today });
+  const groups = groupTasks(listed.file, listed.today, inPlace);
   const onDelete = (task: Task) => deleteTask(store, notices, task);
-  const row = { today, titles, onDelete, onSetStatus: off === undefined ? setStatus : undefined };
+  const row = {
+    today: listed.today,
+    titles,
+    onDelete,
+    onSetStatus: off === undefined ? setStatus : undefined,
+  };
   return (
     <div className="task-page">
       <h1 ref={heading}>任務</h1>
       {off === undefined ? (
-        <TaskInput onAdd={(title) => store.add(title, null)} />
+        <TaskInput today={today} onAdd={store.add} />
       ) : (
         <TasksOffNotice off={off} onRetry={() => void store.read()} />
       )}

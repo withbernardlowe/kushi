@@ -140,8 +140,8 @@ describe("editing a title", () => {
 
   test("by keyboard alone: Tab goes to it from its box, Enter edits it", async () => {
     await openTasks(...plan());
-    await userEvent.click(input());
-    await userEvent.keyboard("{Tab}{Tab}");
+    page.getByRole("checkbox", { name: "回覆確認信" }).element().focus();
+    await userEvent.keyboard("{Tab}");
     await expect.element(titleOf("回覆確認信")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(box()).toHaveFocus();
@@ -232,6 +232,16 @@ describe("editing a title", () => {
       await expect.poll(() => changesOf(vault, "列打包清單")).toEqual([set, { title: "列清單" }]);
     });
 
+    test("midnight does not take the box away either", async () => {
+      const { clock } = await openTasks(storedTask("挑題目", { day: "2026-12-24" }));
+      await userEvent.click(titleOf("挑題目"));
+      await retype("挑選題");
+      clock.advance(16 * 3600_000);
+      await expect.element(box()).toHaveValue("挑選題");
+      await userEvent.keyboard("目{Enter}");
+      expect(taskGroups()).toEqual([["今天", "1", [["挑選題目", "今天"]]]]);
+    });
+
     test.runIf(inChromium)("a composition goes on too", async () => {
       const { vault } = await openTasks(...plan());
       await userEvent.click(titleOf("列打包清單"));
@@ -279,6 +289,14 @@ describe("deleting a task", () => {
     await userEvent.hover(rowOf(title));
     await userEvent.click(moreOf(title));
     await userEvent.click(page.getByRole("menuitem", { name: "刪除" }));
+  };
+
+  const removeByKey = async (title: string) => {
+    moreOf(title).element().focus();
+    await userEvent.keyboard("{Enter}");
+    // The menu is open, and has the focus, only a moment later.
+    await expect.element(page.getByRole("menuitem", { name: "標成已取消" })).toHaveFocus();
+    await userEvent.keyboard("{End}{Enter}");
   };
 
   test("⋯ has 刪除 last, apart, which asks nothing: the task is gone from the page and stays in the file", async () => {
@@ -355,17 +373,15 @@ describe("deleting a task", () => {
     await openTasks(...plan());
     await userEvent.click(titleOf("列打包清單"));
     await retype("列清單{Enter}");
-    moreOf("列清單").element().focus();
-    await userEvent.keyboard("{Enter}{End}{Enter}");
+    await removeByKey("列清單");
     await expect.element(undo()).toBeVisible();
   });
 
   test("by keyboard alone: the focus goes to the next task, Tab reaches 復原, and the focus goes back to the task", async () => {
     await openTasks(...plan());
-    moreOf("列打包清單").element().focus();
-    await userEvent.keyboard("{Enter}{End}{Enter}");
+    await removeByKey("列打包清單");
     await expect.element(checkOf("確認燈光")).toHaveFocus();
-    await userEvent.keyboard("{Tab}{Tab}{Tab}");
+    await userEvent.keyboard("{Tab}{Tab}{Tab}{Tab}");
     await expect.element(undo()).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(checkOf("列打包清單")).toHaveFocus();
