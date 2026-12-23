@@ -1,10 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { fastSteps, limitFromEnv, report, STEPS } from "./check.ts";
+import { fastSteps, limitFromEnv, report, STEPS, type StepResult } from "./check.ts";
 
 const FAST_STEPS = fastSteps({ serverTests: true });
 
 const stepNamed = (name: string) => STEPS.find((candidate) => candidate.name === name);
-const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), stepNamed("test")];
+const [typecheck, format, lint, tests] = [
+  stepNamed("typecheck"),
+  stepNamed("format"),
+  stepNamed("lint"),
+  stepNamed("test"),
+];
 
 describe("pnpm check report", () => {
   test("is a single line when every step passes", () => {
@@ -35,6 +40,32 @@ describe("pnpm check report", () => {
     expect(report(failing(tests))).toContain("pnpm flaky:observe");
     expect(report(failing(lint))).not.toContain("pnpm flaky:observe");
     expect(report(failing(tests), "pnpm check", true)).not.toContain("pnpm flaky:observe");
+  });
+
+  test("says how to fix the formatting right below the files it lists, in CI too", () => {
+    const results = [
+      { step: format, ok: false, output: "src/a.ts (0ms)\n" },
+      { step: lint, ok: false, output: "src/a.ts:1:1: error" },
+    ].flatMap(({ step, ...rest }) => (step === undefined ? [] : [{ step, ...rest }]));
+    for (const ci of [false, true]) {
+      expect(report(results, "pnpm check", ci)).toContain(
+        "src/a.ts (0ms)\nRun `pnpm format` to fix it, then run this check again.\n\n✗ lint failed",
+      );
+    }
+  });
+
+  test("does not say to format when formatting passed, or was stopped before it could tell", () => {
+    const withFormat = (result: Omit<StepResult, "step">) =>
+      report(
+        STEPS.map((step) =>
+          step === format ? { step, ...result } : { step, ok: step !== lint, output: "" },
+        ),
+      );
+    expect(withFormat({ ok: true, output: "" })).not.toContain("pnpm format");
+    const stopped = { limitMinutes: 10, running: [] };
+    const text = withFormat({ ok: false, output: "", stopped });
+    expect(text).toContain("✗ format failed");
+    expect(text).not.toContain("pnpm format");
   });
 
   test("says a step was stopped at the limit, and shows where it was stuck", () => {
