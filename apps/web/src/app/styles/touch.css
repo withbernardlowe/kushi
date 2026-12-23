@@ -7,8 +7,18 @@
   :root {
     --control-height: var(--touch-target);
     --topbar-height: 48px;
-    /* A chip's line (ui-section) and borders make up the rest of touch-target. */
-    --chip-padding-block: 13px;
+    /* A chip's line (ui-section) makes up the rest of touch-target. */
+    --chip-padding-block: 14px;
+  }
+
+  /* Text to look at, but as much to tap as a button: the path's segments. */
+  .filter-chips {
+    --path-line: var(--touch-target);
+    --segment-reach: var(--space-2);
+  }
+
+  .filter-chips-path .filter-chip {
+    min-inline-size: var(--touch-target);
   }
 
   .text-field,

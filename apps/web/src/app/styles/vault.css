@@ -285,7 +285,7 @@
   scrollbar-color: var(--scrollbar) transparent;
 }
 
-/* What is done from the bottom of the sidebar, a line above it: ＋ 新增筆記
+/* What is done from the bottom of the sidebar: ＋ 新增筆記
    on the left, 瀏覽目錄… on the right while the note list shows. It stays
    there while what is above it scrolls. */
 .sidebar-foot {
@@ -293,7 +293,6 @@
   display: flex;
   justify-content: space-between;
   padding: var(--space-2);
-  border-block-start: 1px solid var(--line);
 }
 
 /* A row or button of the sidebar: the vault's name, 搜尋 and the like, a
@@ -467,7 +466,7 @@
   }
 }
 
-/* Above the note list, and there as it scrolls: the filter chips, then the
+/* Above the note list, and there as it scrolls: the filter chips, with the
    count. In line with the text of the rows below. */
 .note-list-head {
   flex: none;
@@ -475,31 +474,49 @@
 }
 
 /* FilterChips: the path to the filter folder, then the folders right in it. */
+.filter-chips {
+  /* How high a line of the path is, and how far a segment can be pressed
+     beyond its name on each side. */
+  --path-line: 22px;
+  --segment-reach: var(--space-1);
+}
+
 .filter-chips-path,
 .filter-chips-subfolders {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
   margin: 0;
   padding: 0 var(--space-2);
   list-style: none;
   font: var(--ui-section);
-
-  & > li {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
 }
 
-/* Each segment but the last leads on to the next with a ›, which stays with
-   it when the path wraps and is not read out. */
-.filter-chips-path > li:not(:last-child) {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
+/* How many notes the list has, at the end of the path's first line. */
+.note-list-count {
+  float: inline-end;
+  margin: 0;
+  padding-inline: var(--space-2);
+  font: var(--ui-section);
+  line-height: var(--path-line);
+  color: var(--ink-muted);
+}
 
-  &::after {
+/* The path wraps as text does, between its segments: each is a box on the
+   line, and one longer than a line wraps inside. */
+.filter-chips-path {
+  line-height: 22px;
+
+  & > li {
+    display: inline-flex;
+    max-inline-size: 100%;
+    vertical-align: top;
+  }
+
+  /* Each segment but the last leads on to the next with a ›, which stays
+     with it when the path wraps and is not read out. */
+  & > li:not(:last-child)::after {
     content: "›" / "";
+    align-self: end;
+    margin-inline: var(--segment-reach);
+    line-height: var(--path-line);
     color: var(--ink-faint);
   }
 }
@@ -508,11 +525,13 @@
    fades out from under the second, so that the cut reads as "scroll for
    more" and its names can still be made out. */
 .filter-chips-subfolders {
-  /* allow-px: the chips' borders. */
-  --chip-size: calc(1lh + 2 * var(--chip-padding-block) + 2px);
+  --chip-size: calc(1lh + 2 * var(--chip-padding-block));
   --peek: calc(var(--chip-gap) + var(--chip-size) * 2 / 3);
 
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--chip-gap);
+  margin-block-start: var(--space-1);
   max-block-size: calc(2 * var(--chip-size) + var(--chip-gap) + var(--peek));
   overflow-y: auto;
   /* It comes to rest with two whole rows at the top or, at its end, at the
@@ -541,6 +560,8 @@
   }
 
   & > li {
+    min-inline-size: 0;
+    max-inline-size: 100%;
     scroll-snap-align: start;
   }
 }
@@ -577,72 +598,59 @@
   }
 }
 
-.filter-chips-caption {
-  margin: 0;
-  padding: var(--space-2) var(--space-2) var(--space-1);
-  font: var(--ui-section);
-  color: var(--ink-meta);
-}
-
 .filter-chip {
-  display: block;
-  max-inline-size: 100%;
-  padding: var(--chip-padding-block) var(--chip-padding-inline);
-  border: 1px solid transparent;
-  border-radius: var(--radius-chip);
+  border: none;
   background: none;
   font: inherit;
-  color: var(--ink-muted);
   text-align: start;
   cursor: pointer;
-
-  &:hover {
-    background: var(--label);
-    color: var(--ink);
-  }
 
   &:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
 
-  /* A folder to go down to: outlined, on one line. */
-  .filter-chips-subfolders & {
-    border-color: var(--line-strong);
+  /* A step of the path: text, which can be pressed a little beyond it. A
+     long name wraps: where the list is now is never cut. */
+  .filter-chips-path & {
+    min-inline-size: 0;
+    margin-inline: calc(-1 * var(--segment-reach));
+    padding: calc((var(--path-line) - 1lh) / 2) var(--segment-reach);
+    border-radius: var(--radius-item);
+    color: var(--ink-muted);
+    overflow-wrap: anywhere;
+
+    &:hover {
+      background: var(--label);
+      color: var(--ink);
+    }
+  }
+
+  /* The filter folder: the end of the path. */
+  .filter-chips-path &[aria-current] {
+    background: none;
+    font-weight: 600;
     color: var(--ink);
+    cursor: default;
+  }
+
+  /* A folder to go down to: on one line, on a ground of its own. */
+  .filter-chips-subfolders & {
+    display: block;
+    max-inline-size: 100%;
+    padding: var(--chip-padding-block) var(--chip-padding-inline);
+    border-radius: var(--radius-chip);
+    background: var(--label);
+    color: var(--ink-quote);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
 
-  /* On the path a long name wraps: where the list is now is never cut. */
-  .filter-chips-path & {
-    overflow-wrap: anywhere;
-  }
-
-  /* The filter folder: the end of the path, solid. */
-  &[aria-current] {
-    background: var(--ink);
-    color: var(--paper);
-    cursor: default;
-
-    /* Outside it: the ring does not show on the solid chip. */
-    &:focus-visible {
-      /* allow-px: a hairline between the chip and its ring. */
-      outline-offset: 1px;
+    &:hover {
+      background: var(--line-strong);
+      color: var(--ink);
     }
   }
-}
-
-/* What the list covers, and how many notes that is. */
-.note-list-count {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-3) var(--space-2) 0;
-  font: var(--ui-section);
-  color: var(--ink-meta);
 }
 
 /* NoteList: the notes by when they were last modified, in groups; a row is
@@ -657,9 +665,10 @@
 
 .note-list-heading {
   margin: 0;
-  padding: var(--space-3) var(--space-2) var(--space-1);
+  padding: var(--space-4) var(--space-2) var(--space-1);
   font: var(--ui-section);
-  color: var(--ink-meta);
+  font-weight: 600;
+  color: var(--ink-muted);
 }
 
 .note-list-rows {
@@ -712,6 +721,7 @@
 .note-list-preview {
   min-block-size: 1lh;
   font: var(--ui-section);
+  line-height: 18px;
   color: var(--ink-muted);
 
   /* 沒有內文, 還沒下載: not the note's own words. */
@@ -722,10 +732,12 @@
 
 /* 「目錄 · 時間」: the folder gives way, never the time. */
 .note-list-where {
+  position: relative;
   display: flex;
+  overflow: hidden;
   min-block-size: 1lh;
   font: var(--ui-meta);
-  color: var(--ink-meta);
+  color: var(--ink-muted);
   white-space: pre;
 }
 
@@ -733,6 +745,16 @@
   min-inline-size: 0;
 }
 
+/* The whole folder, unseen, as wide as it is on one line: for a screen
+   reader, and to measure how much of it fits, with the … it would start with. */
+.note-list-folder-said,
+.note-list-folder-cut {
+  position: absolute;
+  inline-size: max-content;
+  clip-path: inset(50%);
+}
+
+.note-list-dot,
 .note-list-time {
   flex: none;
 }
