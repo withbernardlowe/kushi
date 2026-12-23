@@ -15,6 +15,7 @@ import {
 } from "../adapters/kushi-server-source.ts";
 import { indexedDbLocalCopyMemory } from "../adapters/local-copy-memory.ts";
 import { offlineAccessSetting } from "../adapters/offline-access.ts";
+import { sha256Hex } from "../adapters/sha256.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
@@ -524,6 +525,17 @@ describe("where nothing may leave", () => {
 });
 
 describe("a Local Copy's syncs", () => {
+  /** Removes the folder `name` once the Local Copy, which nothing closes, writes nothing there. */
+  const removed = (root: FileSystemDirectoryHandle, name: string) =>
+    expect
+      .poll(() =>
+        root.removeEntry(name, { recursive: true }).then(
+          () => true,
+          () => false,
+        ),
+      )
+      .toBe(true);
+
   test("reach the server with their requests' ID, and without any name", async () => {
     const server = serverOf();
     const device = newDevice(server);
@@ -535,7 +547,7 @@ describe("a Local Copy's syncs", () => {
     onTestFinished(async () => {
       unmountApps();
       indexedDB.deleteDatabase(copies);
-      await root.removeEntry(folder.name, { recursive: true });
+      await removed(root, folder.name);
     });
     const localCopies = indexedDbLocalCopyMemory(copies);
     await localCopies.remember(server.origin, "vault-1", folder);
@@ -562,5 +574,64 @@ describe("a Local Copy's syncs", () => {
     const [first] = await syncs();
     expect(opened).toContainEqual({ operation: first?.operation, inSync: true });
     expect(server.diagnostics().bodies.join()).not.toMatch(/獨特/);
+  });
+
+  test("over HTTP tell of the files they fetch in all, not of each request", async () => {
+    const server = serverOf();
+    const device = newDevice(server);
+    const copies = `copies-${crypto.randomUUID()}`;
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle(crypto.randomUUID(), { create: true });
+    onTestFinished(async () => {
+      unmountApps();
+      indexedDB.deleteDatabase(copies);
+      await removed(root, folder.name);
+    });
+    const localCopies = indexedDbLocalCopyMemory(copies);
+    await localCopies.remember(server.origin, "vault-1", folder);
+    offlineAccessSetting(device.settings, server.origin, "vault-1").write("folder");
+
+    const content = new TextEncoder().encode(CONTENT);
+    const hash = await sha256Hex(content);
+    let fetched = 0;
+    /** The fake server, with the vault's own routes over HTTP too. */
+    const fetch: typeof server.fetch = async (url, init) => {
+      const { pathname } = new URL(url);
+      const answer = (body: unknown, headers: Record<string, string> = {}) => ({
+        status: 200,
+        headers: { get: (name: string) => headers[name] ?? null },
+        arrayBuffer: async () => content.slice().buffer,
+        json: async () => body,
+      });
+      if (pathname === "/api/vaults/vault-1/list") {
+        return answer({
+          entries: [
+            // Where the Local Copy keeps its state: listed, it is not made there.
+            { kind: "folder", path: ".kushi" },
+            { kind: "file", path: "a.md", version: "1", hash, size: content.byteLength },
+          ],
+          cursor: "1",
+        });
+      }
+      if (pathname === "/api/vaults/vault-1/files") {
+        fetched += 1;
+        return answer(undefined, { "Kushi-Version": "1", "Kushi-Hash": hash });
+      }
+      return server.fetch(url, init);
+    };
+    const { diagnostics } = await device.signIn({ localCopies, fetch, openVault: undefined });
+    const eventsOf = async (tag: "Sync" | "ClientRequest") => {
+      await diagnostics.send();
+      return server.diagnostics().events.filter((event) => event._tag === tag);
+    };
+
+    await expect.poll(() => eventsOf("Sync")).toMatchObject([{ outcome: "ok", downloaded: 1 }]);
+    const [sync] = await eventsOf("Sync");
+    const requests = (await eventsOf("ClientRequest")).filter(
+      (event) => event.operation === sync?.operation,
+    );
+    expect(fetched).toBeGreaterThan(0);
+    expect(requests).toContainEqual(expect.objectContaining({ route: "list" }));
+    expect(requests).not.toContainEqual(expect.objectContaining({ route: "files" }));
   });
 });

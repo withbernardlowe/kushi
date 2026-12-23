@@ -37,7 +37,11 @@ export type LoggedFullSyncReason = (typeof FULL_SYNC_REASONS)[number];
 type FileAction = (typeof FILE_ACTIONS)[number];
 type LeftReason = (typeof LEFT_REASONS)[number];
 
-/** A sync that takes longer is told of as it runs, and by itself; so is a look at the folder. */
+/**
+ * A sync that takes longer is told of as it runs, and by itself; so is a look
+ * at the folder. Waiting for another sync told of in the same log is not
+ * counted: that is the other's time.
+ */
 const SLOW_MS = 1_000;
 /** One request or change to one file that takes longer is told of by itself. */
 export const SLOW_FILE_MS = 5_000;
@@ -85,8 +89,11 @@ export type SyncRun = {
   readonly until: <T, E, Tag extends string>(
     going: AsyncResult<T, E & Tagged<Tag>>,
   ) => AsyncResult<T, E & Tagged<Tag>>;
-  /** Forgets it: there was no sync after all. */
-  readonly drop: () => void;
+  /**
+   * Forgets it: there was no sync after all. When its start was told of
+   * already it ends instead, with `as`, or as `dropped`.
+   */
+  readonly drop: <Tag extends string>(as?: Result<unknown, Tagged<Tag>>) => void;
 
   // What the engine tells of.
   /** `server`, watched: each request is progress, and counted. */
@@ -180,6 +187,9 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
   const idle = new Map<SyncScope, Idle>();
   /** What the last full sync left as it was, by path, and why. */
   let leftBefore: ReadonlyMap<string, LeftReason> = new Map();
+  /** How many syncs have their turn now, and until when the last that had it did. */
+  let having = 0;
+  let hadUntil = Number.NEGATIVE_INFINITY;
 
   const flushIdle = (scope: SyncScope): void => {
     const syncs = idle.get(scope);
@@ -243,6 +253,15 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
     let eventful = false;
     let ended = false;
 
+    /** Whether it has its turn. */
+    let has = false;
+    let othersUntil = began;
+    /** Until when it waited for another sync of this log, which tells of itself; else since it began. */
+    const waitedForOthers = (): number => {
+      if (!has) othersUntil = Math.max(othersUntil, having > 0 ? elapsed() : hadUntil);
+      return othersUntil;
+    };
+
     /** Whether its start is told: once it is known not to be one of many with nothing to do. */
     let told = false;
     const tellStart = () => {
@@ -260,7 +279,12 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
       eventful = true;
       if (scope === "full") tellStart();
     };
-    const cancelTellStart = after(SLOW_MS, tellStart);
+    const tellWhenSlow = () => {
+      const left = waitedForOthers() + SLOW_MS - elapsed();
+      if (left > 0) cancelTellStart = after(left, tellWhenSlow);
+      else tellStart();
+    };
+    let cancelTellStart = after(SLOW_MS, tellWhenSlow);
 
     // Whether it stalled -----------------------------------------------------
 
@@ -270,16 +294,30 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
     let checkedAt = began;
     let pausedMs = 0;
     let stalled = false;
+    /** How far the folder is in listing itself, and how far it was when last looked at. */
+    let listing: (() => number) | undefined;
+    let listedTo: number | undefined;
     const countTo = (now: number) => {
       waited += Math.min(now - countedTo, CHECK_MS);
       countedTo = now;
     };
-    const check = () => {
-      const now = elapsed();
-      countTo(now);
+    /** Counts what was slept through since this was last looked at. */
+    const countPause = (now: number) => {
       const late = now - checkedAt - CHECK_MS;
       if (late > CHECK_MS) pausedMs += late;
       checkedAt = now;
+    };
+    const check = () => {
+      const now = elapsed();
+      const others = waitedForOthers();
+      if (others > countedTo) progressed(others);
+      countTo(now);
+      countPause(now);
+      const listed = listing?.();
+      if (listed !== listedTo) {
+        listedTo = listed;
+        progressed(now);
+      }
       if (!stalled && waited >= STALLED_MS) {
         stalled = true;
         tellStart();
@@ -295,9 +333,8 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
       cancelCheck = after(CHECK_MS, check);
     };
     let cancelCheck = after(CHECK_MS, check);
-    const progressed = () => {
+    const progressed = (now = elapsed()) => {
       if (ended) return;
-      const now = elapsed();
       if (stalled) {
         countTo(now);
         stalled = false;
@@ -313,7 +350,12 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
     const stop = (): boolean => {
       if (ended) return false;
       progressed();
+      countPause(elapsed());
       ended = true;
+      if (has) {
+        having -= 1;
+        hadUntil = elapsed();
+      }
       cancelTellStart();
       cancelCheck();
       return true;
@@ -326,8 +368,8 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
           left.size !== before.size || [...left.keys()].some((path) => !before.has(path));
         leftBefore = left;
       }
-      if (outcome === "ok" && scope !== undefined && !eventful && !told) {
-        addIdle(scope, triggers, elapsed() - began);
+      if (outcome === "ok" && scope !== undefined && !eventful && !told && pausedMs === 0) {
+        addIdle(scope, triggers, elapsed() - waitedForOthers());
         return;
       }
       if (scope !== undefined) flushIdle(scope);
@@ -477,7 +519,12 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
     const listed: SyncRun["listed"] = (listing) => {
       if (listing !== undefined) hashCacheHits ??= listing.files - listing.hashed;
     };
-    const folder: SyncRun["folder"] = (watched) => ({
+    const folder: SyncRun["folder"] = (watched) => {
+      listing = watched.listingProgress;
+      listedTo = listing?.();
+      return watchedFolder(watched);
+    };
+    const watchedFolder: SyncRun["folder"] = (watched) => ({
       ...watched,
       list: watching(watched.list, { done: () => listed(watched.lastListing?.()) }, failureOf),
       read: watching(watched.read, { about: (path) => ({ action: "readHere", path }) }, failureOf),
@@ -520,6 +567,9 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
         operation.step(name);
       },
       begin: (about) => {
+        waitedForOthers();
+        if (!has && !ended) having += 1;
+        has = true;
         ({ scope, fullSyncReason } = { fullSyncReason: undefined, ...about });
         triggers = [...new Set([...triggers, ...about.triggers])];
       },
@@ -528,7 +578,11 @@ export const createSyncLog = (options: SyncLogOptions): SyncLog => {
         void going.then(end, () => endAs("crashed")).catch(() => undefined);
         return going;
       },
-      drop: () => void stop(),
+      drop: (as) => {
+        if (!told) stop();
+        else if (as === undefined) endAs("dropped");
+        else end(as);
+      },
       server,
       folder,
       listed,

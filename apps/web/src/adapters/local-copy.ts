@@ -533,8 +533,7 @@ export const localCopyAdapter = (
         }
         const sent: ReadonlyMap<NotePath, number> = new Map(dirty);
         run.step("listFolder");
-        const before = await snapshotOf(opened);
-        run.listed(opened.lastListing?.());
+        const before = await snapshotOf({ ...opened, list: run.folder(opened).list });
         const report = yield* await syncMirror({
           local: inTurn(opened),
           remote: serverOf(run),
@@ -699,7 +698,8 @@ export const localCopyAdapter = (
    * Takes `changes`, which the server pushed, into the folder, each file by
    * itself (單檔同步): those synced already, here or in another tab, are
    * passed over. False when everything is to be synced in full instead, as
-   * for many at once (`LARGE_BATCH`). Told of by `run`, which it ends. Runs
+   * for many at once (`LARGE_BATCH`). Told of by `run`, which it ends, or
+   * drops when it took in nothing: the full sync is told of by itself. Runs
    * under the lock.
    */
   const takeIn = async (changes: Changes, run: SyncRun): Promise<boolean> => {
@@ -707,14 +707,25 @@ export const localCopyAdapter = (
     run.step("readState");
     await recalled;
     const kept = await readSyncState(folder);
-    if (kept._tag === "Err" || kept.value.cursor === undefined) return false;
+    if (kept._tag === "Err") {
+      run.drop(kept);
+      return false;
+    }
+    if (kept.value.cursor === undefined) {
+      run.drop(err({ _tag: "NeedsFullSync", reason: "neverSynced" } as const));
+      return false;
+    }
     await catchUp(kept.value);
     if (filesBehind(kept.value.base, changes.changes) >= LARGE_BATCH) {
       fullSyncReason = "manyChanges";
+      run.drop(err({ _tag: "NeedsFullSync", reason: "manyChanges" } as const));
       return false;
     }
     const opened = await local;
-    if (opened?._tag !== "Ok") return false;
+    if (opened?._tag !== "Ok") {
+      run.drop(opened);
+      return false;
+    }
     const { value: whole } = opened;
     const {
       state: next,
@@ -769,7 +780,7 @@ export const localCopyAdapter = (
     if (pushed.length > 1) return;
     const run = log.start(["push"]);
     run.step("lock");
-    const upToDate = await takeTurn(async () => {
+    const taken = takeTurn(async () => {
       const all = pushed;
       pushed = [];
       const { cursor } = all.at(-1) ?? changes;
@@ -777,11 +788,11 @@ export const localCopyAdapter = (
         run.drop();
         return true;
       }
-      const taking = takeIn({ changes: all.flatMap((each) => each.changes), cursor }, run);
-      // Not begun, everything syncs in full instead: that is told of by itself.
-      void taking.then(run.drop, run.drop);
-      return await taking;
+      return await takeIn({ changes: all.flatMap((each) => each.changes), cursor }, run);
     });
+    // `takeIn` ended or dropped it; this tells of a defect, in the lock too.
+    void run.until(taken.then(() => ok(undefined))).catch(() => undefined);
+    const upToDate = await taken;
     if (!upToDate) schedule(0, "push");
     // Something still waits (待送) though no sync is to come for it: this tab's
     // failed, and another may have sent it. Only a sync can tell.
@@ -927,7 +938,7 @@ export const localCopyAdapter = (
         notify();
         const run = log.start(asking);
         run.step("lock");
-        syncEnded(await takeTurn(() => syncChangedOnce(run)));
+        syncEnded(await run.until(takeTurn(() => syncChangedOnce(run))));
       } while (again && somethingToSync());
       running = undefined;
       looks.lookIfOwed();
@@ -1301,7 +1312,7 @@ export const localCopyAdapter = (
       notify();
       const run = log.start(["move"]);
       run.step("lock");
-      const renamed = await takeTurn(() => renameAlone(from, to, run));
+      const renamed = await run.until(takeTurn(() => renameAlone(from, to, run)));
       syncing = false;
       renaming = undefined;
       running = undefined;
