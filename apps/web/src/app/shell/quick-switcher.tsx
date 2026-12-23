@@ -37,6 +37,7 @@ import { useSaving } from "../vault/saving-context.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useBackCloses } from "./back-closes.ts";
+import { useClickOutside } from "./click-outside.ts";
 import { availableCommands, type CommandActions, runnable } from "./commands.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
 
@@ -309,6 +310,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
     }
   };
   useBackCloses(close, open && phone);
+  const outside = useClickOutside(dialog, () => close());
 
   /** Creates an empty note at `path` and opens it, the caret at its start. */
   const create = async (path: NotePath) => {
@@ -350,8 +352,8 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       ref={dialog}
       className="dialog quick-switcher"
       aria-label={MODES[mode].dialog}
-      closedby="any"
-      // Esc, a click outside: `close` again, to give the focus back. The event
+      {...outside}
+      // Esc: `close` again, to give the focus back. The event
       // comes later: after a command that opened it again (快速切換…), it is not for now.
       onClose={() => {
         if (closing.current) closing.current = false;

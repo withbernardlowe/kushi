@@ -1,12 +1,6 @@
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { type ReactNode, type RefObject, useLayoutEffect } from "react";
 import { useBackCloses } from "./back-closes.ts";
+import { useClickOutside } from "./click-outside.ts";
 import { useDragDown } from "./drag-down.ts";
 
 /** What is in the sheet: rendered apart, so that `close` is handed on, not run, while rendering. */
@@ -38,8 +32,6 @@ export const BottomSheet = (props: {
    */
   readonly children: (close: () => void) => ReactNode;
 }) => {
-  /** Whether the press the next click comes from was outside the sheet. */
-  const pressedOutside = useRef(false);
   const { opener } = props;
 
   const {
@@ -62,11 +54,7 @@ export const BottomSheet = (props: {
   }, [dialog]);
   useBackCloses(close);
 
-  const isOutside = (event: MouseEvent | PointerEvent) => {
-    if (event.target !== dialog.current) return false;
-    const box = dialog.current.getBoundingClientRect();
-    return event.clientY < box.top || event.clientX < box.left || event.clientX > box.right;
-  };
+  const outside = useClickOutside(dialog, close);
 
   return (
     <dialog
@@ -75,13 +63,10 @@ export const BottomSheet = (props: {
       aria-label={props.label}
       {...handlers}
       onPointerDown={(event) => {
-        pressedOutside.current = isOutside(event);
+        outside.onPointerDown(event);
         handlers.onPointerDown(event);
       }}
-      // Not closedby="any": Safari does not have it.
-      onClick={(event) => {
-        if (pressedOutside.current && isOutside(event)) close();
-      }}
+      onClick={outside.onClick}
       onClose={() => {
         // Closed and shown again before the event came: strict mode's second mount.
         if (dialog.current?.open !== true) props.onClose();
