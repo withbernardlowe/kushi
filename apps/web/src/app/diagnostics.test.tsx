@@ -21,7 +21,7 @@ import {
   REQUEST_HEADER,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import type { HttpInit } from "@kushi/core/sync/http-server-vault.ts";
-import { paletteRows, renderApp, unmountApps } from "./testing.tsx";
+import { chooseInVaultMenu, paletteRows, renderApp, unmountApps } from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const NAME = "獨特的檔名";
@@ -422,6 +422,52 @@ describe("the app's requests to the API", () => {
     const list = asked.find(({ url }) => url.endsWith("/vault-1/list"));
     expect(list?.init.headers[OPERATION_HEADER]).toMatch(/^[0-9a-f]{32}$/);
     expect(list?.init.headers[REQUEST_HEADER]).toMatch(/^[0-9a-f]{32}$/);
+  });
+});
+
+describe("a problem marker (問題標記)", () => {
+  const OFFLINE = "現在離線，連上之後會自動送出，送到之後 agent 才查得到。";
+  const markersOn = (server: FakeKushiServer) =>
+    server.diagnostics().events.filter((event) => event._tag === "ProblemMarker");
+  const markProblem = async (words: string): Promise<string> => {
+    await chooseInVaultMenu("標記問題…");
+    await expect.element(page.getByRole("textbox", { name: /剛才發生了什麼/ })).toHaveFocus();
+    await userEvent.keyboard(`${words}{Enter}`);
+    const code = page.getByRole("status", { name: "編號" });
+    await expect.element(code).toBeVisible();
+    return code.element().textContent ?? "";
+  };
+
+  test("goes to the server at once, after all that was recorded before", async () => {
+    const server = serverOf();
+    const { diagnostics } = await newDevice(server).signIn();
+    await diagnostics.send();
+    diagnostics.caught(thrown("之前"), "error");
+    const code = await markProblem("剛剛同步很慢");
+
+    await expect
+      .poll(() => markersOn(server))
+      .toMatchObject([{ code, words: "剛剛同步很慢", vault: "vault-1", source: "app" }]);
+    expect(exceptionsOn(server)).toHaveLength(1);
+    expect(server.diagnostics().bodies.join()).not.toMatch(/獨特/);
+  });
+
+  test("made offline has its code at once, and goes by itself once back", async () => {
+    const server = serverOf();
+    const { diagnostics } = await newDevice(server).signIn();
+    await diagnostics.send();
+    server.setOffline(true);
+    window.dispatchEvent(new Event("offline"));
+
+    const code = await markProblem("");
+    await expect.element(page.getByText(OFFLINE)).toBeVisible();
+    expect(markersOn(server)).toEqual([]);
+
+    server.setOffline(false);
+    window.dispatchEvent(new Event("online"));
+    await expect.poll(() => markersOn(server)).toMatchObject([{ code }]);
+    expect(markersOn(server)[0]).not.toHaveProperty("words");
+    await expect.element(page.getByText("7 天內有效", { exact: false })).toBeVisible();
   });
 });
 

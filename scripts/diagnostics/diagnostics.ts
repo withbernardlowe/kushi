@@ -2,16 +2,32 @@
 // last seven days in Workers Logs, and prints it in order. It only reads. How
 // to use and set it up: docs/agents/diagnostics.md.
 import { parseArgs } from "node:util";
-import type { TimeRange } from "./event-source.ts";
+import {
+  type MarkerCode,
+  parseMarkerCode,
+} from "../../packages/core/src/sync/diagnostics/marker-code.ts";
+import type { EventSource, TimeRange } from "./event-source.ts";
 import { printed } from "./print.ts";
 import { type DiagnosticsFetch, DOCUMENT, Problem } from "./problem.ts";
 import { sourcePlaces } from "./source-places.ts";
-import { type EventGroup, inRange, type Selection, selected, timeline } from "./timeline.ts";
+import {
+  aroundMarker,
+  type EventGroup,
+  inRange,
+  markerIn,
+  rangeAround,
+  type Selection,
+  selected,
+  timeline,
+} from "./timeline.ts";
 import { RETENTION, workersLogs, workersLogsSettings } from "./workers-logs.ts";
 
 export type { DiagnosticsFetch } from "./problem.ts";
 
 const USAGE = `Usage: pnpm diagnostics [--from <time>] [--to <time>] [--device <id>] [--kind <kind>] [--json] [--app <origin>]
+       pnpm diagnostics <code> [--json] [--app <origin>]
+  <code>        What 標記問題… gave (K7M-3QX): what its device and the server did from 15
+                minutes before the marker to 5 minutes after.
   --from, --to  How long ago (30m, 2h, 3d) or a time with its zone (2026-12-20T21:00+08:00).
                 From an hour ago until now when left out.
   --device      A device's ID, or how it begins; with what the server did for it.
@@ -67,15 +83,43 @@ const parseApp = (text: string): string => {
   return url.origin;
 };
 
-type Asked = { readonly selection: Selection; readonly json: boolean; readonly app: string };
+type Asked = {
+  /** Which events: those around a problem marker, or those a selection takes. */
+  readonly of: MarkerCode | Selection;
+  readonly json: boolean;
+  readonly app: string;
+};
+
+/** The code of a problem marker in the command's only argument; undefined without one. */
+const parseCode = (
+  positionals: readonly string[],
+  options: Readonly<Record<string, unknown>>,
+): MarkerCode | undefined => {
+  const [text] = positionals;
+  if (text === undefined) return undefined;
+  const code = parseMarkerCode(text);
+  if (code === undefined || positionals.length > 1) {
+    throw new Problem(`"${positionals.join(" ")}" is not the code of one marker.\n${USAGE}`, 2);
+  }
+  const extra = ["from", "to", "device", "kind"].filter((name) => options[name] !== undefined);
+  if (extra.length > 0) {
+    throw new Problem(
+      `The code of a marker already says when and which device: leave out ${extra.map((name) => `--${name}`).join(", ")}.`,
+      2,
+    );
+  }
+  return code;
+};
 
 const parseCommand = (args: readonly string[], deps: DiagnosticsDeps, now: number): Asked => {
   let values;
+  let positionals;
   try {
-    ({ values } = parseArgs({
+    ({ values, positionals } = parseArgs({
       args: [...args],
+      allowPositionals: true,
       options: {
-        from: { type: "string", default: "1h" },
+        from: { type: "string" },
         to: { type: "string" },
         device: { type: "string" },
         kind: { type: "string" },
@@ -87,8 +131,8 @@ const parseCommand = (args: readonly string[], deps: DiagnosticsDeps, now: numbe
     throw new Problem(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`, 2);
   }
   return {
-    selection: {
-      range: parseRange(values.from, values.to, now),
+    of: parseCode(positionals, values) ?? {
+      range: parseRange(values.from ?? "1h", values.to, now),
       device: values.device,
       kind: values.kind,
     },
@@ -108,20 +152,69 @@ const nothingFound = (groups: readonly EventGroup[]): string => {
     : `No events match. In this time range there are ${events.length} others.\nKinds: ${names(events.map(({ tag }) => tag))}\nDevices: ${names(events.map(({ device }) => device))}\n`;
 };
 
-const look = async (args: readonly string[], deps: DiagnosticsDeps): Promise<void> => {
-  const now = deps.now();
-  const { selection, json, app } = parseCommand(args, deps, now);
-  const source = workersLogs(workersLogsSettings(deps.env), deps.fetch, now);
+/** How far back a marker is looked for, one after another: most are of a moment ago. */
+const LOOK_BACK = [UNITS.h, UNITS.d, RETENTION];
 
+type Looked = {
+  readonly groups: readonly EventGroup[];
+  readonly notices: readonly string[];
+  /** What to say when there are no `groups`. */
+  readonly none: string;
+};
+
+const lookForMarker = async (
+  code: MarkerCode,
+  source: EventSource,
+  now: number,
+): Promise<Looked> => {
+  let notices: readonly string[] = [];
+  for (const back of LOOK_BACK) {
+    // A marker is logged after it was made, however late, so in one of these.
+    const from = now - back;
+    const found = await source({ from, to: now });
+    notices = found.notices;
+    const groups = timeline(found.events);
+    const marker = markerIn(groups, code);
+    if (marker === undefined) continue;
+    const range = rangeAround(marker);
+    if (range.from >= from && notices.length === 0) {
+      return { groups: aroundMarker(groups, marker), notices, none: "" };
+    }
+    const around = await source(range);
+    return {
+      groups: aroundMarker(timeline(around.events), marker),
+      notices: around.notices,
+      none: "",
+    };
+  }
+  return {
+    groups: [],
+    notices,
+    none: `No marker ${code} was found. It may not have been sent yet: a device that is offline sends it once it is online again, and Workers Logs takes up to a minute to show it. Or it is more than 7 days old. Check the code too.\n`,
+  };
+};
+
+const lookFor = async (selection: Selection, source: EventSource): Promise<Looked> => {
   const { events, notices } = await source(selection.range);
   const all = timeline(events);
   const groups = selected(all, selection);
+  return { groups, notices, none: nothingFound(inRange(all, selection.range)) };
+};
+
+const look = async (args: readonly string[], deps: DiagnosticsDeps): Promise<void> => {
+  const now = deps.now();
+  const { of, json, app } = parseCommand(args, deps, now);
+  const source = workersLogs(workersLogsSettings(deps.env), deps.fetch, now);
+
+  const { groups, notices, none } =
+    typeof of === "string" ? await lookForMarker(of, source, now) : await lookFor(of, source);
   // Not among the events, so --json stays one event on each line.
   for (const notice of notices) deps.stderr(`${notice}\n`);
   if (json) {
     for (const { raw } of groups.flat()) deps.stdout(`${JSON.stringify(raw)}\n`);
+    if (groups.length === 0 && typeof of === "string") deps.stderr(none);
   } else if (groups.length === 0) {
-    deps.stdout(nothingFound(inRange(all, selection.range)));
+    deps.stdout(none);
   } else {
     deps.stdout(await printed(groups, sourcePlaces(app, deps.fetch)));
   }

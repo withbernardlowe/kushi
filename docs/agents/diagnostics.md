@@ -4,7 +4,9 @@ Kushi 為了查問題記下的事件叫**診斷紀錄**（Diagnostic Log，設�
 
 ## 何時用
 
-使用者回報正式版或 PR 預覽上的問題（同步失敗、很慢、畫面壞掉），而且發生在 7 天內：先查，再讀程式碼猜原因。先問清楚大概是什麼時候、在哪台裝置。
+使用者回報正式版或 PR 預覽上的問題（同步失敗、很慢、畫面壞掉），而且發生在 7 天內：先查，再讀程式碼猜原因。
+
+使用者貼了像 `K7M-3QX` 的編號時，那是他用 app 的「標記問題…」留下的**問題標記**，直接用它查，不用問時間和裝置。沒有編號時先問清楚大概是什麼時候、在哪台裝置。
 
 這些情況查不到：
 
@@ -16,6 +18,7 @@ Kushi 為了查問題記下的事件叫**診斷紀錄**（Diagnostic Log，設�
 ## 怎麼查
 
 ```bash
+pnpm diagnostics K7M-3QX                           # 問題標記的前 15 分鐘到後 5 分鐘
 pnpm diagnostics                                   # 最近一小時
 pnpm diagnostics --from 3h --to 1h                 # 三小時前到一小時前
 pnpm diagnostics --from 2026-12-20T21:00+08:00     # 從那時到現在
@@ -23,6 +26,7 @@ pnpm diagnostics --from 1d --device 3f2a91c0       # 一台裝置，和伺服器
 pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 ```
 
+- 編號：列出標記的那台裝置，和伺服器在同一個筆記庫（或沒記是哪個筆記庫）的事件，不列別台裝置的。標記本身是 `ProblemMarker`，`words` 是使用者寫的話，沒寫就沒有。大小寫和中間的 `-` 都不拘，不能和 `--from`、`--to`、`--device`、`--kind` 一起用。找不到時，可能是裝置還沒送出，或已經超過 7 天。
 - `--from`、`--to`：多久以前（`30m`、`2h`、`3d`），或帶時區的時間。使用者說的時間通常是他當地的時間，換算時區由你來，指令不猜。
 - `--device`：裝置代號，或它的開頭。伺服器的事件不帶裝置，所以只列出和那台裝置同一次操作的。
 - `--kind`：事件種類（`ServerRequest`），或請求要做的事（`route`，例如 `files`、`search`）。種類列在 `packages/core/src/sync/diagnostics/kinds/`。
@@ -113,7 +117,7 @@ proxy 會不會蓋掉請求裡已經有的 `Authorization`，[文件](https://co
 ## 加新事件
 
 1. 在 `packages/core/src/sync/diagnostics/kinds/` 加一個檔案，用 `field.*` 列出欄位，再加進 `kinds/index.ts` 的 `KINDS`。型別、解析和路徑代號都從欄位推導，`pnpm diagnostics` 不用改。
-2. 欄位只放數字、布林、固定的字串、錯誤的 `_tag`、ID、stack 和路徑。筆記內容、檔名、搜尋字詞、token、網址、例外的 message 都不記。需要別種欄位時先看 ADR 0019。
+2. 欄位只放數字、布林、固定的字串、錯誤的 `_tag`、ID、stack 和路徑。筆記內容、檔名、搜尋字詞、token、網址、例外的 message 都不記。唯一的例外是問題標記的 `words`（`field.words`），那是使用者知道會送出才寫的話，別的事件不要用它。需要別種欄位時先看 ADR 0019。
 3. 一個操作在**結束時記一筆**，帶 `durationMs` 和 `steps`，不要在中間寫很多行。會跑很久的另外在開始時記一筆，這樣卡住的也看得出來。
 4. 用傳進來的 `Recorder` 記，沒有傳入時用 `noRecorder`。記錄不能影響功能：不等它，也不處理它的失敗。
 5. 屬於同一次操作的事件和請求帶同一個操作 ID（`Operation.id`），查的時候才會放在一起。
