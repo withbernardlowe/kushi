@@ -1,6 +1,6 @@
 /* MobileShell (docs/design-system.md): the phone layout, one page at a time.
-   The shell says with data-page which one shows: the list page, or a note's
-   (any other page is laid out as one). Each rule is over the computer's. */
+   The shell says with data-page which one shows: the list page, a folder
+   page, or a note's (any other page is laid out as one). Each rule is over the computer's. */
 
 .app-shell[data-page] {
   grid-template-columns: minmax(0, 1fr);
@@ -235,6 +235,102 @@
   text-overflow: ellipsis;
 }
 
+/* The folder page: laid out as the list page, in the main area, where it is. */
+.folder-page-title {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--ui-touch);
+  font-weight: 600;
+  color: var(--ink);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The path carries on from the title: the line is under both. */
+.app-shell[data-page="folder"]:not(:has(.main-hint)) > .top-bar {
+  border-block-end-color: transparent;
+}
+
+.folder-page-path {
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-3);
+  font: var(--ui-body);
+  color: var(--ink-meta);
+  overflow-wrap: anywhere;
+}
+
+.folder-page-naming {
+  padding: var(--space-1) var(--space-4) var(--space-3);
+
+  & .file-tree-rename-box {
+    min-block-size: var(--control-height);
+    font: var(--ui-touch);
+  }
+}
+
+.folder-page-rows {
+  margin: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--line);
+  list-style: none;
+
+  &:empty {
+    border: none;
+  }
+}
+
+.folder-page-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  min-block-size: 52px;
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--line);
+  font: var(--ui-touch);
+  color: var(--ink);
+  text-decoration: none;
+
+  &[href]:hover {
+    background: var(--label);
+  }
+
+  /* It goes from edge to edge: the ring stays inside. */
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  & > svg {
+    flex: none;
+    inline-size: 18px;
+    block-size: 18px;
+    color: var(--ink-muted);
+  }
+
+  & > svg:last-child {
+    inline-size: 14px;
+    block-size: 14px;
+    color: var(--ink-faint);
+  }
+}
+
+.folder-page-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Listed, but cannot be opened yet. */
+.folder-page-other {
+  color: var(--ink-faint);
+}
+
 /* The text takes the width of the screen. */
 .app-shell[data-page] {
   & .note-name-column,
@@ -271,7 +367,7 @@
 }
 
 /* Clear of ＋. */
-:root:has(.app-shell[data-page="list"]) {
+:root:has(.app-shell:is([data-page="list"], [data-page="folder"])) {
   --above-corner: calc(var(--space-5) + var(--new-note-size) + var(--space-2));
 }
 

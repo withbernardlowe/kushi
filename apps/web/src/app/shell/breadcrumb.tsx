@@ -1,4 +1,4 @@
-import { useMatch, useParams } from "@tanstack/react-router";
+import { useMatch } from "@tanstack/react-router";
 import {
   type FocusEvent,
   type ReactNode,
@@ -12,13 +12,12 @@ import {
   isInDotEntry,
   nameOf,
   type NotePath,
-  parseNotePath,
   splitExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { match } from "@kushi/core/lib/result/index.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
+import { useFileAddress } from "./addresses.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
 import { FolderMenu } from "./folder-menu.tsx";
 import { useMenuButton } from "./use-menu-button.ts";
@@ -168,13 +167,6 @@ const PathToNote = (props: {
   );
 };
 
-/** The path an address names, if any. */
-const pathIn = (raw: string | undefined): NotePath | undefined =>
-  match(parseNotePath(raw ?? ""), {
-    Ok: ({ value }): NotePath | undefined => value,
-    Err: () => undefined,
-  });
-
 /**
  * The folder the open note is in, in the middle of the note page's top bar
  * (MobileShell in docs/design-system.md): one button with its whole path,
@@ -184,8 +176,7 @@ const pathIn = (raw: string | undefined): NotePath | undefined =>
  */
 export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void }) => {
   const vault = useVault();
-  const { _splat: raw } = useParams({ strict: false });
-  const path = pathIn(raw);
+  const path = useFileAddress();
   const folder = path === undefined ? undefined : folderOf(path);
   if (path === undefined || folder === undefined) return <p className="note-place">{vault.name}</p>;
   const above = foldersAbove(folder).map(nameOf);
@@ -212,17 +203,16 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
  * Where the open note is (AppShell in docs/design-system.md): its folders,
  * each a button for a menu of what is in it (only text in a dot folder, which
  * is never listed), then its name, which is only text. Before a note is
- * picked, the vault's name; on the activity log, 活動紀錄.
+ * picked, or at a folder's address, the vault's name; on the activity log, 活動紀錄.
  */
 export const Breadcrumb = (props: {
   /** The rest of what is in a folder is wanted: shows it in the file tree. */
   readonly onBrowse: (folder: NotePath) => void;
 }) => {
   const vault = useVault();
-  const { _splat: raw } = useParams({ strict: false });
+  const path = useFileAddress();
   const onActivity = useMatch({ from: "/activity", shouldThrow: false }) !== undefined;
   if (onActivity) return <p className="breadcrumb">活動紀錄</p>;
-  const path = pathIn(raw);
   if (path === undefined) return <p className="breadcrumb">{vault.name}</p>;
   return (
     <nav className="breadcrumb" aria-label="麵包屑">

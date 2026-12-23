@@ -17,7 +17,6 @@ import {
   foldersAbove,
   isNote,
   isWithin,
-  nameOf,
   type NotePath,
   parseNotePath,
   type VaultEntry,
@@ -36,7 +35,8 @@ import { FileName } from "./file-name.tsx";
 import type { ExpandedFolders } from "./expanded-folders.ts";
 import { MoveEntryDialog } from "./move-dialog.tsx";
 import { useMoveEntry } from "./moving.ts";
-import { showClosableWarning, useNotices } from "../notice/notices.ts";
+import { useNotices } from "../notice/notices.ts";
+import { NEW_FOLDER_NAME, useNewFolder } from "./new-folder.ts";
 import { useNewNote } from "./new-note.ts";
 import { renamingOff, showRenamingOff, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
@@ -135,9 +135,6 @@ type LevelProps = {
   /** Why each file the last sync to a folder on this computer left unsynced did not sync, by path. */
   readonly unsynced: ReadonlyMap<string, UnsyncedReason>;
 };
-
-/** The name a new folder's box starts with, all selected. */
-const NEW_FOLDER_NAME = "未命名目錄";
 
 /** A new folder being named in `in` (the root when undefined), before it is made. */
 type NewFolder = { readonly in: NotePath | undefined };
@@ -277,6 +274,8 @@ const NOTHING_LISTED: readonly VaultEntry[] = [];
 export const FileTree = (props: {
   readonly ref?: Ref<FileTreeHandle>;
   readonly folders: ExpandedFolders;
+  /** The folder the address names, open by now: its row gets the focus once it is on screen. */
+  readonly reveal?: NotePath | undefined;
   /** `from`, a file or a folder, moved to `to` from the tree, even if it no longer shows by then. */
   readonly onMoved: (from: NotePath, to: NotePath) => void;
 }) => {
@@ -299,6 +298,7 @@ export const FileTree = (props: {
   const idPrefix = useId();
   const moveEntry = useMoveEntry();
   const newNote = useNewNote(vault);
+  const makeFolder = useNewFolder();
   const notices = useNotices();
   const newKey = useNewKeyPage();
   const [renaming, setRenaming] = useState<NotePath | undefined>(undefined);
@@ -337,6 +337,11 @@ export const FileTree = (props: {
     target?.scrollIntoView({ block: "nearest" });
   };
   useImperativeHandle(props.ref, () => ({ focusRow }));
+
+  const { reveal } = props;
+  useEffect(() => {
+    if (reveal !== undefined) focusNext.current = reveal;
+  }, [reveal]);
 
   // A row to focus may only show after a listing: focus it once it does,
   // unless the person has put focus somewhere else meanwhile (the editor,
@@ -403,13 +408,6 @@ export const FileTree = (props: {
     void newNote(folder, (path) => expand(foldersAbove(path)));
   };
 
-  /** Says the folder at `path` was not made, and why; it stays until closed. */
-  const sayNotMade = (path: NotePath, gone: boolean) => {
-    const above = folderOf(path);
-    const why = gone && above !== undefined ? `「${nameOf(above)}」已經不在原來的位置，` : "";
-    showClosableWarning(notices, `not-made:${path}`, `${why}「${nameOf(path)}」沒有建立。`);
-  };
-
   /**
    * Ends naming the new folder: makes it under `name` (undefined to make
    * nothing), opens it and, ended from the keyboard, focuses its row. Taken
@@ -424,30 +422,15 @@ export const FileTree = (props: {
       return true;
     }
     const path = childPath(folder, name);
-    const made = await vault.createFolder(path);
-    const notMade = (gone: boolean) => {
-      setNewFolder(undefined);
-      sayNotMade(path, gone);
-      if (refocus) focusRow(folder ?? tabStop);
-      return true;
-    };
-    const ended = match(made, {
-      Ok: (): boolean => {
-        setNewFolder(undefined);
-        if (refocus) focusNext.current = path;
-        expand([path]);
-        return true;
-      },
-      Err: ({ error }) =>
-        match(error, {
-          // Taken outside Kushi meanwhile: the box stays, the name said taken once listed.
-          AlreadyExists: () => false,
-          FileNotFound: () => notMade(true),
-          VaultAccessFailed: () => notMade(false),
-        }),
-    });
+    const made = await makeFolder(path);
+    // Taken outside Kushi meanwhile: the box stays, the name said taken once listed.
+    if (made !== "taken") setNewFolder(undefined);
+    if (made === "made") {
+      if (refocus) focusNext.current = path;
+      expand([path]);
+    } else if (made === "notMade" && refocus) focusRow(folder ?? tabStop);
     await listing.list();
-    return ended;
+    return made !== "taken";
   };
 
   /** The entry the move dialog (搬移到…) is open for. */

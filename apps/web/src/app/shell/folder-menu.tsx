@@ -6,7 +6,7 @@ import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
-import { BackIcon } from "../icons.tsx";
+import { BackIcon, DownIcon, FolderIcon } from "../icons.tsx";
 
 /** The most notes and other files the menu lists; folders do not count. */
 const MOST_FILES = 30;
@@ -26,7 +26,8 @@ const nearestThere = (
  * docs/design-system.md): what is right in `folder`, under a line saying so:
  * its folders, its notes, last modified first, then its other files, which
  * cannot be opened. With more files than it lists, a last row says how many
- * and goes on to the file tree. A folder chosen takes the place of the one
+ * and goes on to
+ * the file tree, or the folder page in the phone layout. A folder chosen takes the place of the one
  * shown, and the line at the top then goes back up, as ← does, as far as
  * `folder`. It follows the vault as it is listed again. Rendered only while
  * the menu is open, so it always opens at `folder`.
@@ -231,22 +232,3 @@ const leftOutLabel = ({ notes, otherFiles }: FolderContents["leftOut"]): string 
   if (otherFiles > 0) return `還有 ${notes + otherFiles} 個檔案`;
   return notes > 0 ? `還有 ${notes} 篇` : undefined;
 };
-
-/** A folder, before its name in the Bottom Sheet (Icons in docs/design-system.md). */
-const FolderIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
-    <path d="M2 12.5v-9h4L7.5 5.5H14v7z" strokeWidth="1.25" strokeLinejoin="round" />
-  </svg>
-);
-
-/** ›, after the name of a folder that can be gone down into (Icons in docs/design-system.md). */
-const DownIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
-    <path
-      d="m6 3.5 4.5 4.5L6 12.5"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);

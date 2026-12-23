@@ -9,7 +9,6 @@ import {
   addressOf,
   comeBack,
   emulateTouchScreen,
-  filterPathShown,
   openVaultOf,
   segment,
   showOnComputer,
@@ -130,13 +129,13 @@ describe("the menu of a folder in the breadcrumb, in the phone layout", () => {
     await expect.element(item("設計.md")).toBeVisible();
   });
 
-  test("its last row goes on to the list page, narrowed to the folder", async () => {
+  test("its last row goes on to the folder's page", async () => {
     const many = Array.from({ length: 31 }, (_, index) => `專案/${index + 1}.md`);
     const { router } = await openAt("專案/1.md", "專案", [...many, "想法.md"]);
     await userEvent.click(item("還有 1 篇"));
     await closed();
-    await expect.poll(() => addressOf(router)).toBe("/");
-    await expect.poll(filterPathShown).toEqual(["全部", "專案"]);
+    await expect.poll(() => addressOf(router)).toBe("/f/專案");
+    await expect.element(page.getByRole("heading", { level: 1, name: "專案" })).toBeVisible();
   });
 
   test("closes once the folder is gone, the focus back on the breadcrumb", async () => {

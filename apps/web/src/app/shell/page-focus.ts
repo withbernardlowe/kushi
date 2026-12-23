@@ -8,7 +8,7 @@ import { inPhoneLayout } from "./phone-layout.ts";
  * it, a page put away would take the focus with it, and a screen reader
  * would say nothing of the new one.
  */
-const focusOnPage = (target: HTMLElement | null | undefined): void => {
+export const focusOnPage = (target: HTMLElement | null | undefined): void => {
   const { activeElement } = document;
   const onScreen =
     activeElement !== null &&
