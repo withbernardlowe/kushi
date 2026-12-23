@@ -1210,32 +1210,38 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("在 Obsidian 改的"));
   });
 
-  test("a file another program changes while a sync brings another down is found by the next look", async () => {
-    const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
-    const folder = await newFolder();
-    const outside = { due: false, syncing: () => false };
-    const tab = await openTab(folder, {
-      ...server,
-      // Read while syncing, the file is coming down: the sync has listed the folder already.
-      read: async (path) => {
-        if (outside.due && outside.syncing()) {
-          outside.due = false;
-          await writeFile(folder, "b.md", "在 Obsidian 改的");
-        }
-        return server.read(path);
-      },
-    });
-    await idle(folder, tab);
-    outside.syncing = tab.vault.remote.syncing;
-    outside.due = true;
-    await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
-    await expect.poll(() => inFolder(folder, "a.md")).toBe("手機改的");
-    await idle(folder, tab);
+  test.each([
+    ["a full sync", "新/c.md"],
+    ["one received alone", "c.md"],
+  ])(
+    "a file another program changes while %s brings another down is found by the next look",
+    async (_, raw) => {
+      const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      let due = false;
+      const tab = await openTab(folder, {
+        ...server,
+        // Read, the file is coming down: a full sync has listed the folder already.
+        read: async (path) => {
+          if (due && path === raw) {
+            due = false;
+            await writeFile(folder, "b.md", "在 Obsidian 改的");
+          }
+          return server.read(path);
+        },
+      });
+      await idle(folder, tab);
+      due = true;
+      await memory.asDevice("手機").create(notePath(raw), encodeUtf8("手機寫的"));
+      await expect.poll(() => inFolder(folder, raw)).toBe("手機寫的");
+      await idle(folder, tab);
+      expect(await onServer(memory, "b.md")).toEqual(ok("乙"));
 
-    tab.look();
+      tab.look();
 
-    await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("在 Obsidian 改的"));
-  });
+      await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("在 Obsidian 改的"));
+    },
+  );
 
   /** The text of the file `name` Kushi keeps in `.kushi/local/`. */
   const kept = async (folder: FileSystemDirectoryHandle, name: string) => {
@@ -1555,6 +1561,276 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     });
     return { own, state };
   };
+
+  describe("a file another device changed, received alone (單檔同步)", () => {
+    /** `folder` as a tab has it, counting the times it is walked whole. */
+    const countingWalks = async (folder: FileSystemDirectoryHandle) => {
+      const { own } = await breakable(folder);
+      const walks = { count: 0 };
+      Object.defineProperty(own, "values", {
+        value: () => {
+          walks.count += 1;
+          return folder.values();
+        },
+      });
+      return { own, walks };
+    };
+
+    const deleteElsewhere = async (server: ServerVault, raw: string) => {
+      const read = await server.read(notePath(raw));
+      if (read._tag === "Err") return panic(`${raw} is not on the server`, read.error);
+      return server.deleteFile(notePath(raw), read.value.version);
+    };
+
+    const kinds: Readonly<
+      Record<string, { change: (phone: ServerVault) => Promise<unknown>; raw: string; now: string }>
+    > = {
+      modified: {
+        change: (phone) => writeElsewhere(phone, "工作/b.md", "手機改的"),
+        raw: "工作/b.md",
+        now: "手機改的",
+      },
+      made: {
+        change: (phone) => phone.create(notePath("工作/新.md"), encodeUtf8("手機寫的")),
+        raw: "工作/新.md",
+        now: "手機寫的",
+      },
+      deleted: {
+        change: (phone) => deleteElsewhere(phone, "工作/b.md"),
+        raw: "工作/b.md",
+        now: "FileNotFound",
+      },
+    };
+    test.each(Object.entries(kinds))(
+      "%s, neither side is listed, the screen is told, and all is kept as by a full sync",
+      async (_, { change, raw, now }) => {
+        const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲", "工作/b.md": "乙" });
+        const folder = await newFolder();
+        const { own, walks } = await countingWalks(folder);
+        const tab = await openTab(own, server);
+        const before = { syncs: fullSyncs(), walks: walks.count };
+
+        await change(memory.asDevice("手機"));
+        await expect.poll(() => tab.told).toEqual([raw]);
+        await idle(folder, tab);
+
+        expect(await inFolder(folder, raw)).toBe(now);
+        expect({ syncs: fullSyncs(), walks: walks.count }).toEqual(before);
+        expect((await listedFile(tab.vault, raw)) !== undefined).toBe(now !== "FileNotFound");
+
+        const state = async () => {
+          const read = await readSyncState(folder);
+          return {
+            state: read._tag === "Ok" ? { ...read.value, cursor: "" } : read.error,
+            hashes: await kept(folder, "hashes.json"),
+          };
+        };
+        const alone = await state();
+        // The next look finds nothing changed outside Kushi.
+        tab.look();
+        await idle(folder, tab);
+        expect(walks.count).toBeGreaterThan(before.walks);
+        expect(fullSyncs()).toBe(before.syncs);
+
+        tab.vault.remote.retryNow?.();
+        await expect.poll(fullSyncs).toBe(before.syncs + 1);
+        await idle(folder, tab);
+        expect(alone).toEqual(await state());
+      },
+    );
+
+    test("with two tabs, one takes it in, and both show it", async () => {
+      const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const other = await openTab(folder, server);
+      await idle(folder, tab, other);
+      const before = fullSyncs();
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+      await expect.poll(() => [tab.told, other.told]).toEqual([["a.md"], ["a.md"]]);
+      await idle(folder, tab, other);
+
+      expect(await inFolder(folder, "a.md")).toBe("手機改的");
+      expect(fullSyncs()).toBe(before);
+    });
+
+    test("then changed here, it is sent alone", async () => {
+      const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const before = fullSyncs();
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+      await expect.poll(() => tab.told).toEqual(["a.md"]);
+
+      await save(tab, "a.md", "這裡再改");
+      await idle(folder, tab);
+
+      expect(await onServer(memory, "a.md")).toEqual(ok("這裡再改"));
+      expect(await filesOn(memory)).toEqual(["a.md"]);
+      expect(fullSyncs()).toBe(before);
+    });
+
+    /** The texts in `folder` and on `server`, of a.md and of its conflict copies. */
+    const textsKept = async (folder: FileSystemDirectoryHandle, server: ServerVault) => {
+      const paths = (await filesOn(server)).toSorted((one) => (one === "a.md" ? -1 : 1));
+      return {
+        folder: await Promise.all(paths.map((path) => inFolder(folder, path))),
+        server: await Promise.all(
+          paths.map(async (path) => {
+            const read = await onServer(server, path);
+            return read._tag === "Ok" ? read.value : read._tag;
+          }),
+        ),
+      };
+    };
+    /** Both kept: another device's text at a.md, and `here` in a conflict copy. */
+    const both = (here: string) => ({ folder: ["手機改的", here], server: ["手機改的", here] });
+
+    test("changed by another program too, both are kept", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      await openTab(folder, server);
+      await writeFile(folder, "a.md", "在 Obsidian 改的");
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+
+      await expect.poll(() => textsKept(folder, memory)).toEqual(both("在 Obsidian 改的"));
+    });
+
+    test("changed by another program while it comes down, both are kept", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      let due = false;
+      await openTab(folder, {
+        ...server,
+        read: async (path) => {
+          const read = await server.read(path);
+          if (due) await writeFile(folder, "a.md", "在 Obsidian 改的");
+          due = false;
+          return read;
+        },
+      });
+      due = true;
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+
+      await expect.poll(() => textsKept(folder, memory)).toEqual(both("在 Obsidian 改的"));
+    });
+
+    test("being saved in Kushi right then, both are kept", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const { own } = await breakable(folder);
+      const { promise: letSave, resolve: go } = Promise.withResolvers<void>();
+      const { promise: saving, resolve: begun } = Promise.withResolvers<void>();
+      let slow = false;
+      // The next write of a.md, once begun, ends only when let.
+      Object.defineProperty(own, "getFileHandle", {
+        value: async (name: string, options?: FileSystemGetFileOptions) => {
+          const handle = await folder.getFileHandle(name, options);
+          if (!slow || name !== "a.md") return handle;
+          Object.defineProperty(handle, "createWritable", {
+            value: async () => {
+              slow = false;
+              const writable = await (await folder.getFileHandle(name)).createWritable();
+              begun();
+              await letSave;
+              return writable;
+            },
+          });
+          return handle;
+        },
+      });
+      const tab = await openTab(own, server);
+      slow = true;
+      const saved = save(tab, "a.md", "這裡存的");
+      await saving;
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+      // Time enough for it to come down, were it not to wait for the save.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      go();
+      await saved;
+
+      await expect.poll(() => textsKept(folder, memory)).toEqual(both("這裡存的"));
+    });
+
+    test("a full sync that failed is still owed after it", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      let cut = false;
+      const tab = await openTab(folder, {
+        ...server,
+        list: async () => (cut ? err(new ServerUnreachable("offline")) : server.list()),
+      });
+      cut = true;
+      await writeFile(folder, "b.md", "在 Obsidian 改的");
+      tab.look();
+      await expect.poll(() => tab.vault.remote.online()).toBe(false);
+      cut = false;
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+
+      await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("在 Obsidian 改的"));
+      expect(await inFolder(folder, "a.md")).toBe("手機改的");
+    });
+
+    test("moved elsewhere, everything syncs", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      await openTab(folder, server);
+      const phone = memory.asDevice("手機");
+
+      await phone.move(notePath("a.md"), notePath("c.md"), { links: "rewrite" });
+
+      await expect.poll(() => inFolder(folder, "c.md")).toBe("甲");
+      await expect.poll(() => inFolder(folder, "a.md")).toBe("FileNotFound");
+    });
+
+    test("a state that could not be kept after it was written loses nothing", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const { own, state } = await breakable(folder);
+      let breaks = false;
+      // Once a.md is written, `.kushi/` cannot be.
+      Object.defineProperty(own, "getFileHandle", {
+        value: async (name: string, options?: FileSystemGetFileOptions) => {
+          const handle = await folder.getFileHandle(name, options);
+          if (!breaks) return handle;
+          Object.defineProperty(handle, "createWritable", {
+            value: async () => {
+              const writable = await (await folder.getFileHandle(name)).createWritable();
+              Object.defineProperty(writable, "close", {
+                value: async () => {
+                  await WritableStream.prototype.close.call(writable);
+                  state.broken = breaks;
+                },
+              });
+              return writable;
+            },
+          });
+          return handle;
+        },
+      });
+      const tab = await openTab(own, server);
+      breaks = true;
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+      await expect.poll(() => inFolder(folder, "a.md")).toBe("手機改的");
+      await expect.poll(() => tab.told).toContain("a.md");
+      expect(state.failures).toBeGreaterThan(0);
+      breaks = false;
+      state.broken = false;
+
+      tab.vault.remote.retryNow?.();
+      await idle(folder, tab);
+      await save(tab, "a.md", "這裡再改");
+      await idle(folder, tab);
+
+      expect(await onServer(memory, "a.md")).toEqual(ok("這裡再改"));
+      expect(await filesOn(memory)).toEqual(["a.md"]);
+    });
+  });
 
   test("a save another tab sent, this one's sync having failed, no longer waits (待送) here", async () => {
     const { memory, server } = pushingServer({ "a.md": "甲" });

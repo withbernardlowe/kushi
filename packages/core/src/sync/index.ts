@@ -65,6 +65,7 @@ export {
   type UnsyncedFile,
   type UnsyncedReason,
 } from "./mirror.ts";
+export { type ChangesReceived, receiveChanges, type ReceiveOptions } from "./receive-changes.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
 export {
   type FilesSynced,
