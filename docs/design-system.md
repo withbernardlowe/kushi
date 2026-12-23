@@ -377,7 +377,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 #### 規則
 
 - 對話框結構沿用「搬移到…」（見 Dialog）：modal `<dialog>`、`scrim` 遮罩、`paper-raised` 底、`line-strong` 外框、`radius-lg`、`shadow-dialog`，寬最多 560px。固定在離頂端 `space-7` 的地方，篩選時不上下跳；在筆記上方浮出，不推動筆記文字。沒有標題，用 `aria-label`。
-- 上方是搜尋框，下方是清單，清單四周內距 `space-2`。**搜尋框**沒有外框、底色和 `focus-ring`：高 48px、`ui-touch`（16px），下面一條 `line` 從對話框的一邊到另一邊，文字的左緣和清單的文字對齊。這是唯一不畫 `focus-ring` 的欄位（見 TextField）；命令面板是同一個框，手機版面維持 TextField 的樣子（見下面）。
+- 上方是搜尋框，下方是清單，清單四周內距 `space-2`。**搜尋框**沒有外框、底色和 `focus-ring`：高 48px、`ui-touch`（16px），下面一條 `line` 從對話框的一邊到另一邊，文字的左緣和清單的文字對齊。不畫 `focus-ring` 的欄位只有這個和快速新增的（見 TextField）；命令面板是同一個框，手機版面維持 TextField 的樣子（見下面）。
 - 搜尋框是 combobox，清單是 listbox，選到的項目用 `aria-activedescendant` 指出。搜尋框的 placeholder 是「輸入筆記名稱，或打 > 找命令」，兩種模式都一樣，讓人知道同一個框也能找命令。叫出時焦點在搜尋框。
 - 只列筆記，最多 10 項。比對與排序沿用 LinkSuggest，規則只寫在搜尋模組一處。沒打字時列出最近打開的筆記（Recent Notes）前 8 篇，最新的在前，不列目前這篇，所以叫出來直接按 Enter 就回到上一篇；還沒有可列的最近打開的筆記時，照檔名列前 10 篇。
 - 每項一行，高 `control-height`（32px，觸控裝置 44px）、`ui-body`、左右內距 `space-3`、圓角 `radius-item`：名稱用 `ink`，不帶 `.md`；所在目錄一律用 `ink-muted` 靠右，和名稱間隔 `space-3`，在最上層的寫成 `/`。太長時名稱和目錄都截斷，目錄先讓出空間。選到的項目 `label-raised` 底。
@@ -410,6 +410,27 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 - 沒有相符時只有一列「沒有相符的命令」，`ink-muted`。命令模式沒有建立列。
 - ↑↓ 選、Enter 或點一下執行：框先關掉、焦點回到打開前的元素，再執行命令，所以命令打開的對話框會拿到焦點。Esc 或點遮罩關閉，不執行。輸入法組字中按 Enter 不執行。
 
+### QuickAdd
+
+快速新增（Quick Add）：在任何畫面按 ⌘⇧K（其他系統 Ctrl+Shift+K）或從命令面板選「新增任務」叫出，打標題、按 Enter 就存成一個任務，回到原本在寫的地方。程式是 `apps/web/src/app/tasks/quick-add.tsx`。
+
+#### 使用者提供
+
+時鐘（決定今天是哪一天），以及關掉之後做什麼。任務存進打開的筆記庫的任務庫。
+
+#### 規則
+
+- 對話框和位置同 QuickSwitcher（離頂端 `space-7`，手機版面 `space-4`），寬最多 520px，沒有標題，用 `aria-label`「新增任務」。
+- **輸入框**：高 48px、`ui-touch`，和 QuickSwitcher 一樣不畫外框、底色和 `focus-ring`。左邊一個 16px 的空方框，只是示意，不能點。提示文字和 `aria-label` 都是「新增任務」。
+- **日期**：下面一排膠囊形的按鈕「今天」「明天」「下週一」「選日期…」，`ui-section`、`line-strong` 框、圓角 `radius-full`，內距和間隔用 `chip-*`；選中的 `ink` 底、`paper` 字，設 `aria-pressed`。觸控螢幕至少 44px。再按一次就不排日期。選完焦點回到輸入框，接著按 Enter 就新增。
+  - 「選日期…」在按鈕下面打開日期欄位，和改期的選單用同一個（`DayField`，見 TaskPage）。選了之後按鈕改寫那一天，例如「12/30 週三」，再按一次就取消。
+- 右邊用 `ui-section`、`ink-meta` 寫「Enter 新增」，觸控螢幕不寫。
+- Enter 新增並關閉，馬上寫入，不等自動存檔。空白的標題不新增，也不關閉。Esc、點遮罩、手機版面的系統返回都是關閉、不新增。開著時再按一次快速鍵，打好的字都還在。
+- **關閉後**焦點和游標回到原本的地方，原本打的字不變。改名改到一半（筆記名稱、任務的標題、目錄樹的改名框）也一樣：叫出快速新增不算離開那個欄位，不會就此改名。
+- **輸入法**：組字中的 Enter 和 Esc 都是輸入法的。開關、焦點和組字的判斷和 QuickSwitcher 共用（`shell/box-dialog.ts` 的 `useBoxDialog`、`shell/composition.ts` 的 `useComposition`），改一邊就是改兩邊。
+- **任務不能修改時**照樣打開，日期的位置改成原因（文字和「再試一次」同 TaskPage 的「不能修改時」），輸入框唯讀，Enter 不新增，已經打的字留著可以複製。
+- **還沒打開筆記庫時**按快速鍵，出一則一般通知「打開筆記庫之後才能新增任務。」
+
 ### Button
 
 安靜的按鈕：透明底、`line-strong` 框、`ui-body`、`ink-muted` 字，hover 時 `label` 底、`ink` 字；在對話框、通知這類浮出層裡，hover 是 `label-raised` 底。
@@ -430,7 +451,7 @@ GFM 表格，預設一直顯示成表格，在格子裡直接編輯。
 #### 規則
 
 - `paper-raised` 底、`line-control` 框（至少 3:1）、`ui-body`；聚焦時 `focus-ring`。
-- **例外**：電腦上快速切換與命令面板的搜尋框不畫外框、底色和 `focus-ring`（見 QuickSwitcher），因為框裡只有這一個可以打字的地方，焦點一直在那裡，游標就說明了。其他對話框的欄位都照畫。
+- **例外**：電腦上快速切換與命令面板的搜尋框，以及快速新增的輸入框（手機版面也是），不畫外框、底色和 `focus-ring`（見 QuickSwitcher、QuickAdd），因為框裡只有這一個可以打字的地方，焦點一直在那裡，游標就說明了。其他對話框的欄位都照畫。
 - 標籤 `ui-section`、`ink-muted`，放上方。目錄樹裡就地改名時不顯示標籤，改用 `aria-label`。
 - 錯誤時框線 `danger`，下方一句說明發生什麼、怎麼辦。
 

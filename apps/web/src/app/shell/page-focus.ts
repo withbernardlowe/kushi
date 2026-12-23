@@ -16,7 +16,8 @@ export const focusOnPage = (target: HTMLElement | null | undefined): void => {
     activeElement !== document.body &&
     activeElement.checkVisibility({ visibilityProperty: true });
   if (onScreen || target === null || target === undefined) return;
-  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+  // Only what cannot have the focus by itself: a button given it would leave the Tab order.
+  if (target.tabIndex < 0) target.tabIndex = -1;
   target.focus({ preventScroll: true });
 };
 
