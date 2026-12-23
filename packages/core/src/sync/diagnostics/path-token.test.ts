@@ -13,10 +13,11 @@ const keys = uint8Array({ minLength: 32, maxLength: 32 }).map((bytes) =>
   key([...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")),
 );
 /** Paths whose names are too long to turn up in a token by chance. */
-const paths = array(string({ unit: "grapheme", minLength: 6, maxLength: 30 }), {
-  minLength: 1,
-  maxLength: 4,
-})
+const paths = array(
+  // A slash inside one would split it into shorter names.
+  string({ unit: "grapheme", minLength: 6, maxLength: 30 }).filter((name) => !name.includes("/")),
+  { minLength: 1, maxLength: 4 },
+)
   .map((names) => parseNotePath(names.join("/")))
   .filter((parsed) => parsed._tag === "Ok")
   .map((parsed): NotePath => parsed.value);

@@ -97,9 +97,7 @@ Worker 的設定在根目錄的 `wrangler.jsonc`，程式碼在 `apps/server/src
 - **沒接住的例外**：訊息和 stack。
 - **幾種警告**：OAuth 拒絕請求的狀態碼和錯誤代碼、Cloudflare Images 暫時做不出縮圖、讀不到某個 MCP client 公開的描述檔（含那份描述檔的網址）。
 
-Kushi 寫進去的 log 沒有筆記內容、檔名、目錄名、筆記庫名稱、搜尋字詞、token 和請求的網址，除非使用者自己寫在標記的那句話裡。檔名換成 `f-7k3m9qx2ab` 這樣的代號，要有那個筆記庫的密鑰才對得回去。Workers 本來會自動記下每個請求的網址（invocation log），`wrangler.jsonc` 的 `observability.logs.invocation_logs` 把它關掉，正式版、PR 預覽和自架都一樣，不要打開。
-
-**還沒確認的**：Cloudflare 會在每一列 log 加上自己的欄位。它的文件列出的 `$metadata.url`、`$metadata.trigger` 和 `$workers.event` 可能含請求的網址，也就可能含筆記路徑和搜尋字詞；文件沒有說關掉 invocation log 之後這些欄位會不會消失。在正式的部署上確認之前（[#391](https://github.com/yurenju/kushi/issues/391)），不要當作 Workers Logs 裡完全沒有網址。怎麼看原始的一列，見 [agents/diagnostics.md](agents/diagnostics.md)。
+Kushi 寫進去的 log 沒有筆記內容、檔名、目錄名、筆記庫名稱、搜尋字詞、token 和請求的網址，除非使用者自己寫在標記的那句話裡。檔名換成 `f-7k3m9qx2ab` 這樣的代號，要有那個筆記庫的密鑰才對得回去。Workers 本來會自動記下每個請求的網址（invocation log），`wrangler.jsonc` 的 `observability.logs.invocation_logs` 把它關掉。關掉之後，Cloudflare 還是會在請求印出的每一列 log 旁附上網址（`$workers.event.request.url`、`$metadata.trigger`），所以 `observability.redact_query_string` 要開著，把查詢參數切掉：筆記路徑、搜尋字詞和登入用的代碼都只在那裡，剩下的路徑只有路由名稱和筆記庫 ID。這兩個設定在正式版、PR 預覽和自架都一樣，不要改。
 
 升級之前已經留下的舊紀錄 7 天後自己過期。
 

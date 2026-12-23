@@ -45,7 +45,7 @@ pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡
 
 `--json` 只給出事件本身。`--rows` 給出 Workers Logs 的每一列，一行一筆 JSON，包括 Cloudflare 自己加的欄位（`$metadata`、`$workers`）和不是診斷紀錄的 log。時間是寫進 log 的時間，不是事件發生的時間。token 和其他輸出一樣不會印出來。
 
-**事件裡沒有網址，但原始的一列不一定**：Cloudflare 的文件列出 `$metadata.url`、`$metadata.trigger` 和 `$workers.event`，沒有說關掉 invocation log 之後它們會不會消失，還沒在正式的部署上確認過（#391）。網址裡可能有筆記路徑和搜尋字詞，所以平常不要用 `--rows`，也不要把它的輸出貼進對話、issue 或 PR。只想知道有沒有網址時，列出含網址或 API 路徑的欄位名稱就好，不印值：
+**事件裡沒有網址，但原始的一列有**：Cloudflare 會附上請求的網址，查詢參數已經切掉（`observability.redact_query_string`，在 PR 預覽上確認過），只剩路由和筆記庫 ID。這個設定部署之前的紀錄仍有完整的網址，裡面可能有筆記路徑和搜尋字詞，7 天後才過期；沒接住的例外，訊息裡也可能有別的內容。所以平常不要用 `--rows`，也不要把它的輸出貼進對話、issue 或 PR。只想知道有沒有網址時，列出含網址或 API 路徑的欄位名稱就好，不印值：
 
 ```bash
 pnpm --silent diagnostics --rows --from 10m |
@@ -143,7 +143,7 @@ read -rs TOKEN && printf '%s' "$TOKEN" | sbx secret set-custom \
 
 - `CLOUDFLARE_ACCOUNT_ID` 不是秘密，在 sandbox 裡 export，或寫在指令前面：`CLOUDFLARE_ACCOUNT_ID=… pnpm diagnostics`。
 - sandbox 的網路規則要允許 `api.cloudflare.com`，要讀 stack 時還有 app 的網域。
-- 這是 sbx 的[實驗性功能](https://docs.docker.com/reference/cli/sbx/secret/set-custom/)，用法可能會變。還沒有在真的 sandbox 裡確認過，已經在跑的 sandbox 是否要重開才看得到變數也還不知道（#391）。
+- 這是 sbx 的[實驗性功能](https://docs.docker.com/reference/cli/sbx/secret/set-custom/)，用法可能會變。在真的 sandbox 裡確認過：設定之後，已經在跑的 sandbox 不用重開就讀得到 `KUSHI_LOGS_TOKEN`，它是佔位值，查詢會成功。
 
 ### 雲端 session
 
