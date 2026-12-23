@@ -10,9 +10,11 @@ import {
   type MirrorBase,
   type MirrorOptions,
   type MirrorReport,
+  settleSent,
   syncMirror,
 } from "./mirror.ts";
 import { ServerFailed, type ServerVault, ServerUnreachable, Unauthenticated } from "./protocol.ts";
+import { noSentChanges } from "./sent-changes.ts";
 import { localStateText, parseLocalSyncState } from "./local-state.ts";
 
 const path = (raw: string): NotePath =>
@@ -664,4 +666,108 @@ test("a sync tells how many of the files it looks at it has gone through", async
     [2, 3],
     [3, 3],
   ]);
+});
+
+describe("what an earlier sync sent, but failed before its state was kept", () => {
+  /** A folder and a server in sync holding `files`, and a sync that fails at the file z.md. */
+  const failingLater = async (files: Record<string, string>) => {
+    const memory = createMemoryServerVault({ files });
+    const local = createMemoryLocalFolder({});
+    const { base } = await sync(local, memory, EMPTY_MIRROR_BASE);
+    const sent = noSentChanges();
+    const failing: ServerVault = {
+      ...memory,
+      create: async (at, ...rest) =>
+        at === "z.md" ? err(new ServerUnreachable("offline")) : memory.create(at, ...rest),
+    };
+    const failedSync = async () => {
+      await local.write(path("z.md"), encodeUtf8("z"), undefined);
+      const failed = await syncMirror({ local, remote: failing, base, now: () => AT, sent });
+      expect(failed._tag).toBe("Err");
+    };
+    const next = async () => {
+      const report = await sync(local, memory, base, { sent });
+      settleSent(sent, report);
+      return report;
+    };
+    return { memory, local, sent, failedSync, next };
+  };
+  const remove = async (local: MemoryLocalFolder, raw: string) =>
+    local.deleteFile(path(raw), local.hashOf(path(raw)) ?? panic(`${raw} is not there`));
+
+  test("a file it deleted, put back since, stays, and goes to the server again", async () => {
+    const { memory, local, failedSync, next } = await failingLater({ "a.md": "" });
+    await remove(local, "a.md");
+    await failedSync();
+    expect(await serverFiles(memory)).toEqual({});
+    await local.write(path("a.md"), encodeUtf8(""), undefined);
+
+    await next();
+
+    expect(local.files()).toEqual({ "a.md": "", "z.md": "z" });
+    expect(await serverFiles(memory)).toEqual({ "a.md": "", "z.md": "z" });
+  });
+
+  test("a file it made, deleted since, does not come back", async () => {
+    const { memory, local, failedSync, next } = await failingLater({});
+    await local.write(path("a.md"), encodeUtf8("甲"), undefined);
+    await failedSync();
+    expect(await serverFiles(memory)).toEqual({ "a.md": "甲" });
+    await remove(local, "a.md");
+
+    await next();
+
+    expect(local.files()).toEqual({ "z.md": "z" });
+    expect(await serverFiles(memory)).toEqual({ "z.md": "z" });
+  });
+
+  test("a file it made, deleted here and changed on another device since, comes down", async () => {
+    const { memory, local, failedSync, next } = await failingLater({});
+    await local.write(path("a.md"), encodeUtf8("甲"), undefined);
+    await failedSync();
+    await remove(local, "a.md");
+    await writeOnServer(memory, "a.md", "theirs");
+
+    await next();
+
+    expect(local.files()).toEqual({ "a.md": "theirs", "z.md": "z" });
+  });
+
+  test("once a sync got through, another device's delete is taken as one again", async () => {
+    const { memory, local, sent, failedSync, next } = await failingLater({ "a.md": "甲" });
+    await remove(local, "a.md");
+    await failedSync();
+    await local.write(path("a.md"), encodeUtf8("甲"), undefined);
+    const { base } = await next();
+    expect(sent).toEqual(noSentChanges());
+
+    const version = (await versionOn(memory, "a.md")) ?? panic("a.md is not on the server");
+    await memory.deleteFile(path("a.md"), version);
+    await sync(local, memory, base, { sent });
+
+    expect(local.files()).toEqual({ "z.md": "z" });
+  });
+
+  test("a delete the server failed on, but made, is remembered until a sync settles the file", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const local = createMemoryLocalFolder({});
+    const { base } = await sync(local, memory, EMPTY_MIRROR_BASE);
+    const sent = noSentChanges();
+    const failing: ServerVault = {
+      ...memory,
+      deleteFile: async (...args) => {
+        await memory.deleteFile(...args);
+        return err(new ServerFailed(500));
+      },
+    };
+    await remove(local, "a.md");
+    const first = await sync(local, failing, base, { sent });
+    settleSent(sent, first);
+    await local.write(path("a.md"), encodeUtf8("甲"), undefined);
+
+    await sync(local, memory, first.base, { sent, reports: first.reports });
+
+    expect(local.files()).toEqual({ "a.md": "甲" });
+    expect(await serverFiles(memory)).toEqual({ "a.md": "甲" });
+  });
 });

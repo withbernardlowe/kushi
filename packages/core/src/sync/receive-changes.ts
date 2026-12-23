@@ -15,6 +15,7 @@ import { type ExcludedPaths, IGNORE_FILE_PATH } from "./excluded-paths.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import type { LocalSyncState } from "./local-state.ts";
 import { type MirrorBase, type MirrorError, nfc, type ServerFile, toPath } from "./mirror.ts";
+import { isSent, type SentChanges } from "./sent-changes.ts";
 import type {
   ChangeEvent,
   Changes,
@@ -44,6 +45,8 @@ export type ReceiveOptions = {
   readonly known: Map<string, ServerFile>;
   /** What the server pushed, oldest first. */
   readonly changes: Changes;
+  /** What this device sent and `state` does not hold: a push of it is not another device's change. */
+  readonly sent?: SentChanges;
 };
 
 /** What was taken in, whether that is every change or not. */
@@ -187,6 +190,7 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     // To a sync, an excluded file does not exist: there is nothing to do.
     if (doubt === "excluded" && synced === undefined) return ok(undefined);
     if (doubt !== undefined) return unsure(doubt);
+    if (options.sent !== undefined && isSent(options.sent, path)) return unsure("sentBefore");
     // The server may hold the name in NFC and in NFD, two files that are one here.
     if (before !== undefined && before.path !== file.path) return unsure("caseClash");
 

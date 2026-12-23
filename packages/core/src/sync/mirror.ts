@@ -29,6 +29,7 @@ import {
   type ReportState,
   sendReports,
 } from "./reports.ts";
+import { forgetSent, noSentChanges, notingSent, type SentChanges } from "./sent-changes.ts";
 import {
   type ContentHash,
   type ListedFile,
@@ -167,6 +168,13 @@ export type MirrorOptions = {
    * folder since (none by default).
    */
   readonly unsentConflictCopies?: UnsentConflictCopies;
+  /**
+   * What earlier syncs sent and `base` does not hold (none by default), so
+   * it is not taken for another device's change. This sync adds what it
+   * sends; once its report is kept, the caller drops what that holds
+   * (`settleSent`).
+   */
+  readonly sent?: SentChanges;
 };
 
 /** What stops a sync: the server or the local folder cannot be used at all. */
@@ -276,7 +284,9 @@ const loadRules = async (
 export const syncMirror = async (
   options: MirrorOptions,
 ): AsyncResult<MirrorReport, MirrorError> => {
-  const { local, remote, now } = options;
+  const { local, now } = options;
+  const unkept = options.sent ?? noSentChanges();
+  const remote = notingSent(options.remote, unkept);
   const limits = options.limits ?? SIZE_LIMITS;
 
   const listing = await remote.list();
@@ -634,7 +644,12 @@ export const syncMirror = async (
       return DONE;
     }
 
-    if (remoteFile?.hash === baseHash) {
+    // Made there by this device, its answer lost, and deleted here since.
+    const madeByUs =
+      localHash === undefined &&
+      remoteFile !== undefined &&
+      unkept.created.get(raw) === remoteFile.hash;
+    if (remoteFile?.hash === baseHash || madeByUs) {
       // Only this device changed the file.
       if (localHash === undefined) {
         if (remoteFile === undefined) return DONE;
@@ -648,7 +663,13 @@ export const syncMirror = async (
       return sent._tag === "Err" ? sent : DONE;
     }
 
-    if (localHash === baseHash && localHash !== undefined && remoteFile === undefined) {
+    if (
+      localHash === baseHash &&
+      localHash !== undefined &&
+      remoteFile === undefined &&
+      // Deleted there by this device, the file was put back here since: sent again below.
+      !unkept.deleted.has(raw)
+    ) {
       // Only the server changed the file: it deleted it.
       const deleted = soft(await local.deleteFile(path, localHash));
       if (deleted._tag === "Err") return deleted;
@@ -659,7 +680,7 @@ export const syncMirror = async (
     }
 
     if (remoteFile === undefined) {
-      // The server deleted a file changed here: the change wins.
+      // The server deleted a file changed, or put back, here: the change wins.
       const sent = await upload(path, undefined);
       return sent._tag === "Err" ? sent : DONE;
     }
@@ -751,6 +772,18 @@ export const syncMirror = async (
     modifiedAt: Object.fromEntries([...modifiedAt].toSorted(([a], [b]) => byPath(a, b))),
     known,
   });
+};
+
+/**
+ * Drops from `sent` what `report`, now kept as the folder's sync state,
+ * holds: all but the files it left as they were, which are tried again.
+ */
+export const settleSent = (sent: SentChanges, report: MirrorReport): void => {
+  const left = new Set([...report.skipped, ...report.unsynced].map((file) => file.path));
+  forgetSent(
+    sent,
+    [...sent.deleted, ...sent.created.keys()].filter((raw) => !left.has(raw)),
+  );
 };
 
 /**

@@ -56,6 +56,7 @@ import {
   type Cursor,
   filesBehind,
   followChanges,
+  forgetSent,
   type ContentHash,
   type LocalFolder,
   type LocalFolderFailed,
@@ -63,6 +64,7 @@ import {
   type MirrorReport,
   namesAMoveChanges,
   nextRetryDelay,
+  noSentChanges,
   planServerMove,
   receiveChanges,
   redoRelinks,
@@ -73,6 +75,7 @@ import {
   type ServerMoveError,
   type ServerVault,
   type ServerVersion,
+  settleSent,
   syncFiles,
   syncMirror,
   type TooLarge,
@@ -403,6 +406,8 @@ export const localCopyAdapter = (
   };
   /** The versions on the server of the files both sides hold; only in memory. */
   let known = new Map<string, ServerFile>();
+  /** What was sent and the folder's sync state does not hold: only in memory, and only this tab's. */
+  const sentUnkept = noSentChanges();
   let following: Unsubscribe | undefined;
   /** Where to follow the server from anew: every change before it was handed on, or synced in full. */
   let followedTo: Cursor | undefined;
@@ -461,6 +466,7 @@ export const localCopyAdapter = (
     lastSync = { ...kept, hashes: await readHashCache(folder) };
     // Made again there, a file has another version, even with the same content.
     for (const path of paths) if (kept.base.files[path] === undefined) known.delete(path);
+    forgetSent(sentUnkept, paths);
     looks.leftSynced(kept.base, paths);
     tell(paths);
   };
@@ -503,12 +509,13 @@ export const localCopyAdapter = (
       const sent: ReadonlyMap<NotePath, number> = new Map(dirty);
       const before = await snapshotOf(opened);
       const report = yield* await syncMirror({
-        local: opened,
+        local: inTurn(opened),
         remote: server,
         base,
         now,
         reports,
         unsentConflictCopies,
+        sent: sentUnkept,
         folderName: folder.name,
         onProgress: (done: number, total: number) => {
           if (first) {
@@ -533,6 +540,7 @@ export const localCopyAdapter = (
         after = await snapshotOf(opened);
         return readHashCache(folder);
       });
+      settleSent(sentUnkept, report);
       known = new Map(report.known);
       // One that changed under the sync was not sent, and waits for the next.
       const missed = new Set(
@@ -572,6 +580,7 @@ export const localCopyAdapter = (
         known,
         paths: [...sending.keys()],
         deleted: trashed,
+        sent: sentUnkept,
       });
       const { state: next, settled: paths, rest } = synced;
       yield* await keep(kept, next, () => {
@@ -579,6 +588,7 @@ export const localCopyAdapter = (
         const inTrash = paths.flatMap((path) => trashed.get(path) ?? []);
         return opened.rehash([...paths, ...inTrash]);
       });
+      forgetSent(sentUnkept, paths);
       for (const file of synced.sent) known.set(nfc(file.path), file);
       for (const path of synced.deleted) known.delete(path);
       if (paths.length > 0) {
@@ -603,13 +613,13 @@ export const localCopyAdapter = (
     options.synced?.(lastSynced);
   };
 
-  /** Settles once the received file being written into the folder now is there. */
+  /** Settles once the change a sync is making to a file in the folder now is made. */
   let receiving: Promise<void> | undefined;
   /** The changes Kushi is making to files in the folder now. */
   const writing = new Set<Promise<unknown>>();
   /**
-   * Makes a change to a file in the folder. Not while a received one is
-   * being written there: each looks at what is there before it writes, and
+   * Makes a change to a file in the folder. Not while a sync is changing
+   * one there: each looks at what is there before it writes, and
    * neither would see the other.
    */
   const changeHere = async <T>(change: () => Promise<T>): Promise<T> => {
@@ -621,7 +631,7 @@ export const localCopyAdapter = (
     writing.add(changing);
     return changing.finally(() => writing.delete(changing));
   };
-  /** The other way round: `write` a received file once Kushi's own changes are made, and before the next. */
+  /** The other way round: `write` what a sync brings once Kushi's own changes are made, and before the next. */
   const receiveHere = async <T>(write: () => Promise<T>): Promise<T> => {
     const { promise, resolve } = Promise.withResolvers<void>();
     receiving = promise;
@@ -631,6 +641,13 @@ export const localCopyAdapter = (
       resolve();
     });
   };
+  /** `opened` for a sync, which changes no file there while Kushi is changing one. */
+  const inTurn = (opened: LocalFolder): LocalFolder => ({
+    ...opened,
+    write: (...args) => receiveHere(() => opened.write(...args)),
+    deleteFile: (...args) => receiveHere(() => opened.deleteFile(...args)),
+    rename: (...args) => receiveHere(() => opened.rename(...args)),
+  });
 
   /**
    * Takes `changes`, which the server pushed, into the folder, each file by
@@ -652,15 +669,12 @@ export const localCopyAdapter = (
       received: paths,
       rest,
     } = await receiveChanges({
-      local: {
-        ...whole,
-        write: (...args) => receiveHere(() => whole.write(...args)),
-        deleteFile: (...args) => receiveHere(() => whole.deleteFile(...args)),
-      },
+      local: inTurn(whole),
       remote: server,
       state: kept.value,
       known,
       changes,
+      sent: sentUnkept,
     });
     if (paths.length === 0) {
       // Passed over, they show the folder in line with the server, unless a full sync is owed.
