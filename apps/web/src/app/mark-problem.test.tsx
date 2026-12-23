@@ -43,13 +43,13 @@ const choose = async () => {
 };
 
 /** Opens a vault on a server, and 標記問題… from its menu; `marks` is what was marked. */
-const openDialog = async () => {
+const openDialog = async (waiting: Promise<boolean> = Promise.resolve(false)) => {
   const marks: string[] = [];
   const diagnostics: Diagnostics = {
     ...noDiagnostics,
     mark: (words) => {
       marks.push(words);
-      return CODE;
+      return { code: CODE, waiting };
     },
   };
   const vault = kushiServerVault(
@@ -115,6 +115,19 @@ describe("標記問題…", () => {
     await choose();
     await expect.element(box()).toHaveValue("");
     expect(marks).toHaveLength(1);
+  });
+
+  test("shows the code at once, and says the marker waits once it could not be sent", async () => {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    await openDialog(promise);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(code()).toHaveTextContent("K7M-3QX");
+    await expect.element(marked().getByText("7 天內有效", { exact: false })).toBeVisible();
+    resolve(true);
+    await expect
+      .element(marked().getByText("現在離線，連上之後會自動送出，送到之後 agent 才查得到。"))
+      .toBeVisible();
+    await expect.element(code()).toHaveTextContent("K7M-3QX");
   });
 
   test("Enter marks, with nothing written too", async () => {

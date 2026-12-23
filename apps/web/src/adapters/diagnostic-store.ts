@@ -126,8 +126,9 @@ export const indexedDbDiagnosticStore = ({
             total -= drop(store, overCapacity(rows, limit));
           }
           transaction.objectStore(TOTALS).put(total, BYTES);
+          return true;
         },
-        undefined,
+        false,
       ),
     read: (server = "", most, after) =>
       run(

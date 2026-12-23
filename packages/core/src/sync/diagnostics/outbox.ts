@@ -7,7 +7,7 @@ import { nextRetryDelay } from "../retry-delay.ts";
 import { type DiagnosticEvent, hasPaths, type SentEvent, sentEvent } from "./event.ts";
 import type { EventBuffer, KeptEvent, VaultPlace } from "./event-buffer.ts";
 import { diagnosticId } from "./field.ts";
-import { BATCH_EVENTS, batchesOf } from "./limits.ts";
+import { BATCH_EVENTS, batchesOf, isMarker } from "./limits.ts";
 import type { PathKey } from "./path-token.ts";
 
 /**
@@ -23,7 +23,7 @@ export type PathKeyOutcome = PathKey | "forbidden" | "unsupported" | undefined;
 
 /**
  * How sending went: everything that may go was `sent`; there is nowhere to
- * send (`idle`); another tab is at it (`busy`); or as for a `PostOutcome`.
+ * send (`idle`); its turn could not be had (`busy`); or as for a `PostOutcome`.
  * What is of a vault that is not open and may not be read waits, and is no
  * failure: it may stay so for good.
  */
@@ -46,7 +46,8 @@ export type OutboxOptions = {
   readonly after: (ms: number, run: () => void) => () => void;
   /**
    * Runs `run` while nothing else that shares the buffer sends from it, such
-   * as another tab; gives undefined, not running it, when something does.
+   * as another tab, as soon as that is so; gives undefined, not running it,
+   * when that cannot be told.
    * Meanwhile only events for `server` are read and removed.
    */
   readonly exclusively: <T>(run: () => Promise<T>, server: string) => Promise<T | undefined>;
@@ -90,6 +91,11 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
   let unwritten: KeptEvent[] = [];
   /** Recorded before any vault was open. In the buffer they stay on this device. */
   let unclaimed: KeptEvent[] = [];
+  /**
+   * Problem markers (問題標記) for a server that the storage refused. The
+   * person was given their code, so they are sent from here while it runs.
+   */
+  let refused: readonly KeptEvent[] = [];
   let writing: Promise<void> = Promise.resolve();
   let cancelWrite: (() => void) | undefined;
   let cancelSend: (() => void) | undefined;
@@ -107,13 +113,26 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
     cancelWrite = undefined;
     const kept = unwritten;
     unwritten = [];
-    if (kept.length > 0) write(() => buffer.add(kept));
+    if (kept.length > 0) {
+      write(async () => {
+        if (await buffer.add(kept).catch(() => false)) return;
+        const markers = kept.filter((each) => each.server !== undefined && isMarker(each.event));
+        refused = [...refused, ...markers];
+      });
+    }
     return writing;
   };
 
   const sendIn = (ms: number): void => {
     cancelSend?.();
     cancelSend = after(ms, () => void send());
+  };
+
+  /** Lets go of what was sent, or can never be. */
+  const forget = async (kept: readonly KeptEvent[]): Promise<void> => {
+    const gone = new Set(kept.map(({ event }) => event.id));
+    refused = refused.filter(({ event }) => !gone.has(event.id));
+    await buffer.remove(kept);
   };
 
   /** What `answer` gives, or `late` when that takes too long. */
@@ -149,15 +168,14 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
     };
     let held = openedKey === undefined;
     const failed = () => held || forbidden.has(opened);
-    let last: DiagnosticEvent | undefined;
-    for (;;) {
-      const page = await buffer.read(server, BATCH_EVENTS, last);
-      if (page.length === 0) return failed() ? "failed" : "sent";
-      last = page.at(-1);
+    /** Sends what of `page` may go; gives how it was answered when nothing more is to be sent. */
+    const sendPage = async (
+      page: readonly DiagnosticEvent[],
+    ): Promise<"unsupported" | "failed" | undefined> => {
       for (const [vault, events] of Map.groupBy(page, (event) => event.vault)) {
         // Of no vault: there is nowhere to send it. What is kept for a server always has one.
         if (vault === undefined) {
-          await buffer.remove(events.map((event) => ({ event, server })));
+          await forget(events.map((event) => ({ event, server })));
           continue;
         }
         if (forbidden.has(vault)) continue;
@@ -181,9 +199,21 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
             forbidden.add(vault);
             break;
           }
-          await buffer.remove(batch);
+          await forget(batch);
         }
       }
+      return undefined;
+    };
+    const here = refused.filter((each) => each.server === server).map(({ event }) => event);
+    const stopped = await sendPage(here);
+    if (stopped !== undefined) return stopped;
+    let last: DiagnosticEvent | undefined;
+    for (;;) {
+      const page = await buffer.read(server, BATCH_EVENTS, last);
+      if (page.length === 0) return failed() ? "failed" : "sent";
+      last = page.at(-1);
+      const stoppedAt = await sendPage(page);
+      if (stoppedAt !== undefined) return stoppedAt;
     }
   };
 

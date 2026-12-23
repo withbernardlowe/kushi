@@ -29,7 +29,8 @@ export type KeptEvent = { readonly event: DiagnosticEvent; readonly server: stri
  * more than `BUFFER_BYTES`, the oldest do, problem markers last (`overCapacity`).
  */
 export interface EventBuffer {
-  readonly add: (kept: readonly KeptEvent[]) => Promise<void>;
+  /** Gives whether the storage took them. */
+  readonly add: (kept: readonly KeptEvent[]) => Promise<boolean>;
   /** The oldest `most` events for `server` (undefined: those that stay here), after `after` when given. */
   readonly read: (
     server: string | undefined,
@@ -77,6 +78,7 @@ export const createMemoryEventBuffer = ({
       }));
       entries = [...entries, ...added].toSorted((a, b) => compareEvents(a.event, b.event));
       clear();
+      return true;
     },
     read: async (server, most, after) => {
       clear();

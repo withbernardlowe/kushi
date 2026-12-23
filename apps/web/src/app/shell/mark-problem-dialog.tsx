@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { MARKER_WORDS_MOST, type MarkerCode } from "@kushi/core/sync/diagnostics/index.ts";
+import type { MarkedProblem } from "../../adapters/diagnostics.ts";
 import { fromPromise, match } from "@kushi/core/lib/result/index.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { useModalDialog } from "./dialog.tsx";
@@ -7,8 +8,8 @@ import { useModalDialog } from "./dialog.tsx";
 type MarkProblemDialogProps = {
   /** Whether the server cannot be reached now, so the marker waits on this device. */
   readonly offline: boolean;
-  /** The person marked a problem, with what they wrote; gives the marker's code. */
-  readonly onMark: (words: string) => MarkerCode;
+  /** The person marked a problem, with what they wrote. */
+  readonly onMark: (words: string) => MarkedProblem;
   /** Closed, marked or not: 取消, 關閉, Esc, a click outside or the system's back. */
   readonly onClose: () => void;
 };
@@ -22,7 +23,19 @@ type MarkProblemDialogProps = {
 export const MarkProblemDialog = (props: MarkProblemDialogProps) => {
   const { dialog } = useModalDialog();
   const [code, setCode] = useState<MarkerCode | undefined>(undefined);
+  /** Whether the marker could not be sent; until the device is back online, which sends it. */
+  const [waiting, setWaiting] = useState(false);
+  const [wasOffline, setWasOffline] = useState(props.offline);
+  if (wasOffline !== props.offline) {
+    setWasOffline(props.offline);
+    if (!props.offline) setWaiting(false);
+  }
   const close = () => dialog.current?.close();
+  const mark = (words: string) => {
+    const marked = props.onMark(words);
+    setCode(marked.code);
+    void marked.waiting.then(setWaiting);
+  };
   return (
     <ProblemDialog
       ref={dialog}
@@ -33,12 +46,12 @@ export const MarkProblemDialog = (props: MarkProblemDialogProps) => {
         <WhatHappened
           explanation="這句話會原樣送出。筆記內容和檔名不會。"
           action="標記"
-          onSubmit={(words) => setCode(props.onMark(words))}
+          onSubmit={mark}
           onCancel={close}
         />
       ) : (
         <Marked code={code} onClose={close}>
-          {props.offline
+          {props.offline || waiting
             ? "現在離線，連上之後會自動送出，送到之後 agent 才查得到。"
             : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
         </Marked>
