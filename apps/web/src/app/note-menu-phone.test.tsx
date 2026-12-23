@@ -108,9 +108,9 @@ describe("the ⋯ menu in the phone layout", () => {
 
 describe("the page behind the sheet", () => {
   test("stays where it was scrolled to, open and closed", async () => {
-    const { vault } = await openVaultOf(["想法.md", "長.md"], "/n/想法.md");
+    const { vault, router } = await openVaultOf(["想法.md", "長.md"], "/n/想法.md");
     vault.writeOutside("長.md", "一行\n".repeat(200));
-    await userEvent.click(page.getByRole("link", { name: /^長/ }));
+    await router.navigate({ to: "/n/$", params: { _splat: "長.md" } });
     await expect.poll(() => document.documentElement.scrollHeight).toBeGreaterThan(3000);
     window.scrollTo(0, 700);
     await userEvent.click(noteMenuButton());

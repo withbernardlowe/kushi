@@ -5,6 +5,12 @@ body {
   color: var(--ink);
 }
 
+/* What floats above the bottom-right corner (the update bar, notices) starts
+   this far up. The phone layout has other things there (phone.css). */
+:root {
+  --above-corner: calc(var(--space-2) + var(--control-height) + var(--space-2));
+}
+
 /* Bottom-right corner: the theme toggle and which build is deployed
    (docs/deploy.md), out of the way, in the faintest UI ink. */
 .page-corner {
@@ -128,7 +134,7 @@ body {
 .update-bar {
   position: fixed;
   inset-inline: var(--space-3);
-  inset-block-end: calc(var(--space-2) + var(--control-height) + var(--space-2));
+  inset-block-end: var(--above-corner);
   inline-size: fit-content;
   margin-inline: auto;
   display: flex;

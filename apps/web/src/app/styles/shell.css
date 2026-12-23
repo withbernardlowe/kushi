@@ -369,6 +369,13 @@ p.breadcrumb,
   color: var(--ink-muted);
 }
 
+/* How what an item changes stands now, at the end of its row. */
+.menu-value {
+  margin-inline-start: var(--space-5);
+  float: inline-end;
+  color: var(--ink-meta);
+}
+
 /* Sets a group of items apart from the ones above. */
 .menu-separator {
   margin: var(--space-1) 0;

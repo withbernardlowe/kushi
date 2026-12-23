@@ -1,3 +1,4 @@
+import { useHeadingFocus } from "../shell/page-focus.ts";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -42,6 +43,7 @@ export const ActivityLog = (props: {
   /** The time now, which tells 今天 and 昨天 and whether a deleted file is still in the trash. */
   readonly now: () => Date;
 }) => {
+  const heading = useHeadingFocus<HTMLHeadingElement>();
   // Counts up each time 再試一次 reads the log again: the entries start anew.
   const [attempt, setAttempt] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
@@ -56,7 +58,7 @@ export const ActivityLog = (props: {
   return (
     <div className="activity-log">
       <header className="activity-header">
-        <h1>活動紀錄</h1>
+        <h1 ref={heading}>活動紀錄</h1>
         <p>「{props.vaultName}」最近 90 天發生的事，每台裝置看到的都一樣。</p>
       </header>
       <div className="activity-filter" role="group" aria-label="顯示">

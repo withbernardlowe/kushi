@@ -1,6 +1,7 @@
-import type { Ref } from "react";
+import type { MouseEvent, Ref } from "react";
 import { shortcutLabel } from "@kushi/core/core/keyboard/index.ts";
 import { platform } from "../../editor/view/index.ts";
+import { BackIcon, PlusIcon, SearchIcon } from "../icons.tsx";
 
 /**
  * 搜尋 in the sidebar, under the vault menu (AppShell in
@@ -15,22 +16,37 @@ export const SearchEntry = (props: { readonly onOpen: () => void }) => (
   </button>
 );
 
+/**
+ * Has a button do `run` once for a double click: its second press would
+ * take the focus from the new note's name, and its second click would make
+ * another note.
+ */
+const onceEvenDoubleClicked = (run: () => void) => ({
+  onMouseDown: (event: MouseEvent) => {
+    if (event.detail > 1) event.preventDefault();
+  },
+  onClick: (event: MouseEvent) => {
+    if (event.detail <= 1) run();
+  },
+});
+
 /** ＋ 新增筆記 at the bottom of the sidebar: makes a note where `newNote` in vault-shell.tsx says. */
 export const NewNoteEntry = (props: { readonly onNewNote: () => void }) => (
-  <button
-    type="button"
-    className="sidebar-entry"
-    // A double click is one: its second press would take the focus from the
-    // new note's name, and its second click would make another note.
-    onMouseDown={(event) => {
-      if (event.detail > 1) event.preventDefault();
-    }}
-    onClick={(event) => {
-      if (event.detail <= 1) props.onNewNote();
-    }}
-  >
+  <button type="button" className="sidebar-entry" {...onceEvenDoubleClicked(props.onNewNote)}>
     <PlusIcon />
     新增筆記
+  </button>
+);
+
+/** ＋ at the bottom right of a page of notes in the phone layout (MobileShell in docs/design-system.md). */
+export const NewNoteButton = (props: { readonly onNewNote: () => void }) => (
+  <button
+    type="button"
+    className="new-note-button"
+    aria-label="新增筆記"
+    {...onceEvenDoubleClicked(props.onNewNote)}
+  >
+    <PlusIcon />
   </button>
 );
 
@@ -53,31 +69,4 @@ export const RecentlyModifiedEntry = (props: {
     <BackIcon />
     最近修改
   </button>
-);
-
-/** A magnifying glass, 14px in the sidebar (Icons in docs/design-system.md). */
-const SearchIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
-    <circle cx="7" cy="7" r="4.25" strokeWidth="1.5" />
-    <path d="m10.25 10.25 3.25 3.25" strokeWidth="1.5" strokeLinecap="round" />
-  </svg>
-);
-
-/** ＋, 14px in the sidebar (Icons in docs/design-system.md). */
-const PlusIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
-    <path d="M8 3v10M3 8h10" strokeWidth="1.5" strokeLinecap="round" />
-  </svg>
-);
-
-/** ‹, 14px in the sidebar (Icons in docs/design-system.md). */
-export const BackIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
-    <path
-      d="M10 3.5 5.5 8l4.5 4.5"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
 );

@@ -6,6 +6,7 @@ import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
 import { mouse } from "../editor/view/testing.ts";
+import { runningBuild } from "./update/running-build.ts";
 import {
   addressOf,
   renderApp,
@@ -42,12 +43,14 @@ const openMenu = async () => {
 };
 
 describe("the vault menu in the phone layout", () => {
-  test("opens a sheet at the bottom of the window with the computer's items", async () => {
+  test("opens a sheet at the bottom of the window with the computer's items, then its corner's", async () => {
     await openMenu();
     expect(textsOf("dialog[open] [role=menuitem]")).toEqual([
       "離線存取…",
       "活動紀錄",
       "切換筆記庫…",
+      "深色 關",
+      `版本 ${runningBuild.commit}`,
     ]);
     const { left, right, bottom } = sheet().element().getBoundingClientRect();
     expect({ left, right, bottom }).toEqual({ left: 0, right: 390, bottom: 844 });

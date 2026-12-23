@@ -1,7 +1,14 @@
 import { useMatch, useParams } from "@tanstack/react-router";
-import { type FocusEvent, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import {
+  type FocusEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   foldersAbove,
+  folderOf,
   isInDotEntry,
   nameOf,
   type NotePath,
@@ -9,6 +16,7 @@ import {
   splitExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
+import { ChevronIcon } from "../icons.tsx";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
@@ -26,6 +34,8 @@ const BreadcrumbFolder = (props: {
   /** The note open now. */
   readonly current: NotePath;
   readonly onBrowse: (folder: NotePath) => void;
+  /** What the button shows; the folder's name when left out. */
+  readonly children?: ReactNode;
 }) => {
   const name = nameOf(props.folder);
   const listing = useVaultListing();
@@ -64,7 +74,7 @@ const BreadcrumbFolder = (props: {
         aria-label={`打開${name}的選單`}
         {...(inSheet ? sheetButtonProps : buttonProps)}
       >
-        {name}
+        {props.children ?? name}
       </button>
       {/* The empty title, or the breadcrumb's own would show over the menu. */}
       {inSheet ? (
@@ -158,6 +168,46 @@ const PathToNote = (props: {
   );
 };
 
+/** The path an address names, if any. */
+const pathIn = (raw: string | undefined): NotePath | undefined =>
+  match(parseNotePath(raw ?? ""), {
+    Ok: ({ value }): NotePath | undefined => value,
+    Err: () => undefined,
+  });
+
+/**
+ * The folder the open note is in, in the middle of the note page's top bar
+ * (MobileShell in docs/design-system.md): one button with its whole path,
+ * cut from the outermost folder, for the same menu the breadcrumb's folders
+ * open. The note's own name is right below, so it is not said here. For a
+ * note at the root, and any other page, the vault's name.
+ */
+export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void }) => {
+  const vault = useVault();
+  const { _splat: raw } = useParams({ strict: false });
+  const path = pathIn(raw);
+  const folder = path === undefined ? undefined : folderOf(path);
+  if (path === undefined || folder === undefined) return <p className="note-place">{vault.name}</p>;
+  const above = foldersAbove(folder).map(nameOf);
+  const shown = (
+    <>
+      {above.length > 0 && <span className="note-place-above">{above.join(" / ")}</span>}
+      {above.length > 0 && <span className="note-place-separator">{" / "}</span>}
+      <span className="note-place-folder">{nameOf(folder)}</span>
+    </>
+  );
+  // Never listed, so a menu would have nothing to show.
+  if (isInDotEntry(folder)) return <p className="note-place">{shown}</p>;
+  return (
+    <div className="note-place">
+      <BreadcrumbFolder key={folder} folder={folder} current={path} onBrowse={props.onBrowse}>
+        {shown}
+        <ChevronIcon />
+      </BreadcrumbFolder>
+    </div>
+  );
+};
+
 /**
  * Where the open note is (AppShell in docs/design-system.md): its folders,
  * each a button for a menu of what is in it (only text in a dot folder, which
@@ -172,10 +222,7 @@ export const Breadcrumb = (props: {
   const { _splat: raw } = useParams({ strict: false });
   const onActivity = useMatch({ from: "/activity", shouldThrow: false }) !== undefined;
   if (onActivity) return <p className="breadcrumb">活動紀錄</p>;
-  const path = match(parseNotePath(raw ?? ""), {
-    Ok: ({ value }): NotePath | undefined => value,
-    Err: () => undefined,
-  });
+  const path = pathIn(raw);
   if (path === undefined) return <p className="breadcrumb">{vault.name}</p>;
   return (
     <nav className="breadcrumb" aria-label="麵包屑">

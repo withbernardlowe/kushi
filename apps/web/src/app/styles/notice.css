@@ -3,7 +3,7 @@
    in the page and takes no room while empty; it never takes focus. */
 .notice-area {
   position: fixed;
-  inset-block-end: calc(var(--space-2) + var(--control-height) + var(--space-2));
+  inset-block-end: var(--above-corner);
   inset-inline-end: var(--space-3);
   display: flex;
   flex-direction: column;

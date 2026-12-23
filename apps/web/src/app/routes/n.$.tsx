@@ -48,6 +48,7 @@ import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
+import { useHeadingFocus } from "../shell/page-focus.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
 
@@ -586,16 +587,31 @@ type Loaded =
  * A file the sync to the folder on this computer left out for being too
  * large, opened: it is only in that folder, and other devices do not see it.
  */
-const OnlyOnThisComputer = (props: { readonly file: UnsyncedFile; readonly folder: string }) => (
-  <div className="main-hint main-hint-file">
-    <p className="main-hint-name">{props.file.path.split("/").at(-1)}</p>
-    <p>
-      {reasonLabel(props.file.reason)}，沒有同步到伺服器。
-      <br />
-      只在這台電腦上的「{props.folder}」目錄裡，別的裝置看不到。
-    </p>
-  </div>
-);
+const OnlyOnThisComputer = (props: { readonly file: UnsyncedFile; readonly folder: string }) => {
+  const heading = useHeadingFocus<HTMLHeadingElement>();
+  return (
+    <div className="main-hint main-hint-file">
+      <h1 ref={heading} className="main-hint-name">
+        {props.file.path.split("/").at(-1)}
+      </h1>
+      <p>
+        {reasonLabel(props.file.reason)}，沒有同步到伺服器。
+        <br />
+        只在這台電腦上的「{props.folder}」目錄裡，別的裝置看不到。
+      </p>
+    </div>
+  );
+};
+
+/** What the page says in the note's place when it cannot be opened: the page's heading. */
+const NoNote = (props: { readonly children: string }) => {
+  const heading = useHeadingFocus<HTMLHeadingElement>();
+  return (
+    <div className="main-hint">
+      <h1 ref={heading}>{props.children}</h1>
+    </div>
+  );
+};
 
 /** The note at `/n/<note path>` (ADR 0004), in the editor. */
 const NotePage = () => {
@@ -647,18 +663,10 @@ const NotePage = () => {
       if (tooLarge !== undefined && remote?.localFolder !== undefined) {
         return <OnlyOnThisComputer file={tooLarge} folder={remote.localFolder} />;
       }
-      return (
-        <div className="main-hint">
-          <p>找不到筆記</p>
-        </div>
-      );
+      return <NoNote key={raw}>找不到筆記</NoNote>;
     }
     case "Unreadable":
-      return (
-        <div className="main-hint">
-          <p>打不開這篇筆記。</p>
-        </div>
-      );
+      return <NoNote key={raw}>打不開這篇筆記。</NoNote>;
     default:
       return unreachable(state);
   }

@@ -9,6 +9,7 @@ import {
   addressOf,
   comeBack,
   emulateTouchScreen,
+  filterPathShown,
   openVaultOf,
   segment,
   showOnComputer,
@@ -113,7 +114,7 @@ describe("the menu of a folder in the breadcrumb, in the phone layout", () => {
 
   test("scrolls a long list in the sheet, the line at the top staying", async () => {
     const many = Array.from({ length: 25 }, (_, index) => `專案/${index + 1}.md`);
-    await openAt("專案/Kushi/設計.md", "專案", [...many, "專案/Kushi/設計.md"]);
+    await openAt("專案/1.md", "專案", [...many, "專案/Kushi/設計.md"]);
     expect(boxOf(sheet("專案")).top).toBeGreaterThanOrEqual(24);
     const caption = document.querySelector(".folder-menu-caption") ?? panic("no line at the top");
     const { top } = caption.getBoundingClientRect();
@@ -129,14 +130,13 @@ describe("the menu of a folder in the breadcrumb, in the phone layout", () => {
     await expect.element(item("設計.md")).toBeVisible();
   });
 
-  test("its last row goes on to the folder in the file tree", async () => {
+  test("its last row goes on to the list page, narrowed to the folder", async () => {
     const many = Array.from({ length: 31 }, (_, index) => `專案/${index + 1}.md`);
-    await openAt("專案/1.md", "專案", many);
+    const { router } = await openAt("專案/1.md", "專案", [...many, "想法.md"]);
     await userEvent.click(item("還有 1 篇"));
     await closed();
-    await showOnComputer();
-    const row = page.getByRole("treeitem", { name: "專案", exact: true });
-    await expect.element(row).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => addressOf(router)).toBe("/");
+    await expect.poll(filterPathShown).toEqual(["全部", "專案"]);
   });
 
   test("closes once the folder is gone, the focus back on the breadcrumb", async () => {

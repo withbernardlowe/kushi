@@ -6,7 +6,7 @@ import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
-import { BackIcon } from "./sidebar-entries.tsx";
+import { BackIcon } from "../icons.tsx";
 
 /** The most notes and other files the menu lists; folders do not count. */
 const MOST_FILES = 30;

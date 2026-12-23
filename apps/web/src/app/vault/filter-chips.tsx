@@ -100,6 +100,15 @@ export const FilterChips = (props: {
     flushSync(() => props.onFilter(folder));
     focusCurrent();
   };
+  // In the phone layout the path is one row that scrolls: its end, where the list is now, is in view.
+  const pathShown = path.map((segment) => segment.name).join("/");
+  const scrolledFor = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (scrolledFor.current === pathShown) return;
+    scrolledFor.current = pathShown;
+    const row = pathRef.current?.querySelector("ol");
+    row?.scrollTo({ left: row.scrollWidth });
+  }, [pathShown]);
   // A chip taken away leaves the focus on the page's body.
   useLayoutEffect(() => {
     if (focused.current === undefined || focused.current.isConnected) return;
