@@ -1,7 +1,7 @@
 // The Local Copy (本機副本) adapter on its own, over a folder in the origin
 // private file system and a memory server: what it keeps in the folder's
 // `.kushi/local/` across a reload.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import {
@@ -20,7 +20,7 @@ import {
 } from "@kushi/core/core/vault/index.ts";
 import type { RemoteVault } from "./remote-vault.ts";
 import { fileSystemVault } from "./file-system-vault.ts";
-import { localCopyAdapter } from "./local-copy.ts";
+import { localCopyAdapter, type LocalCopyOptions } from "./local-copy.ts";
 import { readSyncState, removeLocalState } from "./local-copy-folder.ts";
 import { type RemoteStatus, StopSyncFailed } from "./remote-vault.ts";
 
@@ -46,7 +46,11 @@ const newFolder = async (): Promise<FileSystemDirectoryHandle> => {
  * origin names the Web Lock its syncs take: copies in one folder share it, as
  * tabs do, and each test's folder has its own.
  */
-const open = (folder: FileSystemDirectoryHandle, server: ServerVault) =>
+const open = (
+  folder: FileSystemDirectoryHandle,
+  server: ServerVault,
+  options: Partial<LocalCopyOptions> = {},
+) =>
   localCopyAdapter({
     name: "日記本",
     vaultId: "vault-1",
@@ -58,6 +62,7 @@ const open = (folder: FileSystemDirectoryHandle, server: ServerVault) =>
     retryEvery: 60_000,
     lookEvery: 60_000,
     events: new EventTarget(),
+    ...options,
   });
 
 const imported: ReportEvent = { type: "imported", imported: 2, notImported: 0, failed: [] };
@@ -187,7 +192,11 @@ const writeFile = async (folder: FileSystemDirectoryHandle, name: string, text: 
 
 /** Resolves once `vault` has synced and no sync is running. */
 const synced = (vault: RemoteVault) =>
-  expect.poll(() => vault.remote.lastSynced() !== undefined && !vault.remote.syncing()).toBe(true);
+  expect
+    .poll(() => vault.remote.lastSynced() !== undefined && !vault.remote.syncing(), {
+      timeout: 5000,
+    })
+    .toBe(true);
 
 describe("the modification times (修改時間) a Local Copy lists", () => {
   /** A server whose clock the test sets, far from this device's, and which can be cut off. */
@@ -463,5 +472,312 @@ describe("stopping a Local Copy's sync (停止同步)", () => {
     await expect
       .poll(async () => (await copy.server.read(notePath("b.md")))._tag, { timeout: 5000 })
       .toBe("Ok");
+  });
+});
+
+describe("looking at the folder for changes made outside Kushi", () => {
+  const EVERY = 10_000;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Only the timers and the clock a look goes by stand still; the folder and the locks are real. */
+  const stopTheClock = () =>
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+  /**
+   * A tab with the Local Copy in `folder` open, watched and synced once, with
+   * its own handle on the folder, whose listings it counts. `onLook` runs as
+   * each begins.
+   */
+  const openTab = async (
+    folder: FileSystemDirectoryHandle,
+    server: ServerVault,
+    options: Partial<LocalCopyOptions> = {},
+  ) => {
+    const scratch = await (
+      await navigator.storage.getDirectory()
+    ).getDirectoryHandle(SCRATCH, { create: true });
+    const own = await scratch.getDirectoryHandle(folder.name);
+    const seen = { lists: 0, onLook: () => {} };
+    Object.defineProperty(own, "values", {
+      value: () => {
+        seen.lists += 1;
+        seen.onLook();
+        return folder.values();
+      },
+    });
+    const events = new EventTarget();
+    const { vault, capabilities } = open(own, server, { lookEvery: EVERY, events, ...options });
+    const close = capabilities.watch?.(() => undefined) ?? panic("the Local Copy is not watched");
+    await synced(vault);
+    await locksSettled(folder);
+    seen.lists = 0;
+    return {
+      vault,
+      capabilities,
+      seen,
+      close,
+      comeBack: () => events.dispatchEvent(new Event("focus")),
+    };
+  };
+
+  /** Resolves once no tab syncs or looks at `folder`, or is about to. */
+  const locksSettled = async (folder: FileSystemDirectoryHandle) => {
+    const { setTimeout: later } = realTimers;
+    let quiet = 0;
+    while (quiet < 3) {
+      await new Promise<void>((resolve) => void later(resolve, 5));
+      const { held = [], pending = [] } = await navigator.locks.query();
+      const busy = [...held, ...pending].some(
+        ({ name }) => name === `kushi-local-copy https://${folder.name}.test vault-1`,
+      );
+      quiet = busy ? 0 : quiet + 1;
+    }
+  };
+  const realTimers = { setTimeout: globalThis.setTimeout.bind(globalThis) };
+
+  /** Lets `ms` pass, and what that sets going finish. */
+  const pass = async (folder: FileSystemDirectoryHandle, ms: number) => {
+    vi.advanceTimersByTime(ms);
+    await locksSettled(folder);
+  };
+
+  const textOn = async (server: ServerVault, raw: string) => {
+    const read = await server.read(notePath(raw));
+    if (read._tag === "Err") return undefined;
+    return new TextDecoder().decode(read.value.content);
+  };
+
+  /** Every file on `server`, as text by path. */
+  const filesOn = async (server: ServerVault) => {
+    const listed = await server.list();
+    if (listed._tag === "Err") return panic("the server cannot be listed", listed.error);
+    const files = listed.value.entries.filter(({ kind }) => kind === "file");
+    return Object.fromEntries(
+      await Promise.all(files.map(async ({ path }) => [path, await textOn(server, path)] as const)),
+    );
+  };
+
+  const save = async (vault: Vault, raw: string, text: string) => {
+    const version = await vault.readVersion(notePath(raw));
+    if (version._tag === "Err") return panic(`${raw} is not in the folder`, version.error);
+    expect((await vault.writeNote(notePath(raw), text, version.value))._tag).toBe("Ok");
+    return undefined;
+  };
+
+  test("the next look waits 10 s from the end of the last, or 10 times what that took when longer", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const tab = await openTab(folder, createMemoryServerVault({ files: { "a.md": "甲" } }));
+
+    // A look now, from whose end the next is counted: polling moved the clock.
+    tab.comeBack();
+    await locksSettled(folder);
+    tab.seen.lists = 0;
+
+    tab.seen.onLook = () => void vi.advanceTimersByTime(2000);
+    await pass(folder, EVERY - 1);
+    expect(tab.seen.lists).toBe(0);
+    await pass(folder, 1);
+    expect(tab.seen.lists).toBe(1);
+
+    tab.seen.onLook = () => {};
+    await pass(folder, 19_999);
+    expect(tab.seen.lists).toBe(1);
+    await pass(folder, 1);
+    expect(tab.seen.lists).toBe(2);
+
+    await pass(folder, EVERY - 1);
+    expect(tab.seen.lists).toBe(2);
+    await pass(folder, 1);
+    expect(tab.seen.lists).toBe(3);
+    tab.close();
+  });
+
+  test("a change syncs once two looks in a row see it the same", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const tab = await openTab(folder, server);
+
+    await writeFile(folder, "b.md", "乙");
+    await pass(folder, EVERY);
+    await writeFile(folder, "b.md", "乙改");
+    await pass(folder, EVERY);
+    expect(await textOn(server, "b.md")).toBeUndefined();
+
+    await pass(folder, EVERY);
+    expect(await textOn(server, "b.md")).toBe("乙改");
+    tab.close();
+  });
+
+  // More than a look reads at once, so one given up leaves some unread.
+  const MANY = Object.fromEntries(
+    Array.from({ length: 80 }, (_, index) => [`${String(index).padStart(2, "0")}.md`, "字"]),
+  );
+
+  /** Holds the notes' reading once any begins, counting them, until it is let go. */
+  const holdReading = () => {
+    const begun = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const reading = { count: 0, begun: begun.promise, letGo: () => gate.resolve() };
+    // oxlint-disable-next-line typescript/unbound-method -- called with the handle as `this` below
+    const { getFile } = FileSystemFileHandle.prototype;
+    vi.spyOn(FileSystemFileHandle.prototype, "getFile").mockImplementation(async function (
+      this: FileSystemFileHandle,
+    ) {
+      if (/^\d\d\.md$/.test(this.name)) {
+        reading.count += 1;
+        begun.resolve();
+        await gate.promise;
+      }
+      return getFile.call(this);
+    });
+    return reading;
+  };
+
+  type Tab = Awaited<ReturnType<typeof openTab>>;
+  const acts: readonly (readonly [
+    string,
+    (tab: Tab, other: Tab) => Promise<unknown>,
+    Record<string, string>,
+  ])[] = [
+    ["a save", ({ vault }) => save(vault, "note.md", "新"), { "note.md": "新" }],
+    ["a save in another tab", (_, { vault }) => save(vault, "note.md", "新"), { "note.md": "新" }],
+    [
+      "a rename",
+      ({ capabilities }) =>
+        capabilities.renameWithLinks?.(notePath("note.md"), notePath("renamed.md")) ??
+        panic("the Local Copy cannot rename"),
+      { "renamed.md": "舊" },
+    ],
+    [
+      "stopping the sync",
+      ({ vault }) => vault.remote.stopSync?.("opened") ?? panic("the Local Copy cannot stop"),
+      { "note.md": "舊" },
+    ],
+  ];
+
+  test.each(acts)(
+    "%s has the look going on given up, and does not wait for the rest of it",
+    async (name, act, left) => {
+      const folder = await newFolder();
+      const server = createMemoryServerVault({ files: { ...MANY, "note.md": "舊" } });
+      const elsewhere = open(folder, server);
+      const tab = await openTab(folder, server, { stopSync: async () => ok(elsewhere) });
+      const other = await openTab(folder, server);
+      const reading = holdReading();
+      let readByLook: number | undefined;
+      const lookOver = () => {
+        readByLook ??= reading.count;
+      };
+
+      tab.comeBack();
+      await reading.begun;
+      // The next listing, by either tab, comes once the look is over.
+      tab.seen.onLook = lookOver;
+      other.seen.onLook = lookOver;
+      const acted = act(tab, other).then(() => {
+        // Nothing lists the folder after stopping.
+        if (name === "stopping the sync") lookOver();
+      });
+      // Long enough for the change to ask for its sync, and the other tab to hear of it.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      reading.letGo();
+      await acted;
+
+      await expect.poll(() => readByLook, { timeout: 5000 }).toBeDefined();
+      expect(readByLook).toBeLessThan(80);
+      await locksSettled(folder);
+      // Given up, it is not a folder with files missing.
+      expect(await filesOn(server)).toEqual({ ...MANY, ...left });
+      tab.close();
+      other.close();
+    },
+  );
+
+  test("coming back during a sync looks at the folder once it is over", async () => {
+    const folder = await newFolder();
+    let onSynced = () => {};
+    const tab = await openTab(folder, createMemoryServerVault({ files: { "a.md": "甲" } }), {
+      synced: () => onSynced(),
+    });
+    tab.vault.remote.retryNow?.();
+    await locksSettled(folder);
+    const bySync = tab.seen.lists;
+    expect(bySync).toBeGreaterThan(0);
+
+    // As the sync ends, past its own listings.
+    onSynced = () => tab.comeBack();
+    tab.seen.lists = 0;
+    tab.vault.remote.retryNow?.();
+    await locksSettled(folder);
+
+    expect(tab.seen.lists).toBe(bySync + 1);
+    tab.close();
+  });
+
+  test("coming back while a look goes on looks again from the start, and syncs at once", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const server = createMemoryServerVault({ files: { "00.md": "甲" } });
+    const tab = await openTab(folder, server);
+    const reading = holdReading();
+    vi.advanceTimersByTime(EVERY);
+    await reading.begun;
+    await writeFile(folder, "b.md", "乙");
+
+    tab.comeBack();
+    reading.letGo();
+
+    await expect.poll(() => textOn(server, "b.md"), { timeout: 5000 }).toBe("乙");
+    tab.close();
+  });
+
+  test("of two tabs one looks now and then, each on coming back; the one closed, the other takes over", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const first = await openTab(folder, server);
+    const second = await openTab(folder, server);
+    first.seen.lists = 0;
+
+    await pass(folder, EVERY);
+    await pass(folder, EVERY);
+    expect([first.seen.lists, second.seen.lists]).toEqual([2, 0]);
+
+    second.comeBack();
+    await locksSettled(folder);
+    expect([first.seen.lists, second.seen.lists]).toEqual([2, 1]);
+
+    first.close();
+    await writeFile(folder, "b.md", "乙");
+    await locksSettled(folder);
+    await pass(folder, EVERY);
+    await pass(folder, EVERY);
+    expect(await textOn(server, "b.md")).toBe("乙");
+    expect(first.seen.lists).toBe(2);
+    second.close();
+  });
+
+  test("the tab that looks stopping its sync, the other takes over", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const elsewhere = open(folder, server);
+    const first = await openTab(folder, server, { stopSync: async () => ok(elsewhere) });
+    const second = await openTab(folder, server);
+
+    expect((await first.vault.remote.stopSync?.("opened"))?._tag).toBe("Ok");
+    await locksSettled(folder);
+    await writeFile(folder, "b.md", "乙");
+    await pass(folder, EVERY);
+    await pass(folder, EVERY);
+
+    expect(await textOn(server, "b.md")).toBe("乙");
+    second.close();
   });
 });

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { fromPromise, panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
@@ -11,6 +11,7 @@ import { createMemoryServerVault } from "@kushi/core/sync/memory-server.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, syncMirror } from "@kushi/core/sync/mirror.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
+import { sha256Hex } from "./sha256.ts";
 
 // The origin private file system gives real FileSystemDirectoryHandles in
 // Chromium and Firefox alike, with no directory picker to click through.
@@ -151,4 +152,38 @@ test("the mirror syncs a folder in the browser with a vault on a server, both wa
   const after = { "日記/2026-12-10.md": "散步，然後下雨", "只在這台.md": "local" };
   expect(await filesUnder(root)).toEqual(after);
   expect(await serverFiles(server)).toEqual(after);
+});
+
+test("a listing given up half way is no listing: the hash cache and the names' spelling stay", async () => {
+  // Stored in NFD, as macOS may store it.
+  const nfd = "caf\u00e9.md".normalize("NFD");
+  const root = await seeded({ "a.md": "a", [nfd]: "old", "z.md": "z" });
+  const folder = await opened(root);
+  await folder.list();
+  const cache = await peek(root, ".kushi/local/hashes.json");
+  await writeText(root, "a.md", "changed");
+
+  const giveUp = new AbortController();
+  // oxlint-disable-next-line typescript/unbound-method -- called with the handle as `this` below
+  const { getFile } = FileSystemFileHandle.prototype;
+  const spy = vi.spyOn(FileSystemFileHandle.prototype, "getFile").mockImplementation(function (
+    this: FileSystemFileHandle,
+  ) {
+    if (this.name.endsWith(".md")) giveUp.abort();
+    return getFile.call(this);
+  });
+  const listed = await folder.list(giveUp.signal);
+  spy.mockRestore();
+
+  expect(giveUp.signal.aborted).toBe(true);
+  expect(listed._tag).toBe("Err");
+  expect(await peek(root, ".kushi/local/hashes.json")).toEqual(cache);
+  const path = notePath("caf\u00e9.md");
+  const written = await folder.write(
+    path,
+    new TextEncoder().encode("new"),
+    await sha256Hex(new TextEncoder().encode("old")),
+  );
+  expect(written._tag).toBe("Ok");
+  expect(await filesUnder(root)).toEqual({ "a.md": "changed", [nfd]: "new", "z.md": "z" });
 });

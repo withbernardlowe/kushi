@@ -38,6 +38,7 @@ import {
   type AsyncResult,
   err,
   fail,
+  fromPromise,
   gen,
   mapError,
   match,
@@ -75,7 +76,10 @@ import {
 } from "@kushi/core/sync/index.ts";
 import { EMPTY_LOCAL_SYNC_STATE, type LocalSyncState } from "@kushi/core/sync/local-state.ts";
 import type { HashCache } from "@kushi/core/sync/hash-cache.ts";
-import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
+import {
+  type FileSystemLocalFolder,
+  openFileSystemLocalFolder,
+} from "./file-system-local-folder.ts";
 import { fileSystemVault, unchangedSince } from "./file-system-vault.ts";
 import { type DeviceSetting, type EntryInTree, Offline, treeOf } from "./kushi-server-vault.ts";
 import { reportQueue } from "./report-queue.ts";
@@ -113,8 +117,9 @@ export type LocalCopyOptions = {
   /** How long after a change made in Kushi the sync starts (ms); 500 by default. */
   readonly syncDelay?: number;
   /**
-   * How often the folder is looked at for changes made outside Kushi, by
-   * Obsidian say (ms); 10 s by default, as `kushi sync --watch`.
+   * How long after one look at the folder for changes made outside Kushi, by
+   * Obsidian say, the next comes (ms); 10 s by default, as `kushi sync
+   * --watch`, and longer when a look takes long (`nextLookDelay`).
    */
   readonly lookEvery?: number;
   /**
@@ -137,6 +142,12 @@ export type LocalCopyOptions = {
    */
   readonly stopSync?: NonNullable<RemoteStatus["stopSync"]>;
 };
+
+/**
+ * How long after a look the next comes, the last having taken `took` ms: at
+ * least ten times that, so a big vault is not looked at nearly all the time.
+ */
+const nextLookDelay = (lookEvery: number, took: number): number => Math.max(lookEvery, 10 * took);
 
 /** How long to wait before following the server again after the connection dropped. */
 const backOff = (attempt: number): Promise<void> =>
@@ -278,10 +289,19 @@ export const localCopyAdapter = (
   const retryEvery = options.retryEvery ?? 15_000;
   const lookEvery = options.lookEvery ?? 10_000;
   const events = options.events ?? (typeof window === "undefined" ? undefined : window);
+  /** Names this Local Copy among the browser's tabs, for its locks and the channel. */
+  const sharedName = `kushi-local-copy ${options.origin} ${options.vaultId}`;
   const exclusively =
     options.exclusively ??
-    (<T>(run: () => Promise<T>): Promise<T> =>
-      navigator.locks.request(`kushi-local-copy ${options.origin} ${options.vaultId}`, run));
+    (<T>(run: () => Promise<T>): Promise<T> => navigator.locks.request(sharedName, run));
+  /** Tells the other tabs that one wants the lock, so a look holding it is given up. */
+  const wanted = new BroadcastChannel(sharedName);
+  /** Runs `run` alone, without waiting for a look at the folder: one going on, in any tab, is given up. */
+  const takeTurn = <T>(run: () => Promise<T>): Promise<T> => {
+    giveUpLook();
+    wanted.postMessage("wanted");
+    return exclusively(run);
+  };
   /**
    * The sync state once `.kushi/local/` is deleted (停止同步), kept in memory
    * so that nothing makes it again; undefined while the folder has it. Set
@@ -290,7 +310,7 @@ export const localCopyAdapter = (
   let detached: LocalSyncState | undefined;
   /** Changes the folder's sync state with `change`, alone; undefined when it cannot be read or written. */
   const updateState = (change: (state: LocalSyncState) => LocalSyncState) =>
-    exclusively(async () => {
+    takeTurn(async () => {
       if (detached !== undefined) {
         detached = change(detached);
         return detached;
@@ -345,7 +365,7 @@ export const localCopyAdapter = (
 
   // The sync -----------------------------------------------------------------
 
-  let local: Promise<Result<LocalFolder, LocalFolderFailed>> | undefined;
+  let local: Promise<Result<FileSystemLocalFolder, LocalFolderFailed>> | undefined;
   let state: Promise<Result<LocalSyncState, LocalFolderFailed>> | undefined;
   /** The sync running now; another asked for meanwhile runs after it. */
   let running: Promise<void> | undefined;
@@ -358,8 +378,13 @@ export const localCopyAdapter = (
   let lastLocal: string | undefined;
   /** The folder as the last look saw it, changed and maybe still changing. */
   let settling: string | undefined;
-  /** The look going on now; a sync waits for it, as both list the folder. */
-  let looking: Promise<void> | undefined;
+  /** The look going on now, and how to give it up; `settle` as `look` takes it. */
+  let looking: { readonly settle: boolean; readonly giveUp: AbortController } | undefined;
+  const giveUpLook = () => looking?.giveUp.abort();
+  /** Whether the person came back to Kushi and the look that calls for is not done yet. */
+  let lookOwed = false;
+  /** How long the last look not given up took (ms). */
+  let lookTook = 0;
 
   /** What one sync brought: the engine's report, and the paths Kushi had changed. */
   type Synced = { readonly report: MirrorReport; readonly sent: ReadonlySet<string> };
@@ -497,14 +522,14 @@ export const localCopyAdapter = (
       return running;
     }
     running = (async () => {
-      await looking;
       do {
         again = false;
         syncing = true;
         notify();
-        settled(await exclusively(syncOnce));
+        settled(await takeTurn(syncOnce));
       } while (again);
       running = undefined;
+      lookIfOwed();
     })();
     return running;
   };
@@ -522,21 +547,29 @@ export const localCopyAdapter = (
    * finds some. With `settle`, as when polling, a change syncs only once two
    * looks in a row see the same folder: a folder another program moves one
    * file at a time is then one folder move, not one per file (as
-   * `kushi sync --watch`). Coming back to Kushi syncs at once.
+   * `kushi sync --watch`). Coming back to Kushi syncs at once. A look given
+   * up saw nothing: what it was looking for is left to the next.
    */
   const look = async (settle: boolean) => {
     if (stopped || running !== undefined || looking !== undefined || lastLocal === undefined) {
       return;
     }
+    const giveUp = new AbortController();
+    looking = { settle, giveUp };
     let seen: string | undefined;
     // Listing saves the hash cache into the folder: it runs under the same
     // lock as a sync, so no other writer sees the folder mid-write.
-    looking = exclusively(async () => {
+    await exclusively(async () => {
       const opened = await local;
-      if (opened?._tag === "Ok") seen = await fingerprintOf(opened.value);
+      if (opened?._tag !== "Ok" || giveUp.signal.aborted) return;
+      const { value: whole } = opened;
+      const began = performance.now();
+      seen = await fingerprintOf({ ...whole, list: () => whole.list(giveUp.signal) });
+      if (seen !== undefined) lookTook = performance.now() - began;
     });
-    await looking;
     looking = undefined;
+    if (giveUp.signal.aborted) return;
+    if (!settle) lookOwed = false;
     if (seen === undefined || seen === lastLocal) {
       settling = undefined;
       return;
@@ -548,17 +581,76 @@ export const localCopyAdapter = (
     void sync();
   };
 
-  /** Looks at the folder every `lookEvery` ms, and on coming back to Kushi, while watched. */
+  /** Whether this tab is the one that looks at the folder now and then. */
+  let leading = false;
+  let lookTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Has the next look now and then come, counting from now, when this tab is the one to do it. */
+  const lookLater = () => {
+    clearTimeout(lookTimer);
+    if (!leading) return;
+    lookTimer = setTimeout(
+      () => void look(true).then(afterLook),
+      nextLookDelay(lookEvery, lookTook),
+    );
+  };
+  const afterLook = () => {
+    lookLater();
+    lookIfOwed();
+  };
+
+  /**
+   * Looks for what changed while the person was away, once no sync runs. A
+   * look now and then going on may be past what changed: it is given up.
+   */
+  const lookIfOwed = () => {
+    if (!lookOwed || stopped || running !== undefined || lastLocal === undefined) return;
+    if (looking === undefined) void look(false).then(afterLook);
+    else if (looking.settle) giveUpLook();
+  };
+
+  /**
+   * Has this tab look at the folder now and then once no other tab with the
+   * Local Copy open does: the one holding the lock, apart from the syncs',
+   * looks for all of them. Gives what hands it over.
+   */
+  const lead = () => {
+    const asking = new AbortController();
+    const { promise: over, resolve: handOver } = Promise.withResolvers<void>();
+    void fromPromise(
+      () =>
+        navigator.locks.request(`${sharedName} look`, { signal: asking.signal }, async () => {
+          if (asking.signal.aborted) return;
+          leading = true;
+          lookLater();
+          await over;
+        }),
+      // No longer asking.
+      () => undefined,
+    );
+    return () => {
+      asking.abort();
+      leading = false;
+      clearTimeout(lookTimer);
+      handOver();
+    };
+  };
+
+  /** Looks at the folder now and then, one tab for all, and in each on coming back to Kushi, while watched. */
   const startLooking = () => {
-    const every = setInterval(() => void look(true), lookEvery);
-    const comingBack = () => void look(false);
+    const stopLeading = lead();
+    const comingBack = () => {
+      lookOwed = true;
+      lookIfOwed();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") comingBack();
     };
+    wanted.addEventListener("message", giveUpLook);
     events?.addEventListener("focus", comingBack);
     events?.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      clearInterval(every);
+      stopLeading();
+      wanted.removeEventListener("message", giveUpLook);
       events?.removeEventListener("focus", comingBack);
       events?.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -879,10 +971,9 @@ export const localCopyAdapter = (
     renaming = { from, to, moved };
     clearTimeout(timer);
     const going = (async () => {
-      await looking;
       syncing = true;
       notify();
-      const renamed = await exclusively(() => renameAlone(from, to));
+      const renamed = await takeTurn(() => renameAlone(from, to));
       syncing = false;
       renaming = undefined;
       running = undefined;
@@ -890,6 +981,7 @@ export const localCopyAdapter = (
         again = false;
         schedule(0);
       }
+      lookIfOwed();
       notify();
       resolve(renamed._tag === "Ok");
       return renamed;
@@ -1005,7 +1097,7 @@ export const localCopyAdapter = (
       await running;
       // Under the lock, so a look or a report going on ends before
       // `.kushi/local/` is deleted, and cannot write it back after.
-      const done = await exclusively(async () => {
+      const done = await takeTurn(async () => {
         const result = await stop(access);
         if (result._tag === "Ok") detached = EMPTY_LOCAL_SYNC_STATE;
         return result;
@@ -1013,6 +1105,10 @@ export const localCopyAdapter = (
       if (done._tag === "Err") {
         stopped = false;
         schedule(0);
+      } else {
+        // Another tab looks from then on.
+        stopLooking?.();
+        stopLooking = undefined;
       }
       return done;
     };
@@ -1058,7 +1154,7 @@ export const localCopyAdapter = (
       renameWithLinks,
       watch: (onChange) => {
         watchers.add(onChange);
-        stopLooking ??= startLooking();
+        if (detached === undefined) stopLooking ??= startLooking();
         void state?.then((loaded) => {
           if (loaded._tag === "Ok" && loaded.value.cursor !== undefined && !syncing) {
             follow(loaded.value.cursor);

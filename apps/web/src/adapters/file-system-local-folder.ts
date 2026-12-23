@@ -95,15 +95,24 @@ const copyFolder = async (
   }
 };
 
+/** The folder as a mirror's local side, whose listing can be given up half way. */
+export interface FileSystemLocalFolder extends LocalFolder {
+  /**
+   * Once `giveUp` aborts, the listing stops and fails: it never gives some of
+   * the files as if they were all, nor saves a hash cache with only those.
+   */
+  readonly list: (giveUp?: AbortSignal) => AsyncResult<readonly LocalEntry[], LocalFolderFailed>;
+}
+
 /**
  * The folder `root` as the local side of a mirror. Whether it tells names
  * apart by case is probed by writing a file in its state folder.
  */
 export const openFileSystemLocalFolder = async (
   root: FileSystemDirectoryHandle,
-): AsyncResult<LocalFolder, LocalFolderFailed> => {
-  /** Each path as listed (NFC) → its spelling on disk. */
-  const onDisk = new Map<string, string>();
+): AsyncResult<FileSystemLocalFolder, LocalFolderFailed> => {
+  /** Each path as last listed in full (NFC) → its spelling on disk. */
+  let onDisk = new Map<string, string>();
 
   /** The path on disk for `path`: its listed spelling, or its folder's spelling plus the name. */
   const diskPath = (path: string): string => {
@@ -248,8 +257,8 @@ export const openFileSystemLocalFolder = async (
     );
   };
 
-  const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
-    onDisk.clear();
+  const list: FileSystemLocalFolder["list"] = async (giveUp) => {
+    const spellings = new Map<string, string>();
     const entries: LocalEntry[] = [];
     const cacheText = await fromPromise(
       async () => (await (await cacheFile(false)).getFile()).text(),
@@ -280,13 +289,14 @@ export const openFileSystemLocalFolder = async (
       const handles = await fromPromise(() => handlesIn(folder), failed(relative));
       if (handles._tag === "Err") return handles;
       for (const handle of handles.value) {
+        if (giveUp?.aborted === true) return err(new LocalFolderFailed(relative, giveUp.reason));
         const spelled = relative === "" ? handle.name : `${relative}/${handle.name}`;
         if (spelled === LOCAL_STATE_FOLDER) continue;
         const parsed = parseNotePath(spelled.normalize("NFC"));
         if (parsed._tag === "Err") continue;
         const path = parsed.value;
         if (handle.kind === "directory") {
-          onDisk.set(path, spelled);
+          spellings.set(path, spelled);
           entries.push({ kind: "folder", path });
           const inner = await walk(handle, spelled);
           if (inner._tag === "Err") return inner;
@@ -300,7 +310,7 @@ export const openFileSystemLocalFolder = async (
             if (isMissing(hash.error)) continue;
             return err(new LocalFolderFailed(spelled, hash.error));
           }
-          onDisk.set(path, spelled);
+          spellings.set(path, spelled);
           entries.push({ kind: "file", path, hash: hash.value });
         }
       }
@@ -308,6 +318,8 @@ export const openFileSystemLocalFolder = async (
     };
     const walked = await walk(root, "");
     if (walked._tag === "Err") return walked;
+    if (giveUp?.aborted === true) return err(new LocalFolderFailed("", giveUp.reason));
+    onDisk = spellings;
     if (!sameHashCache(cache, nextCache)) await saveCache(nextCache);
     return ok(entries);
   };
