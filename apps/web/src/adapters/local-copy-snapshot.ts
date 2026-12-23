@@ -11,7 +11,10 @@ import {
   type MirrorBase,
 } from "@kushi/core/sync/index.ts";
 
-/** Each path in the folder (NFC), but for a `.trash/` the rules exclude: a file's content hash, or `FOLDER`. */
+/**
+ * Each path in the folder (NFC), but for a `.trash/` the rules exclude: a
+ * file's content hash, or `FOLDER`.
+ */
 export type FolderSnapshot = ReadonlyMap<string, string>;
 
 /** What a folder has for a hash: a value no hash can be. */

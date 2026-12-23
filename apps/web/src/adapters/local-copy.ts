@@ -3,9 +3,10 @@
 // reads and writes the folder as in local mode, and runs the CLI's sync
 // engine (`syncMirror`) between the folder and the server while it is open:
 // as it opens, to catch up on what changed while it was closed; after each
-// change made in Kushi (of one file, only that file, with `syncFiles`); as the server pushes what other devices change; and
-// when another program (Obsidian, say) changes the folder, found by looking
-// at it now and then and on coming back to Kushi.
+// change made in Kushi (of one file, only that file, with `syncFiles`); as
+// the server pushes what other devices change; and when another program
+// (Obsidian, say) changes the folder, found by looking at it now and then
+// and on coming back to Kushi.
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
 // CLI's format, so `kushi sync --watch` can take over (ADR 0013).
 //
