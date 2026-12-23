@@ -253,7 +253,7 @@ describe("renaming the open note", () => {
     await renameFromMenu("想法.md");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/靈感.md");
-    await expect.poll(breadcrumb).toBe("靈感.md");
+    await expect.poll(breadcrumb).toBe("靈感");
     await expect.poll(editorText).toBe("# 想法\n");
     await expect.element(row("靈感.md")).toHaveAttribute("aria-current", "page");
   });

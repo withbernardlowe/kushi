@@ -230,7 +230,7 @@ describe("moving the open note", () => {
     await userEvent.keyboard("封存{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/封存/想法.md");
     await expect.poll(breadcrumb).toContain("封存");
-    expect(breadcrumb()).toContain("想法.md");
+    expect(breadcrumb()).toContain("想法");
     await expect.poll(editorText).toBe("# 想法\n");
     await expect.element(row("想法.md")).toHaveAttribute("aria-current", "page");
   });

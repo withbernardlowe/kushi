@@ -344,25 +344,31 @@ describe("the breadcrumb", () => {
     await expect.element(breadcrumb()).toBeVisible();
     expect(breadcrumb().getByRole("listitem").elements()).toHaveLength(3);
     expect(textsOf(".breadcrumb button")).toEqual(["專案", "Kushi"]);
-    expect(textsOf(".breadcrumb [aria-current=page]")).toEqual(["設計.md"]);
+    expect(textsOf(".breadcrumb [aria-current=page]")).toEqual(["設計"]);
   });
 
   test("has no button for a note at the root", async () => {
     await openVaultOf(FILES, "/n/收件匣.md");
-    await expect.element(breadcrumb()).toHaveTextContent("收件匣.md");
+    await expect.element(breadcrumb()).toHaveTextContent("收件匣");
     expect(textsOf(".breadcrumb button")).toEqual([]);
   });
 
   test("has only text for a dot folder and what is in it, which are not listed", async () => {
     await openVaultOf([...FILES, "專案/.草稿/子/x.md"], "/n/專案/.草稿/子/x.md");
-    await expect.element(breadcrumb()).toHaveTextContent("專案 / .草稿 / 子 / x.md");
+    await expect.element(breadcrumb()).toHaveTextContent("專案 / .草稿 / 子 / x");
     expect(textsOf(".breadcrumb button")).toEqual(["專案"]);
     expect(breadcrumb().getByRole("listitem").elements()).toHaveLength(4);
   });
 
+  const nameBox = () => breadcrumb().getByRole("listitem").last().element().getBoundingClientRect();
+
   test("has its folders on the same line as the note's name", async () => {
     await openVaultOf(FILES, "/n/專案/Kushi/設計.md");
-    await expect.element(segment("專案")).toBeVisible();
+    await expect.poll(() => document.querySelector(".kushi-line")).not.toBeNull();
+    // Drawn once the one on the page has scrolled away.
+    document.querySelector<HTMLElement>(".app-main")?.style.setProperty("min-height", "3000px");
+    scrollTo(0, 600);
+    await expect.poll(() => nameBox().width).toBeGreaterThan(10);
     const textTop = (selector: string) => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector(selector) ?? panic(`no ${selector}`));
