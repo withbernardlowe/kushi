@@ -7,7 +7,7 @@
 // (衝突副本), so no change is lost.
 import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
-import { conflictCopyName } from "../core/saving/index.ts";
+import { conflictCopyName, isConflictCopyName } from "../core/saving/index.ts";
 import {
   type AlreadyExists,
   childPath,
@@ -247,6 +247,17 @@ export const conflictCopyPath = (
   );
   const copy = conflictCopyName(`${stem}.md`, at, asNote);
   return childPath(folder, `${copy.slice(0, -".md".length)}${extension}`);
+};
+
+/** Whether `other` is a path `conflictCopyPath` gives a conflict copy of the file at `path`, whenever made. */
+export const isConflictCopyPath = (other: NotePath, path: NotePath): boolean => {
+  if (folderOf(other) !== folderOf(path)) return false;
+  const name = nameOf(path);
+  const otherName = nameOf(other);
+  if (isNote(name)) return isConflictCopyName(otherName, name);
+  const [stem, extension] = splitExtension(name);
+  const [otherStem, otherExtension] = splitExtension(otherName);
+  return otherExtension === extension && isConflictCopyName(`${otherStem}.md`, `${stem}.md`);
 };
 
 /** One side's files and folders, as the rename detection looks at them. */
