@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 import { type DiagnosticsFetch, runDiagnostics } from "./diagnostics.ts";
 
@@ -88,6 +91,7 @@ const run = async (
   args: readonly string[],
   fetch: DiagnosticsFetch,
   env: Readonly<Record<string, string | undefined>> = ENV,
+  files: Readonly<Record<string, string>> = {},
 ) => {
   let stdout = "";
   let stderr = "";
@@ -96,6 +100,8 @@ const run = async (
     fetch,
     now: () => NOW,
     app: APP,
+    readFile: async (path) =>
+      files[path] ?? Promise.reject(new Error(`ENOENT: no such file, open '${path}'`)),
     stdout: (text) => (stdout += text),
     stderr: (text) => (stderr += text),
   });
@@ -411,6 +417,79 @@ describe("what it prints", () => {
   });
 });
 
+describe("reading a diagnostic file (診斷檔)", () => {
+  const PATH = "kushi-diagnostics-K7M-3QX.jsonl";
+  const local = (id: string, at: number, fields: Fields = {}): Fields =>
+    appEvent(id, at, { sentAt: undefined, receivedAt: undefined, ...fields });
+  const EVENTS = [
+    local("days-ago", NOW - 9 * 24 * HOUR),
+    local("before", NOW - 10 * MINUTE, { path: { token: "f-0123456789", extension: "md" } }),
+    local("marker", NOW, { _tag: "ProblemMarker", code: "K7M-3QX", words: "停了好幾秒" }),
+  ];
+  const fileOf = (events: readonly unknown[]) =>
+    events.map((event) => `${JSON.stringify(event)}\n`).join("");
+  /** Without a token, or anything that may be fetched. */
+  const read = (args: readonly string[], text = fileOf(EVENTS)) =>
+    run(args, noFetch, {}, { [PATH]: text });
+
+  test("prints all of it as events from the server are, without a token", async () => {
+    const { code, stdout, stderr } = await read(["--file", PATH]);
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    const recent = await runOn(["--from", "1d"], EVENTS.slice(1));
+    expect(stdout.endsWith(recent.stdout)).toBe(true);
+    expect(stdout).toContain("path=f-0123456789(md)");
+    expect(idsOf((await read(["--file", PATH, "--json"])).stdout)).toEqual([
+      "days-ago",
+      "before",
+      "marker",
+    ]);
+  });
+
+  test("around its marker, or by time, device and kind, as from the server", async () => {
+    const ids = async (...args: string[]) =>
+      idsOf((await read(["--file", PATH, "--json", ...args])).stdout);
+    expect(await ids("k7m3qx")).toEqual(["before", "marker"]);
+    expect(await ids("--from", "5m")).toEqual(["marker"]);
+    expect(await ids("--from", "20d", "--to", "1d")).toEqual(["days-ago"]);
+    expect(await ids("--kind", "ProblemMarker")).toEqual(["marker"]);
+    expect(await ids("--device", "another")).toEqual([]);
+  });
+
+  test("keeps the marker of a device whose clock is ahead", async () => {
+    const ahead = fileOf([
+      local("later", NOW + 3 * HOUR, { _tag: "ProblemMarker", code: "K7M-3QX" }),
+    ]);
+    expect(idsOf((await read(["--file", PATH, "--json"], ahead)).stdout)).toEqual(["later"]);
+    expect(idsOf((await read(["--file", PATH, "--json", "K7M-3QX"], ahead)).stdout)).toEqual([
+      "later",
+    ]);
+  });
+
+  test("says what is missing: the marker, the file, or events in it", async () => {
+    const other = await read(["--file", PATH, "AAA-AAA"]);
+    expect(other.code).toBe(0);
+    expect(other.stdout).toContain("No marker AAA-AAA is in this file");
+
+    const gone = await run(["--file", "gone.jsonl"], noFetch, {});
+    expect(gone.code).toBe(1);
+    expect(gone.stderr).toContain("gone.jsonl");
+
+    const wrong = await read(["--file", PATH], "# a note\n");
+    expect(wrong.code).toBe(1);
+    expect(wrong.stderr).toContain("not a diagnostic file");
+  });
+
+  test("reads the rest when a line was cut off, and says so", async () => {
+    const { code, stdout, stderr } = await read(
+      ["--file", PATH, "--json"],
+      fileOf(EVENTS).slice(0, -20),
+    );
+    expect(code).toBe(0);
+    expect(idsOf(stdout)).toEqual(["days-ago", "before"]);
+    expect(stderr).toContain("1 line");
+  });
+});
+
 describe("settings and refusals", () => {
   test("names each variable that is missing, and the document; never falls back on another token", async () => {
     const { code, stderr } = await run([], noFetch, {
@@ -545,4 +624,18 @@ test("runs in plain Node, without a build", () => {
   });
   expect(stderr).toContain("KUSHI_LOGS_TOKEN is not set");
   expect(status).toBe(1);
+});
+
+test("reads a file in plain Node, from where the command was run, without a token", () => {
+  const folder = mkdtempSync(join(tmpdir(), "kushi-diagnostics-"));
+  onTestFinished(() => rmSync(folder, { recursive: true }));
+  writeFileSync(join(folder, "file.jsonl"), `${JSON.stringify(appEvent("one", NOW))}\n`);
+  const cli = fileURLToPath(new URL("cli.ts", import.meta.url));
+  const { status, stdout, stderr } = spawnSync(process.execPath, [cli, "--file", "file.jsonl"], {
+    encoding: "utf8",
+    // As pnpm runs it: at the root, telling where it was started.
+    env: { ...process.env, INIT_CWD: folder, KUSHI_LOGS_TOKEN: "", CLOUDFLARE_ACCOUNT_ID: "" },
+  });
+  expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+  expect(stdout).toContain("MadeUpSync");
 });

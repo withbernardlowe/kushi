@@ -5,6 +5,7 @@ import { cdp, page, userEvent } from "vitest/browser";
 import { type Diagnostics, noDiagnostics } from "../adapters/diagnostics.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { parseMarkerCode } from "@kushi/core/sync/diagnostics/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
@@ -196,6 +197,58 @@ describe("標記問題…", () => {
     expect(getComputedStyle(row).backgroundColor).toBe("rgb(48, 48, 48)");
     expect(getComputedStyle(code().element()).color).toBe("rgb(209, 209, 209)");
     delete document.documentElement.dataset["theme"];
+  });
+});
+
+describe("標記問題… for a vault on this computer (本機模式)", () => {
+  const STAYS_HERE =
+    "這個筆記庫只在這台電腦上，所以不會送出，改成下載一個診斷檔。裡面有這句話，沒有筆記內容和檔名。";
+  /** Opens 標記問題…; `files` is what was marked, each with a file asked for. */
+  const openLocal = async () => {
+    const files: string[] = [];
+    const diagnostics: Diagnostics = {
+      ...noDiagnostics,
+      markInFile: async (words) => {
+        files.push(words);
+        return {
+          name: "kushi-diagnostics-K7M-3QX.jsonl",
+          type: "application/x-ndjson",
+          text: "{}\n",
+        };
+      },
+    };
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const vault = createMemoryVault({ name: "日記本", files: { "a.md": "# 甲\n" } });
+    await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault } }), { diagnostics });
+    await choose();
+    await expect.element(asking()).toBeVisible();
+    return files;
+  };
+
+  test("says that nothing is sent, and its button downloads the diagnostic file", async () => {
+    const files = await openLocal();
+    await expect.element(box()).toHaveFocus();
+    await expect.element(box()).toHaveAccessibleDescription(STAYS_HERE);
+    await expect.element(button("標記")).not.toBeInTheDocument();
+    await userEvent.keyboard("打開時停了好幾秒");
+    await userEvent.click(button("下載診斷檔"));
+
+    // No second step: a notice says it, and the dialog is gone.
+    await expect.poll(() => page.getByRole("dialog").query()).toBeNull();
+    await expect
+      .element(page.getByText("已下載診斷檔「kushi-diagnostics-K7M-3QX.jsonl」。"))
+      .toBeVisible();
+    expect(files).toEqual(["打開時停了好幾秒"]);
+  });
+
+  test("取消 and Esc download nothing", async () => {
+    const files = await openLocal();
+    await userEvent.click(button("取消"));
+    await expect.poll(() => asking().query()).toBeNull();
+    await choose();
+    await userEvent.keyboard("寫到一半{Escape}");
+    await expect.poll(() => asking().query()).toBeNull();
+    expect(files).toEqual([]);
   });
 });
 
