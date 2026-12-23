@@ -22,4 +22,6 @@ export const FAILURE_CAUSES = [
 export const failureFields = {
   error: field.optional(field.errorTag),
   cause: field.optional(field.oneOf(FAILURE_CAUSES)),
+  /** The HTTP status of a ServerFailed, the error itself or its cause: a 500 and a 503 differ. */
+  status: field.optional(field.number),
 };

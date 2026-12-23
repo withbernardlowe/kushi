@@ -43,6 +43,7 @@ import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
 import { NoteName, type NoteNameHandle } from "../vault/note-name.tsx";
+import { afterPaint } from "../vault/after-paint.ts";
 import { createLinkOpener } from "../vault/link-opener.ts";
 import { type Moves, useMoves } from "../vault/moves.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
@@ -61,7 +62,7 @@ import {
   type Operation,
   type Recorder,
 } from "@kushi/core/sync/diagnostics/index.ts";
-import { remoteOf } from "../../adapters/remote-vault.ts";
+import { remoteOf, vaultIn } from "../../adapters/remote-vault.ts";
 import { recordingSave, sizeFor, useRecorder } from "../vault/recording.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
@@ -644,10 +645,11 @@ const openNote = (
     operation.step("save");
     await autosaves.flush();
     operation.step("read");
-    const read = await vault.readNote(path);
+    const reading = vaultIn(vault, operation.id);
+    const read = await reading.readNote(path);
     if (read._tag === "Err" && read.error._tag === "FileNotFound" && inPhoneLayout()) {
       for (const place of moves.placesOf(path)) {
-        const there = await vault.readNote(place);
+        const there = await reading.readNote(place);
         if (there._tag === "Ok") return { path: place, file: there.value, moved: true };
       }
     }
@@ -716,6 +718,8 @@ const NotePage = () => {
     startup.noteOpening(raw);
     const status = remoteOf(vault);
     const operation = recorder.start("NoteOpened");
+    /** Set once the note can be typed in: tells it was opened without waiting for the screen. */
+    let painted: (() => void) | undefined;
     const named = noteToOpen(raw);
     /** Where the note is, for what is recorded; nothing when the address names none. */
     const at = named._tag === "Ok" ? { path: fileAt(named.value) } : {};
@@ -742,11 +746,13 @@ const NotePage = () => {
           path,
           file,
           onShown: () => {
-            operation.end({
-              outcome: "opened",
-              path: fileAt(path, sizeFor(operation, file.text)),
-              from: status === undefined ? "folder" : status.noteFrom?.(file),
-            });
+            painted ??= afterPaint(() =>
+              operation.end({
+                outcome: "opened",
+                path: fileAt(path, sizeFor(operation, file.text)),
+                from: status === undefined ? "folder" : status.noteFrom?.(file),
+              }),
+            );
             startup.noteShown(true);
           },
         }),
@@ -765,6 +771,7 @@ const NotePage = () => {
     });
     return () => {
       live = false;
+      painted?.();
       // Only when it was not there yet: an operation ends once.
       operation.end({ outcome: "left", ...at });
     };

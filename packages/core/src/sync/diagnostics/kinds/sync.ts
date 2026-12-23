@@ -125,8 +125,12 @@ export const syncStarted = {
 export const sync = {
   scope: field.optional(scope),
   triggers,
-  /** `needsFullSync`: single files were not certain to be right, and a full sync follows. */
-  outcome: field.oneOf(["ok", "failed", "needsFullSync", "crashed"]),
+  /**
+   * `needsFullSync`: single files were not certain to be right, and a full
+   * sync follows. `dropped`: once its turn came there was nothing to sync any
+   * more, syncing having stopped (停止同步); told only when its start was.
+   */
+  outcome: field.oneOf(["ok", "failed", "needsFullSync", "dropped", "crashed"]),
   /** What stopped it, and the HTTP status when the server failed. */
   error: field.optional(field.errorTag),
   status: field.optional(field.number),

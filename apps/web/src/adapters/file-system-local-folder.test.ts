@@ -254,6 +254,22 @@ test("the mirror syncs a folder in the browser with a vault on a server, both wa
   expect(await serverFiles(server)).toEqual(after);
 });
 
+test("a listing tells how it gets on with each file it reads", async () => {
+  const folder = await opened(await seeded({ "a.md": "a", "b/c.md": "c", "d.md": "d" }));
+  // oxlint-disable-next-line typescript/unbound-method -- called with the file as `this` below
+  const { arrayBuffer } = File.prototype;
+  const seen: (number | undefined)[] = [];
+  vi.spyOn(File.prototype, "arrayBuffer").mockImplementation(function (this: File) {
+    seen.push(folder.listingProgress?.());
+    return arrayBuffer.call(this);
+  });
+  await folder.list();
+  seen.push(folder.listingProgress?.());
+  expect(seen).toHaveLength(4);
+  expect(new Set(seen).size).toBe(4);
+  expect(seen).toEqual(seen.toSorted((one = 0, other = 0) => one - other));
+});
+
 test("a listing given up half way is no listing: the hash cache and the names' spelling stay", async () => {
   // Stored in NFD, as macOS may store it.
   const nfd = "caf\u00e9.md".normalize("NFD");

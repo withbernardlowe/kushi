@@ -115,6 +115,13 @@ const missingAbility = (credential: Credential, missing: Ability): Response => {
   return refuse(403, { error: "forbidden", missing }, headers);
 };
 
+/**
+ * The API's own response headers that clients read. A browser hides them from
+ * an app on another origin unless `Access-Control-Expose-Headers` names them;
+ * the OAuth provider, which answers CORS, adds its own names to these.
+ */
+const EXPOSED_HEADERS = [VERSION_HEADER, HASH_HEADER].join(", ");
+
 /** The API's handler for OAuth tokens, behind the OAuth provider. */
 export class ApiHandler extends WorkerEntrypoint {
   declare readonly ctx: OAuthResourceContext<Record<string, unknown>>;
@@ -126,7 +133,9 @@ export class ApiHandler extends WorkerEntrypoint {
         ? refuse(403, { error: "forbidden" })
         : refuse(400, { error: "incompatible_api_version", server: API_VERSION });
     }
-    return answerApi(request, this.env, credential);
+    const response = await answerApi(request, this.env, credential);
+    response.headers.set("Access-Control-Expose-Headers", EXPOSED_HEADERS);
+    return response;
   }
 }
 

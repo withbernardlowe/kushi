@@ -5,7 +5,7 @@ import * as fc from "fast-check";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createManualClock } from "../core/saving/manual-clock.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
-import { err, panic, type Result } from "../lib/result/index.ts";
+import { err, ok, panic, type Result } from "../lib/result/index.ts";
 import { encodeUtf8 } from "../lib/utf8/index.ts";
 import {
   createMemoryRecorder,
@@ -391,6 +391,50 @@ describe("a sync that gets no further (卡住)", () => {
     expect(of("Sync")).toMatchObject([{ outcome: "ok", pausedMs: 8 * 3_600_000 }]);
   });
 
+  test("tells how long was slept through though it ends right after", async () => {
+    const { advance, sleep, of, syncing, letGo } = await stuck();
+    advance(10_000);
+    sleep(8 * 3_600_000);
+    letGo();
+    await syncing;
+    // But for the five seconds at most between two looks at how it goes.
+    expect(of("Sync")).toMatchObject([
+      { outcome: "ok", durationMs: 8 * 3_600_000 + 10_000, pausedMs: 8 * 3_600_000 - 5_000 },
+    ]);
+  });
+
+  test("is not one whose listing of the folder still reads files", async () => {
+    const world = await syncedWorld({ "a.md": "甲" });
+    const { promise: held, resolve: letGo } = Promise.withResolvers<void>();
+    const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
+    let read = 0;
+    const local: LocalFolder = {
+      ...world.local,
+      listingProgress: () => read,
+      list: async () => {
+        reach();
+        await held;
+        return world.local.list();
+      },
+    };
+    const { log, advance, of } = newLog();
+    const syncing = full(world, log, { local });
+    await reached;
+    for (let ms = 0; ms < 120_000; ms += 10_000) {
+      read += 1;
+      advance(10_000);
+    }
+    expect(of("SyncStalled")).toEqual([]);
+    // It reads no more.
+    advance(35_000);
+    expect(of("SyncStalled")).toMatchObject([{ step: "listFolder" }]);
+    read += 1;
+    advance(5_000);
+    expect(of("SyncResumed")).toHaveLength(1);
+    letGo();
+    await syncing;
+  });
+
   test("still is one when it gets no further after the sleep", async () => {
     const { advance, sleep, of, syncing, letGo } = await stuck();
     sleep(3_600_000);
@@ -417,6 +461,54 @@ describe("a sync that gets no further (卡住)", () => {
     const before = tags();
     advance(3_600_000);
     expect(tags()).toEqual(before);
+  });
+});
+
+describe("a sync waiting for another of the same folder here", () => {
+  /** A full sync that has its turn, and one of what the server pushed, waiting for it. */
+  const waiting = () => {
+    const told = newLog();
+    const own = told.log.start(["save"]);
+    own.step("lock");
+    own.begin({ scope: "full", triggers: [] });
+    own.step("transfer");
+    own.found(9);
+    const echo = told.log.start(["push"]);
+    echo.step("lock");
+    return { ...told, own, echo };
+  };
+
+  test("is not stalled while that one gets on, and with nothing to do is one of many", () => {
+    const { log, own, echo, advance, tags, events } = waiting();
+    for (let done = 0; done < 9; done += 1) {
+      advance(20_000);
+      own.fileDone();
+    }
+    own.end(ok(undefined));
+    advance(300);
+    echo.begin({ scope: "received", triggers: ["push"] });
+    echo.end(ok(undefined));
+    log.flush();
+    expect(tags()).toEqual(["SyncStarted", "Sync", "IdleSyncs"]);
+    // The wait is that sync's time, not its own.
+    expect(events[2]).toMatchObject({ scope: "received", times: 1, longestMs: 300, totalMs: 300 });
+  });
+
+  test("leaves it to that one to tell when it stalls", () => {
+    const { advance, of } = waiting();
+    advance(60_000);
+    expect(of("SyncStalled")).toMatchObject([{ scope: "full", step: "transfer" }]);
+  });
+
+  test("is stalled once it waits for another tab for 30 seconds after", () => {
+    const { own, echo, advance, of } = waiting();
+    advance(23_000);
+    own.end(ok(undefined));
+    advance(29_000);
+    expect(of("SyncStalled")).toEqual([]);
+    advance(5_000);
+    expect(of("SyncStalled")).toMatchObject([{ step: "lock" }]);
+    echo.drop();
   });
 });
 
@@ -460,6 +552,39 @@ describe("syncs with nothing to do", () => {
     expect(events).toMatchObject([
       { _tag: "SyncStarted", agoMs: 1_000 },
       { _tag: "Sync", outcome: "ok", steps: { listServer: 700, folders: 700 } },
+    ]);
+  });
+
+  test("but one slept through is told of by itself, with how long", async () => {
+    const world = await syncedWorld({ "a.md": "甲" });
+    const { log, sleep, of } = newLog();
+    let slept = false;
+    const remote = slowToList(world.remote, () => {
+      if (!slept) sleep(3_600_000);
+      slept = true;
+    });
+    await full(world, log, { remote });
+    log.flush();
+    expect(of("IdleSyncs")).toEqual([]);
+    expect(of("Sync")).toMatchObject([{ durationMs: 3_600_000, pausedMs: 3_600_000 - 5_000 }]);
+  });
+
+  test("a sync dropped after its start was told of has an end", () => {
+    const { log, advance, of } = newLog();
+    const late = () => {
+      const run = log.start(["push"]);
+      run.step("lock");
+      advance(1_500);
+      return run;
+    };
+    late().drop();
+    late().drop(err({ _tag: "NeedsFullSync", reason: "manyChanges" } as const));
+    late().drop(err(new LocalFolderFailed("a.md", "broken")));
+    expect(of("SyncStarted")).toHaveLength(3);
+    expect(of("Sync")).toMatchObject([
+      { outcome: "dropped", steps: { lock: 1_500 } },
+      { outcome: "needsFullSync", fullSyncReason: "manyChanges" },
+      { outcome: "failed", error: "LocalFolderFailed" },
     ]);
   });
 

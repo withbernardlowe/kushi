@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { VaultAccessFailed, FileNotFound } from "../../core/vault/index.ts";
 import { notePath } from "../../core/vault/vault-contract.ts";
 import { ServerFailed } from "../protocol.ts";
-import { failureOf } from "./index.ts";
+import { createMemoryRecorder, failureOf } from "./index.ts";
 
 describe("an expected error in an event", () => {
   test("is its tag, without its path", () => {
@@ -15,9 +15,25 @@ describe("an expected error in an event", () => {
       Object.assign(new Error("獨特"), { name: "NotAllowedError" }),
     ];
     expect(causes.map((cause) => failureOf(new VaultAccessFailed(cause)))).toEqual([
-      { error: "VaultAccessFailed", cause: "ServerFailed" },
+      { error: "VaultAccessFailed", cause: "ServerFailed", status: 500 },
       { error: "VaultAccessFailed", cause: "NotAllowedError" },
     ]);
+  });
+
+  test("tells the status a server failed with, whether it is the error or lies under one", () => {
+    expect(failureOf(new ServerFailed(503))).toEqual({ error: "ServerFailed", status: 503 });
+    expect(failureOf(new VaultAccessFailed(new ServerFailed(503)))).toMatchObject({ status: 503 });
+  });
+
+  test("is recorded with its status", () => {
+    const recorder = createMemoryRecorder();
+    recorder.record({
+      _tag: "ConnectionChanged",
+      server: "unreachable",
+      waiting: 0,
+      ...failureOf(new ServerFailed(503)),
+    });
+    expect(recorder.events).toMatchObject([{ error: "ServerFailed", status: 503 }]);
   });
 
   test("tells no other cause: it could be any text", () => {

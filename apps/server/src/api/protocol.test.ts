@@ -651,6 +651,93 @@ describe("large attachments", () => {
   }, 60_000);
 });
 
+describe("from an app on another origin", () => {
+  /** The response headers a browser shows a cross-origin caller without being told to. */
+  const SAFELISTED = [
+    "cache-control",
+    "content-language",
+    "content-length",
+    "content-type",
+    "expires",
+    "last-modified",
+    "pragma",
+  ];
+
+  /** The names a response exposes to cross-origin callers, in lower case. */
+  const exposedBy = (response: Response): string[] =>
+    (response.headers.get("Access-Control-Expose-Headers") ?? "")
+      .split(",")
+      .map((name) => name.trim().toLowerCase());
+
+  /** `response` as a browser shows it cross-origin: without the headers it does not expose. */
+  const seenCrossOrigin = (response: Response): Response => {
+    const visible = new Set([...SAFELISTED, ...exposedBy(response)]);
+    const headers = [...response.headers].filter(([name]) => visible.has(name.toLowerCase()));
+    return new Response(response.body, { status: response.status, headers });
+  };
+
+  /** A client in a page of another origin, and the last response as the server sent it. */
+  const crossOriginClient = (vault: string) => {
+    let last: Response | undefined;
+    const server = createHttpServerVault({
+      server: ORIGIN,
+      vault,
+      accessToken: async () => token,
+      fetch: async (url, init) => {
+        const headers = { ...init.headers, Origin: "https://somewhere.else" };
+        last = await worker.default.fetch(url, { ...init, headers });
+        return seenCrossOrigin(last);
+      },
+    });
+    return { server, last: () => last ?? panic("Nothing was asked yet.") };
+  };
+
+  test.each([
+    ["a note", "a.md", encodeUtf8("一")],
+    ["an attachment", "附件/a.png", BLUE_PNG],
+  ])("%s reads back with its version and hash", async (_, name, content) => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const path = notePath(name);
+    const { version, hash } = must(await client(vault).create(path, content));
+
+    const read = await crossOriginClient(vault).server.read(path);
+
+    expect(read).toEqual({ _tag: "Ok", value: { content, version, hash } });
+  });
+
+  test("a thumbnail (縮圖) comes with its image's hash", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const path = notePath("附件/a.png");
+    const { hash } = must(await client(vault).create(path, BLUE_PNG));
+
+    const read = must(await crossOriginClient(vault).server.thumbnail(path));
+
+    expect(read.hash).toBe(hash);
+  });
+
+  test("an old version comes with its hash", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const path = notePath("a.md");
+    const content = encodeUtf8("一");
+    const { hash } = must(await client(vault).create(path, content));
+    const [first] = must(await client(vault).history(path));
+    const id = first?.id ?? panic("The note has no version");
+
+    const read = await crossOriginClient(vault).server.readVersion(path, id);
+
+    expect(read).toEqual({ _tag: "Ok", value: { content, hash } });
+  });
+
+  test("the headers the OAuth provider exposes stay exposed", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const { server, last } = crossOriginClient(vault);
+
+    must(await server.list());
+
+    expect(exposedBy(last())).toEqual(expect.arrayContaining(["www-authenticate", "retry-after"]));
+  });
+});
+
 describe("thumbnails (縮圖)", () => {
   const path = notePath("附件/a.png");
 
