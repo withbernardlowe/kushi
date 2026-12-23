@@ -15,6 +15,7 @@ import {
   VaultAccessFailed,
   type VaultEntry,
 } from "@kushi/core/core/vault/index.ts";
+import { mergerFor } from "@kushi/core/core/tasks/index.ts";
 import {
   type AsyncResult,
   err,
@@ -25,6 +26,8 @@ import {
   type Result,
   tryCatch,
 } from "@kushi/core/lib/result/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { sha256Hex } from "./sha256.ts";
 
 /** What File System Access throws when a path is missing or names the wrong kind of entry. */
 const isMissing = (cause: unknown): boolean =>
@@ -163,6 +166,45 @@ export const versionAt = (modified: number, size: number): FileVersion => ({
 
 const versionOf = (file: File): FileVersion => versionAt(file.lastModified, file.size);
 
+/** The version of a file that is merged (`mergerFor`): what is in it. */
+const versionOfContent = async (bytes: Uint8Array<ArrayBuffer>): Promise<FileVersion> => ({
+  token: `sha256:${await sha256Hex(bytes)}`,
+});
+
+/**
+ * The version of `file`, at `path`. One that is merged is told by what is in
+ * it: a status changed writes as many bytes, and two tabs may write within
+ * one tick of the file system's clock, so time and size could miss a change.
+ */
+const versionAtPath = (path: NotePath, file: File): AsyncResult<FileVersion, VaultAccessFailed> =>
+  mergerFor(path) === undefined
+    ? Promise.resolve(ok(versionOf(file)))
+    : fromPromise(
+        async () => versionOfContent(new Uint8Array(await file.arrayBuffer())),
+        accessFailed,
+      );
+
+/**
+ * The version `text`, just written at `path` through `handle`, has. For one
+ * that is merged it is this text's, never that of what another program wrote
+ * right after it.
+ */
+const versionWritten = (path: NotePath, handle: FileSystemFileHandle, text: string) =>
+  gen(async function* () {
+    if (mergerFor(path) !== undefined) return await versionOfContent(encodeUtf8(text));
+    return versionOf(yield* await fromPromise(() => handle.getFile(), missingOrFailed(path)));
+  });
+
+/**
+ * Runs `write`, which looks at the file at `path` and then writes it. A file
+ * that is merged is written by every tab, so they take turns: none writes
+ * between another's look and its write.
+ */
+const inTurn = <T>(root: string, path: NotePath, write: () => Promise<T>): Promise<T> =>
+  mergerFor(path) === undefined
+    ? write()
+    : navigator.locks.request(`kushi-write ${root}/${path}`, write);
+
 /** Ok when the file is still at the version a write was based on. */
 export const unchangedSince = (
   path: NotePath,
@@ -227,40 +269,42 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
         () => decoder.decode(bytes),
         () => new NotUtf8(path),
       );
-      return { text, version: versionOf(file) };
+      return {
+        text,
+        version: mergerFor(path) === undefined ? versionOf(file) : await versionOfContent(bytes),
+      };
     }),
   readBytes: (path) =>
     gen(async function* () {
       return (yield* await contentAt(root, path)).bytes;
     }),
   writeNote: (path, text, expected) =>
-    gen(async function* () {
-      const handle = yield* await handleAt(root, path);
-      const current = versionOf(
-        yield* await fromPromise(() => handle.getFile(), missingOrFailed(path)),
-      );
-      yield* unchangedSince(path, current, expected);
-      yield* await fromPromise(
-        () => replaceBytes(handle, new TextEncoder().encode(text)),
-        missingOrFailed(path),
-      );
-      return versionOf(yield* await fromPromise(() => handle.getFile(), missingOrFailed(path)));
-    }),
+    inTurn(root.name, path, () =>
+      gen(async function* () {
+        const handle = yield* await handleAt(root, path);
+        const file = yield* await fromPromise(() => handle.getFile(), missingOrFailed(path));
+        yield* unchangedSince(path, yield* await versionAtPath(path, file), expected);
+        yield* await fromPromise(
+          () => replaceBytes(handle, encodeUtf8(text)),
+          missingOrFailed(path),
+        );
+        return yield* await versionWritten(path, handle, text);
+      }),
+    ),
   createNote: (path, text) =>
-    gen(async function* () {
-      const { folder, name } = yield* await parentOf(root, path, { create: true });
-      const taken = yield* await fromPromise(() => wouldOverwrite(folder, name), accessFailed);
-      yield* nothingAt(path, taken);
-      const handle = yield* await fromPromise(
-        () => folder.getFileHandle(name, { create: true }),
-        accessFailed,
-      );
-      yield* await fromPromise(
-        () => replaceBytes(handle, new TextEncoder().encode(text)),
-        accessFailed,
-      );
-      return versionOf(yield* await fromPromise(() => handle.getFile(), accessFailed));
-    }),
+    inTurn(root.name, path, () =>
+      gen(async function* () {
+        const { folder, name } = yield* await parentOf(root, path, { create: true });
+        const taken = yield* await fromPromise(() => wouldOverwrite(folder, name), accessFailed);
+        yield* nothingAt(path, taken);
+        const handle = yield* await fromPromise(
+          () => folder.getFileHandle(name, { create: true }),
+          accessFailed,
+        );
+        yield* await fromPromise(() => replaceBytes(handle, encodeUtf8(text)), accessFailed);
+        return yield* await versionWritten(path, handle, text);
+      }),
+    ),
   createFile: (path, bytes) =>
     gen(async function* () {
       const { folder, name } = yield* await parentOf(root, path, { create: true });
@@ -294,15 +338,13 @@ export const fileSystemVault = (root: FileSystemDirectoryHandle): Vault => ({
     }),
   readVersion: (path) =>
     gen(async function* () {
-      return versionOf(yield* await fileAt(root, path));
+      return yield* await versionAtPath(path, yield* await fileAt(root, path));
     }),
   moveFile: (from, to, expected) =>
     gen(async function* () {
       const handle = yield* await handleAt(root, from);
-      const current = versionOf(
-        yield* await fromPromise(() => handle.getFile(), missingOrFailed(from)),
-      );
-      yield* unchangedSince(from, current, expected);
+      const file = yield* await fromPromise(() => handle.getFile(), missingOrFailed(from));
+      yield* unchangedSince(from, yield* await versionAtPath(from, file), expected);
       const { folder, name } = yield* await parentOf(root, to, { create: true });
       const renamed = folderOf(from) === folderOf(to) ? nameOf(from) : undefined;
       const taken = yield* await fromPromise(

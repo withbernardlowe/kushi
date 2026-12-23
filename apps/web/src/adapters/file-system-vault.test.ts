@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   describeVaultContract,
   notePath,
@@ -14,6 +14,7 @@ const scratch = async (): Promise<FileSystemDirectoryHandle> =>
   (await navigator.storage.getDirectory()).getDirectoryHandle("vault-tests", { create: true });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await (await navigator.storage.getDirectory()).removeEntry("vault-tests", { recursive: true });
 });
 
@@ -155,6 +156,64 @@ describe("on a file system that does not tell names apart by case", () => {
     );
     expect(moved._tag).toBe("Ok");
     expect(await textIn(root, "日記/idea.md")).toBe("一");
+    return undefined;
+  });
+});
+
+describe("the tasks file, which Kushi's tabs all write", () => {
+  const TASKS = notePath(".kushi/tasks.json");
+  const seeded = async (text?: string) =>
+    seedFolder({ name: "v", files: text === undefined ? {} : { [TASKS]: text } });
+  const textIn = async (root: FileSystemDirectoryHandle) => {
+    const read = await fileSystemVault(root).readNote(TASKS);
+    return read._tag === "Ok" ? read.value.text : panic("no tasks file", read.error);
+  };
+
+  test("changed to another text of the same size at the same time is still seen as changed", async () => {
+    vi.spyOn(File.prototype, "lastModified", "get").mockReturnValue(1000);
+    const root = await seeded("open");
+    const vault = fileSystemVault(root);
+    const read = await vault.readNote(TASKS);
+    if (read._tag === "Err") return panic("not readable", read.error);
+    await writeBytes(root, TASKS, new TextEncoder().encode("done"));
+    const written = await vault.writeNote(TASKS, "mine", read.value.version);
+    expect(written).toMatchObject({ _tag: "Err", error: { _tag: "ChangedOutside" } });
+    expect(await textIn(root)).toBe("done");
+    return undefined;
+  });
+
+  test("written by two tabs at once is written by one of them, and the other is told", async () => {
+    const root = await seeded("[]");
+    const tabs = [fileSystemVault(root), fileSystemVault(root)];
+    const outcomes = await Promise.all(
+      tabs.map(async (vault, index) => {
+        const read = await vault.readNote(TASKS);
+        if (read._tag === "Err") return panic("not readable", read.error);
+        return vault.writeNote(TASKS, `tab ${index}`, read.value.version);
+      }),
+    );
+    expect(outcomes.map(({ _tag }) => _tag).toSorted()).toEqual(["Err", "Ok"]);
+    expect(await textIn(root)).toBe(`tab ${outcomes.findIndex(({ _tag }) => _tag === "Ok")}`);
+  });
+
+  test("made by two tabs at once is made by one of them, and the other is told", async () => {
+    const root = await seeded();
+    const outcomes = await Promise.all(
+      [0, 1].map((index) => fileSystemVault(root).createNote(TASKS, `tab ${index}`)),
+    );
+    expect(outcomes.map(({ _tag }) => _tag).toSorted()).toEqual(["Err", "Ok"]);
+    expect(await textIn(root)).toBe(`tab ${outcomes.findIndex(({ _tag }) => _tag === "Ok")}`);
+  });
+
+  test("has the version it was read at until it is written", async () => {
+    const vault = fileSystemVault(await seeded("一"));
+    const read = await vault.readNote(TASKS);
+    if (read._tag === "Err") return panic("not readable", read.error);
+    expect(await vault.readVersion(TASKS)).toEqual({ _tag: "Ok", value: read.value.version });
+    const written = await vault.writeNote(TASKS, "二", read.value.version);
+    if (written._tag === "Err") return panic("not written", written.error);
+    expect(await vault.readVersion(TASKS)).toEqual({ _tag: "Ok", value: written.value });
+    expect(written.value).not.toEqual(read.value.version);
     return undefined;
   });
 });
