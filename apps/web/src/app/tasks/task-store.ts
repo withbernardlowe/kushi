@@ -17,12 +17,7 @@ import {
   writeTasksFile,
 } from "@kushi/core/core/tasks/index.ts";
 import { type AutosaveGroup, type Clock, createAutosave } from "@kushi/core/core/saving/index.ts";
-import {
-  childPath,
-  type FileVersion,
-  sameVersion,
-  type Vault,
-} from "@kushi/core/core/vault/index.ts";
+import { type FileVersion, sameVersion, type Vault } from "@kushi/core/core/vault/index.ts";
 import { match, panic } from "@kushi/core/lib/result/index.ts";
 import { conflictCopyPath } from "@kushi/core/sync/index.ts";
 import type { Notices } from "../notice/notices.ts";
@@ -69,9 +64,6 @@ export type TaskStore = {
   readonly flush: () => Promise<void>;
 };
 
-const PATH = childPath(childPath(undefined, ".kushi"), "tasks.json");
-if (PATH !== taskStorePath) panic("the tasks file is not where the task store looks");
-
 /** How often in a row a save starts over because the file changed again meanwhile. */
 const SAVE_ATTEMPTS = 5;
 
@@ -88,7 +80,7 @@ type FileRead =
   | { readonly _tag: "Off"; readonly off: TasksOff };
 
 const readFile = async (vault: Vault): Promise<FileRead> =>
-  match(await vault.readNote(PATH), {
+  match(await vault.readNote(taskStorePath), {
     Ok: ({ value: { text, version } }): FileRead =>
       match(parseTasksFile(text), {
         Ok: ({ value: file }): FileRead => ({ _tag: "Read", file, version }),
@@ -179,7 +171,7 @@ export const createTaskStore = (options: {
   /** Writes `text` over the file at `base`, or makes it when there was none. */
   const writeFile = async (text: string): Promise<"written" | "changed" | "failed"> => {
     if (base === undefined) {
-      return match(await vault.createNote(PATH, text), {
+      return match(await vault.createNote(taskStorePath, text), {
         Ok: ({ value: { token } }) => {
           base = { token };
           return "written" as const;
@@ -192,7 +184,7 @@ export const createTaskStore = (options: {
           }),
       });
     }
-    return match(await vault.writeNote(PATH, text, base), {
+    return match(await vault.writeNote(taskStorePath, text, base), {
       Ok: ({ value: { token } }) => {
         base = { token };
         return "written" as const;
@@ -217,8 +209,8 @@ export const createTaskStore = (options: {
     // `listTree` does not list dot folders, so a name taken is only found by trying it.
     const taken = new Set<string>();
     while (taken.size < COPY_NAMES) {
-      const copy = conflictCopyPath(PATH, clock.now(), taken);
-      const created = await vault.createNote(copy, text, { conflictOf: PATH });
+      const copy = conflictCopyPath(taskStorePath, clock.now(), taken);
+      const created = await vault.createNote(copy, text, { conflictOf: taskStorePath });
       if (created._tag === "Ok") {
         unsaved.clear();
         notices.show({

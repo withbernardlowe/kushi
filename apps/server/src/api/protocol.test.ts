@@ -572,7 +572,7 @@ describe("the task store (任務庫)", () => {
     encodeUtf8(`{"id":"${crypto.randomUUID()}","title":"${"訂".repeat(size)}"}`);
   const inR2 = async (content: Uint8Array) =>
     (await env.ATTACHMENTS.head(sha256Hex(content))) !== null;
-  const store = notePath(taskStorePath);
+  const store = taskStorePath;
 
   test.each([
     ["with a Kushi-Hash", (content: Uint8Array) => ({ [HASH_HEADER]: sha256Hex(content) })],

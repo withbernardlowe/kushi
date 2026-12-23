@@ -1132,7 +1132,7 @@ export const describeProtocolContract = (open: OpenServerVault, hooks: ProtocolH
     const HOUR = 60 * 60 * 1000;
     const DAY = 24 * HOUR;
     const { limits } = hooks;
-    const store = notePath(taskStorePath);
+    const store = taskStorePath;
     const keep = { links: "keep" } as const;
 
     beforeEach(() => {
