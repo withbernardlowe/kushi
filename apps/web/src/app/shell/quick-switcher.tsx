@@ -309,7 +309,7 @@ export const QuickSwitcher = (props: QuickSwitcherProps) => {
       void navigate({ to: "/n/$", params: { _splat: path } });
     }
   };
-  useBackCloses(close, open && phone);
+  useBackCloses(close, open);
   const outside = useClickOutside(dialog, () => close());
 
   /** Creates an empty note at `path` and opens it, the caret at its start. */

@@ -257,15 +257,12 @@ const Workspace = () => {
   // returns to; a computer's back leaves the page, as it always has.
   const before = state._tag === "List" ? state.before : undefined;
   const phone = usePhoneLayout();
-  useBackCloses(
-    () => {
-      if (before === undefined) return;
-      // Applied already, when it was opened.
-      const { applying: _applied, ...vault } = before;
-      setState(vault);
-    },
-    before !== undefined && phone,
-  );
+  useBackCloses(() => {
+    if (before === undefined) return;
+    // Applied already, when it was opened.
+    const { applying: _applied, ...vault } = before;
+    setState(vault);
+  }, before !== undefined);
 
   /**
    * Switches to `vault`, once every change in the vault open now is written;
