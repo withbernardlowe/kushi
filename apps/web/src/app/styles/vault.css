@@ -212,7 +212,8 @@
   }
 }
 
-/* AppShell: the sidebar as high as the window, a fixed column rather than a
+/* AppShell: the sidebar as high as the window, --sidebar-width wide
+   (sidebar-width.tsx sets it), a fixed column rather than a
    layer over the text; beside it the top bar and the main area. ☰ is over
    the start of the first row, whichever is there. With the sidebar
    closed the main area takes the whole width, so the text column, centred
@@ -256,6 +257,43 @@
 
   &[hidden] {
     display: none;
+  }
+}
+
+/* Over the sidebar's line, wider than it so it can be caught: dragged, it
+   changes the sidebar's width. Only the line shows, darker once it is
+   pointed at. Over the top bar too, whose z-index is the same. */
+.sidebar-edge {
+  --edge-reach: var(--space-2);
+  grid-area: side;
+  justify-self: end;
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  inline-size: var(--edge-reach);
+  block-size: 100dvh;
+  margin-inline-end: calc(var(--edge-reach) / -2);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    /* allow-px: the sidebar's own 1px line, just inside its edge */
+    inset-inline-start: calc(var(--edge-reach) / 2 - 1px);
+    inline-size: 1px;
+  }
+
+  &:hover::after,
+  &[data-dragging="true"]::after {
+    background: var(--line-strong);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
   }
 }
 

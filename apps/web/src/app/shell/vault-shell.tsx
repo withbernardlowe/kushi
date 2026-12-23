@@ -57,6 +57,7 @@ import { VaultMenu } from "./vault-menu.tsx";
 import { OfflineAccessDialog, offlineAccessLabel } from "./offline-access-dialog.tsx";
 import { QuickSwitcher, type QuickSwitcherOpening } from "./quick-switcher.tsx";
 import { useSidebarOpen } from "./sidebar-open.ts";
+import { SidebarEdge, SidebarWidthShell } from "./sidebar-width.tsx";
 import { StopSyncDialog } from "./stop-sync-dialog.tsx";
 import { SyncStatus } from "./sync-status.tsx";
 import { useFolderPage } from "./use-folder-page.ts";
@@ -303,7 +304,7 @@ export const VaultShell = (props: {
   return (
     <VaultContext value={props.vault}>
       <ImportRunContext value={importRun}>
-        <div
+        <SidebarWidthShell
           className="app-shell"
           data-sidebar={sidebarOpen ? "open" : "closed"}
           data-page={phonePage?.kind}
@@ -409,6 +410,7 @@ export const VaultShell = (props: {
               )}
             </div>
           </DropImport>
+          {!phone && sidebarOpen && <SidebarEdge />}
           <main ref={main} className="app-main" hidden={onListPage}>
             {!onFolderPage ? (
               <Outlet />
@@ -430,7 +432,7 @@ export const VaultShell = (props: {
               />
             )}
           </main>
-        </div>
+        </SidebarWidthShell>
         <NoticeArea notices={notices} immersed={immersed} />
         <QuickSwitcher
           opening={switching}
