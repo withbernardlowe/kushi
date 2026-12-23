@@ -543,6 +543,17 @@ p.breadcrumb,
   color: var(--ink-muted);
 }
 
+/* A file found by its path token (路徑代號) that is no note: its path is all
+   there is to it, so it is never cut short. */
+.quick-switcher-file {
+  white-space: normal;
+  overflow-wrap: anywhere;
+
+  & .quick-switcher-name {
+    flex-shrink: 1;
+  }
+}
+
 /* A command's shortcut, at the end of its row as in a menu (.menu-shortcut). */
 .quick-switcher-shortcut {
   flex-shrink: 0;

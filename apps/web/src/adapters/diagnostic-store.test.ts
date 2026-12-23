@@ -113,6 +113,17 @@ test("the keys for path tokens are kept by vault", async () => {
   expect(await open().readKey({ vault: "travel" })).toBeUndefined();
 });
 
+test("a key made here is the first one made, in every tab and after a reload", async () => {
+  const { store, open } = setUp();
+  const [one, two] = ["ab", "cd"].map((pair) => parsePathKey(pair.repeat(32)) ?? panic("a key"));
+  const made = await Promise.all([
+    store.keepKey({}, one ?? panic("a key")),
+    open().keepKey({}, two ?? panic("a key")),
+  ]);
+  expect(made[0]).toBe(made[1]);
+  expect(await open().readKey({})).toBe(made[0]);
+});
+
 test("a browser that refuses storage keeps nothing, without an error", async () => {
   vi.spyOn(indexedDB, "open").mockImplementation(() => {
     // oxlint-disable-next-line kushi/no-throw -- as a browser with site data blocked does
@@ -123,4 +134,6 @@ test("a browser that refuses storage keeps nothing, without an error", async () 
   await store.events.remove([kept(eventAt(NOW))]);
   expect(await store.events.read(SERVER, 10)).toEqual([]);
   expect(await store.readKey({ server: SERVER, vault: "travel" })).toBeUndefined();
+  const key = parsePathKey("ab".repeat(32)) ?? panic("a key");
+  expect(await store.keepKey({}, key)).toBeUndefined();
 });
