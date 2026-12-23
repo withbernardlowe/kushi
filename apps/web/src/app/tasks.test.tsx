@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
@@ -18,7 +18,10 @@ import {
   unmountApps,
 } from "./testing.tsx";
 import {
+  changesOf,
   finishedTasks,
+  openAppOn,
+  vaultOf,
   storedFile,
   storedIn,
   storedTask,
@@ -29,20 +32,14 @@ import {
 
 const TASKS = ".kushi/tasks.json";
 
-beforeEach(() => localStorage.clear());
 afterEach(() => {
   unmountApps();
   vi.restoreAllMocks();
 });
 
-/** Opens the app at `path` with a vault of `files`, the clock at 23 December 2026 09:00. */
-const openApp = async (files: Readonly<Record<string, string>> = {}, path = "/tasks") => {
-  const clock = createManualClock(new Date(2026, 11, 23, 9, 0));
-  const vault = createMemoryVault({ name: "筆記庫", files: { "想法.md": "# 想法\n", ...files } });
-  const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
-  const { router } = await renderApp(path, source, { clock });
-  return { vault, clock, router, source };
-};
+/** Opens the app at `path` with a vault of `files`. */
+const openApp = async (files: Readonly<Record<string, string>> = {}, path = "/tasks") =>
+  openAppOn(vaultOf(files), path);
 
 const input = () => page.getByRole("textbox", { name: "新增任務" });
 /** Why the tasks cannot be changed, as the page says it. */
@@ -81,13 +78,6 @@ const groupTitles = () =>
     group.querySelector(".task-group-count")?.textContent,
     Array.from(group.querySelectorAll(".task-title"), (title) => title.textContent),
   ]);
-
-/** What the changes of the task `title` in the file set, in order, without the one that made it. */
-const changesOf = (vault: MemoryVault, title: string) =>
-  storedFile(vault)
-    .tasks.find((task) => task.title === title)
-    ?.changes.slice(1)
-    .map(({ set }) => set);
 
 /** Types each title into the input, and Enter. */
 const add = async (...names: readonly string[]) => {

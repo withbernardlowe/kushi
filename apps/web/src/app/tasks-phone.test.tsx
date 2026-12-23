@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { inChromium, mouse } from "../editor/view/testing.ts";
@@ -10,7 +8,6 @@ import {
   canBeTapped,
   comeBack,
   emulateTouchScreen,
-  renderApp,
   showKeyboard,
   showOnComputer,
   showOnPhone,
@@ -20,7 +17,9 @@ import {
   unmountApps,
 } from "./testing.tsx";
 import {
+  changesOf,
   finishedTasks,
+  openAppOn,
   storedFile,
   storedTask,
   type StoredTask,
@@ -33,31 +32,27 @@ import { compose, frame } from "./typing-testing.ts";
 const TASKS = ".kushi/tasks.json";
 const NEWER = JSON.stringify({ version: 2, tasks: [storedTask("訂旅館")] });
 
-beforeEach(async () => {
-  localStorage.clear();
-  await showOnPhone();
-});
+beforeEach(() => showOnPhone());
 afterEach(() => {
   unmountApps();
   vi.restoreAllMocks();
 });
 
-/** Opens the app at `path`, at 09:00 on Wednesday 23 December 2026. */
+/** Opens the app at `path` on a vault of these tasks and as many notes as `notes`. */
 const openApp = async (tasks: readonly StoredTask[] | string, path = "/tasks", notes = 1) => {
-  const clock = createManualClock(new Date(2026, 11, 23, 9, 0));
-  const vault = createMemoryVault({
-    name: "筆記庫",
-    files: {
-      ...Object.fromEntries(
-        Array.from({ length: notes }, (_, index) => [`筆記${index + 1}號.md`, "# 想法\n"]),
-      ),
-      [TASKS]: typeof tasks === "string" ? tasks : tasksFileText(tasks),
-    },
-  });
-  const source = fakeVaultSource({ start: { _tag: "Ready", vault } });
-  const { router } = await renderApp(path, source, { clock });
+  const names = Array.from({ length: notes }, (_, index) => `筆記${index + 1}號.md`);
+  const app = await openAppOn(
+    createMemoryVault({
+      name: "筆記庫",
+      files: {
+        ...Object.fromEntries(names.map((name) => [name, "# 想法\n"])),
+        [TASKS]: typeof tasks === "string" ? tasks : tasksFileText(tasks),
+      },
+    }),
+    path,
+  );
   if (path === "/tasks") await expect.element(plus()).toBeVisible();
-  return { vault, clock, router };
+  return app;
 };
 
 const plan = () => [
@@ -86,11 +81,6 @@ const boxOf = (target: { element: () => Element }) => target.element().getBoundi
 const rows = () => taskGroups().map(([name, , tasks]) => [name, tasks]);
 const stored = (vault: MemoryVault) =>
   storedFile(vault).tasks.map(({ title, day }) => [title, day]);
-const changesOf = (vault: MemoryVault, index: number) =>
-  storedFile(vault)
-    .tasks[index]?.changes.slice(1)
-    .map(({ set }) => set);
-
 const openAdd = async (text = "") => {
   await userEvent.click(plus());
   await expect.element(addBox()).toHaveFocus();
@@ -314,7 +304,9 @@ describe("a task", () => {
     await expect.element(editSheet()).not.toBeInTheDocument();
     await expect.element(taskOf("列打包清單和行程")).toHaveFocus();
     clock.advance(1000);
-    await expect.poll(() => changesOf(vault, 1)).toEqual([{ title: "列打包清單和行程" }]);
+    await expect
+      .poll(() => changesOf(vault, "列打包清單"))
+      .toEqual([{ title: "列打包清單和行程" }]);
   });
 
   test.each(WAYS_OUT)("%s closes the sheet and keeps the title", async (how) => {
@@ -333,7 +325,7 @@ describe("a task", () => {
     await expect.element(editSheet()).not.toBeInTheDocument();
     expect(taskTitles()).toContain("列打包清單");
     clock.advance(1000);
-    expect(changesOf(vault, 1)).toEqual([]);
+    expect(changesOf(vault, "列打包清單")).toEqual([]);
   });
 
   test("a day in the sheet moves it there, the title typed kept with it", async () => {
@@ -352,7 +344,7 @@ describe("a task", () => {
     await expect.element(taskOf("列打包清單和行程")).toHaveFocus();
     clock.advance(1000);
     await expect
-      .poll(() => changesOf(vault, 1))
+      .poll(() => changesOf(vault, "列打包清單"))
       .toEqual([{ title: "列打包清單和行程" }, { day: "2026-12-24" }]);
     await openEdit("列打包清單和行程");
     await userEvent.click(inSheet("不排日期"));
@@ -443,7 +435,8 @@ describe("a task", () => {
       vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
       document.dispatchEvent(new Event("visibilitychange"));
     };
-    const titles = (vault: MemoryVault) => changesOf(vault, 1)?.map(({ title }) => title);
+    const titles = (vault: MemoryVault) =>
+      changesOf(vault, "列打包清單")?.map(({ title }) => title);
 
     test("saves the title typed at once, the sheet staying as it is", async () => {
       const { vault, clock } = await openApp(plan());
@@ -524,7 +517,9 @@ describe("a task", () => {
     vault.writeOutside(TASKS, tasksFileText(gone));
     const reads = vi.spyOn(vault, "readNote");
     comeBack();
-    await expect.poll(() => reads.mock.results.length).toBeGreaterThan(0);
+    await expect
+      .poll(() => reads.mock.settledResults.map(({ type }) => type))
+      .toContain("fulfilled");
     await frame();
     await leave("a tap outside", router);
     await expect.poll(taskTitles).not.toContain("列打包清單");
@@ -605,7 +600,7 @@ describe("the window crossing 720px", () => {
     await expect.element(titleBox()).toHaveValue("列打包清單和行程");
     await expect.element(titleBox()).toHaveFocus();
     clock.advance(1000);
-    expect(changesOf(vault, 1)).toEqual([]);
+    expect(changesOf(vault, "列打包清單")).toEqual([]);
     await userEvent.keyboard("{Enter}");
     expect(taskTitles()).toContain("列打包清單和行程");
   });

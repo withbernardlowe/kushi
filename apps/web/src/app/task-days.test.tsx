@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
-import { panic } from "@kushi/core/lib/result/index.ts";
+import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { inChromium } from "../editor/view/testing.ts";
 import {
   canBeTapped,
@@ -13,31 +12,28 @@ import {
   textsOf,
   unmountApps,
 } from "./testing.tsx";
-import { storedFile, storedTask, taskGroups, tasksFileText } from "./tasks/testing.ts";
+import {
+  changesOf,
+  openAppOn,
+  vaultOf,
+  storedFile,
+  storedTask,
+  taskGroups,
+  tasksFileText,
+} from "./tasks/testing.ts";
 
 const TASKS = ".kushi/tasks.json";
 
-beforeEach(() => localStorage.clear());
 afterEach(() => {
   unmountApps();
   vi.restoreAllMocks();
 });
 
-/** Opens the task page with these tasks, at 09:00 on Wednesday 23 December 2026 unless told otherwise. */
-const openTasks = async (
-  tasks: readonly ReturnType<typeof storedTask>[] = [],
-  now = new Date(2026, 11, 23, 9, 0),
-) => {
-  const clock = createManualClock(now);
-  const files = { "想法.md": "# 想法\n", [TASKS]: tasksFileText(tasks) };
-  const vault = createMemoryVault({ name: "筆記庫", files });
-  const { router } = await renderApp(
-    "/tasks",
-    fakeVaultSource({ start: { _tag: "Ready", vault } }),
-    { clock },
-  );
+/** Opens the task page with these tasks, at `now` if given. */
+const openTasks = async (tasks: readonly ReturnType<typeof storedTask>[] = [], now?: Date) => {
+  const app = await openAppOn(vaultOf({ [TASKS]: tasksFileText(tasks) }), "/tasks", now);
   await expect.element(input()).toBeVisible();
-  return { vault, clock, router };
+  return app;
 };
 
 const input = () => page.getByRole("textbox", { name: "新增任務" });
@@ -62,9 +58,6 @@ const choose = async (date: ReturnType<typeof dateOf>, name: string) => {
 
 /** Every group's name and its rows, without the number. */
 const rows = () => taskGroups().map(([name, , tasks]) => [name, tasks]);
-
-const changesOf = (vault: MemoryVault) =>
-  (storedFile(vault).tasks[0] ?? panic("no task")).changes.map(({ set }) => set);
 
 describe("the date of a task", () => {
   test("opens a menu of days, each with its date", async () => {
@@ -108,13 +101,8 @@ describe("the date of a task", () => {
     await choose(dateOf("訂旅館"), "不排日期");
     clock.advance(1000);
     await expect
-      .poll(() => changesOf(vault))
-      .toEqual([
-        { title: "訂旅館", status: "open", day: "2026-12-21" },
-        { day: "2026-12-24" },
-        { day: "2026-12-28" },
-        { day: null },
-      ]);
+      .poll(() => changesOf(vault, "訂旅館"))
+      .toEqual([{ day: "2026-12-24" }, { day: "2026-12-28" }, { day: null }]);
     expect(storedFile(vault).tasks[0]?.day).toBeNull();
   });
 
@@ -125,18 +113,8 @@ describe("the date of a task", () => {
   });
 
   test("so is one in a file Kushi must not change", async () => {
-    const vault = createMemoryVault({
-      name: "筆記庫",
-      files: {
-        [TASKS]: JSON.stringify({
-          version: 2,
-          tasks: [storedTask("訂旅館", { day: "2026-12-21" })],
-        }),
-      },
-    });
-    await renderApp("/tasks", fakeVaultSource({ start: { _tag: "Ready", vault } }), {
-      clock: createManualClock(new Date(2026, 11, 23, 9, 0)),
-    });
+    const newer = tasksFileText([storedTask("訂旅館", { day: "2026-12-21" })], { version: 2 });
+    await openAppOn(vaultOf({ [TASKS]: newer }));
     await expect.poll(rows).toEqual([["今天", [["訂旅館", "12/21 過期"]]]]);
     await expect.element(dateOf("訂旅館")).not.toBeInTheDocument();
   });

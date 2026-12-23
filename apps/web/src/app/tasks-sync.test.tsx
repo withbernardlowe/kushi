@@ -1,18 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import {
-  addTask,
-  changeTask,
-  emptyTasksFile,
-  parseTasksFile,
-  type TaskEdit,
-  type TasksFile,
-  taskStorePath,
-  writeTasksFile,
-} from "@kushi/core/core/tasks/index.ts";
+import type { TaskEdit, TasksFile } from "@kushi/core/core/tasks/index.ts";
 import { createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
-import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
@@ -20,6 +10,7 @@ import {
   ServerUnreachable,
   type ServerVault,
 } from "@kushi/core/sync/index.ts";
+import { edited, TASKS, tasksIn } from "@kushi/core/sync/tasks-file-testing.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { fileSystemVault } from "../adapters/file-system-vault.ts";
 import { kushiServerAdapter } from "../adapters/kushi-server-vault.ts";
@@ -30,31 +21,25 @@ import { createTaskStore } from "./tasks/task-store.ts";
 import { storedIn, taskTitles } from "./tasks/testing.ts";
 import { renderApp, unmountApps } from "./testing.tsx";
 
-const TASKS = notePath(taskStorePath);
-
-beforeEach(() => localStorage.clear());
 afterEach(unmountApps);
-
-const read = (text: string): TasksFile => {
-  const parsed = parseTasksFile(text);
-  return parsed._tag === "Ok" ? parsed.value : panic("not a tasks file", parsed.error);
-};
 
 /** The time `hour` hours into 23 December 2026, when these tests take place. */
 const at = (hour: number) => new Date(2026, 11, 23, hour);
+/** The same, as an edit of the tasks file has it. */
+const minuteOf = (hour: number) => (at(hour).getTime() - Date.UTC(2026, 11, 23, 9)) / 60_000;
 
-/** `file` with a task added on the other device, whose ID is its title. */
-const added = (file: TasksFile, title: string, hour = 8): TasksFile =>
-  addTask(file, { id: title, title, day: null }, { at: at(hour), changeId: `add-${title}` });
+/** `text`, a tasks file's, with a task added on the other device, whose ID is its title. */
+const added = (text: string | undefined, title: string, hour = 8): string =>
+  edited(text, { task: title, changeId: `add-${title}`, set: { title }, minute: minuteOf(hour) });
 
-const HOTEL = added(emptyTasksFile, "訂旅館", 7);
+const HOTEL = added(undefined, "訂旅館", 7);
 
 /** The app at `path`, at 09:00, on a Kushi server whose tasks file is `start`, and another device. */
-const openApp = async (start?: TasksFile, path = "/tasks") => {
+const openApp = async (start?: string, path = "/tasks") => {
   const memory = createMemoryServerVault({
     files: {
       "想法.md": "# 想法\n",
-      ...(start === undefined ? {} : { [TASKS]: writeTasksFile(start) }),
+      ...(start === undefined ? {} : { [TASKS]: start }),
     },
   });
   let reachable = true;
@@ -97,11 +82,9 @@ const openApp = async (start?: TasksFile, path = "/tasks") => {
       : undefined;
   };
   /** The other device changes the tasks on the server. */
-  const changeThere = async (change: (file: TasksFile) => TasksFile) => {
+  const changeThere = async (change: (text: string | undefined) => string) => {
     const now = await onServer();
-    const bytes = encodeUtf8(
-      writeTasksFile(change(now === undefined ? emptyTasksFile : read(now.text))),
-    );
+    const bytes = encodeUtf8(change(now?.text));
     const written = await (now === undefined
       ? phone.create(TASKS, bytes)
       : phone.write(TASKS, bytes, now.version));
@@ -142,13 +125,13 @@ const sorted = (...titles: readonly string[]) => titles.toSorted();
 describe.each(["online", "offline"] as const)("%s, two devices changing the tasks", (how) => {
   /** Opens the app on `start`; `here` and `there` happen without either seeing the other. */
   const both = async (
-    start: TasksFile | undefined,
+    start: string | undefined,
     here: () => Promise<void>,
-    there: (file: TasksFile) => TasksFile,
+    there: (text: string | undefined) => string,
   ) => {
     const app = await openApp(start);
     await expect.element(input()).toBeVisible();
-    await expect.poll(taskTitles).toHaveLength(start?.tasks.length ?? 0);
+    await expect.poll(taskTitles).toHaveLength(tasksIn(start).length);
     if (how === "offline") app.goOffline();
     await here();
     // Online, the change here is not written yet when the other device's comes.
@@ -166,7 +149,7 @@ describe.each(["online", "offline"] as const)("%s, two devices changing the task
     const app = await both(
       HOTEL,
       () => add("買票"),
-      (file) => added(file, "打包"),
+      (text) => added(text, "打包"),
     );
     await expect.poll(app.titlesOnServer).toEqual(sorted("訂旅館", "買票", "打包"));
     await expect.poll(titlesHere).toEqual(sorted("訂旅館", "買票", "打包"));
@@ -181,7 +164,7 @@ describe.each(["online", "offline"] as const)("%s, two devices changing the task
     const app = await both(
       undefined,
       () => add("買票"),
-      (file) => added(file, "打包"),
+      (text) => added(text, "打包"),
     );
     await expect.poll(app.titlesOnServer).toEqual(sorted("買票", "打包"));
     await expect.poll(titlesHere).toEqual(sorted("買票", "打包"));
@@ -211,8 +194,13 @@ describe.each(["online", "offline"] as const)("%s, two devices changing one task
     const store = await storeOn(app.vault, hour);
     store.change("訂旅館", here);
     if (how === "offline") await store.flush();
-    await app.changeThere((file) =>
-      changeTask(file, "訂旅館", there, { at: at(thereHour), changeId: "there" }),
+    await app.changeThere((text) =>
+      edited(text, {
+        task: "訂旅館",
+        changeId: "there",
+        set: there,
+        minute: minuteOf(thereHour),
+      }),
     );
     if (how === "offline") app.comeBack();
     else await store.flush();
@@ -253,7 +241,7 @@ describe("a change another device makes", () => {
     await expect.poll(taskTitles).toEqual(["訂旅館"]);
     await userEvent.click(input());
     await userEvent.keyboard("打到一半{ArrowLeft}");
-    await app.changeThere((file) => added(file, "打包"));
+    await app.changeThere((text) => added(text, "打包"));
     await expect.poll(titlesHere).toEqual(sorted("訂旅館", "打包"));
     await expect.element(input()).toHaveFocus();
     await userEvent.keyboard("了");
@@ -272,7 +260,7 @@ describe("a change another device makes", () => {
       selectionStart: 3,
       selectionEnd: 3,
     });
-    await app.changeThere((file) => added(file, "打包"));
+    await app.changeThere((text) => added(text, "打包"));
     await expect.poll(titlesHere).toEqual(sorted("訂旅館", "打包"));
     expect(ended).not.toHaveBeenCalled();
     await cdp().send("Input.insertText", { text: "旅" });
@@ -305,7 +293,7 @@ test("two tabs on one folder, both writing at once, keep what each added", async
       await Promise.all(tabs.map((store) => store.flush()));
     }
     const file = await fileSystemVault(folder).readNote(TASKS);
-    const titles = file._tag === "Ok" ? read(file.value.text).tasks.map(({ title }) => title) : [];
+    const titles = file._tag === "Ok" ? tasksIn(file.value.text) : [];
     expect(titles.toSorted()).toEqual(sorted("一0", "一1", "二0", "二1", "三0", "三1"));
   } finally {
     await root.removeEntry("tasks-two-tabs", { recursive: true });
