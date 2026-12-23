@@ -1,5 +1,6 @@
 import type { TypingArea } from "../../editor/view/index.ts";
 import { inPhoneLayout } from "./phone-layout.ts";
+import { onTouchScreen } from "./touch-screen.ts";
 import { onVisibleAreaChange } from "./visible-area.ts";
 
 /** What floats over the bottom of the note: notices and the update bar. */
@@ -21,7 +22,7 @@ export const typingArea: TypingArea = {
   now: () => {
     const viewport = window.visualViewport;
     if (viewport === null) return undefined;
-    if (!inPhoneLayout() && !matchMedia("(pointer: coarse)").matches) return undefined;
+    if (!inPhoneLayout() && !onTouchScreen()) return undefined;
     const bar = document.querySelector(".top-bar")?.getBoundingClientRect();
     return {
       top: Math.max(viewport.offsetTop, bar?.bottom ?? 0),
