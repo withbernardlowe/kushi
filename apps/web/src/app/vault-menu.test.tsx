@@ -8,10 +8,19 @@ import { panic } from "@kushi/core/lib/result/index.ts";
 import { createMemoryServerVault } from "@kushi/core/sync/index.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { kushiServerVault } from "../adapters/kushi-server-vault.ts";
-import { addressOf, openCommandPalette, paletteRows, renderApp, unmountApps } from "./testing.tsx";
+import {
+  addressOf,
+  openCommandPalette,
+  paletteRows,
+  renderApp,
+  showOnPhone,
+  unmountApps,
+} from "./testing.tsx";
+import { runningBuild } from "./update/running-build.ts";
 
 afterEach(() => {
   unmountApps();
+  delete document.documentElement.dataset["theme"];
   localStorage.clear();
 });
 
@@ -66,12 +75,17 @@ describe("the vault menu, for a folder on this computer", () => {
     expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
   });
 
-  test("has only 切換筆記庫…, which shows the vault list, and 標記問題…", async () => {
+  test("has 切換筆記庫…, which shows the vault list, 標記問題…, 深色 and 版本", async () => {
     const { router } = await renderApp("/n/a.md", onThisComputer());
     await userEvent.click(vaultName());
     await expect.element(item("切換筆記庫…")).toBeVisible();
     expect(vaultName().element().getAttribute("aria-expanded")).toBe("true");
-    expect(itemsOf(item("切換筆記庫…").element())).toEqual(["切換筆記庫…", "標記問題…"]);
+    expect(itemsOf(item("切換筆記庫…").element())).toEqual([
+      "切換筆記庫…",
+      "標記問題…",
+      "深色 關",
+      `版本 ${runningBuild.commit}`,
+    ]);
 
     await userEvent.click(item("切換筆記庫…"));
     await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
@@ -101,7 +115,7 @@ describe("the vault menu, for a folder on this computer", () => {
 });
 
 describe("the vault menu, for a vault on a server", () => {
-  test("has 離線存取…, 活動紀錄 and 切換筆記庫…, then 標記問題… apart", async () => {
+  test("has 離線存取…, 活動紀錄 and 切換筆記庫…, then 標記問題… apart, then 深色 and 版本", async () => {
     await renderApp("/", onServer());
     await userEvent.click(vaultName());
     await expect.element(item("切換筆記庫…")).toBeVisible();
@@ -110,8 +124,11 @@ describe("the vault menu, for a vault on a server", () => {
       "活動紀錄",
       "切換筆記庫…",
       "標記問題…",
+      "深色 關",
+      `版本 ${runningBuild.commit}`,
     ]);
     expect(item("標記問題…").element().previousElementSibling?.tagName).toBe("HR");
+    expect(item("深色 關").element().previousElementSibling?.tagName).toBe("HR");
   });
 
   test("離線存取… opens the offline access dialog", async () => {
@@ -158,6 +175,108 @@ describe("the vault menu, for a vault on a server", () => {
     await openCommandPalette();
     await userEvent.keyboard("切換筆記庫{Enter}");
     await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
+  });
+});
+
+describe("深色 and 版本", () => {
+  const isDark = () => getComputedStyle(document.body).backgroundColor === "rgb(38, 38, 38)";
+  const editor = () =>
+    document.querySelector<HTMLElement>(".kushi-editor-text") ?? panic("no editor on screen");
+  const version = () => page.getByRole("dialog", { name: "版本" });
+
+  /** Opens the note with its first two characters, `# `, selected. */
+  const withSelection = async () => {
+    const app = await renderApp("/n/a.md", onThisComputer());
+    await expect.poll(() => document.querySelector(".kushi-line")?.textContent).toContain("甲");
+    editor().focus();
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{ArrowLeft}");
+    await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
+    await expect.poll(() => getSelection()?.toString()).toBe("# ");
+    return app;
+  };
+  /** What is typed now takes the place of what `withSelection` selected. */
+  const expectSelectionKept = async () => {
+    expect(getSelection()?.toString()).toBe("# ");
+    editor().focus();
+    await userEvent.keyboard("乙");
+    await expect.poll(() => document.querySelector(".kushi-line")?.textContent).toBe("乙甲");
+  };
+
+  test("深色 in the menu switches, says so, and leaves the editor's selection", async () => {
+    await withSelection();
+    await userEvent.click(vaultName());
+    await userEvent.click(item("深色 關"));
+    expect(isDark()).toBe(true);
+    await expect.element(vaultName()).toHaveFocus();
+    await userEvent.click(vaultName());
+    await expect.element(item("深色 開")).toBeVisible();
+    await userEvent.click(item("深色 開"));
+    expect(isDark()).toBe(false);
+    // The system's theme again: followed, not pinned.
+    expect(localStorage.getItem("kushi-theme")).toBeNull();
+    await expectSelectionKept();
+  });
+
+  test("深色 in the command palette switches, the sidebar closed, back in the editor", async () => {
+    await withSelection();
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}\\{/Shift}{/ControlOrMeta}");
+    await openCommandPalette();
+    await userEvent.keyboard("深色{Enter}");
+    await expect.poll(isDark).toBe(true);
+    expect(document.activeElement).toBe(editor());
+    await expectSelectionKept();
+  });
+
+  test("版本 in the menu opens the version's details in a dialog, Esc back on the vault's name", async () => {
+    await renderApp("/", onThisComputer());
+    await userEvent.click(vaultName());
+    await userEvent.click(item(`版本 ${runningBuild.commit}`));
+    await expect.element(version()).toBeVisible();
+    await expect.element(version().getByText(`目前版本 ${runningBuild.commit}`)).toBeVisible();
+    await expect.element(version().getByRole("button", { name: "檢查更新" })).toBeVisible();
+    await expect.element(version().getByRole("button", { name: "強制重設" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(version()).not.toBeInTheDocument();
+    await expect.element(vaultName()).toHaveFocus();
+  });
+
+  test("版本 in the command palette opens it with the sidebar closed, 關閉 back in the editor", async () => {
+    await withSelection();
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}\\{/Shift}{/ControlOrMeta}");
+    await openCommandPalette();
+    await userEvent.keyboard("版本{Enter}");
+    await expect.element(version()).toBeVisible();
+    await userEvent.click(version().getByRole("button", { name: "關閉" }));
+    await expect.element(version()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(editor());
+    await expectSelectionKept();
+  });
+
+  test("版本 in the phone layout's command palette opens its sheet, Esc back where it was", async () => {
+    await showOnPhone();
+    await withSelection();
+    await openCommandPalette();
+    await userEvent.keyboard("版本{Enter}");
+    await expect.element(version()).toBeVisible();
+    const { bottom } = version().element().getBoundingClientRect();
+    expect(bottom).toBe(innerHeight);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(version()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(editor());
+  });
+
+  test("the window's corner has them only until a vault is open", async () => {
+    await renderApp("/", onThisComputer());
+    await expect.element(vaultName()).toBeVisible();
+    const inCorner = () =>
+      page
+        .getByRole("button", { name: "深色", exact: true })
+        .or(page.getByRole("button", { name: runningBuild.commit, exact: true }));
+    expect(inCorner().elements()).toHaveLength(0);
+    await userEvent.click(vaultName());
+    await userEvent.click(item("切換筆記庫…"));
+    await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
+    expect(inCorner().elements()).toHaveLength(2);
   });
 });
 

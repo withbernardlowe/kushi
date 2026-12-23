@@ -371,19 +371,6 @@
 
 .version-sheet {
   padding: var(--space-2) var(--space-5) 0;
-
-  & p {
-    margin: 0 0 var(--space-2);
-  }
-}
-
-/* The corner's theme toggle and version are in the vault menu, once a vault is open. */
-:root:has(.app-shell[data-page]) {
-  --above-corner: calc(var(--space-4) + var(--safe-bottom));
-
-  & .page-corner {
-    display: none;
-  }
 }
 
 /* Clear of ＋. */

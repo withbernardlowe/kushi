@@ -15,6 +15,8 @@ import {
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import { NoticeArea } from "../notice/notice-area.tsx";
 import { useNotices } from "../notice/notices.ts";
+import { toggleTheme } from "../theme/theme.ts";
+import { VersionView } from "../update/version-view.tsx";
 import { DropImport } from "../vault/drop-import.tsx";
 import { useExpandedFolders } from "../vault/expanded-folders.ts";
 import { FileTree, type FileTreeHandle } from "../vault/file-tree.tsx";
@@ -117,6 +119,7 @@ export const VaultShell = (props: {
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
   const [markingProblem, setMarkingProblem] = useState(false);
+  const [versionOpen, setVersionOpen] = useState(false);
   const { openNotes } = useSaving();
   const file = useFileAddress();
   const note = file !== undefined && isNote(file) ? file : undefined;
@@ -290,6 +293,8 @@ export const VaultShell = (props: {
       : { activityLog: () => void navigate({ to: "/activity" }) }),
     switchVault: props.onSwitchVault,
     markProblem: () => setMarkingProblem(true),
+    toggleTheme,
+    version: () => setVersionOpen(true),
     ...noteActions(),
   };
   useCommandShortcuts(actions);
@@ -442,6 +447,7 @@ export const VaultShell = (props: {
               onClose={() => setMarkingProblem(false)}
             />
           ))}
+        {versionOpen && <VersionView onClose={() => setVersionOpen(false)} />}
         {remote !== undefined && stopping !== undefined && (
           <StopSyncDialog
             folder={remote.localFolder ?? props.vault.name}

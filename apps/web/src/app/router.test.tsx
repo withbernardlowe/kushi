@@ -38,6 +38,10 @@ const editorIn = async (container: HTMLElement): Promise<HTMLElement> => {
   );
 };
 
+/** Renders the app with no vault open yet, on the vault list. */
+const renderList = async (): Promise<HTMLElement> =>
+  (await renderApp("/", fakeVaultSource({}))).container;
+
 describe("a note page", () => {
   test("is an editor holding the note from the vault", async () => {
     const editor = await editorIn(await renderAt(SAMPLE));
@@ -168,7 +172,7 @@ describe("a note page", () => {
   });
 
   test("shows the short commit hash it was built from, as the button to the version panel", async () => {
-    await renderAt("/");
+    await renderList();
     await expect.element(page.getByRole("button", { name: /^[0-9a-f]{7}$/ })).toBeVisible();
   });
 });
@@ -187,7 +191,7 @@ describe("the theme toggle", () => {
 
   test("follows the system theme until clicked, then switches to the other one", async () => {
     expectSystemLight();
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(getComputedStyle(document.body).backgroundColor).toBe(LIGHT_PAPER);
 
@@ -199,7 +203,7 @@ describe("the theme toggle", () => {
 
   test("switching back to the system's theme follows the system again", async () => {
     expectSystemLight();
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     await userEvent.click(toggle);
     await userEvent.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
@@ -211,7 +215,7 @@ describe("the theme toggle", () => {
   test("shows the theme already chosen before the page loaded as pressed", async () => {
     // What index.html's inline script does with a stored choice, before first paint.
     document.documentElement.dataset["theme"] = "dark";
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     await userEvent.click(toggle);
     expect(getComputedStyle(document.body).backgroundColor).toBe(LIGHT_PAPER);
@@ -223,7 +227,7 @@ describe("the theme toggle", () => {
       throw new DOMException("blocked", "SecurityError");
     });
     try {
-      const toggle = toggleIn(await renderAt("/"));
+      const toggle = toggleIn(await renderList());
       await userEvent.click(toggle);
       expect(getComputedStyle(document.body).backgroundColor).toBe(DARK_PAPER);
     } finally {
@@ -232,22 +236,12 @@ describe("the theme toggle", () => {
   });
 
   test("works from the keyboard", async () => {
-    const toggle = toggleIn(await renderAt("/"));
+    const toggle = toggleIn(await renderList());
     toggle.focus();
     await userEvent.keyboard("{Enter}");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     await userEvent.keyboard(" ");
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
-  });
-
-  test("leaves the caret in the editor, so typing carries on where it was", async () => {
-    const container = await renderAt(SAMPLE);
-    const editor = await editorIn(container);
-    await userEvent.click(editor.firstElementChild ?? panic("the editor has no lines"));
-    await userEvent.keyboard("{Home}ab");
-    await userEvent.click(toggleIn(container));
-    await userEvent.keyboard("cd");
-    expect(editor.firstElementChild?.textContent).toContain("abcd");
   });
 });
 

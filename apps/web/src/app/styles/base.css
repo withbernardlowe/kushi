@@ -6,15 +6,15 @@ body {
 }
 
 /* What floats above the bottom-right corner (the update bar, notices) starts
-   this far up. The phone layout has other things there (phone.css). */
+   this far up. The phone layout's ＋ is there too (phone.css). */
 :root {
   --above-corner: calc(
     var(--space-2) + var(--control-height) + var(--space-2) + var(--safe-bottom)
   );
 }
 
-/* Bottom-right corner: the theme toggle and which build is deployed
-   (docs/deploy.md), out of the way, in the faintest UI ink. */
+/* Bottom-right corner, until a vault is open: the theme toggle and which build
+   is deployed (docs/deploy.md), out of the way, in the faintest UI ink. */
 .page-corner {
   position: fixed;
   inset-block-end: calc(var(--space-2) + var(--safe-bottom));
@@ -22,6 +22,15 @@ body {
   display: flex;
   align-items: center;
   gap: var(--space-1);
+}
+
+/* With a vault open both are in the vault menu, and the corner is empty. */
+:root:has(.app-shell) {
+  --above-corner: calc(var(--space-4) + var(--safe-bottom));
+
+  & .page-corner {
+    display: none;
+  }
 }
 
 /* The commit hash; tapping it opens the version panel. */
@@ -164,10 +173,11 @@ body {
   box-sizing: border-box;
   max-inline-size: calc(100vw - 2 * var(--space-3));
   padding: var(--space-3) var(--space-4);
+}
 
-  & p {
-    margin: 0 0 var(--space-2);
-  }
+/* What the version panel, the dialog and the phone layout's sheet say. */
+:is(.version-panel, .version-dialog, .version-sheet) p {
+  margin: 0 0 var(--space-2);
 }
 
 .version-panel-actions {

@@ -7,7 +7,9 @@ import { fakeServiceWorker } from "./fake-service-worker.ts";
 import { ResetFailed } from "./reset.ts";
 import { UpdateBar } from "./update-bar.tsx";
 import { createUpdater, LatestVersionUnreachable } from "./updater.ts";
+import { UpdaterContext } from "./update-context.ts";
 import { VersionPanel } from "./version-panel.tsx";
+import { VersionView } from "./version-view.tsx";
 
 const render = async (node: ReactNode): Promise<void> => {
   const container = document.createElement("div");
@@ -146,5 +148,28 @@ describe("VersionPanel", () => {
     await expect.element(page.getByText("開發模式沒有 service worker")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "檢查更新" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "強制重設" })).toBeDisabled();
+  });
+});
+
+describe("VersionView", () => {
+  test("checks as it opens and on request, and asks before resetting", async () => {
+    const { serviceWorker, updater } = setup();
+    await render(
+      <UpdaterContext value={updater}>
+        <VersionView onClose={() => {}} />
+      </UpdaterContext>,
+    );
+    const dialog = page.getByRole("dialog", { name: "版本" });
+    await expect.element(dialog.getByText("最新版 def5678，下載中…")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "關閉" })).toHaveFocus();
+    expect(serviceWorker.updateChecks()).toBe(1);
+
+    await dialog.getByRole("button", { name: "檢查更新" }).click();
+    await vi.waitFor(() => expect(serviceWorker.updateChecks()).toBe(2));
+
+    await dialog.getByRole("button", { name: "強制重設" }).click();
+    await expect.element(dialog.getByRole("button", { name: "清除並重新載入" })).toBeVisible();
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect.element(dialog.getByRole("button", { name: "強制重設" })).toBeVisible();
   });
 });
