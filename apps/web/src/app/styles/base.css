@@ -92,6 +92,12 @@ body {
   }
 }
 
+/* On raised paper; :where() leaves the hover of the buttons below as it is. */
+:where(.dialog, .bottom-sheet, .sync-details, .notice, .update-bar, .version-panel)
+  .button:hover:enabled {
+  background: var(--label-raised);
+}
+
 /* The one main action of a dialog: ink ground, paper text (Button, 未定案). */
 .button-primary {
   border-color: var(--ink);
