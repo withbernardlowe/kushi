@@ -55,7 +55,7 @@ import {
   type DropReadFailed,
   readDropped,
 } from "../../adapters/dropped-entries.ts";
-import { remoteOf } from "../../adapters/remote-vault.ts";
+import { remoteOf, vaultIn } from "../../adapters/remote-vault.ts";
 import { sha256Hex } from "../../adapters/sha256.ts";
 import type { Notice } from "../notice/notices.ts";
 import { spacedPath } from "./spaced-path.ts";
@@ -230,9 +230,10 @@ export const importInto = async (
 ): Promise<ImportDone> => {
   const { limits, recorder = noRecorder, ...running } = options;
   const operation = recorder.start("FilesImported");
+  const importing = vaultIn(vault, operation.id);
   /** Why the first file that did not come in did not. */
   let why: Failure | undefined;
-  const listed = await vault.listTree();
+  const listed = await importing.listTree();
   const base: Omit<ImportInput, "identical"> = {
     source: pending.dropped.source,
     target,
@@ -244,7 +245,7 @@ export const importInto = async (
   const identical = new Set<string>();
   for (const { from, to } of filesToCompare(base)) {
     const file = pending.dropped.files.get(from);
-    if (file !== undefined && (await sameContent(vault, file, to, hashes?.get(to)))) {
+    if (file !== undefined && (await sameContent(importing, file, to, hashes?.get(to)))) {
       identical.add(from);
     }
   }
@@ -264,9 +265,9 @@ export const importInto = async (
   const outcome = await runImport(plan, {
     ...running,
     writer: {
-      createFolder: (path) => vault.createFolder(path),
+      createFolder: (path) => importing.createFolder(path),
       createFile: async (path, bytes) => {
-        const created = await vault.createFile(path, bytes);
+        const created = await importing.createFile(path, bytes);
         if (created._tag === "Ok") return created;
         why ??= failureOf(created.error);
         switch (created.error._tag) {

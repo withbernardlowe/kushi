@@ -9,6 +9,11 @@ export const pendingSent = {
   /** How many waited as it began, how many were sent, and how many still wait. */
   waiting: field.number,
   sent: field.number,
+  /**
+   * How many the server did not take, and are not tried again: a file
+   * deleted here that another device changed stays there.
+   */
+  refused: field.number,
   left: field.number,
   /** How many of those sent became a conflict copy (`ConflictCopyMade`). */
   conflictCopies: field.number,

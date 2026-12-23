@@ -11,6 +11,7 @@ import {
   fileAt,
   type Recorder,
 } from "@kushi/core/sync/diagnostics/index.ts";
+import { vaultIn } from "../../adapters/remote-vault.ts";
 
 /** The recorder of the app: what is started with it is about the vault open then. */
 export const useRecorder = (): Recorder =>
@@ -22,13 +23,14 @@ export const sizeFor = (operation: { readonly id: DiagnosticId | undefined }, te
 
 /**
  * `save` (`saveNote` or `restoreNote`), each of its saves recorded: how it
- * ended, and the conflict copy it made. A save that had nothing to write is not.
+ * ended, and the conflict copy it made. The requests it makes are told as
+ * part of it. A save that had nothing to write is not.
  */
 export const recordingSave =
   (recorder: Recorder, save: typeof saveNote, putBack = false): typeof saveNote =>
   (vault, saved, text, at) => {
     const operation = recorder.start("NoteSaved");
-    const saving = save(vault, saved, text, at);
+    const saving = save(vaultIn(vault, operation.id), saved, text, at);
     const end = (
       outcome: "saved" | "kept-both" | "failed",
       files: number,
