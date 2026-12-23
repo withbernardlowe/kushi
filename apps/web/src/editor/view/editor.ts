@@ -541,10 +541,16 @@ export const mountEditor = (
     select({ anchor: urlEnd, focus: urlEnd });
   });
   const onFocusChange = () => caret.update();
+  /**
+   * Whether a mouse button, any of them, is going down on the editor: the
+   * focus this brings comes before the browser is done with the mousedown.
+   */
+  let mouseGoingDown = false;
   // Focus that comes back without a press of the mouse (Tab, a dialog giving it
   // back) finds the selection where it was; a press places it where pressed.
+  // `:active` alone does not tell them apart: Firefox sets it after the focus.
   const onFocus = () => {
-    if (element.matches(":active")) caret.update();
+    if (mouseGoingDown || element.matches(":active")) caret.update();
     else showSelection();
   };
   element.addEventListener("focus", onFocus);
@@ -558,6 +564,10 @@ export const mountEditor = (
   // Pressing the copy button must not move the caret or take the focus.
   // Pressing an image area puts the caret at the end of the line above it.
   const onMouseDown = (event: MouseEvent) => {
+    mouseGoingDown = true;
+    setTimeout(() => {
+      mouseGoingDown = false;
+    }, 0);
     if (copyButtonOf(event.target) !== null) event.preventDefault();
     const figures =
       event.target instanceof Element ? event.target.closest(`.${FIGURES_CLASS}`) : null;

@@ -145,6 +145,60 @@ describe("selecting", () => {
     expect(lineTexts(view)).toEqual(["hello", "wXld"]);
   });
 
+  describe("focus coming from a text box into a long note", () => {
+    const mountBelowFocusedBox = () => {
+      const box = document.createElement("input");
+      document.body.append(box);
+      const view = mount(Array.from({ length: 80 }, (_, index) => `line ${index}`).join("\n"));
+      // Firefox scrolls to what is focused a moment later, over the test's own scrolling.
+      box.focus({ preventScroll: true });
+      return view;
+    };
+
+    test.each([
+      ["as it opened", 0, 14],
+      ["scrolled", 600, 40],
+    ])("a click puts the caret where it lands, the page %s", async (_, scrolled, line) => {
+      const view = mountBelowFocusedBox();
+      scrollTo({ top: scrolled, behavior: "instant" });
+      const { x, y } = pointAt(view, line, 3);
+      await mouse.click(x, y);
+      await view.settled();
+      expect(document.activeElement).toBe(view.element);
+      expect(view.state().selection).toEqual(caret(line, 3));
+      expect(snapshotOf(view).selection).toEqual(caret(line, 3));
+      expect(scrollY).toBe(scrolled);
+    });
+
+    test("a click with the right button puts it there too", async () => {
+      const view = mountBelowFocusedBox();
+      await userEvent.click(lineAt(view, 14), { button: "right", position: { x: 20, y: 10 } });
+      await view.settled();
+      expect(document.activeElement).toBe(view.element);
+      expect(view.state().selection.focus.line).toBe(14);
+    });
+
+    test("Tab leaves the caret where it was", async () => {
+      const view = mountBelowFocusedBox();
+      view.select(caret(14, 3));
+      await view.settled();
+      document.querySelector("input")?.focus();
+      await userEvent.keyboard("{Tab}");
+      await view.settled();
+      expect(document.activeElement).toBe(view.element);
+      expect(view.state().selection).toEqual(caret(14, 3));
+      expect(snapshotOf(view).selection).toEqual(caret(14, 3));
+    });
+
+    test("Tab into a note not yet clicked puts the caret at its start", async () => {
+      const view = mountBelowFocusedBox();
+      await userEvent.keyboard("{Tab}");
+      await view.settled();
+      expect(document.activeElement).toBe(view.element);
+      expect(view.state().selection).toEqual(caret(0, 0));
+    });
+  });
+
   test("the selection is drawn in the selection colour", () => {
     const view = mount("abc");
     expect(getComputedStyle(lineAt(view, 0), "::selection").backgroundColor).toBe(SELECTION_COLOUR);
