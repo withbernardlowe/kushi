@@ -41,6 +41,8 @@ import {
   TooLarge,
   VersionConflict,
 } from "./protocol.ts";
+import { taskStorePath } from "../core/tasks/task-store-path.ts";
+import { isKeptAsText } from "./kept-text.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import { changesKeptSince, HISTORY_STEP_MS, keptSince, startsNewVersion } from "./history.ts";
 import { namesAMoveChanges, notesMovedBy, planServerMove } from "./server-move.ts";
@@ -83,6 +85,8 @@ type StoredVersion = {
   readonly device: string;
   readonly content: Uint8Array<ArrayBuffer>;
   readonly hash: ContentHash;
+  /** Whether the real server keeps it as text, not as an attachment. */
+  readonly text: boolean;
 };
 
 /** A deleted file in the trash. */
@@ -275,8 +279,13 @@ export const createMemoryServerVault = (
     const now = clock();
     const versions = history.get(path) ?? [];
     const newest = versions.at(-1);
-    const saved = { savedAt: now, content: file.content, hash: file.hash };
-    if (fresh || newest === undefined || startsNewVersion(newest, device, now)) {
+    const saved = {
+      savedAt: now,
+      content: file.content,
+      hash: file.hash,
+      text: isKeptAsText(path, file.content, limits),
+    };
+    if (fresh || newest === undefined || startsNewVersion(path, newest, device, now)) {
       versions.push({ id: newId(), startedAt: now, device, ...saved });
     } else {
       versions[versions.length - 1] = { ...newest, ...saved };
@@ -284,26 +293,22 @@ export const createMemoryServerVault = (
     history.set(path, versions);
   };
 
-  /** Whether the server would keep `content` at `path` as a note's text: a `.md` file in UTF-8. */
-  const isText = (path: NotePath, content: Uint8Array<ArrayBuffer>) =>
-    isNote(path) && decodeUtf8(content)._tag === "Ok";
-
   /**
-   * Forgets what is kept no longer: the trash and attachments' old versions
-   * past 30 days, and the changes and reports past 90.
+   * Forgets what is kept no longer: the trash and the old versions of
+   * attachments and the task store past 30 days, and the changes and reports past 90.
    */
   const purge = () => {
     forgetOldChanges();
     const since = keptSince(clock());
     trash = trash.filter((entry) => entry.deletedAt >= since);
     for (const [path, versions] of history) {
-      if (versions.length === 0 || isText(path, versions.at(-1)?.content ?? new Uint8Array())) {
-        continue;
-      }
       history.set(
         path,
         versions.filter(
-          (version, index) => index === versions.length - 1 || version.savedAt >= since,
+          (version, index) =>
+            index === versions.length - 1 ||
+            version.savedAt >= since ||
+            (version.text && path !== taskStorePath),
         ),
       );
     }

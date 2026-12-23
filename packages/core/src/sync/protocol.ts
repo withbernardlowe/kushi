@@ -278,8 +278,9 @@ export type Moved = { readonly rewritten: readonly RewrittenNote[] };
 
 /**
  * A version of a file the server keeps in its history (歷史版本). Writes from
- * one device within ten minutes share a version (see `startsNewVersion`), so
- * the newest one holds the file's current content.
+ * one device within ten minutes share a version, and all writes to the task
+ * store within a day do (see `startsNewVersion`), so the newest one holds the
+ * file's current content.
  */
 export type HistoryVersion = {
   /** Opaque: the server makes it, and a client only sends it back. */

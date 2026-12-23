@@ -1,13 +1,15 @@
-// A file's content on its way into and out of a vault (ADR 0015). Notes keep
-// their text in the vault's Durable Object. Attachments go to R2 under their
+// A file's content on its way into and out of a vault (ADR 0015). Notes and
+// the task store keep their text in the vault's Durable Object (see
+// `isKeptAsText`). Attachments go to R2 under their
 // SHA-256 straight from the Worker: an upload with a `Kushi-Hash` streams
 // its body into R2, which checks the hash as it writes, and the vault only
 // records the hash at the path. Reads stream attachments back from R2. So an
 // attachment never crosses the Durable Object's RPC, which carries 32 MiB.
 import { fromPromise, panic } from "@kushi/core/lib/result/index.ts";
-import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
-import { isNote, type NotePath } from "@kushi/core/core/vault/index.ts";
+import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import type { NotePath } from "@kushi/core/core/vault/index.ts";
 import { type ErrorBody, HASH_HEADER } from "@kushi/core/sync/http-server-vault.ts";
+import { isKeptAsText, mayKeepText } from "@kushi/core/sync/kept-text.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "@kushi/core/sync/limits.ts";
 import type { ContentHash, Written } from "@kushi/core/sync/protocol.ts";
 import type { Env } from "../env.ts";
@@ -90,9 +92,10 @@ export const storeUpload = async (
   const length = declared === null ? undefined : Number(declared);
   if (length !== undefined && length > limits.attachment) return tooLarge(limits.attachment);
 
-  // An attachment with its hash streams into R2. A note, or what may be one,
-  // is read whole: it is small, and whether it is UTF-8 decides where it goes.
-  if (claimed !== null && !isNote(path) && request.body !== null) {
+  // An attachment with its hash streams into R2. A note, the task store, or
+  // what may be one, is read whole: it is small, and whether it is UTF-8
+  // decides where it goes.
+  if (claimed !== null && !mayKeepText(path, limits, length) && request.body !== null) {
     // R2 takes only a stream of known length; Kushi's own clients always send one.
     if (length === undefined) {
       return badRequest(`An upload with ${HASH_HEADER} needs a Content-Length.`);
@@ -111,7 +114,7 @@ export const storeUpload = async (
   if (limit !== undefined) return tooLarge(limit);
   const hash = await sha256Hex(content);
   if (claimed !== null && claimed !== hash) return refused({ error: "hash_mismatch" });
-  if (isNote(path) && decodeUtf8(content)._tag === "Ok") {
+  if (isKeptAsText(path, content, limits)) {
     return "create" in landing
       ? vault.create(path, content, actor, landing.conflictOf)
       : vault.write(path, content, landing.expected, actor);

@@ -265,3 +265,32 @@ describe("modification times (修改時間)", () => {
     expect((await vault.search("以前寫")).map((hit) => hit.path)).toEqual(["d.md"]);
   });
 });
+
+describe("the indexes of notes only", () => {
+  test("a file a vault held that is a note no longer, with its text here, leaves both indexes", async () => {
+    const vault = newVault();
+    await runInDurableObject(vault, (_vault, state) => {
+      wipe(state.storage);
+      // The steps before, a note, and one renamed to something else, still indexed.
+      migrate(state.storage, VAULT_MIGRATIONS.slice(0, 10));
+      const { sql } = state.storage;
+      for (const path of ["a.md", "b.txt"]) {
+        sql.exec(
+          "INSERT INTO files (path, kind, version, hash, text) VALUES (?, 'file', ?, 'h', '帶雨傘 [[行李]]')",
+          path,
+          path,
+        );
+        sql.exec("INSERT INTO links (source, name) VALUES (?, '行李')", path);
+      }
+    });
+
+    await evictDurableObject(vault);
+
+    expect((await vault.search("帶雨傘")).map((hit) => hit.path)).toEqual(["a.md"]);
+    const indexed = await runInDurableObject(vault, (_vault, { storage: { sql } }) => [
+      sql.exec("SELECT path FROM note_search").toArray(),
+      sql.exec("SELECT source FROM links").toArray(),
+    ]);
+    expect(indexed).toEqual([[{ path: "a.md" }], [{ source: "a.md" }]]);
+  });
+});
