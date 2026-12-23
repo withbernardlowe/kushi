@@ -11,7 +11,16 @@
 // write only while it still has that content. A file is created only where the
 // server has nothing, and deleted only when Kushi deleted it here: one that is
 // merely gone may have moved, which only the full sync can tell.
-import { type AsyncResult, err, match, ok, type Result, unreachable } from "../lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  fail,
+  gen,
+  match,
+  ok,
+  type Result,
+  unreachable,
+} from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import {
   type AlreadyExists,
@@ -231,23 +240,23 @@ const decide = async (
  * server, or gone from it, the full sync cannot tell it was one, and the
  * file's history is lost. It keeps no content, as there may be many files.
  */
-const allCertain = async (
+const allCertain = (
   options: SyncFilesOptions,
   rules: ExcludedPaths,
   paths: readonly NotePath[],
-): AsyncResult<void, NeedsFullSync | LocalFolderFailed> => {
-  const created = new Set<ContentHash>();
-  const deleted: ServerFile[] = [];
-  for (const path of paths) {
-    const decided = await decide(options, options.state, rules, path);
-    if (decided._tag === "Err") return decided;
-    const change = decided.value;
-    if (change._tag === "Create") created.add(change.hash);
-    else if (change._tag === "Delete") deleted.push(change.onServer);
-  }
-  const moved = deleted.find((file) => created.has(file.hash));
-  return moved === undefined ? ok(undefined) : err(new NeedsFullSync("moved", nfc(moved.path)));
-};
+): AsyncResult<void, NeedsFullSync | LocalFolderFailed> =>
+  gen(async function* () {
+    const created = new Set<ContentHash>();
+    const deleted: ServerFile[] = [];
+    for (const path of paths) {
+      const change = yield* await decide(options, options.state, rules, path);
+      if (change._tag === "Create") created.add(change.hash);
+      else if (change._tag === "Delete") deleted.push(change.onServer);
+    }
+    const moved = deleted.find((file) => created.has(file.hash));
+    if (moved !== undefined) return yield* fail(new NeedsFullSync("moved", nfc(moved.path)));
+    return undefined;
+  });
 
 /** Why a change the server did not take stops the single-file sync. */
 export const refused = (
