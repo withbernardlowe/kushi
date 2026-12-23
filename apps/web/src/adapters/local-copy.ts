@@ -7,6 +7,8 @@
 // the server pushes what other devices change (of one file, only that file,
 // with `receiveChanges`); and when another program (Obsidian, say) changes
 // the folder, found by looking at it now and then and on coming back to Kushi.
+// Coming back also has the server followed anew (`followAnew`), as its
+// connection may have died without a word.
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
 // CLI's format, so `kushi sync --watch` can take over (ADR 0013).
 //
@@ -51,6 +53,7 @@ import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { linkNamesIn, type MovePlan } from "@kushi/core/editor/core/index.ts";
 import {
   type Changes,
+  type Cursor,
   filesBehind,
   followChanges,
   type ContentHash,
@@ -160,6 +163,13 @@ export type LocalCopyOptions = {
    */
   readonly stopSync?: NonNullable<RemoteStatus["stopSync"]>;
 };
+
+/**
+ * How long after the person comes back to Kushi the server is followed anew
+ * (ms): the browser may say it twice in a row, by `focus` and by
+ * `visibilitychange`.
+ */
+const COMING_BACK = 100;
 
 /** How long to wait before following the server again after the connection dropped. */
 const backOff = (attempt: number): Promise<void> =>
@@ -394,6 +404,8 @@ export const localCopyAdapter = (
   /** The versions on the server of the files both sides hold; only in memory. */
   let known = new Map<string, ServerFile>();
   let following: Unsubscribe | undefined;
+  /** Where to follow the server from anew: every change before it was handed on, or synced in full. */
+  let followedTo: Cursor | undefined;
   /** Whether syncing is stopped (停止同步): nothing syncs, nor looks at the folder, from then on. */
   let stopped = false;
   /** What one full sync brought: the engine's report, and the paths Kushi had changed. */
@@ -694,16 +706,66 @@ export const localCopyAdapter = (
     else if (dirty.size > 0 && changedTimer === undefined) void syncChanged();
   };
 
-  const follow = (cursor: string) => {
+  /**
+   * Follows the server from `cursor`, unless it is followed already. When it
+   * no longer knows the cursor, the next sync lists from scratch, and follows
+   * from there: with `syncIfExpired`, at once.
+   */
+  const follow = (cursor: Cursor, { syncIfExpired = false } = {}) => {
     if (following !== undefined || watchers.size === 0 || stopped) return;
-    following = followChanges(server, cursor, (changes) => void received(changes), {
-      wait: backOff,
-      // The cursor expired or the server refused: the next sync lists from scratch.
-      failed: () => {
-        following = undefined;
-        fullOwed = true;
+    followedTo = cursor;
+    let dropped = false;
+    const stop = followChanges(
+      server,
+      cursor,
+      (changes) => {
+        followedTo = changes.cursor;
+        void received(changes);
       },
-    });
+      {
+        wait: backOff,
+        // The cursor expired or the server refused.
+        failed: (error) => {
+          // An answer come late: another subscription has taken its place.
+          if (dropped) return;
+          following = undefined;
+          fullOwed = true;
+          if (syncIfExpired && error._tag === "CursorExpired") void syncChanged();
+        },
+      },
+    );
+    following = () => {
+      dropped = true;
+      stop();
+    };
+  };
+
+  const unfollow = () => {
+    following?.();
+    following = undefined;
+  };
+
+  /**
+   * Drops the subscription and makes it again from where it was, the person
+   * having come back to Kushi: a connection half open says nothing, neither
+   * what changes nor that it is lost. The server then gives what was missed.
+   * One being made, or waiting to be, is tried at once instead. Not followed,
+   * a refusal having ended it, a full sync is owed, which follows again.
+   */
+  const followAnew = () => {
+    if (stopped || watchers.size === 0) return;
+    if (following === undefined || followedTo === undefined) {
+      // The first sync going on owes nothing, and follows once it is over.
+      if (fullOwed) void syncChanged();
+      return;
+    }
+    unfollow();
+    follow(followedTo, { syncIfExpired: true });
+  };
+  let comingBackTimer: ReturnType<typeof setTimeout> | undefined;
+  const cameBack = () => {
+    clearTimeout(comingBackTimer);
+    comingBackTimer = setTimeout(followAnew, COMING_BACK);
   };
 
   /** The server cannot be reached: tried again later. */
@@ -740,6 +802,8 @@ export const localCopyAdapter = (
         .map((file) => file.path)
         .filter((path) => !before.has(path) && !sent.has(path));
       tell([...changedHere(report), ...changedOutside(report, sent), ...newlyUnsynced]);
+      // Synced up to there, a move too, which pushed again would sync in full.
+      followedTo = report.cursor;
       follow(report.cursor);
       unsynced = report.unsynced;
       const failed = unsynced.some((file) => file.reason._tag === "ServerFailed");
@@ -804,7 +868,7 @@ export const localCopyAdapter = (
 
   events?.addEventListener("online", () => void sync());
 
-  /** Finds what another program changes in the folder. */
+  /** Finds what another program changes in the folder, and hears the person come back. */
   const looks: FolderLooks = folderLooks({
     sharedName,
     lookEvery,
@@ -817,6 +881,7 @@ export const localCopyAdapter = (
     mayLook: () => !stopped && running === undefined,
     aboutToSend: () => new Set(changedTimer === undefined ? [] : [...dirty.keys()].map(nfc)),
     changed: () => void sync(),
+    cameBack,
   });
 
   /** Notes `path` as changed in Kushi, and syncs soon. */
@@ -1263,8 +1328,7 @@ export const localCopyAdapter = (
       again = false;
       clearTimeout(timer);
       clearChangedTimer();
-      following?.();
-      following = undefined;
+      unfollow();
       await running;
       // Under the lock, so a look or a report going on ends before
       // `.kushi/local/` is deleted, and cannot write it back after.
@@ -1333,8 +1397,7 @@ export const localCopyAdapter = (
         return () => {
           watchers.delete(onChange);
           if (watchers.size > 0) return;
-          following?.();
-          following = undefined;
+          unfollow();
           looks.stop();
         };
       },
