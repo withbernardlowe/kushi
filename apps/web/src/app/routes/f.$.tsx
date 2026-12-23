@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useFolderAddress } from "../shell/addresses.ts";
 import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { FolderGone } from "../vault/folder-page.tsx";
+import { useMoves } from "../vault/moves.ts";
 import { PickANote } from "../vault/pick-a-note.tsx";
 
 /**
@@ -12,7 +13,7 @@ import { PickANote } from "../vault/pick-a-note.tsx";
  */
 const FolderAt = () => {
   const phone = usePhoneLayout();
-  const address = useFolderAddress();
+  const address = useFolderAddress(useMoves());
   if (phone) return null;
   return address?._tag === "Gone" ? <FolderGone /> : <PickANote />;
 };

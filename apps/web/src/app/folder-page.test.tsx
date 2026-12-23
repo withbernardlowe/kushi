@@ -226,6 +226,58 @@ describe("‹ and the system's back", () => {
   });
 });
 
+describe("back to a page whose note or folder was moved meanwhile", () => {
+  const renameTo = async (name: string) => {
+    await choose("改名");
+    await expect.element(nameBox()).toHaveFocus();
+    await userEvent.keyboard(`${name}{Enter}`);
+    await expect.element(title(name)).toBeVisible();
+  };
+
+  test("the note is found in the folder's new name, and so are the pages further back", async () => {
+    const { router } = await open("/n/projects/搬家/打包清單.md");
+    await router.navigate({ to: "/f/$", params: { _splat: "projects/搬家/新家" } });
+    await expect.element(row("平面圖")).toBeVisible();
+    await router.navigate({ to: "/f/$", params: { _splat: "projects/搬家" } });
+    await expect.element(row("打包清單")).toBeVisible();
+    await renameTo("遷居");
+    await renameTo("搬遷");
+    await userEvent.click(up());
+    await expect.element(title("projects")).toBeVisible();
+    await renameTo("專案");
+
+    router.history.back();
+    await expect.element(title("新家")).toBeVisible();
+    await expect.poll(() => addressOf(router)).toBe("/f/專案/搬遷/新家");
+    router.history.back();
+    await expect.element(title("打包清單")).toBeVisible();
+    await expect.poll(() => addressOf(router)).toBe("/n/專案/搬遷/打包清單.md");
+    expect(indexIn(router)).toBe(0);
+  });
+
+  test("the note is found where the folder was moved to", async () => {
+    const { router } = await open("/n/projects/露營/裝備.md");
+    await router.navigate({ to: "/f/$", params: { _splat: "projects/露營" } });
+    await choose("搬移到…");
+    await userEvent.keyboard("閱讀{Enter}");
+    await expect.poll(() => addressOf(router)).toBe("/f/閱讀/露營");
+    router.history.back();
+    await expect.element(title("裝備")).toBeVisible();
+    await expect.poll(() => addressOf(router)).toBe("/n/閱讀/露營/裝備.md");
+  });
+
+  test("a note there now, at an address another one had, is the one that opens", async () => {
+    const { vault, router } = await open("/n/projects/露營/裝備.md");
+    await router.navigate({ to: "/f/$", params: { _splat: "projects/露營" } });
+    await expect.element(row("裝備")).toBeVisible();
+    await renameTo("野營");
+    vault.writeOutside("projects/露營/裝備.md", "另一篇\n");
+    router.history.back();
+    await expect.element(page.getByText("另一篇")).toBeVisible();
+    expect(addressOf(router)).toBe("/n/projects/露營/裝備.md");
+  });
+});
+
 describe("⋯", () => {
   test("has what the file tree's menu of a folder has; at the top of the vault, of the blank space", async () => {
     await open("/f/projects");

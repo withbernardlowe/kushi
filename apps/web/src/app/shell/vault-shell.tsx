@@ -47,6 +47,7 @@ import {
   useConfirmLeavingWhileImporting,
 } from "../vault/import-progress.ts";
 import { MoveEntryDialog } from "../vault/move-dialog.tsx";
+import { useMoves } from "../vault/moves.ts";
 import { useNewNote } from "../vault/new-note.ts";
 import { NoteList } from "../vault/note-list.tsx";
 import { renamingOff, useRemoteStatus } from "../vault/remote-status.ts";
@@ -54,7 +55,7 @@ import { useSaving } from "../vault/saving-context.ts";
 import { loadSidebarView, type SidebarView, storeSidebarView } from "../vault/sidebar-view.ts";
 import { VaultContext } from "../vault/vault-context.ts";
 import { BackIcon, FolderIcon, SearchIcon } from "../icons.tsx";
-import { type FolderMoved, useFileAddress, useFolderAddress } from "./addresses.ts";
+import { useFileAddress, useFolderAddress } from "./addresses.ts";
 import { Breadcrumb, NotePlace } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
@@ -145,9 +146,8 @@ export const VaultShell = (props: {
   useListFocus(listPage, onListPage, note);
   const topBar = useRef<HTMLElement>(null);
   useTopBarLetsGo(topBar);
-  const [folderMoved, setFolderMoved] = useState<FolderMoved | undefined>(undefined);
   /** The folder the address names (`/f/…`), which the phone layout has a page for. */
-  const atFolder = useFolderAddress(folderMoved);
+  const atFolder = useFolderAddress(useMoves());
   const onFolderPage = phone && atFolder !== undefined;
   // Naming a folder on its page is not writing.
   const immersed = typing && !onFolderPage;
@@ -180,11 +180,6 @@ export const VaultShell = (props: {
       : folder === undefined
         ? undefined
         : () => goUpTo(folderOf(folder));
-  /** A file or a folder moved from the file tree or the folder page: what is kept by path follows. */
-  const followEntryMove = (from: NotePath, to: NotePath) => {
-    followMove(from, to);
-    setFolderMoved({ from, to });
-  };
   /** The folder shown, deleted from its page: goes up, unless another page was opened meanwhile. */
   const leaveDeleted = (deleted: NotePath) => {
     const matched = router.matchRoute({ to: "/f/$" });
@@ -451,7 +446,7 @@ export const VaultShell = (props: {
                     ref={fileTree}
                     folders={expandedFolders}
                     reveal={folder}
-                    onMoved={followEntryMove}
+                    onMoved={followMove}
                   />
                 </div>
               ) : (
@@ -487,7 +482,7 @@ export const VaultShell = (props: {
                 onNewNote={newNote}
                 onMoved={(from, to) => {
                   expandedFolders.moved(from, to);
-                  followEntryMove(from, to);
+                  followMove(from, to);
                 }}
                 onDeleted={leaveDeleted}
               />

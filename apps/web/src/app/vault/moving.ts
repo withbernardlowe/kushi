@@ -33,6 +33,7 @@ import {
   moveRewritingLinks,
   type Rewritten,
 } from "./link-rewriting.ts";
+import { useMoves } from "./moves.ts";
 import { useRecentNotes } from "./recent-notes.ts";
 import { useSaving } from "./saving-context.ts";
 import { useCapabilities, useVault } from "./vault-context.ts";
@@ -173,7 +174,8 @@ export type NotMovedSaid = "said" | "showNotice";
  * (ADR 0009), all of a folder's moves at once, the progress and how many
  * notes changed shown in a notice, along with the notes whose links could
  * not be written; an open note moved goes on at its new path (address,
- * breadcrumb and saving); `onMoved` is called; and the vault is listed
+ * breadcrumb and saving), and pages further back in the history find what
+ * moved (`Moves`); `onMoved` is called; and the vault is listed
  * again, so the tree, link suggestions and embeds have the new names. A
  * move that fails says why in a notice and rewrites no link; a folder's
  * move that stops partway says which file stayed, and rewrites the links
@@ -193,6 +195,7 @@ export const useMoveEntry = (): ((
   const { autosaves, openNotes } = useSaving();
   const listing = useVaultListing();
   const recentNotes = useRecentNotes();
+  const moves = useMoves();
   const notices = useNotices();
   const router = useRouter();
   const { _splat: raw } = useParams({ strict: false });
@@ -200,7 +203,8 @@ export const useMoveEntry = (): ((
   return async (from, to, onMoved, onNotMoved) => {
     await autosaves.flush();
     const folder = folderAt(listing.tree() ?? [], from);
-    const { moves, move } = folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
+    const { moves: paths, move } =
+      folder === undefined ? fileMoveOf(from, to) : folderMoveOf(folder, to);
     // Listed before a file can be picked to move; with no listing, no link is rewritten.
     const files = listing.files() ?? vaultFilesOf([]);
     const result =
@@ -208,7 +212,7 @@ export const useMoveEntry = (): ((
         ? await moveRewritingLinks({
             vault,
             files,
-            moves,
+            moves: paths,
             move: () => move(vault),
             editorAt: openNotes.get,
             onProgress: (progress) => {
@@ -221,7 +225,7 @@ export const useMoveEntry = (): ((
           })
         : await moveOnServerRewritingLinks({
             files,
-            moves,
+            moves: paths,
             renameWithLinks: (beforeMove) => renameWithLinks(from, to, beforeMove),
             editorAt: openNotes.get,
           });
@@ -229,6 +233,7 @@ export const useMoveEntry = (): ((
       case "Ok": {
         const { moved, stopped } = result.value;
         recentNotes.moved(moved);
+        moves.add(stopped === undefined ? [[from, to]] : moved);
         showRewritten(notices, result.value, (path) => {
           void router.navigate({ to: "/n/$", params: { _splat: path } });
         });

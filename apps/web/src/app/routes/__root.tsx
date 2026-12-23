@@ -32,6 +32,7 @@ import {
   type NotePreviews,
   NotePreviewsContext,
 } from "../vault/note-previews.ts";
+import { createMoves, type Moves, MovesContext } from "../vault/moves.ts";
 import { createOpenNotes, type OpenNotes } from "../vault/open-notes.ts";
 import {
   createRecentNotes,
@@ -67,6 +68,7 @@ type OpenVault = {
   readonly comingBack: ComingBack;
   readonly openNotes: OpenNotes;
   readonly recentNotes: RecentNotesStore;
+  readonly moves: Moves;
   /** 離線存取 chosen in the vault list, applied once the vault is open. */
   readonly applying?: OfflineAccess;
 };
@@ -103,6 +105,7 @@ const openVault = (
     comingBack: createComingBack(),
     openNotes: createOpenNotes(),
     recentNotes: createRecentNotes(vault.name),
+    moves: createMoves(),
   };
 };
 
@@ -354,15 +357,17 @@ const Workspace = () => {
               <NotePreviewsContext value={state.previews}>
                 <ComingBackContext value={state.comingBack}>
                   <RecentNotesContext value={state.recentNotes}>
-                    <CapabilitiesContext value={state.capabilities}>
-                      <VaultShell
-                        key={generation}
-                        vault={state.vault}
-                        onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
-                        onSwitchVault={() => void switchVault()}
-                        {...(state.applying === undefined ? {} : { applying: state.applying })}
-                      />
-                    </CapabilitiesContext>
+                    <MovesContext value={state.moves}>
+                      <CapabilitiesContext value={state.capabilities}>
+                        <VaultShell
+                          key={generation}
+                          vault={state.vault}
+                          onSwitch={(adapter) => void switchTo(adapter.vault, adapter.capabilities)}
+                          onSwitchVault={() => void switchVault()}
+                          {...(state.applying === undefined ? {} : { applying: state.applying })}
+                        />
+                      </CapabilitiesContext>
+                    </MovesContext>
                   </RecentNotesContext>
                 </ComingBackContext>
               </NotePreviewsContext>

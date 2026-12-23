@@ -43,12 +43,14 @@ import { type Notices, useNotices } from "../notice/notices.ts";
 import { type ComingBackCheck, useComingBack } from "../vault/coming-back.ts";
 import type { OpenNote, OpenNotes, Unwritten } from "../vault/open-notes.ts";
 import { NoteName, type NoteNameHandle } from "../vault/note-name.tsx";
+import { type Moves, useMoves } from "../vault/moves.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
+import { inPhoneLayout } from "../shell/phone-layout.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { typingArea } from "../shell/typing-area.ts";
 import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
@@ -569,14 +571,23 @@ const noteToOpen = (raw: string): Result<NotePath, InvalidNotePath | NotANote> =
 
 /**
  * Reads the note the address names, once the notes being left are written,
- * so it reads what was just typed in them.
+ * so it reads what was just typed in them. In the phone layout, where
+ * folders are moved from pages of their own and back leads to the notes
+ * before them, a note no longer there that Kushi moved is read where it is
+ * now (`moved`); a computer says it is not there.
  */
-const openNote = (vault: Vault, autosaves: AutosaveGroup, raw: string) =>
+const openNote = (vault: Vault, autosaves: AutosaveGroup, moves: Moves, raw: string) =>
   gen(async function* () {
     const path = yield* noteToOpen(raw);
     await autosaves.flush();
-    const file = yield* await vault.readNote(path);
-    return { path, file };
+    const read = await vault.readNote(path);
+    if (read._tag === "Err" && read.error._tag === "FileNotFound" && inPhoneLayout()) {
+      for (const place of moves.placesOf(path)) {
+        const there = await vault.readNote(place);
+        if (there._tag === "Ok") return { path: place, file: there.value, moved: true };
+      }
+    }
+    return { path, file: yield* read, moved: false };
   });
 
 type Loaded =
@@ -620,6 +631,8 @@ const NotePage = () => {
   const vault = useVault();
   const { autosaves } = useSaving();
   const recentNotes = useRecentNotes();
+  const moves = useMoves();
+  const router = useRouter();
   const remote = useRemoteStatus(vault);
   const { _splat: raw = "" } = Route.useParams();
   const [loaded, setLoaded] = useState<{ readonly raw: string; readonly state: Loaded }>({
@@ -629,8 +642,17 @@ const NotePage = () => {
 
   useEffect(() => {
     let live = true;
-    void openNote(vault, autosaves, raw).then((read) => {
+    void openNote(vault, autosaves, moves, raw).then((read) => {
       if (!live) return;
+      if (read._tag === "Ok" && read.value.moved) {
+        // Its own address opens it.
+        void router.navigate({
+          to: "/n/$",
+          params: { _splat: read.value.path },
+          replace: true,
+        });
+        return;
+      }
       const state = match(read, {
         Ok: ({ value }): Loaded => ({ _tag: "Opened", ...value }),
         Err: ({ error }): Loaded =>
@@ -649,7 +671,7 @@ const NotePage = () => {
     return () => {
       live = false;
     };
-  }, [vault, autosaves, recentNotes, raw]);
+  }, [vault, autosaves, moves, router, recentNotes, raw]);
 
   // Until this path is read, show nothing rather than the previous note.
   const state = loaded.raw === raw ? loaded.state : { _tag: "Loading" as const };
