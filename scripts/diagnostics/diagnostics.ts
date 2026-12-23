@@ -1,11 +1,13 @@
 // `pnpm diagnostics`: looks up the Diagnostic Log (診斷紀錄, ADR 0019) of the
-// last seven days in Workers Logs, and prints it in order. It only reads. How
-// to use and set it up: docs/agents/diagnostics.md.
+// last seven days in Workers Logs, or in a diagnostic file (診斷檔), and prints
+// it in order. It only reads. How to use and set it up:
+// docs/agents/diagnostics.md.
 import { parseArgs } from "node:util";
 import {
   type MarkerCode,
   parseMarkerCode,
 } from "../../packages/core/src/sync/diagnostics/marker-code.ts";
+import { diagnosticFile } from "./diagnostic-file.ts";
 import type { EventSource, TimeRange } from "./event-source.ts";
 import { printed } from "./print.ts";
 import { type DiagnosticsFetch, DOCUMENT, Problem } from "./problem.ts";
@@ -26,11 +28,14 @@ export type { DiagnosticsFetch } from "./problem.ts";
 
 const USAGE = `Usage: pnpm diagnostics [--from <time>] [--to <time>] [--device <id>] [--kind <kind>] [--json] [--app <origin>]
        pnpm diagnostics <code> [--json] [--app <origin>]
+       pnpm diagnostics --file <path> [<code> or the options above]
   <code>        What 標記問題… gave (K7M-3QX): what its device and the server did from 15
                 minutes before the marker to 5 minutes after.
   --from, --to  How long ago (30m, 2h, 3d) or a time with its zone (2026-12-20T21:00+08:00).
                 From an hour ago until now when left out.
   --device      A device's ID, or how it begins; with what the server did for it.
+  --file        A diagnostic file, which 標記問題… gives in local mode: read in place of the
+                server's log, without a token; all of it when no time is given.
   --kind        A kind of event (ServerRequest) or what a request asked for (files, search).
   --json        The events as they were logged, one on each line.
   --app         The deployed app whose source maps to read stacks with.
@@ -40,6 +45,8 @@ export type DiagnosticsDeps = {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly fetch: DiagnosticsFetch;
   readonly now: () => number;
+  /** The text of the file at `path`, as the person typed it; rejects when it cannot be read. */
+  readonly readFile: (path: string) => Promise<string>;
   /** The origin of the deployed app, unless --app names another. */
   readonly app: string;
   readonly stdout: (text: string) => void;
@@ -75,6 +82,20 @@ const parseRange = (from: string, to: string | undefined, now: number): TimeRang
   return range;
 };
 
+/** The range in a file: all of it unless told, as a device's clock may be ahead and a file old. */
+const parseFileRange = (
+  from: string | undefined,
+  to: string | undefined,
+  now: number,
+): TimeRange => {
+  const range = {
+    from: from === undefined ? -Infinity : parseTime("--from", from, now),
+    to: to === undefined ? Infinity : parseTime("--to", to, now),
+  };
+  if (range.from >= range.to) throw new Problem("--from has to be before --to.", 2);
+  return range;
+};
+
 const parseApp = (text: string): string => {
   const url = URL.canParse(text) ? new URL(text) : undefined;
   if (url === undefined || !/^https?:$/.test(url.protocol)) {
@@ -86,6 +107,8 @@ const parseApp = (text: string): string => {
 type Asked = {
   /** Which events: those around a problem marker, or those a selection takes. */
   readonly of: MarkerCode | Selection;
+  /** The path of the diagnostic file to look in; undefined for the server's log. */
+  readonly file: string | undefined;
   readonly json: boolean;
   readonly app: string;
 };
@@ -123,6 +146,7 @@ const parseCommand = (args: readonly string[], deps: DiagnosticsDeps, now: numbe
         to: { type: "string" },
         device: { type: "string" },
         kind: { type: "string" },
+        file: { type: "string" },
         json: { type: "boolean", default: false },
         app: { type: "string", default: deps.app },
       },
@@ -132,10 +156,14 @@ const parseCommand = (args: readonly string[], deps: DiagnosticsDeps, now: numbe
   }
   return {
     of: parseCode(positionals, values) ?? {
-      range: parseRange(values.from ?? "1h", values.to, now),
+      range:
+        values.file === undefined
+          ? parseRange(values.from ?? "1h", values.to, now)
+          : parseFileRange(values.from, values.to, now),
       device: values.device,
       kind: values.kind,
     },
+    file: values.file,
     json: values.json,
     app: parseApp(values.app),
   };
@@ -162,10 +190,15 @@ type Looked = {
   readonly none: string;
 };
 
+const notSent = (code: MarkerCode): string =>
+  `No marker ${code} was found. It may not have been sent yet: a device that is offline sends it once it is online again, and Workers Logs takes up to a minute to show it. Or it is more than 7 days old. Check the code too.\n`;
+
 const lookForMarker = async (
   code: MarkerCode,
   source: EventSource,
   now: number,
+  /** What to say when it is not there. */
+  missing: (code: MarkerCode) => string,
 ): Promise<Looked> => {
   let notices: readonly string[] = [];
   for (const back of LOOK_BACK) {
@@ -190,7 +223,7 @@ const lookForMarker = async (
   return {
     groups: [],
     notices,
-    none: `No marker ${code} was found. It may not have been sent yet: a device that is offline sends it once it is online again, and Workers Logs takes up to a minute to show it. Or it is more than 7 days old. Check the code too.\n`,
+    none: missing(code),
   };
 };
 
@@ -203,11 +236,21 @@ const lookFor = async (selection: Selection, source: EventSource): Promise<Looke
 
 const look = async (args: readonly string[], deps: DiagnosticsDeps): Promise<void> => {
   const now = deps.now();
-  const { of, json, app } = parseCommand(args, deps, now);
-  const source = workersLogs(workersLogsSettings(deps.env), deps.fetch, now);
+  const { of, file, json, app } = parseCommand(args, deps, now);
+  const source =
+    file === undefined
+      ? workersLogs(workersLogsSettings(deps.env), deps.fetch, now)
+      : await diagnosticFile(file, deps.readFile);
+  const missing =
+    file === undefined
+      ? notSent
+      : (code: MarkerCode) =>
+          `No marker ${code} is in this file. Its name has the code of its own.\n`;
 
   const { groups, notices, none } =
-    typeof of === "string" ? await lookForMarker(of, source, now) : await lookFor(of, source);
+    typeof of === "string"
+      ? await lookForMarker(of, source, now, missing)
+      : await lookFor(of, source);
   // Not among the events, so --json stays one event on each line.
   for (const notice of notices) deps.stderr(`${notice}\n`);
   if (json) {

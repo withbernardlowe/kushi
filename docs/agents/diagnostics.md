@@ -10,8 +10,8 @@ Kushi 為了查問題記下的事件叫**診斷紀錄**（Diagnostic Log，設�
 
 這些情況查不到：
 
-- 本機模式：事件不送到伺服器。
-- 裝置還沒送出：離線時留在裝置上，連上之後才送。
+- 本機模式：事件不送到伺服器。請使用者執行「標記問題…」下載**診斷檔**，再用 `--file` 讀，見下面。
+- 裝置還沒送出：離線時留在裝置上，連上之後才送。CLI 要等下一次 `kushi sync`。
 - 剛發生的事：Workers Logs 通常要 15 到 60 秒才查得到，等一下再查。
 - 伺服器沒接住的例外：它在 Workers Logs 裡，但不是診斷紀錄的事件，這個指令不列出來。看到 `status=500` 的 `ServerRequest` 時，請擁有者到 Cloudflare 的 Observability 分頁看同一個時間的錯誤。
 
@@ -24,12 +24,14 @@ pnpm diagnostics --from 3h --to 1h                 # 三小時前到一小時前
 pnpm diagnostics --from 2026-12-20T21:00+08:00     # 從那時到現在
 pnpm diagnostics --from 1d --device 3f2a91c0       # 一台裝置，和伺服器替它做的事
 pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
+pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡，標記的前後
 ```
 
 - 編號：列出標記的那台裝置，和伺服器在同一個筆記庫（或沒記是哪個筆記庫）的事件，不列別台裝置的。標記本身是 `ProblemMarker`，`words` 是使用者寫的話，沒寫就沒有。大小寫和中間的 `-` 都不拘，不能和 `--from`、`--to`、`--device`、`--kind` 一起用。找不到時，可能是裝置還沒送出，或已經超過 7 天。
 - `--from`、`--to`：多久以前（`30m`、`2h`、`3d`），或帶時區的時間。使用者說的時間通常是他當地的時間，換算時區由你來，指令不猜。
 - `--device`：裝置代號，或它的開頭。伺服器的事件不帶裝置，所以只列出和那台裝置同一次操作的。
 - `--kind`：事件種類（`ServerRequest`），或請求要做的事（`route`，例如 `files`、`search`）。種類列在 `packages/core/src/sync/diagnostics/kinds/`。
+- `--file`：讀一個診斷檔（本機模式的「標記問題…」下載的，一行一筆 JSON），不查伺服器，不需要 token。編號寫在檔名裡，加上它就只看標記的前後；其他選項也能一起用，沒給時間就列出整個檔案。檔案是那個瀏覽器當時留著的本機模式事件，最多 7 天，所有本機筆記庫的都在裡面，不分是哪一個。檔案裡沒有檔名和內容，但有使用者寫的那句話，不要 commit。
 - 一次操作裡只要有一筆在時間範圍內、有一筆是那台裝置、有一筆是那個種類，就整個列出來。
 - 什麼都沒找到時，它會說這段時間裡有哪些種類和裝置。
 - `--json`：一行一筆，給出 log 裡原本的事件，欄位最完整，ID 也不縮短。要統計或篩選就用它接 `jq`。
@@ -68,7 +70,7 @@ pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 
 ### 同步
 
-本機副本的同步，種類和欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/sync.ts`：
+本機副本和 `kushi sync` 的同步，種類和欄位的意思寫在 `packages/core/src/sync/diagnostics/kinds/sync.ts`：
 
 - `Sync`：一次同步結束。`scope` 是完整同步（`full`）、只送 Kushi 改的檔案（`files`）或只收伺服器推來的（`received`）；`triggers` 是觸發原因，可能不只一個；`steps` 是每一步的耗時，其中 `lock` 是等別的同步或別的分頁。`pausedMs` 是電腦睡著或分頁被瀏覽器暫停的時間，算在 `durationMs` 裡。
 - `SyncStarted`：同步開始。有它、卻沒有同一個操作 ID 的 `Sync`，表示那次同步沒有結束（關掉分頁，或還在跑）。它在完整同步發現有事要做，或任何同步超過 1 秒時才記，`agoMs` 是那時已經開始多久。
@@ -77,6 +79,7 @@ pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
 - `IdleSyncs`：沒有任何變更的連續同步併成一筆，每種 `scope` 各自併，最多併 10 分鐘。這些同步沒有自己的 `Sync`。
 - `SyncFile`：個別檔案失敗、超過 5 秒，或剛開始被留著不同步（`action=leave`）。其他檔案只在 `Sync` 的總數裡。同步中讀寫檔案的 `ClientRequest` 也只在失敗或超過 5 秒時才有，伺服器的 `ServerRequest` 則每個請求都有。
 - `FolderLook`：定期檢查目錄，只在發現變更或超過 1 秒時才記。
+- `source=cli` 是 `kushi sync`：只有完整同步，也不等鎖，所以沒有 `files`、`received` 和 `lock`。它的裝置代號是那台電腦的 CLI 自己的，和同一台電腦上的瀏覽器不同。指令被強制結束（例如 `SIGTERM`）時，還沒寫進磁碟的最後一秒，以及還在合併的 `IdleSyncs` 會不見。
 
 ### 代號是哪個檔案
 

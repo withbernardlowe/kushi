@@ -8,6 +8,7 @@ import {
   createExceptionLog,
   createOutbox,
   createRecorder,
+  type DiagnosticEvent,
   type DiagnosticId,
   diagnosticId,
   type EventOrigin,
@@ -23,12 +24,14 @@ import {
   type Recorder,
   recordingFetch,
   type SendOutcome,
+  sentEvent,
   stackFrame,
   type VaultPlace,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import { SLOW_FILE_MS } from "@kushi/core/sync/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { type DiagnosticStore, indexedDbDiagnosticStore } from "./diagnostic-store.ts";
+import type { TextFile } from "./download-file.ts";
 
 /** The app's Diagnostic Log. None of it fails or throws, and nothing waits for it. */
 export type Diagnostics = {
@@ -76,6 +79,14 @@ export type Diagnostics = {
    * was recorded before go right after, or once the server can be reached.
    */
   readonly mark: (words: string) => MarkerCode;
+  /**
+   * Marks a problem in local mode, which has no server to send to: gives the
+   * diagnostic file (診斷檔) for the person to hand on, named after the
+   * marker's code. It holds the events that stay on this device and the
+   * marker, as they would be sent, one on each line as JSON. Nothing is sent;
+   * what waits for a server is about another vault, and is not in it.
+   */
+  readonly markInFile: (words: string) => Promise<TextFile>;
   /** Sends what is recorded so far now, where it may go. */
   readonly send: () => Promise<SendOutcome>;
   /** Listens to the window for exceptions and for when to send; gives what ends it. */
@@ -85,6 +96,19 @@ export type Diagnostics = {
 const newMarkerCode = (): MarkerCode =>
   markerCodeOf(crypto.getRandomValues(new Uint8Array(MARKER_CODE_BYTES))) ??
   panic("Random bytes make a code.");
+
+/** The most events IndexedDB can be asked for: all there are, which `BUFFER_BYTES` limits. */
+const ALL = 2 ** 32 - 1;
+
+const diagnosticFile = (
+  code: MarkerCode,
+  events: readonly DiagnosticEvent[],
+  key: PathKey | undefined,
+): TextFile => ({
+  name: `kushi-diagnostics-${code}.jsonl`,
+  type: "application/x-ndjson",
+  text: events.map((event) => `${JSON.stringify(sentEvent(event, key))}\n`).join(""),
+});
 
 /** Records nothing and sends nothing: what the app uses when it was given none. */
 export const noDiagnostics: Diagnostics = {
@@ -96,6 +120,7 @@ export const noDiagnostics: Diagnostics = {
   pathKey: async () => undefined,
   caught: () => undefined,
   mark: () => newMarkerCode(),
+  markInFile: async () => diagnosticFile(newMarkerCode(), [], undefined),
   send: async () => "idle",
   start: () => () => undefined,
 };
@@ -178,7 +203,10 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     },
   });
 
-  const recording = (place: VaultPlace | undefined): Recorder =>
+  const recording = (
+    place: VaultPlace | undefined,
+    write = (event: DiagnosticEvent) => outbox.keep(event, place),
+  ): Recorder =>
     createRecorder({
       clock: { now, elapsed: () => performance.now() },
       newId,
@@ -190,7 +218,7 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
         online: navigator.onLine,
         visible: document.visibilityState === "visible",
       }),
-      write: (event) => outbox.keep(event, place),
+      write,
     });
 
   /** Records about the vault open now. */
@@ -233,9 +261,12 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     };
   };
 
+  const pathKey = (place: VaultPlace): Promise<PathKey | undefined> =>
+    place.server === undefined ? store.keepKey(place, newPathKey()) : store.readKey(place);
+
   return {
     recorder,
-    recorderFor: recording,
+    recorderFor: (place) => recording(place),
     fetch: (fetch, { place, operation, inSync = false } = {}) =>
       recordingFetch(fetch, {
         recorder: place === undefined ? recorder : recording(place),
@@ -252,8 +283,7 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     signedInWith: (tokens) => {
       accessToken = tokens;
     },
-    pathKey: (place) =>
-      place.server === undefined ? store.keepKey(place, newPathKey()) : store.readKey(place),
+    pathKey,
     caught: (error, from) => exceptions.caught(error, from),
     mark: (words) => {
       const code = newMarkerCode();
@@ -262,6 +292,21 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
       recorder.record({ _tag: "ProblemMarker", code, words: personsWords(words) });
       void outbox.send();
       return code;
+    },
+    markInFile: async (words) => {
+      const code = newMarkerCode();
+      exceptions.flush();
+      const here: VaultPlace = {};
+      const marker: DiagnosticEvent[] = [];
+      recording(here, (event) => {
+        marker.push(event);
+        outbox.keep(event, here);
+      }).record({ _tag: "ProblemMarker", code, words: personsWords(words) });
+      await outbox.flush();
+      const kept = await store.events.read(here.server, ALL);
+      // Not relied on to be kept: the browser may refuse storage.
+      const others = kept.filter(({ id }) => !marker.some((event) => event.id === id));
+      return diagnosticFile(code, [...others, ...marker], await pathKey(here));
     },
     send: outbox.send,
     start,
