@@ -11,6 +11,7 @@ import {
   ServerFailed,
   ServerUnreachable,
   type ServerVault,
+  TooLarge,
   Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import type { ReportEvent } from "@kushi/core/sync/protocol.ts";
@@ -1969,6 +1970,37 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       expect(await onServer(memory, "a.md")).toEqual(ok("這裡再改"));
       expect(await filesOn(memory)).toEqual(["a.md"]);
     });
+  });
+
+  test("a file left unsynced (沒同步的檔案) that another tab then syncs is no longer listed here", async () => {
+    const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲" });
+    const limited: ServerVault = {
+      ...server,
+      create: async (path, content, ...rest) =>
+        content.byteLength > 10
+          ? err(new TooLarge(path, 10))
+          : server.create(path, content, ...rest),
+    };
+    const folder = await newFolder();
+    await writeFile(folder, "b.md", "超過上限的一篇筆記");
+    const tab = await openTab(folder, limited);
+    const other = await openTab(folder, limited);
+    const listed = ({ vault }: Tab) => vault.remote.unsynced?.().map(({ path }) => path);
+    expect([listed(tab), listed(other)]).toEqual([["b.md"], ["b.md"]]);
+    const before = fullSyncs();
+    let shown = listed(other);
+    other.vault.remote.subscribe(() => {
+      shown = listed(other);
+    });
+
+    await writeFile(folder, "b.md", "短");
+    tab.look();
+
+    await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("短"));
+    await expect.poll(() => shown).toEqual([]);
+    await idle(folder, tab, other);
+    expect(listed(tab)).toEqual([]);
+    expect(fullSyncs() - before).toBe(1);
   });
 
   describe("a large batch, synced in full to tell how far it has gone", () => {

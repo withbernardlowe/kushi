@@ -445,6 +445,15 @@ export const localCopyAdapter = (
     }
   })();
 
+  /** Takes off the files left unsynced those `kept` tells another tab, or the CLI, has dealt with since. */
+  const dropResolved = ({ reports }: LocalSyncState) => {
+    const left = new Set(reports.reported.map((file) => file.path));
+    const still = unsynced.filter((file) => left.has(file.path));
+    if (still.length === unsynced.length) return;
+    unsynced = still;
+    notify();
+  };
+
   /**
    * Takes in what another tab, or the CLI, synced since this one last knew,
    * from the sync state the folder has now: shown here, and not taken for a
@@ -453,6 +462,7 @@ export const localCopyAdapter = (
   const catchUp = async (kept: LocalSyncState): Promise<void> => {
     // Never synced, or stopped elsewhere (停止同步): nothing was taken in.
     if (kept.cursor === undefined) return;
+    dropResolved(kept);
     const paths = syncedBetween(lastSync.base, kept.base);
     if (paths.length === 0) return;
     lastSync = { ...kept, hashes: await readHashCache(folder) };
