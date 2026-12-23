@@ -10,14 +10,13 @@ import {
   taskStorePath,
   writeTasksFile,
 } from "../core/tasks/index.ts";
-import { notePath } from "../core/vault/vault-contract.ts";
 import { panic } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import type { LocalFolder } from "./local-folder.ts";
 import type { ServerVault } from "./protocol.ts";
 import { unwrap } from "./single-file-testing.ts";
 
-export const TASKS = notePath(taskStorePath);
+export const TASKS = taskStorePath;
 
 /** An edit of a tasks file: a task added (`title` and no such task yet), or one changed. */
 export type TasksEdit = {
@@ -28,11 +27,12 @@ export type TasksEdit = {
   readonly minute: number;
 };
 
-const parsed = (text: string): TasksFile => unwrap(parseTasksFile(text));
+/** The tasks file `text` is. */
+export const readTasks = (text: string): TasksFile => unwrap(parseTasksFile(text));
 
 /** `text` (undefined: no file yet) once edited; what it adds is one change. */
 export const edited = (text: string | undefined, edit: TasksEdit): string => {
-  const file = text === undefined ? emptyTasksFile : parsed(text);
+  const file = text === undefined ? emptyTasksFile : readTasks(text);
   const stamp = {
     at: new Date(Date.UTC(2026, 11, 23, 9, edit.minute)),
     changeId: edit.changeId,
@@ -53,13 +53,13 @@ export const edited = (text: string | undefined, edit: TasksEdit): string => {
 export const tasksIn = (text: string | undefined): readonly string[] =>
   text === undefined
     ? []
-    : parsed(text).tasks.map(({ title, day }) => (day === null ? title : `${title} ${day}`));
+    : readTasks(text).tasks.map(({ title, day }) => (day === null ? title : `${title} ${day}`));
 
 /** The ID of every change in `text`, sorted. */
 export const changesIn = (text: string | undefined): readonly string[] =>
   text === undefined
     ? []
-    : parsed(text)
+    : readTasks(text)
         .tasks.flatMap(({ changes }) => changes.map(({ id }) => id))
         .toSorted();
 

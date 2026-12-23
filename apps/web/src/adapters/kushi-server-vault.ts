@@ -82,7 +82,6 @@ import {
   type ListEntry,
   type RequestError,
   serverCapabilities,
-  ServerFailed,
   type ServerVault,
   type ServerVersion,
   exceededLimit,
@@ -357,6 +356,11 @@ const BATCH = 200;
 
 /** How often in a row a file is merged again because it changed on the server meanwhile. */
 const MERGE_ATTEMPTS = 5;
+
+/** Other devices changed a file that is merged each time it was sent (`MERGE_ATTEMPTS`): it waits, to be tried again. */
+class MergeGivenUp {
+  readonly _tag = "MergeGivenUp";
+}
 
 /** Whether `error` says the server could not be reached, rather than refused. */
 const isRequestError = (error: { readonly _tag: string }): error is RequestError =>
@@ -829,7 +833,7 @@ export const kushiServerAdapter = (
       }
     | {
         readonly _tag: "stop";
-        readonly why: RequestError | TooLarge | FileNotFound;
+        readonly why: RequestError | TooLarge | FileNotFound | MergeGivenUp;
         readonly tooLarge?: number;
       };
   const sent: Sent = { _tag: "sent" };
@@ -1011,7 +1015,7 @@ export const kushiServerAdapter = (
     }
     // Other devices got there first each time: it waits, for a while.
     setTimeout(() => void sendPending(), retryEvery);
-    return stopOn(new ServerFailed(409));
+    return { _tag: "stop", why: new MergeGivenUp() };
   };
 
   /**

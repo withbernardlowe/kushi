@@ -2,54 +2,37 @@
 // and another at once: what the pending list (待送清單) sends is merged, and
 // nothing anyone changed is lost.
 import { describe, expect, test, vi } from "vitest";
-import {
-  addTask,
-  changeTask,
-  emptyTasksFile,
-  parseTasksFile,
-  type TaskEdit,
-  type TasksFile,
-  taskStorePath,
-  writeTasksFile,
-} from "@kushi/core/core/tasks/index.ts";
+import type { TaskEdit } from "@kushi/core/core/tasks/index.ts";
 import type { FileVersion } from "@kushi/core/core/vault/index.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { createMemoryRecorder } from "@kushi/core/sync/diagnostics/index.ts";
 import {
   createMemoryServerVault,
   ServerUnreachable,
   type ServerVault,
   VersionConflict,
 } from "@kushi/core/sync/index.ts";
+import { edited, readTasks, TASKS, tasksIn } from "@kushi/core/sync/tasks-file-testing.ts";
 import { kushiServerAdapter } from "./kushi-server-vault.ts";
 import { memoryCache } from "./local-cache.ts";
 
-const TASKS = notePath(taskStorePath);
 const COPY = ".kushi/tasks（Kushi 衝突 12-23 09.05）.json";
 
-const read = (text: string): TasksFile => {
-  const parsed = parseTasksFile(text);
-  return parsed._tag === "Ok" ? parsed.value : panic("not a tasks file", parsed.error);
-};
-
 let made = 0;
-const stamp = (at: string) => {
+/** What an edit of the task `id`, at `at` (UTC), has besides what it sets. */
+const editOf = (id: string, at: string) => {
+  const [hour = 0, minute = 0] = at.split(":").map(Number);
   made += 1;
-  return { at: new Date(`2026-12-23T${at}:00.000Z`), changeId: `c-${made}` };
+  return { task: id, changeId: `c-${made}`, minute: (hour - 9) * 60 + minute };
 };
 
 /** `text`, a tasks file's, with a task added, whose ID is its title. */
 const adding = (text: string | undefined, title: string, at = "09:00"): string =>
-  writeTasksFile(
-    addTask(
-      text === undefined ? emptyTasksFile : read(text),
-      { id: title, title, day: null },
-      stamp(at),
-    ),
-  );
-const editing = (text: string, id: string, edit: TaskEdit, at: string): string =>
-  writeTasksFile(changeTask(read(text), id, edit, stamp(at)));
+  edited(text, { ...editOf(title, at), set: { title } });
+const editing = (text: string, id: string, set: TaskEdit, at: string): string =>
+  edited(text, { ...editOf(id, at), set });
 
 const HOTEL = adding(undefined, "訂旅館", "08:00");
 
@@ -128,11 +111,13 @@ const openDevice = async (
     report: guarded(memory.report),
   };
   const cache = memoryCache();
+  const recorder = createMemoryRecorder();
   const load = () => {
     const events = new EventTarget();
     const adapter = kushiServerAdapter("筆記", server, {
       cache,
       events,
+      recorder,
       now: () => new Date(2026, 11, 23, 9, 5),
       ...(options.retryEvery === undefined ? {} : { retryEvery: options.retryEvery }),
     });
@@ -206,6 +191,7 @@ const openDevice = async (
     ...device,
     state,
     cache,
+    recorder,
     load,
     memory,
     readHere,
@@ -218,10 +204,7 @@ const openDevice = async (
   };
 };
 
-const titles = (text: string) =>
-  read(text)
-    .tasks.map(({ title }) => title)
-    .toSorted();
+const titles = (text: string) => tasksIn(text).toSorted();
 
 describe("the tasks file changed here offline and on another device", () => {
   test("has what both added, here too, with no conflict copy", async () => {
@@ -246,15 +229,15 @@ describe("the tasks file changed here offline and on another device", () => {
     const device = await openDevice(HOTEL);
     const { text, version } = await device.readHere();
     device.goOffline();
-    const edited = editing(text, "訂旅館", { day: "2026-12-28" }, "10:00");
-    await device.writeHere(editing(edited, "訂旅館", { title: "較早的" }, "11:00"), version);
+    const moved = editing(text, "訂旅館", { day: "2026-12-28" }, "10:00");
+    await device.writeHere(editing(moved, "訂旅館", { title: "較早的" }, "11:00"), version);
     await device.writeThere((now) =>
       editing(now ?? "", "訂旅館", { status: "done", title: "較晚的" }, "12:00"),
     );
     device.comeBack();
     await device.allSent();
 
-    const [task] = read(await device.textThere()).tasks;
+    const [task] = readTasks(await device.textThere()).tasks;
     expect(task).toMatchObject({ day: "2026-12-28", status: "done", title: "較晚的" });
     expect(task?.changes.map(({ set }) => set.title)).toEqual([
       "訂旅館",
@@ -273,7 +256,7 @@ describe("the tasks file changed here offline and on another device", () => {
     await device.writeThere((now) => editing(now ?? "", "訂旅館", { deleted: true }, "10:00"));
     device.comeBack();
     await device.allSent();
-    expect(read(await device.textThere()).tasks[0]).toMatchObject({
+    expect(readTasks(await device.textThere()).tasks[0]).toMatchObject({
       deleted: true,
       title: "訂民宿",
     });
@@ -367,6 +350,10 @@ describe("the tasks file changed again while it is being merged", () => {
     device.comeBack();
     await vi.waitFor(() => expect(device.state.writes).toBeGreaterThan(1));
     expect(device.vault.remote.pending()).toBe(1);
+    // Not told as the server's failing, which it did not.
+    const [stopped] = device.recorder.events.filter(({ _tag }) => _tag === "PendingSent");
+    expect(stopped).toMatchObject({ outcome: "stopped", error: "MergeGivenUp", waiting: 1 });
+    expect(stopped).not.toHaveProperty("status");
     device.state.alwaysChanged = false;
     await device.allSent();
     expect(titles(await device.textThere())).toEqual(["訂旅館", "買票"].toSorted());
