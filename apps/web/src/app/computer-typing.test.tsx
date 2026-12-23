@@ -64,6 +64,9 @@ test("the page stays where it was scrolled to, until typing goes on", async () =
   for (const away of [0, document.documentElement.scrollHeight]) {
     await userEvent.keyboard("字");
     await expect.poll(caretLine).toEqual(IN_SIGHT);
+    // Firefox scrolls to what was typed by itself too, up to a frame later.
+    await frame();
+    await frame();
     scrollTo(0, away);
     const there = scrollY;
     await frame();
