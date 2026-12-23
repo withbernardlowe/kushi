@@ -1,3 +1,9 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -154,9 +160,14 @@ describe("VersionPanel", () => {
 describe("VersionView", () => {
   test("checks as it opens and on request, and asks before resetting", async () => {
     const { serviceWorker, updater } = setup();
+    // The system's back closes it, so it is in a router.
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routeTree: createRootRoute({ component: () => <VersionView onClose={() => {}} /> }),
+    });
     await render(
       <UpdaterContext value={updater}>
-        <VersionView onClose={() => {}} />
+        <RouterProvider router={router} />
       </UpdaterContext>,
     );
     const dialog = page.getByRole("dialog", { name: "版本" });
