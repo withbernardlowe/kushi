@@ -1,0 +1,27 @@
+/* A phone's keyboard is up (MobileShell in docs/design-system.md;
+   shell/visible-area.ts says when): what is typed is above it, and nothing
+   floats over that. */
+:root[data-keyboard="up"] {
+  /* The keyboard is over the home bar. */
+  --safe-bottom: 0px;
+
+  /* Room to scroll the note's last line up over the keyboard and the notices. */
+  & .app-main {
+    padding-block-end: calc(var(--keyboard-height) + 0.4 * var(--visible-height));
+  }
+
+  /* The editor keeps the caret above them (shell/typing-area.ts), so there
+     has to be room left for it. */
+  & .notice-area {
+    inset-block-end: calc(var(--keyboard-height) + var(--space-2));
+    max-block-size: calc(0.4 * var(--visible-height) - var(--space-2));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Neither is for someone typing; both are back once the keyboard goes. */
+  & .new-note-button,
+  & .update-bar {
+    visibility: hidden;
+  }
+}

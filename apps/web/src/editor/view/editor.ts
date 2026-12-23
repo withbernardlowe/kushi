@@ -34,7 +34,7 @@ import {
   taskBoxOf,
   undo,
 } from "@kushi/core/editor/core/index.ts";
-import { createCaret } from "./caret.ts";
+import { createCaret, type TypingArea } from "./caret.ts";
 import { type Composition, endComposition, startComposition } from "./composition.ts";
 import {
   LINE_CLASS,
@@ -133,6 +133,12 @@ export type EditorOptions = {
    * browser moves the caret as usual.
    */
   readonly onUpFromTop?: () => boolean;
+  /**
+   * The part of the window typing is seen in. The page scrolls to keep the
+   * caret in it as it is typed at or moved, and as the area changes; without
+   * it, the page stays where it is.
+   */
+  readonly typingArea?: TypingArea;
 };
 
 /** Resolves after the next frame and the tasks queued before it, such as a selectionchange. */
@@ -198,7 +204,7 @@ export const mountEditor = (
   container.append(element);
   host.append(container);
   renderNote(element, state.note);
-  const caret = createCaret(container, element);
+  const caret = createCaret(container, element, options.typingArea);
   const images =
     options.images === undefined
       ? { sync: () => {}, destroy: () => {} }
@@ -304,6 +310,8 @@ export const mountEditor = (
     state = edit.state;
     const changed = changesText(target, edit);
     drawChange(edit.change, () => showSelection(changed && typesText(intent)));
+    // A task's box is pressed wherever the caret is.
+    if (intent._tag !== "ToggleTask") caret.follow();
     if (changed) textChanged();
   };
 
@@ -341,6 +349,7 @@ export const mountEditor = (
       if (!caret.reveal()) {
         lineElementsOf(element)[state.selection.focus.line]?.scrollIntoView({ block: "nearest" });
       }
+      caret.follow();
     });
     // Only steps that changed the text are kept, so moving through one always does.
     textChanged();
@@ -445,6 +454,7 @@ export const mountEditor = (
           files: options.linkFiles,
           state: () => state,
           composing: () => composition !== undefined,
+          bottom: () => options.typingArea?.now()?.bottom,
           complete: (linkText) =>
             applyAndRender({ _tag: "CompleteLink", text: linkText }, undefined),
         });
@@ -471,6 +481,7 @@ export const mountEditor = (
       if (composition !== undefined || readDomSelection(element) === undefined) return;
       state = syncedState();
       settleSelection();
+      caret.follow();
       checkAfterInput([]);
     },
     onMarkerPress: (position, extend) => {
@@ -486,13 +497,18 @@ export const mountEditor = (
     onHistory: moveInHistory,
     onSelectionChange: (vertical) => {
       if (composition === undefined) {
+        // Not when the caret is where it was: the editor's own writing of the
+        // selection, or the focus coming back to someone reading elsewhere.
+        const moved = selectionPending();
         state = syncedState();
         // Setting the selection would lose the column ↑ and ↓ come back to.
         if (vertical || pressing) selectionMoved();
         else settleSelection();
+        if (moved && !pressing) caret.follow();
         checkAfterInput([]);
       } else {
         caret.update();
+        caret.follow();
       }
       handled();
     },
@@ -513,6 +529,7 @@ export const mountEditor = (
       // A cancelled composition typed nothing.
       const changed = changesText(before, ended.edit);
       drawChange(ended.redraw, () => showSelection(changed));
+      caret.follow();
       if (changed) textChanged();
       for (const replacementsFor of waiting.splice(0)) replace(replacementsFor);
       handled();

@@ -50,6 +50,7 @@ import { useVault } from "../vault/vault-context.ts";
 import { useRemoteStatus } from "../vault/remote-status.ts";
 import { useHeadingFocus } from "../shell/page-focus.ts";
 import { reasonLabel } from "../shell/sync-state.ts";
+import { typingArea } from "../shell/typing-area.ts";
 import { sizeLabel, type UnsyncedFile } from "@kushi/core/sync/index.ts";
 
 type DevEditorModule = typeof import("../dev-editor.ts");
@@ -253,6 +254,7 @@ const editAndSave = (
     linkFiles,
     images: { files: linkFiles, notePath: path, read: vault.readBytes },
     onUpFromTop: focusNoteName,
+    typingArea,
     ...devEditorOptions,
   };
   // Changes the note was closed with, over the size limit: the editor starts from them and writes them.

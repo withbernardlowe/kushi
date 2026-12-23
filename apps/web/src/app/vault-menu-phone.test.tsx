@@ -65,6 +65,22 @@ describe("the vault menu in the phone layout", () => {
     expect(sheetIsOpen()).toBe(false);
   });
 
+  test("back closes 離線存取…'s dialog, opened from the sheet, and the next one leaves the page", async () => {
+    const { router } = await openMenu();
+    await userEvent.click(item("活動紀錄"));
+    await expect.poll(() => addressOf(router)).toBe("/activity");
+    router.history.push("/");
+    await userEvent.click(vaultName());
+    await userEvent.click(item("離線存取…"));
+    const dialog = page.getByRole("dialog", { name: "在這台裝置上，「日記本」要存多少？" });
+    await expect.element(dialog).toBeVisible();
+    router.history.back();
+    await expect.poll(() => dialog.query()).toBeNull();
+    expect(addressOf(router)).toBe("/");
+    router.history.back();
+    await expect.poll(() => addressOf(router)).toBe("/activity");
+  });
+
   test("活動紀錄 opens the activity log, and back leads from there to the page before", async () => {
     const { router } = await openMenu();
     await userEvent.click(item("活動紀錄"));

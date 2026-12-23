@@ -142,9 +142,19 @@
   --touch-target: 44px;
   --compact-width: 720px;
   --new-note-size: 56px;
+  /* What a phone's notch, rounded corners and home bar take of the window's
+     edges, over which the page goes too (viewport-fit=cover in index.html). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* The top bar with what the notch takes above it. */
+  --bar-height: calc(var(--topbar-height) + var(--safe-top));
   /* What can be seen above a phone's keyboard; useVisibleArea keeps them. */
   --visible-height: 100dvh;
   --visible-top: 0px;
+  /* What the keyboard covers, at the window's bottom. */
+  --keyboard-height: max(0px, 100dvh - var(--visible-top) - var(--visible-height));
   --duration-focus: 100ms;
   --duration-reveal: 120ms;
   --duration-bar-in: 150ms;

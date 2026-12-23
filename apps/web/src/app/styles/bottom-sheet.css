@@ -6,10 +6,9 @@
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: none;
-  max-block-size: calc(100dvh - var(--space-6));
+  max-block-size: calc(100dvh - var(--space-6) - var(--safe-top));
   margin: 0;
-  padding: 0;
-  padding-block-end: max(var(--space-4), env(safe-area-inset-bottom));
+  padding: 0 var(--safe-right) max(var(--space-4), var(--safe-bottom)) var(--safe-left);
   border: none;
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   background: var(--paper-raised);

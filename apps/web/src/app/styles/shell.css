@@ -11,8 +11,8 @@
   align-items: center;
   gap: var(--space-2);
   box-sizing: border-box;
-  block-size: var(--topbar-height);
-  padding-inline: var(--space-2);
+  block-size: var(--bar-height);
+  padding: var(--safe-top) var(--space-2) 0;
   border-block-end: 1px solid var(--line);
   background: var(--paper);
   font: var(--ui-body);
@@ -590,7 +590,7 @@ p.breadcrumb,
     block-size: var(--visible-height);
     max-block-size: none;
     margin: 0;
-    padding: 0;
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
     border: none;
     border-radius: 0;
     background: var(--paper);
@@ -616,6 +616,7 @@ p.breadcrumb,
     & .quick-switcher-list {
       min-block-size: 0;
       margin: 0;
+      padding-block-end: var(--safe-bottom);
       overflow-y: auto;
       overscroll-behavior: contain;
       scrollbar-width: thin;
