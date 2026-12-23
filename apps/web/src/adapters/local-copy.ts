@@ -463,7 +463,7 @@ export const localCopyAdapter = (
     // Never synced, or stopped elsewhere (停止同步): nothing was taken in.
     if (kept.cursor === undefined) return;
     dropResolved(kept);
-    const paths = syncedBetween(lastSync.base, kept.base);
+    const paths = syncedBetween(lastSync, kept);
     if (paths.length === 0) return;
     lastSync = { ...kept, hashes: await readHashCache(folder) };
     // Made again there, a file has another version, even with the same content.

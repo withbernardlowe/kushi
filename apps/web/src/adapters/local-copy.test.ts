@@ -1795,6 +1795,26 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       expect(fullSyncs()).toBe(before);
     });
 
+    test("saved again as it was, both of two tabs show the new time", async () => {
+      const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const other = await openTab(folder, server);
+      await idle(folder, tab, other);
+      const before = fullSyncs();
+
+      const written = await writeElsewhere(memory.asDevice("手機"), "a.md", "甲");
+      if (written._tag === "Err") return panic("a.md cannot be written", written.error);
+      await expect.poll(() => [tab.told, other.told]).toEqual([["a.md"], ["a.md"]]);
+
+      const { modifiedAt } = written.value;
+      expect(modifiedAt).toBeDefined();
+      expect(await timeOf(tab.vault, "a.md")).toBe(modifiedAt);
+      expect(await timeOf(other.vault, "a.md")).toBe(modifiedAt);
+      expect(fullSyncs()).toBe(before);
+      return undefined;
+    });
+
     test("then changed here, it is sent alone", async () => {
       const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲" });
       const folder = await newFolder();
