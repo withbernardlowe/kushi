@@ -8,7 +8,12 @@
   inline-size: min(100%, 34rem);
   min-block-size: 100dvh;
   margin-inline: auto;
-  padding: var(--space-7) var(--space-5);
+  --vault-list-block: var(--space-7);
+  --vault-list-inline: var(--space-5);
+  padding: calc(var(--vault-list-block) + var(--safe-top))
+    max(var(--vault-list-inline), var(--safe-right))
+    calc(var(--vault-list-block) + var(--safe-bottom))
+    max(var(--vault-list-inline), var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -174,7 +179,8 @@
    is under its name, which so has the row's width. */
 @media (width < 720px) {
   .vault-list {
-    padding: var(--space-6) var(--space-3);
+    --vault-list-block: var(--space-6);
+    --vault-list-inline: var(--space-3);
   }
 
   .vault-list-open {
@@ -213,11 +219,14 @@
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+  grid-template-rows: var(--bar-height) minmax(0, 1fr);
   grid-template-areas:
     "bar bar"
     "side main";
+  box-sizing: border-box;
   min-block-size: 100dvh;
+  /* A phone on its side has the notch beside the page. */
+  padding-inline: var(--safe-left) var(--safe-right);
 
   &[data-sidebar="closed"] {
     grid-template-columns: minmax(0, 1fr);
@@ -229,14 +238,16 @@
 
 .app-main {
   grid-area: main;
+  padding-block-end: var(--safe-bottom);
 }
 
 .sidebar {
   grid-area: side;
   position: sticky;
-  inset-block-start: var(--topbar-height);
-  block-size: calc(100dvh - var(--topbar-height));
+  inset-block-start: var(--bar-height);
+  block-size: calc(100dvh - var(--bar-height));
   box-sizing: border-box;
+  padding-block-end: var(--safe-bottom);
   display: flex;
   flex-direction: column;
   border-inline-end: 1px solid var(--line);

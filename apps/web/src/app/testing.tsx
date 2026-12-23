@@ -124,6 +124,24 @@ export const showKeyboard = async (visibleHeight: number, top = 0): Promise<void
 };
 
 /**
+ * Gives the window the safe areas (安全區) of a phone with a notch and a
+ * home bar, for the rest of the test: what CSS otherwise reads from
+ * `env(safe-area-inset-*)`, which no browser lets a page set.
+ */
+export const showSafeAreas = (insets: {
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+  readonly left?: number;
+}): void => {
+  const { style } = document.documentElement;
+  for (const [edge, inset] of Object.entries(insets)) {
+    style.setProperty(`--safe-${edge}`, `${inset}px`);
+    onTestFinished(() => void style.removeProperty(`--safe-${edge}`));
+  }
+};
+
+/**
  * Whether `element` is all in the part of the window a phone's keyboard
  * leaves (`showKeyboard`), and a tap in its middle would reach it.
  */

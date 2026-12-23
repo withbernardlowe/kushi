@@ -10,6 +10,8 @@
 }
 
 .app-shell[data-page] > .top-bar {
+  /* Where an iPhone moved what is seen down to, with the keyboard up. */
+  inset-block-start: var(--visible-top);
   /* With an icon button's own space around its icon, in line with the text below. */
   padding-inline: var(--space-1);
 
@@ -56,7 +58,7 @@
   grid-area: main;
   box-sizing: border-box;
   inline-size: 100%;
-  block-size: calc(100dvh - var(--topbar-height));
+  block-size: calc(100dvh - var(--bar-height));
   display: flex;
   flex-direction: column;
 
@@ -64,7 +66,7 @@
      it was scrolled to, but is neither seen, tapped nor read out. */
   .app-shell:not([data-page="list"]) > & {
     position: fixed;
-    inset-block-start: var(--topbar-height);
+    inset-block-start: var(--bar-height);
     contain: strict;
     visibility: hidden;
   }
@@ -72,7 +74,7 @@
   & > .sidebar-body {
     padding-inline: 0;
     /* The last note can be scrolled clear of ＋. */
-    padding-block-end: calc(var(--new-note-size) + 2 * var(--space-5));
+    padding-block-end: calc(var(--new-note-size) + 2 * var(--space-5) + var(--safe-bottom));
     overscroll-behavior: contain;
   }
 
@@ -152,8 +154,8 @@
 /* ＋: round, solid ink, over the end of the list. */
 .new-note-button {
   position: absolute;
-  inset-block-end: var(--space-5);
-  inset-inline-end: var(--space-4);
+  inset-block-end: calc(var(--space-5) + var(--safe-bottom));
+  inset-inline-end: calc(var(--space-4) + var(--safe-right));
   display: grid;
   place-items: center;
   inline-size: var(--new-note-size);
@@ -263,7 +265,7 @@
 
 /* The corner's theme toggle and version are in the vault menu, once a vault is open. */
 :root:has(.app-shell[data-page]) {
-  --above-corner: var(--space-4);
+  --above-corner: calc(var(--space-4) + var(--safe-bottom));
 
   & .page-corner {
     display: none;
@@ -272,11 +274,11 @@
 
 /* Clear of ＋. */
 :root:has(.app-shell[data-page="list"]) {
-  --above-corner: calc(var(--space-5) + var(--new-note-size) + var(--space-2));
+  --above-corner: calc(var(--space-5) + var(--new-note-size) + var(--space-2) + var(--safe-bottom));
 }
 
 /* The window is too narrow for both side by side: notices go above the update bar. */
-:root:has(.app-shell[data-page]):has(.update-bar:not(:empty)) .notice-area {
+:root:not([data-keyboard]):has(.app-shell[data-page]):has(.update-bar:not(:empty)) .notice-area {
   /* allow-px: the bar's 1px borders. */
   inset-block-end: calc(
     var(--above-corner) + var(--control-height) + 2 * var(--space-2) + 2px + var(--space-2)

@@ -175,8 +175,5 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
 export const useBackCloses = (close: () => void, open = true): void => {
   const { backCloses } = useRouteContext({ from: "__root__" });
   const onBack = useEffectEvent(close);
-  useLayoutEffect(
-    () => (open ? backCloses.opened(() => onBack()) : undefined),
-    [backCloses, open],
-  );
+  useLayoutEffect(() => (open ? backCloses.opened(() => onBack()) : undefined), [backCloses, open]);
 };

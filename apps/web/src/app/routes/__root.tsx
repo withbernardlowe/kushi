@@ -8,6 +8,7 @@ import "../styles/notice.css";
 import "../styles/shell.css";
 import "../styles/bottom-sheet.css";
 import "../styles/phone.css";
+import "../styles/keyboard.css";
 import "../styles/touch.css";
 import type { OfflineAccess } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
