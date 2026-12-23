@@ -247,6 +247,8 @@ export type HttpInit = {
   readonly method: string;
   readonly headers: Record<string, string>;
   readonly body?: Uint8Array<ArrayBuffer> | string;
+  /** Lets the request go on after its page is gone, in a browser; its body is at most 64 KB. */
+  readonly keepalive?: boolean;
 };
 export type HttpResponse = {
   readonly status: number;

@@ -10,7 +10,7 @@ import "../styles/bottom-sheet.css";
 import "../styles/phone.css";
 import "../styles/keyboard.css";
 import "../styles/touch.css";
-import { type OfflineAccess, remoteOf } from "../../adapters/remote-vault.ts";
+import { type OfflineAccess, placeOf, remoteOf } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
 import { type AutosaveGroup, createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
@@ -88,14 +88,15 @@ type ListShown = {
 type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
 /** What an open vault takes from the router's context. */
-type VaultContext = Pick<AppRouterContext, "clock" | "thumbnailCache">;
+type VaultContext = Pick<AppRouterContext, "clock" | "thumbnailCache" | "diagnostics">;
 
 const openVault = (
   vault: Vault,
-  { clock, thumbnailCache }: VaultContext,
+  { clock, thumbnailCache, diagnostics }: VaultContext,
   capabilities: Capabilities = {},
   applying?: OfflineAccess,
 ): OpenVault => {
+  diagnostics.openVault(placeOf(vault));
   const listing = createVaultListing(vault);
   return {
     _tag: "Ready",
@@ -217,7 +218,7 @@ const useRecentListed = (
 /** The writing screen once a vault is open, or the vault list until then. */
 const Workspace = () => {
   // Taken apart: the context is a new object after each navigation, what is in it is not.
-  const { vaultSource, clock, thumbnailCache } = Route.useRouteContext();
+  const { vaultSource, clock, thumbnailCache, diagnostics } = Route.useRouteContext();
   const navigate = useNavigate();
   const [state, setState] = useState<VaultState>({ _tag: "Starting" });
   // Bumped on each switch, so nothing shown for the last vault carries over.
@@ -234,12 +235,12 @@ const Workspace = () => {
   useEffect(() => {
     let live = true;
     void vaultSource.start().then((start) => {
-      if (live) setState(shown(start, { clock, thumbnailCache }));
+      if (live) setState(shown(start, { clock, thumbnailCache, diagnostics }));
     });
     return () => {
       live = false;
     };
-  }, [vaultSource, clock, thumbnailCache]);
+  }, [vaultSource, clock, thumbnailCache, diagnostics]);
   const server = vaultSource.server;
 
   /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
@@ -280,7 +281,7 @@ const Workspace = () => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
     await beforeSwitch?.();
-    setState(openVault(vault, { clock, thumbnailCache }, capabilities, applying));
+    setState(openVault(vault, { clock, thumbnailCache, diagnostics }, capabilities, applying));
     setGeneration((count) => count + 1);
   };
 

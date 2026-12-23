@@ -63,6 +63,11 @@ export default defineConfig({
   build: { sourcemap: true },
   define: {
     "import.meta.env.VITE_COMMIT_SHORT": JSON.stringify(commitSha.slice(0, 7)),
+    // For the Diagnostic Log. CI says when it builds a PR preview; every other build is production.
+    "import.meta.env.VITE_COMMIT": JSON.stringify(commitSha),
+    "import.meta.env.VITE_ENVIRONMENT": JSON.stringify(
+      process.env["KUSHI_ENVIRONMENT"] === "preview" ? "preview" : "production",
+    ),
   },
   plugins: [
     // Reads tsr.config.json; must come before react() so route files are split first.

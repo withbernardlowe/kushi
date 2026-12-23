@@ -180,6 +180,8 @@ jobs:
       # The PR head, not GITHUB_SHA: that is GitHub's merge commit, which the
       # PR page never shows.
       KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+      # What the app's build tells the Diagnostic Log; the Worker has its own in wrangler.jsonc.
+      KUSHI_ENVIRONMENT: preview
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v5

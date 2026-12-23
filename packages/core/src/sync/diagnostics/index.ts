@@ -1,5 +1,6 @@
 // The Diagnostic Log (診斷紀錄, ADR 0019): what an event is, how one is
 // recorded, and how it may leave the device.
+export { createDiagnosticsClient, type DiagnosticsClient } from "./client.ts";
 export {
   type About,
   type DiagnosticEvent,
@@ -15,6 +16,20 @@ export {
   sentEvent,
 } from "./event.ts";
 export {
+  createMemoryEventBuffer,
+  type EventBuffer,
+  type KeptEvent,
+  type VaultPlace,
+} from "./event-buffer.ts";
+export {
+  createExceptionLog,
+  exceptionNameOf,
+  type ExceptionLog,
+  type ExceptionName,
+  type ExceptionSource,
+  framesOf,
+} from "./exceptions.ts";
+export {
   type DiagnosticId,
   diagnosticId,
   type ErrorTag,
@@ -29,6 +44,7 @@ export {
   stackFrame,
 } from "./field.ts";
 export {
+  type DiagnosticsBody,
   diagnosticsPaths,
   OPERATION_HEADER,
   parsePathKeyBody,
@@ -36,7 +52,23 @@ export {
   REQUEST_HEADER,
 } from "./http.ts";
 export { API_ROUTES, MCP_TOOLS, SERVER_ROUTES, type ServerRoute } from "./kinds/server-request.ts";
+export {
+  BATCH_BYTES,
+  BATCH_EVENTS,
+  BATCH_MAX_BYTES,
+  BUFFER_BYTES,
+  bytesOf,
+  EVENT_AGE_MS,
+  overCapacity,
+} from "./limits.ts";
 export { createMemoryRecorder, type MemoryRecorder } from "./memory-recorder.ts";
+export {
+  createOutbox,
+  type Outbox,
+  type OutboxOptions,
+  type PostOutcome,
+  type SendOutcome,
+} from "./outbox.ts";
 export {
   type EntryKind,
   extensionOf,
@@ -57,3 +89,4 @@ export {
   type RecorderOptions,
   type StepOf,
 } from "./recorder.ts";
+export { apiRouteOf, recordingFetch } from "./requests.ts";

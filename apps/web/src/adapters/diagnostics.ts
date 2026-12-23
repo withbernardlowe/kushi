@@ -1,0 +1,226 @@
+// The app's Diagnostic Log (診斷紀錄, ADR 0019): where everything in the app
+// records what it did, how that is kept in the browser and sent to the Kushi
+// server the open vault is on, and the exceptions nothing caught. The rules
+// of keeping and sending are @kushi/core's; the browser's part is here.
+import { type AsyncResult, fromPromise, panic } from "@kushi/core/lib/result/index.ts";
+import {
+  createDiagnosticsClient,
+  createExceptionLog,
+  createOutbox,
+  createRecorder,
+  type DiagnosticId,
+  diagnosticId,
+  type EventOrigin,
+  type ExceptionSource,
+  noRecorder,
+  type PathKey,
+  type Recorder,
+  recordingFetch,
+  type SendOutcome,
+  stackFrame,
+  type VaultPlace,
+} from "@kushi/core/sync/diagnostics/index.ts";
+import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
+import { type DiagnosticStore, indexedDbDiagnosticStore } from "./diagnostic-store.ts";
+
+/** The app's Diagnostic Log. None of it fails or throws, and nothing waits for it. */
+export type Diagnostics = {
+  /**
+   * Records about the vault open now, or before any is, about the one that
+   * opens next. What starts while one vault is open stays about it.
+   */
+  readonly recorder: Recorder;
+  /** Records about the vault at `place`, open or not: for what works on one vault, as its sync. */
+  readonly recorderFor: (place: VaultPlace) => Recorder;
+  /**
+   * `fetch` whose requests to a server's API are recorded, about the vault
+   * at `place` or the open one, and carry the IDs the server logs too, as
+   * part of `operation` when given.
+   */
+  readonly fetch: (
+    fetch: Fetch,
+    about?: { readonly place?: VaultPlace; readonly operation?: DiagnosticId | undefined },
+  ) => Fetch;
+  /** Tells that the vault at `place` is the one open now. */
+  readonly openVault: (place: VaultPlace) => void;
+  /**
+   * How to reach the servers: the access token for the one at an origin,
+   * undefined when signed in to none or another. Nothing is sent before.
+   */
+  readonly signedInWith: (accessToken: (server: string) => Promise<string | undefined>) => void;
+  /** The key of the vault at `place` for path tokens (路徑代號), as this device keeps it: offline too. */
+  readonly pathKey: (place: VaultPlace) => Promise<PathKey | undefined>;
+  /** Records an exception nothing caught. */
+  readonly caught: (error: unknown, from: ExceptionSource) => void;
+  /** Sends what is recorded so far now, where it may go. */
+  readonly send: () => Promise<SendOutcome>;
+  /** Listens to the window for exceptions and for when to send; gives what ends it. */
+  readonly start: () => () => void;
+};
+
+/** Records nothing and sends nothing: what the app uses when it was given none. */
+export const noDiagnostics: Diagnostics = {
+  recorder: noRecorder,
+  recorderFor: () => noRecorder,
+  fetch: (fetch) => fetch,
+  openVault: () => undefined,
+  signedInWith: () => undefined,
+  pathKey: async () => undefined,
+  caught: () => undefined,
+  send: async () => "idle",
+  start: () => () => undefined,
+};
+
+const DEVICE_KEY = "kushi-device";
+
+/** A random ID; not `randomUUID`, which a page served over plain HTTP does not have. */
+const newId = (): DiagnosticId => {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return diagnosticId(hex) ?? panic("Hex digits are an ID.");
+};
+
+export type DiagnosticsOptions = {
+  readonly environment: EventOrigin["environment"];
+  /** The commit of this build. */
+  readonly commit: string | undefined;
+  /** The plain fetch the events are sent with. */
+  readonly fetch: Fetch;
+  /** Where this device's ID is kept; one that keeps nothing gives each page an ID of its own. */
+  readonly settings: {
+    readonly read: (key: string) => string | undefined;
+    readonly write: (key: string, value: string | undefined) => void;
+  };
+  readonly store?: DiagnosticStore;
+  /** The time of day, in milliseconds. */
+  readonly now?: () => number;
+  /** Runs something later, in milliseconds; gives what cancels it. */
+  readonly after?: (ms: number, run: () => void) => () => void;
+  /** The Web Lock the tabs share so that one sends at a time; tests give each device its own. */
+  readonly lock?: string;
+};
+
+const browserAfter = (ms: number, run: () => void) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+
+export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
+  const now = options.now ?? Date.now;
+  const after = options.after ?? browserAfter;
+  const store = options.store ?? indexedDbDiagnosticStore({ now });
+  const lock = options.lock ?? "kushi-diagnostics";
+
+  const known = diagnosticId(options.settings.read(DEVICE_KEY));
+  const device = known ?? newId();
+  if (known === undefined) options.settings.write(DEVICE_KEY, device);
+
+  let accessToken: (server: string) => Promise<string | undefined> = async () => undefined;
+  const client = createDiagnosticsClient({
+    fetch: options.fetch,
+    accessToken: (server) => accessToken(server),
+    now,
+  });
+
+  const outbox = createOutbox({
+    buffer: store.events,
+    after,
+    exclusively: async <T>(run: () => Promise<T>): Promise<T | undefined> => {
+      const ran: Awaited<AsyncResult<T | undefined, undefined>> = await fromPromise(
+        () =>
+          navigator.locks.request(lock, { ifAvailable: true }, async (held) =>
+            held === null ? undefined : run(),
+          ),
+        () => undefined,
+      );
+      return ran._tag === "Ok" ? ran.value : undefined;
+    },
+    post: client.post,
+    pathKey: async (server, vault) => {
+      const kept = await store.readKey({ server, vault });
+      if (kept !== undefined) return kept;
+      const key = await client.pathKey(server, vault);
+      if (key !== undefined && key !== "unsupported") await store.writeKey({ server, vault }, key);
+      return key;
+    },
+  });
+
+  const recording = (place: VaultPlace | undefined): Recorder =>
+    createRecorder({
+      clock: { now, elapsed: () => performance.now() },
+      newId,
+      origin: () => ({
+        source: "app",
+        environment: options.environment,
+        commit: diagnosticId(options.commit),
+        device,
+        online: navigator.onLine,
+        visible: document.visibilityState === "visible",
+      }),
+      write: (event) => outbox.keep(event, place),
+    });
+
+  /** Records about the vault open now. */
+  let current = recording(undefined);
+  const recorder: Recorder = {
+    record: (event) => current.record(event),
+    start: (tag, about) => current.start(tag, about),
+  };
+  const exceptions = createExceptionLog({ recorder, after });
+
+  const start = (): (() => void) => {
+    const onError = (event: ErrorEvent) => {
+      const error: unknown = event.error;
+      exceptions.caught(error, "error", stackFrame(event.filename, event.lineno, event.colno));
+    };
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const reason: unknown = event.reason;
+      exceptions.caught(reason, "unhandledrejection");
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "hidden") return;
+      // The page may not come back: what waits goes now.
+      exceptions.flush();
+      void outbox.send();
+    };
+    const onOnline = () => {
+      outbox.forgetFailures();
+      void outbox.send();
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      outbox.stop();
+    };
+  };
+
+  return {
+    recorder,
+    recorderFor: recording,
+    fetch: (fetch, { place, operation } = {}) =>
+      recordingFetch(fetch, {
+        recorder: place === undefined ? recorder : recording(place),
+        newId,
+        operation,
+      }),
+    openVault: (place) => {
+      // Counted while the vault open before was: about that one.
+      exceptions.flush();
+      outbox.openVault(place);
+      current = recording(place);
+    },
+    signedInWith: (tokens) => {
+      accessToken = tokens;
+    },
+    pathKey: store.readKey,
+    caught: (error, from) => exceptions.caught(error, from),
+    send: outbox.send,
+    start,
+  };
+};

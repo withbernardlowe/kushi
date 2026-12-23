@@ -6,6 +6,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   API_ROUTES,
+  apiRouteOf,
   diagnosticId,
   MCP_TOOLS,
   type NewEvent,
@@ -17,9 +18,10 @@ import {
 } from "@kushi/core/sync/diagnostics/index.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import type { Env } from "../env.ts";
+import { isDeviceEvents } from "./device-events.ts";
 import { serverRecorder } from "./log.ts";
 
-type RequestEvent = NewEvent;
+type RequestEvent = NewEvent<"ServerRequest">;
 type Told = Partial<Pick<RequestEvent, "vault" | "path" | "to" | "tool" | "outcome">>;
 
 type Answering = {
@@ -84,16 +86,10 @@ export const loggingTools = (server: McpServer, request: Request): void => {
   });
 };
 
-/** The API's own routes; `/api/vaults/<id>/<route>`. */
-const VAULT_ROUTE = /^\/api\/vaults\/[^/]+\/([^/]+)$/;
-
 /** What the URL's path asks for. */
 const routeOf = (path: string): ServerRoute => {
-  if (path === "/api/vaults") return "vaults";
-  if (path.startsWith("/api/")) {
-    const name = VAULT_ROUTE.exec(path)?.[1];
-    return API_ROUTES.find((route) => route === name && route !== "vaults") ?? "unknown";
-  }
+  const api = apiRouteOf(path);
+  if (api !== undefined) return api;
   if (path === "/mcp" || path.startsWith("/mcp/")) return "mcp";
   if (path.startsWith("/live/")) return "live-connection";
   if (path === "/authorize") return "authorize";
@@ -130,7 +126,10 @@ export const loggingRequest = async (
   ctx: ExecutionContext,
   answer: () => Promise<Response>,
 ): Promise<Response> => {
-  const route = routeOf(new URL(request.url).pathname);
+  const { pathname } = new URL(request.url);
+  // A device sending its events: an event for that would only be about the log itself.
+  if (isDeviceEvents(pathname)) return answer();
+  const route = routeOf(pathname);
   const isBare = BARE.has(route);
   const operation = serverRecorder(env, ctx).start("ServerRequest", {
     operation: isBare ? undefined : diagnosticId(request.headers.get(OPERATION_HEADER)),
