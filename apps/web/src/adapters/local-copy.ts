@@ -4,8 +4,9 @@
 // engine (`syncMirror`) between the folder and the server while it is open:
 // as it opens, to catch up on what changed while it was closed; after each
 // change made in Kushi (of a note already on both sides, only that note, with
-// `syncFiles`); as the server pushes what other devices change; and
-// when another program (Obsidian, say) changes the folder, found by looking
+// `syncFiles`); as the server pushes what other devices change (only those
+// files, with `receiveChanges`, where that is certain to be right); and when
+// another program (Obsidian, say) changes the folder, found by looking
 // at it now and then and on coming back to Kushi.
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
 // CLI's format, so `kushi sync --watch` can take over (ADR 0013).
@@ -50,12 +51,10 @@ import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { linkNamesIn, type MovePlan } from "@kushi/core/editor/core/index.ts";
 import {
-  alreadySynced,
   type Changes,
   followChanges,
   type ContentHash,
   type LocalFolder,
-  learnFrom,
   type LocalFolderFailed,
   type MirrorBase,
   type MirrorError,
@@ -63,6 +62,7 @@ import {
   namesAMoveChanges,
   nextRetryDelay,
   planServerMove,
+  receiveChanges,
   redoRelinks,
   type Relinked,
   type RequestError,
@@ -562,38 +562,98 @@ export const localCopyAdapter = (
       return yield* fail(rest.error);
     });
 
-  /** Whether the folder has all of `changes`, which the server pushed, already. Runs under the lock. */
-  const hasAlready = async ({ changes }: Changes): Promise<boolean> => {
+  /** Settles once the received file being written into the folder now is there. */
+  let receiving: Promise<void> | undefined;
+  /** The changes Kushi is making to files in the folder now. */
+  const writing = new Set<Promise<unknown>>();
+  /**
+   * Makes a change to a file in the folder. Not while a received one is
+   * being written there: each looks at what is there before it writes, and
+   * neither would see the other.
+   */
+  const changeHere = async <T>(change: () => Promise<T>): Promise<T> => {
+    if (receiving !== undefined) {
+      await receiving;
+      return changeHere(change);
+    }
+    const changing = change();
+    writing.add(changing);
+    return changing.finally(() => writing.delete(changing));
+  };
+  /** The other way round: `write` a received file once Kushi's own changes are made, and before the next. */
+  const receiveHere = async <T>(write: () => Promise<T>): Promise<T> => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    receiving = promise;
+    await Promise.allSettled(writing);
+    return write().finally(() => {
+      receiving = undefined;
+      resolve();
+    });
+  };
+
+  /**
+   * Takes `changes`, which the server pushed, into the folder, each file by
+   * itself (單檔同步): those synced already, here or in another tab, are
+   * passed over. False when everything is to be synced in full instead. Runs
+   * under the lock.
+   */
+  const takeIn = async (changes: Changes): Promise<boolean> => {
     await recalled;
     const kept = await readSyncState(folder);
     if (kept._tag === "Err" || kept.value.cursor === undefined) return false;
     await catchUp(kept.value);
-    const { base, skipped } = kept.value;
-    const unsettled = new Set([...skipped, ...unsynced].map((file) => file.path));
-    const reading: Pick<ServerVault, "read"> = {
-      read: async (path) => {
-        const read = await server.read(path);
-        if (read._tag === "Ok") {
-          const { version, hash } = read.value;
-          known.set(nfc(path), { path, version, hash });
-        }
-        return read;
+    const opened = await local;
+    if (opened?._tag !== "Ok") return false;
+    const { value: whole } = opened;
+    const {
+      state: next,
+      received: paths,
+      rest,
+    } = await receiveChanges({
+      local: {
+        ...whole,
+        write: (...args) => receiveHere(() => whole.write(...args)),
+        deleteFile: (...args) => receiveHere(() => whole.deleteFile(...args)),
       },
-    };
-    for (const change of changes) {
-      if (!(await alreadySynced(reading, base, unsettled, change))) return false;
-      learnFrom(known, base, change);
+      remote: server,
+      state: kept.value,
+      known,
+      changes,
+    });
+    if (paths.length === 0) return rest._tag === "Ok";
+    const written = await writeSyncState(folder, next);
+    if (written._tag === "Ok") {
+      state = Promise.resolve(ok(next));
+      lastSync = { ...next, hashes: await whole.rehash(paths) };
+      leftSynced(next.base, paths);
+      lastSynced = now();
+      options.synced?.(lastSynced);
+      notify();
     }
-    return true;
+    // In the folder all the same when the state could not be kept: a full sync finds them alike.
+    tell(paths);
+    // One owed is not put off by what was taken in meanwhile.
+    return written._tag === "Ok" && rest._tag === "Ok" && !fullOwed;
   };
 
+  /** What the server pushed and no turn has taken yet. */
+  let pushed: Changes[] = [];
+
   /**
-   * Takes in changes the server pushed: syncs, unless each is synced already,
-   * as those this tab sent are. Waits for the sync going on, here or in
-   * another tab: it may be the one that made them.
+   * Takes in changes the server pushed, and syncs in full when that is not
+   * certain to be right. Waits for the sync going on, here or in another
+   * tab: it may be the one that made them. Those pushed while it waits are
+   * taken in with them.
    */
   const received = async (changes: Changes): Promise<void> => {
-    const upToDate = await takeTurn(async () => stopped || (await hasAlready(changes)));
+    pushed.push(changes);
+    if (pushed.length > 1) return;
+    const upToDate = await takeTurn(async () => {
+      const all = pushed;
+      pushed = [];
+      const { cursor } = all.at(-1) ?? changes;
+      return stopped || (await takeIn({ changes: all.flatMap((each) => each.changes), cursor }));
+    });
     if (!upToDate) schedule(0);
     // Something still waits (待送) though no sync is to come for it: this tab's
     // failed, and another may have sent it. Only a sync can tell.
@@ -963,8 +1023,6 @@ export const localCopyAdapter = (
   // Renaming and moving -------------------------------------------------------
 
   const renamedNotes = createRenamedNotes();
-  /** The writes of notes going on now; a rename waits for them, to send them first. */
-  const writing = new Set<Promise<unknown>>();
   /** The rename going on now: notes are written once it is over, on what it made of them. */
   let renaming:
     | { readonly from: NotePath; readonly to: NotePath; readonly moved: Promise<boolean> }
@@ -1198,9 +1256,7 @@ export const localCopyAdapter = (
           await renaming.moved;
           return vault.writeNote(path, text, expected);
         }
-        const written = writeHere(path, text, expected);
-        writing.add(written);
-        return written.finally(() => writing.delete(written));
+        return changeHere(() => writeHere(path, text, expected));
       }
       // A note read from the server before it came down: written there.
       const written = mapError(await server.write(path, encodeUtf8(text), version), (error) =>
@@ -1223,17 +1279,20 @@ export const localCopyAdapter = (
           unsentConflictCopies: { ...kept.unsentConflictCopies, [path]: of },
         }));
       }
-      return changed(path, await files.createNote(path, text));
+      return changeHere(async () => changed(path, await files.createNote(path, text)));
     },
-    createFile: async (path, bytes) => changed(path, await files.createFile(path, bytes)),
+    createFile: (path, bytes) =>
+      changeHere(async () => changed(path, await files.createFile(path, bytes))),
     moveFile: async (from, to, expected) => {
       const toTrash = isInDotEntry(to) && (await beforeFirstSync());
-      const moved = await (toTrash ? trashBeforeFirstSync : files.moveFile)(from, to, expected);
-      if (moved._tag === "Ok") {
-        movedFrom.set(to, movedFrom.get(from) ?? from);
-        movedFrom.delete(from);
-      }
-      return changed(to, changed(from, moved));
+      return changeHere(async () => {
+        const moved = await (toTrash ? trashBeforeFirstSync : files.moveFile)(from, to, expected);
+        if (moved._tag === "Ok") {
+          movedFrom.set(to, movedFrom.get(from) ?? from);
+          movedFrom.delete(from);
+        }
+        return changed(to, changed(from, moved));
+      });
     },
     createFolder: async (path) => changed(path, await files.createFolder(path)),
     removeEmptyFolder: async (path) => {

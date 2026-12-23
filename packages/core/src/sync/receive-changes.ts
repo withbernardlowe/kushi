@@ -7,7 +7,7 @@
 // for each: what the server has now, as a push may be late, and, right
 // before the change, whether the folder still holds what both sides held
 // after the last sync (`LocalFolder.write` and `deleteFile` compare).
-import { err, ok, type Result } from "../lib/result/index.ts";
+import { err, ok, type Result, unreachable } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { foldersAbove, type NotePath } from "../core/vault/index.ts";
 import { alreadySynced } from "./already-synced.ts";
@@ -68,8 +68,11 @@ const fileIn = (
       return change.entry.kind === "file" ? change.entry : undefined;
     case "delete":
       return base.folders.includes(nfc(change.path)) ? undefined : change;
-    default:
+    case "moveFile":
+    case "moveFolder":
       return undefined;
+    default:
+      return unreachable(change);
   }
 };
 

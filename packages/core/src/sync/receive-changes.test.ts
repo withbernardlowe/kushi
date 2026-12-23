@@ -564,12 +564,12 @@ test("whatever changed on either side, receiving first ends as a full sync alone
       const received = await receive(one);
       const { state } = await fullSync(full);
       // Nothing changed here is left to send: it did all a full sync does.
-      const onlyThere = changes.every(({ where }) => where === "there" || where === "deletedThere");
-      if (received.rest._tag === "Ok" && onlyThere) {
-        alone += 1;
-        expect(withoutCursor(received.state)).toEqual(withoutCursor(state));
-        expect(one.local.files()).toEqual(full.local.files());
-      }
+      const didAll =
+        received.rest._tag === "Ok" &&
+        changes.every(({ where }) => where === "there" || where === "deletedThere");
+      if (didAll) alone += 1;
+      expect(withoutCursor(didAll ? received.state : state)).toEqual(withoutCursor(state));
+      expect(didAll ? one.local.files() : full.local.files()).toEqual(full.local.files());
       const ended = await fullSync({ ...one, state: received.state });
 
       expect(withoutCursor(ended.state)).toEqual(withoutCursor(state));
