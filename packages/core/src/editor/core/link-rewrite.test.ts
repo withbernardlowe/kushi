@@ -46,6 +46,12 @@ describe("rewriting links written as a name alone for a move", () => {
     ).toEqual({ "日記.md": "[[靈感|那篇]] [[靈感#第一節]] [[靈感#^abc123]] [[靈感#第一節|那節]]" });
   });
 
+  test("in a table, the \\ before an alias's | is kept", () => {
+    expect(
+      rewritten({ "想法.md": "", "日記.md": "| [[想法\\|那篇]] |" }, { "想法.md": "靈感.md" }),
+    ).toEqual({ "日記.md": "| [[靈感\\|那篇]] |" });
+  });
+
   test("an image embed keeps its size, and any other file's embed is rewritten too", () => {
     expect(
       rewritten(

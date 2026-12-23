@@ -139,6 +139,7 @@ describe("internal links", () => {
       to: 8,
       text: { from: 4, to: 6 },
       destination: { from: 4, to: 6 },
+      file: { from: 4, to: 6 },
       separators: [],
     };
     expect(describeLine("前面[[筆記]]後面")).toEqual({
@@ -151,6 +152,18 @@ describe("internal links", () => {
         { from: 8, to: 10, role: "text", styles: [] },
       ],
     });
+  });
+
+  test("a link names its file without a heading, an alias or the \\ a table needs before |", () => {
+    const fileOf = (text: string) => {
+      const link = describeLine(text).spans.find((span) => span.link !== undefined)?.link;
+      return link?.kind === "internal" ? text.slice(link.file.from, link.file.to) : undefined;
+    };
+    expect(fileOf("[[目錄/筆記]]")).toBe("目錄/筆記");
+    expect(fileOf("[[筆記#標題]]")).toBe("筆記");
+    expect(fileOf("[[筆記#標題#小節|別名]]")).toBe("筆記");
+    expect(fileOf("| [[筆記\\|別名]] |")).toBe("筆記");
+    expect(fileOf("[[#標題]]")).toBe("");
   });
 
   test("[[note|alias]] shows the alias; the note and | are link marks", () => {

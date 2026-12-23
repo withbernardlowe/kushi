@@ -70,8 +70,7 @@ const linkSourcesOf = (text: string, description: LineDescription): LinkSource[]
       if (link.destination.from !== link.from) markdown(link.destination);
       continue;
     }
-    // An internal link's destination holds its headings too: `想法#第一節`.
-    wiki(beforeHeading(text, link.destination.from, link.destination.to));
+    wiki(link.file);
   }
   for (const span of description.spans) {
     if (span.embed?.syntax === "wiki") wiki(span.embed.destination);
