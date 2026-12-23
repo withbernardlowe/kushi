@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { FAST_STEPS, report, STEPS } from "./check.ts";
+import { fastSteps, report, STEPS } from "./check.ts";
+
+const FAST_STEPS = fastSteps({ serverTests: true });
 
 const stepNamed = (name: string) => STEPS.find((candidate) => candidate.name === name);
 const [typecheck, lint, tests] = [stepNamed("typecheck"), stepNamed("lint"), stepNamed("test")];
@@ -87,9 +89,24 @@ describe("pnpm check", () => {
 });
 
 describe("pnpm check:fast", () => {
-  test("runs the Node and server tests, leaving the browser tests to pnpm check and CI", () => {
-    const vitest = FAST_STEPS.find((step) => step.name === "test");
-    expect(vitest?.command).toEqual([
+  const testCommand = (serverTests: boolean) =>
+    fastSteps({ serverTests }).find((step) => step.name === "test")?.command;
+
+  test("runs the Node tests, leaving the browser tests to pnpm check and CI", () => {
+    expect(testCommand(false)).toEqual([
+      "vitest",
+      "run",
+      "--project",
+      "node",
+      "--reporter",
+      "agent",
+      "--reporter",
+      "./scripts/flaky/reporter.ts",
+    ]);
+  });
+
+  test("runs the server's tests too when the change can break them", () => {
+    expect(testCommand(true)).toEqual([
       "vitest",
       "run",
       "--project",
@@ -101,6 +118,9 @@ describe("pnpm check:fast", () => {
       "--reporter",
       "./scripts/flaky/reporter.ts",
     ]);
+  });
+
+  test("keeps every other step of pnpm check", () => {
     expect(FAST_STEPS.map((step) => step.name)).toEqual([
       "routes",
       "typecheck",

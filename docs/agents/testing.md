@@ -18,7 +18,7 @@
 
 ## 伺服器（workerd）
 
-適用於 `apps/server`：伺服器的 Worker 與 Durable Object。Vitest 的 `server` project 透過 `@cloudflare/vitest-plugin`，在部署時用的同一個 runtime（workerd）裡跑，用的是根目錄 `wrangler.jsonc` 描述的 Worker 與 binding，不連到 Cloudflare。`pnpm check` 和 `pnpm check:fast` 都跑它（workerd 啟動約多一秒）。
+適用於 `apps/server`：伺服器的 Worker 與 Durable Object。Vitest 的 `server` project 透過 `@cloudflare/vitest-plugin`，在部署時用的同一個 runtime（workerd）裡跑，用的是根目錄 `wrangler.jsonc` 描述的 Worker 與 binding，不連到 Cloudflare。`pnpm check` 和 CI 一定跑它。`pnpm check:fast` 只在這個分支改到它會載入的東西時才跑（`apps/server`、`packages/core`、共用設定，清單在 `scripts/server-tests.ts`），因為光是載入 Worker 就要十幾秒。
 
 - 從 HTTP 這一層測：`import { exports as worker } from "cloudflare:workers"`，再 `worker.default.fetch("https://kushi.test/…")`。不要寫成 `exports.default`，TypeScript 會把它當成 CommonJS 而讀錯型別。
 - Durable Object 裡面的事用 `cloudflare:test` 的 `runInDurableObject(stub, (instance, state) => …)`；`evictDurableObject(stub)` 讓物件下次被叫到時重新啟動（建構子會再跑一次，例如 SQLite 的 migration）。

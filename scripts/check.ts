@@ -2,14 +2,15 @@
 // Regenerates the route tree, then runs the type check, format check, lint, and tests in
 // order and prints only what failed.
 // The timing gates are not part of it; `pnpm test:perf` runs them.
-// `pnpm check:fast` (`--fast`) skips the browser tests (the server's tests in
-// workerd add about a second) and stays within a few seconds; agents run it
-// when they finish a change. Run the full `pnpm check` before a PR.
+// `pnpm check:fast` (`--fast`) skips the browser tests, and the server's tests
+// unless the branch changes something they load (scripts/server-tests.ts);
+// agents run it when they finish a change. Run the full `pnpm check` before a PR.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnPlan } from "./command.ts";
 import { runsInCi } from "./ci.ts";
+import { changedSinceMain, needsServerTests } from "./server-tests.ts";
 
 /** A command `pnpm exec` runs, in `cwd` (from the repo root) when given. */
 export type Step = {
@@ -66,24 +67,25 @@ export const STEPS: readonly Step[] = [
   },
 ];
 
-export const FAST_STEPS: readonly Step[] = STEPS.map((step) =>
-  step.name === "test"
-    ? {
-        ...step,
-        command: [
-          "vitest",
-          "run",
-          "--project",
-          "node",
-          "--project",
-          "server",
-          "--reporter",
-          "agent",
-          ...FAILED_TESTS_REPORTER,
-        ],
-      }
-    : step,
-);
+/** The steps of `pnpm check:fast`, with the server's tests or without. */
+export const fastSteps = ({ serverTests }: { readonly serverTests: boolean }): readonly Step[] =>
+  STEPS.map((step) =>
+    step.name === "test"
+      ? {
+          ...step,
+          command: [
+            "vitest",
+            "run",
+            "--project",
+            "node",
+            ...(serverTests ? ["--project", "server"] : []),
+            "--reporter",
+            "agent",
+            ...FAILED_TESTS_REPORTER,
+          ],
+        }
+      : step,
+  );
 
 export type StepResult = { readonly step: Step; readonly ok: boolean; readonly output: string };
 
@@ -131,13 +133,17 @@ export const report = (results: readonly StepResult[], name = "pnpm check", ci =
 const main = async (): Promise<void> => {
   const fast = process.argv.includes("--fast");
   const results: StepResult[] = [];
-  const steps = fast ? FAST_STEPS : STEPS;
+  const serverTests = !fast || needsServerTests(changedSinceMain(ROOT));
+  const steps = fast ? fastSteps({ serverTests }) : STEPS;
   for (const step of steps) results.push(await run(step));
   const ok = results.every((result) => result.ok);
   const name = fast ? "pnpm check:fast" : "pnpm check";
   (ok ? process.stdout : process.stderr).write(
     `${report(results, name, runsInCi(process.env["CI"]))}\n`,
   );
+  if (!serverTests) {
+    process.stdout.write("Server tests skipped: this branch changes nothing they load.\n");
+  }
   process.exitCode = ok ? 0 : 1;
 };
 
