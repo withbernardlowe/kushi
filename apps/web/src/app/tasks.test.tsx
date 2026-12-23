@@ -249,8 +249,8 @@ test("tasks are in the group of their day, in order, each group with the number 
       "沒排日期",
       "2",
       [
-        ["找露營地點", ""],
-        ["整理舊照片", ""],
+        ["找露營地點", "排日期"],
+        ["整理舊照片", "排日期"],
       ],
     ],
   ]);
@@ -326,7 +326,8 @@ describe("finishing tasks", () => {
     expect([shown("回覆確認信"), shown("列打包清單")]).toEqual(["1", "0"]);
     await userEvent.hover(input());
     await userEvent.click(input());
-    await userEvent.keyboard("{Tab}");
+    // Past the date beside the input.
+    await userEvent.keyboard("{Tab}{Tab}");
     await expect.element(boxOf("回覆確認信")).toHaveFocus();
     expect([shown("回覆確認信"), shown("列打包清單")]).toEqual(["1", "0"]);
   });
@@ -334,7 +335,7 @@ describe("finishing tasks", () => {
   test("by keyboard alone: Space finishes, and ⋯ cancels, the focus staying on the row", async () => {
     await openApp({ [TASKS]: plan() });
     await userEvent.click(input());
-    await userEvent.keyboard("{Tab} ");
+    await userEvent.keyboard("{Tab}{Tab} ");
     await expect.element(boxOf("回覆確認信")).toBeChecked();
     await expect.element(boxOf("回覆確認信")).toHaveFocus();
     moreOf("回覆確認信").element().focus();

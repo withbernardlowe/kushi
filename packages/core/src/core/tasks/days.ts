@@ -1,3 +1,4 @@
+import { panic } from "../../lib/result/index.ts";
 import type { TaskStatus } from "./task.ts";
 
 /**
@@ -30,6 +31,37 @@ export const localDay = (moment: Date): Day =>
     twoDigits(moment.getDate()),
   ].join("-");
 
+/** When the day after that of `moment` begins where this device is: days are not all 24 hours. */
+export const nextMidnight = (moment: Date): Date =>
+  new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() + 1);
+
+/** The day `count` days after `day` on the calendar. */
+const daysAfter = (day: Day, count: number): Day => {
+  const moment = momentOf(day) ?? panic(`not a day: ${day}`);
+  moment.setUTCDate(moment.getUTCDate() + count);
+  return moment.toISOString().slice(0, 10);
+};
+
+/** A day offered by its name, wherever a task's day is chosen. */
+export type QuickDay = { readonly name: string; readonly day: Day };
+
+/** 今天, 明天 and 下週一, the first Monday after today: on a Monday, the one a week away. */
+export const quickDays = (today: Day): readonly QuickDay[] => {
+  const weekday = (momentOf(today) ?? panic(`not a day: ${today}`)).getUTCDay();
+  return [
+    { name: "今天", day: today },
+    { name: "明天", day: daysAfter(today, 1) },
+    { name: "下週一", day: daysAfter(today, (8 - weekday) % 7 || 7) },
+  ];
+};
+
+const monthAndDayOf = (moment: Date): string =>
+  `${moment.getUTCMonth() + 1}/${moment.getUTCDate()}`;
+
+/** A day as 「12/28」, for beside a name that says the rest. */
+export const monthAndDay = (day: Day): string =>
+  monthAndDayOf(momentOf(day) ?? panic(`not a day: ${day}`));
+
 const WEEKDAYS = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
 
 /**
@@ -44,8 +76,8 @@ export const dayLabel = (day: Day, today: Day, status: TaskStatus): string => {
   const away = Math.round((moment.getTime() - now.getTime()) / MS_A_DAY);
   if (away === 0) return "今天";
   if (away === 1) return "明天";
-  const monthAndDay = `${moment.getUTCMonth() + 1}/${moment.getUTCDate()}`;
-  const date = Math.abs(away) < 365 ? monthAndDay : `${moment.getUTCFullYear()}/${monthAndDay}`;
+  const short = monthAndDayOf(moment);
+  const date = Math.abs(away) < 365 ? short : `${moment.getUTCFullYear()}/${short}`;
   if (status !== "open") return date;
   return away < 0 ? `${date} 過期` : `${date} ${WEEKDAYS[moment.getUTCDay()] ?? ""}`;
 };

@@ -25,6 +25,14 @@ export const TasksIcon = () => (
   </svg>
 );
 
+/** A calendar: the day of a new task, 14px (Icons in docs/design-system.md). */
+export const CalendarIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" strokeWidth="1.5" />
+    <path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+
 /** ＋, 14px in the sidebar, larger in the phone layout (Icons in docs/design-system.md). */
 export const PlusIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
