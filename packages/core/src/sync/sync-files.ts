@@ -68,7 +68,18 @@ export type FullSyncReason =
   /** The server has another version, or no file there: changed on both sides. */
   | "changedThere"
   /** The server failed on the file, and may have taken it or not. */
-  | "serverFailed";
+  | "serverFailed"
+  // Only when receiving (`receiveChanges`):
+  /** A change that is not of one file: a move, or a folder's. */
+  | "otherChange"
+  /** The file is in a folder both sides did not hold after the last sync. */
+  | "newFolder"
+  /** The folder no longer holds what both sides held: changed on both sides. */
+  | "changedHere"
+  /** This device cannot hold a file by that name. */
+  | "cannotHold"
+  /** When the version the server has was modified is not known. */
+  | "unknownTime";
 
 /** The single-file sync is not certain what to do: the full sync is to run. */
 export class NeedsFullSync {
@@ -121,7 +132,7 @@ type Decision =
  * The rules that apply, when they are those of the last sync: the folder's
  * `.kushi/ignore` as it was synced, or the defaults where neither side has one.
  */
-const syncedRules = async (
+export const syncedRules = async (
   local: LocalFolder,
   state: LocalSyncState,
 ): AsyncResult<ExcludedPaths, NeedsFullSync | LocalFolderFailed> => {
@@ -140,11 +151,11 @@ const syncedRules = async (
 };
 
 /** Whether an earlier sync left the file at `raw` as it was, or unsynced. */
-const leftBefore = ({ skipped, reports }: LocalSyncState, raw: string): boolean =>
+export const leftBefore = ({ skipped, reports }: LocalSyncState, raw: string): boolean =>
   [...skipped, ...reports.reported].some((file) => file.path === raw);
 
 /** Whether another path synced, or left out of the sync, is `raw` but for case. */
-const clashesInCase = ({ base, skipped }: LocalSyncState, raw: string): boolean => {
+export const clashesInCase = ({ base, skipped }: LocalSyncState, raw: string): boolean => {
   const lower = raw.toLowerCase();
   const clashes = (other: string) => other !== raw && other.toLowerCase() === lower;
   return (
@@ -186,7 +197,7 @@ const decide = async (
 };
 
 /** Why a write the server did not take stops the single-file sync. */
-const refused = (
+export const refused = (
   path: NotePath,
   error: VersionConflict | FileNotFound | TooLarge | RequestError,
 ): NeedsFullSync | MirrorError => {
@@ -209,7 +220,7 @@ const sorted = <T>(entries: Iterable<[string, T]>): Record<string, T> =>
   Object.fromEntries([...entries].toSorted(([a], [b]) => byPath(a, b)));
 
 /** The sync state once both sides hold the file at `raw` as `written`. */
-const stateWith = (state: LocalSyncState, raw: string, written: Written): LocalSyncState => {
+export const stateWith = (state: LocalSyncState, raw: string, written: Written): LocalSyncState => {
   const files = new Map(Object.entries(state.base.files)).set(raw, written.hash);
   const modifiedAt = new Map(Object.entries(state.modifiedAt));
   if (written.modifiedAt === undefined) modifiedAt.delete(raw);
@@ -289,7 +300,13 @@ export const learnFrom = (
       : change.type === "create" && change.entry.kind === "file"
         ? change.entry
         : undefined;
-  if (file === undefined) return;
+  if (file === undefined) {
+    // Deleted, here too: no version of it is left to write over.
+    if (change.type === "delete" && base.files[nfc(change.path)] === undefined) {
+      known.delete(nfc(change.path));
+    }
+    return;
+  }
   const { path, version, hash } = file;
   const raw = nfc(path);
   if (base.files[raw] === hash && known.get(raw)?.hash !== hash) {
