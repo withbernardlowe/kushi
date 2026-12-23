@@ -708,6 +708,13 @@ export const localCopyAdapter = (
     schedule(retryEvery);
   };
 
+  /** Has the files the server failed on tried again, longer from now each time; none when `failed` is false. */
+  const retryLater = (failed: boolean) => {
+    retryDelay = nextRetryDelay(retryDelay, failed);
+    retryAt = retryDelay === undefined ? undefined : new Date(Date.now() + retryDelay);
+    if (retryDelay !== undefined) schedule(retryDelay);
+  };
+
   /** Takes in how a sync went: the connection, what it brought, and what waits. */
   const settled = (synced: Result<Synced | "alone", MirrorError>) => {
     syncing = false;
@@ -731,13 +738,17 @@ export const localCopyAdapter = (
       follow(report.cursor);
       unsynced = report.unsynced;
       const failed = unsynced.some((file) => file.reason._tag === "ServerFailed");
-      retryDelay = nextRetryDelay(retryDelay, failed);
-      retryAt = retryDelay === undefined ? undefined : new Date(Date.now() + retryDelay);
-      if (retryDelay !== undefined) schedule(retryDelay);
+      retryLater(failed);
     } else if (synced._tag === "Err") {
       fullOwed = true;
       const { _tag: reason } = synced.error;
       if (reason === "ServerUnreachable" || reason === "ServerFailed") lostServer();
+      else if (retryAt !== undefined) {
+        // It took the retry's timer: still to come, or, this having been the retry, one more.
+        const left = retryAt.getTime() - Date.now();
+        if (left > 0) schedule(left);
+        else retryLater(true);
+      }
     }
     notify();
   };

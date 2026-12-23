@@ -8,8 +8,10 @@ import {
   type Changes,
   createMemoryServerVault,
   LocalFolderFailed,
+  ServerFailed,
   ServerUnreachable,
   type ServerVault,
+  Unauthenticated,
 } from "@kushi/core/sync/index.ts";
 import type { ReportEvent } from "@kushi/core/sync/protocol.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
@@ -881,6 +883,38 @@ describe("looking at the folder for changes made outside Kushi", () => {
     tab.comeBack();
     await locksSettled(folder);
     expect(await filesOn(memory)).toEqual({ "a.md": "又改", "b.md": "在 Obsidian 改的" });
+    tab.close();
+  });
+
+  test("a file the server failed on is still tried again when a sync before that fails otherwise", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const memory = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const failing = { create: true, list: false };
+    const tab = await openTab(
+      folder,
+      {
+        ...memory,
+        create: async (...args) =>
+          failing.create ? err(new ServerFailed(503)) : memory.create(...args),
+        list: async () => (failing.list ? err(new Unauthenticated()) : memory.list()),
+      },
+      { lookEvery: 3_600_000 },
+    );
+    await writeFile(folder, "b.md", "乙");
+    tab.vault.remote.retryNow?.();
+    await locksSettled(folder);
+    const retryAt = tab.vault.remote.retryAt?.() ?? panic("nothing is to be tried again");
+
+    failing.list = true;
+    tab.vault.remote.retryNow?.();
+    await locksSettled(folder);
+    expect(tab.vault.remote.retryAt?.()).toEqual(retryAt);
+    failing.list = false;
+    failing.create = false;
+    await pass(folder, 15_000);
+
+    expect(await textOn(memory, "b.md")).toBe("乙");
     tab.close();
   });
 
