@@ -3,11 +3,10 @@
 // reads and writes the folder as in local mode, and runs the CLI's sync
 // engine (`syncMirror`) between the folder and the server while it is open:
 // as it opens, to catch up on what changed while it was closed; after each
-// change made in Kushi (of a note already on both sides, only that note, with
-// `syncFiles`); as the server pushes what other devices change (only those
-// files, with `receiveChanges`, where that is certain to be right); and when
-// another program (Obsidian, say) changes the folder, found by looking
-// at it now and then and on coming back to Kushi.
+// change made in Kushi (of one file, only that file, with `syncFiles`); as
+// the server pushes what other devices change (of one file, only that file,
+// with `receiveChanges`); and when another program (Obsidian, say) changes
+// the folder, found by looking at it now and then and on coming back to Kushi.
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
 // CLI's format, so `kushi sync --watch` can take over (ADR 0013).
 //
@@ -22,6 +21,7 @@ import {
   ChangedOutside,
   FileNotFound,
   isInDotEntry,
+  isInTrash,
   isNote,
   isWithin,
   movedAlong,
@@ -340,9 +340,18 @@ export const localCopyAdapter = (
   /** Paths changed in Kushi and not yet synced (待送), each with which change was its last. */
   const dirty = new Map<NotePath, number>();
   let lastChange = 0;
+  /**
+   * Those of `dirty` (NFC) whose last change was Kushi deleting the file, with
+   * where in `.trash/` it went: any other file gone may have moved.
+   */
+  const trashed = new Map<string, NotePath>();
   /** Drops from `dirty` those of `sent`, as it was when a sync began, not changed again since. */
   const noLongerDirty = (sent: ReadonlyMap<NotePath, number>) => {
-    for (const [path, change] of sent) if (dirty.get(path) === change) dirty.delete(path);
+    for (const [path, change] of sent) {
+      if (dirty.get(path) !== change) continue;
+      dirty.delete(path);
+      trashed.delete(nfc(path));
+    }
   };
   /** Where each file moved in Kushi and not yet synced was at the last sync. */
   const movedFrom = new Map<NotePath, NotePath>();
@@ -445,6 +454,8 @@ export const localCopyAdapter = (
     const paths = syncedBetween(lastSync.base, kept.base);
     if (paths.length === 0) return;
     lastSync = { ...kept, hashes: await readHashCache(folder) };
+    // Made again there, a file has another version, even with the same content.
+    for (const path of paths) if (kept.base.files[path] === undefined) known.delete(path);
     leftSynced(kept.base, paths);
     tell(paths);
   };
@@ -544,6 +555,7 @@ export const localCopyAdapter = (
         state: kept,
         known,
         paths: [...sending.keys()],
+        deleted: trashed,
       });
       const { state: next, settled: paths, rest } = synced;
       if (next !== kept) {
@@ -551,11 +563,16 @@ export const localCopyAdapter = (
         state = Promise.resolve(ok(next));
       }
       for (const file of synced.sent) known.set(nfc(file.path), file);
+      for (const path of synced.deleted) known.delete(path);
       if (paths.length > 0) {
-        lastSync = { ...next, hashes: await opened.rehash(paths) };
+        // A file deleted is hashed where it went too, as a listing would.
+        const inTrash = paths.flatMap((path) => trashed.get(path) ?? []);
+        lastSync = { ...next, hashes: await opened.rehash([...paths, ...inTrash]) };
         leftSynced(next.base, paths);
         const alike = new Set<string>(paths);
-        noLongerDirty(new Map([...sending].filter(([path]) => alike.has(nfc(path)))));
+        const sent = new Map([...sending].filter(([path]) => alike.has(nfc(path))));
+        noLongerDirty(sent);
+        for (const path of sent.keys()) if (!dirty.has(path)) movedFrom.delete(path);
       }
       if (rest._tag === "Ok") return "alone" as const;
       if (rest.error._tag === "NeedsFullSync") return yield* await syncOnce();
@@ -880,6 +897,7 @@ export const localCopyAdapter = (
     if (result._tag === "Ok") {
       lastChange += 1;
       dirty.set(path, lastChange);
+      trashed.delete(nfc(path));
       notify();
       scheduleChanged();
     }
@@ -1287,11 +1305,17 @@ export const localCopyAdapter = (
       const toTrash = isInDotEntry(to) && (await beforeFirstSync());
       return changeHere(async () => {
         const moved = await (toTrash ? trashBeforeFirstSync : files.moveFile)(from, to, expected);
-        if (moved._tag === "Ok") {
-          movedFrom.set(to, movedFrom.get(from) ?? from);
-          movedFrom.delete(from);
+        if (moved._tag === "Err") return moved;
+        const before = movedFrom.get(from) ?? from;
+        movedFrom.delete(from);
+        changed(from, moved);
+        if (isInTrash(to)) {
+          // Deleted: what is in `.trash/` is no change to send.
+          trashed.set(nfc(from), to);
+          return moved;
         }
-        return changed(to, changed(from, moved));
+        movedFrom.set(to, before);
+        return changed(to, moved);
       });
     },
     createFolder: async (path) => changed(path, await files.createFolder(path)),

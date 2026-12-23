@@ -8,17 +8,18 @@
 // What makes it safe is the version on the server that a write is based on.
 // It is known together with the hash of its content, and used only when that
 // is what both sides held after the last sync: the server then takes the
-// write only while it still has that content.
+// write only while it still has that content. A file is created only where the
+// server has nothing, and deleted only when Kushi deleted it here: one that is
+// merely gone may have moved, which only the full sync can tell.
 import { type AsyncResult, err, match, ok, type Result, unreachable } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
-import { decodeUtf8 } from "../lib/utf8/index.ts";
-import type { FileNotFound, NotePath } from "../core/vault/index.ts";
 import {
-  DEFAULT_IGNORE_TEXT,
-  type ExcludedPaths,
-  IGNORE_FILE_PATH,
-  parseExcludedPaths,
-} from "./excluded-paths.ts";
+  type AlreadyExists,
+  type FileNotFound,
+  foldersAbove,
+  type NotePath,
+} from "../core/vault/index.ts";
+import { type ExcludedPaths, excludedPathsIn, IGNORE_FILE_PATH } from "./excluded-paths.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import type { LocalSyncState } from "./local-state.ts";
@@ -33,6 +34,7 @@ import {
 } from "./mirror.ts";
 import type {
   ChangeEvent,
+  ContentHash,
   RequestError,
   ServerVault,
   TooLarge,
@@ -53,10 +55,12 @@ export type FullSyncReason =
   | "unsentConflictCopy"
   /** An earlier sync left the file as it was, or unsynced. */
   | "leftBefore"
-  /** Both sides did not hold the file after the last sync. */
-  | "newFile"
-  /** The file is gone from the folder. */
+  /** The file is new, in a folder both sides did not hold after the last sync. */
+  | "newFolder"
+  /** No file is there, and Kushi did not delete one: it moved, another program deleted it, or it is a folder. */
   | "goneHere"
+  /** A file gone from its path may be the new one at another, which keeps its history. */
+  | "moved"
   /** Another file has the same name but for case, where that does not tell them apart. */
   | "caseClash"
   /** A folder was at the file's path. */
@@ -65,15 +69,13 @@ export type FullSyncReason =
   | "tooLarge"
   /** What version the server has is not known. */
   | "unknownVersion"
-  /** The server has another version, or no file there: changed on both sides. */
+  /** The server has another version, no file there, or one where it is new here: changed on both sides. */
   | "changedThere"
   /** The server failed on the file, and may have taken it or not. */
   | "serverFailed"
   // Only when receiving (`receiveChanges`):
   /** A change that is not of one file: a move, or a folder's. */
   | "otherChange"
-  /** The file is in a folder both sides did not hold after the last sync. */
-  | "newFolder"
   /** The folder no longer holds what both sides held: changed on both sides. */
   | "changedHere"
   /** This device cannot hold a file by that name. */
@@ -98,6 +100,12 @@ export type SyncFilesOptions = {
   readonly known: KnownFiles;
   /** The files Kushi changed in the folder. */
   readonly paths: readonly NotePath[];
+  /**
+   * Those of `paths` (NFC) Kushi deleted, each with where it went in the
+   * folder's trash. Asked as each file is looked at, so a change made
+   * meanwhile counts.
+   */
+  readonly deleted: ReadonlyMap<string, NotePath>;
   /** The size limits a file is held to before it is sent; every deployment's by default. */
   readonly limits?: SizeLimits;
 };
@@ -111,6 +119,8 @@ export type FilesSynced = {
   readonly state: LocalSyncState;
   /** The files the server took, as it has them now. */
   readonly sent: readonly ServerFile[];
+  /** The paths (NFC) of the files the server deleted. */
+  readonly deleted: readonly NotePath[];
   /** The paths (NFC) at which the folder held, as it was read, what is synced now. */
   readonly settled: readonly NotePath[];
   /** Ok when that is all of them, else why it stopped. */
@@ -126,7 +136,15 @@ type Decision =
       readonly _tag: "Modify";
       readonly content: Uint8Array<ArrayBuffer>;
       readonly onServer: ServerFile;
-    };
+    }
+  /** The file is new here, in a folder both sides hold. */
+  | {
+      readonly _tag: "Create";
+      readonly content: Uint8Array<ArrayBuffer>;
+      readonly hash: ContentHash;
+    }
+  /** Kushi deleted the file, which both sides held. */
+  | { readonly _tag: "Delete"; readonly onServer: ServerFile };
 
 /**
  * The rules that apply, when they are those of the last sync: the folder's
@@ -143,11 +161,10 @@ export const syncedRules = async (
   const read = await local.read(path);
   if (read._tag === "Err") {
     if (read.error._tag !== "FileNotFound") return err(read.error);
-    return synced === undefined ? ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT)) : err(changed);
+    return synced === undefined ? ok(excludedPathsIn(undefined)) : err(changed);
   }
   if (sha256Hex(read.value) !== synced) return err(changed);
-  const text = decodeUtf8(read.value);
-  return ok(parseExcludedPaths(text._tag === "Ok" ? text.value : DEFAULT_IGNORE_TEXT));
+  return ok(excludedPathsIn(read.value));
 };
 
 /** Whether an earlier sync left the file at `raw` as it was, or unsynced. */
@@ -171,7 +188,7 @@ export const clashesInCase = ({ base, skipped }: LocalSyncState, raw: string): b
  * certainly one of `Decision` is `NeedsFullSync`.
  */
 const decide = async (
-  { local, known, limits = SIZE_LIMITS }: SyncFilesOptions,
+  { local, known, deleted, limits = SIZE_LIMITS }: SyncFilesOptions,
   state: LocalSyncState,
   rules: ExcludedPaths,
   path: NotePath,
@@ -183,28 +200,65 @@ const decide = async (
   if (state.base.folders.includes(path)) return unsure("kindClash");
   if (!local.caseSensitive && clashesInCase(state, path)) return unsure("caseClash");
   const synced = state.base.files[path];
-  if (synced === undefined) return unsure("newFile");
+  const onServer = known.get(path);
   const read = await local.read(path);
   if (read._tag === "Err") {
-    return read.error._tag === "FileNotFound" ? unsure("goneHere") : err(read.error);
+    if (read.error._tag !== "FileNotFound") return err(read.error);
+    const trashed = deleted.get(path);
+    if (trashed === undefined) return unsure("goneHere");
+    // Where the trash is synced too, the file moved there.
+    if (!rules.isExcluded(nfc(trashed), "file")) return unsure("moved");
+    // Made and deleted since the last sync.
+    if (synced === undefined) return ok({ _tag: "Nothing" });
+    if (onServer?.hash !== synced) return unsure("unknownVersion");
+    return ok({ _tag: "Delete", onServer });
   }
   const content = read.value;
-  if (sha256Hex(content) === synced) return ok({ _tag: "Nothing" });
+  const hash = sha256Hex(content);
+  if (hash === synced) return ok({ _tag: "Nothing" });
   if (exceededLimit(path, content, limits) !== undefined) return unsure("tooLarge");
-  const onServer = known.get(path);
+  if (synced === undefined) {
+    const inSynced = foldersAbove(path).every((folder) => state.base.folders.includes(folder));
+    return inSynced ? ok({ _tag: "Create", content, hash }) : unsure("newFolder");
+  }
   if (onServer?.hash !== synced) return unsure("unknownVersion");
   return ok({ _tag: "Modify", content, onServer });
 };
 
-/** Why a write the server did not take stops the single-file sync. */
+/**
+ * Whether each of `paths` is certain by itself and none may have moved to
+ * another. Asked before anything is sent: once one end of a move is on the
+ * server, or gone from it, the full sync cannot tell it was one, and the
+ * file's history is lost. It keeps no content, as there may be many files.
+ */
+const allCertain = async (
+  options: SyncFilesOptions,
+  rules: ExcludedPaths,
+  paths: readonly NotePath[],
+): AsyncResult<void, NeedsFullSync | LocalFolderFailed> => {
+  const created = new Set<ContentHash>();
+  const deleted: ServerFile[] = [];
+  for (const path of paths) {
+    const decided = await decide(options, options.state, rules, path);
+    if (decided._tag === "Err") return decided;
+    const change = decided.value;
+    if (change._tag === "Create") created.add(change.hash);
+    else if (change._tag === "Delete") deleted.push(change.onServer);
+  }
+  const moved = deleted.find((file) => created.has(file.hash));
+  return moved === undefined ? ok(undefined) : err(new NeedsFullSync("moved", nfc(moved.path)));
+};
+
+/** Why a change the server did not take stops the single-file sync. */
 export const refused = (
   path: NotePath,
-  error: VersionConflict | FileNotFound | TooLarge | RequestError,
+  error: VersionConflict | AlreadyExists | FileNotFound | TooLarge | RequestError,
 ): NeedsFullSync | MirrorError => {
   const unsure = (reason: FullSyncReason) => () => new NeedsFullSync(reason, path);
   const stops = (failed: RequestError): MirrorError => failed;
   return match<typeof error, NeedsFullSync | MirrorError>(error, {
     VersionConflict: unsure("changedThere"),
+    AlreadyExists: unsure("changedThere"),
     FileNotFound: unsure("changedThere"),
     TooLarge: unsure("tooLarge"),
     // Only this file fails: the full sync tries it again, and reports it when it still does.
@@ -219,11 +273,17 @@ export const refused = (
 const sorted = <T>(entries: Iterable<[string, T]>): Record<string, T> =>
   Object.fromEntries([...entries].toSorted(([a], [b]) => byPath(a, b)));
 
-/** The sync state once both sides hold the file at `raw` as `written`. */
-export const stateWith = (state: LocalSyncState, raw: string, written: Written): LocalSyncState => {
-  const files = new Map(Object.entries(state.base.files)).set(raw, written.hash);
+/** The sync state once both sides hold the file at `raw` as `written`, or none there when undefined. */
+export const stateWith = (
+  state: LocalSyncState,
+  raw: string,
+  written: Written | undefined,
+): LocalSyncState => {
+  const files = new Map(Object.entries(state.base.files));
+  if (written === undefined) files.delete(raw);
+  else files.set(raw, written.hash);
   const modifiedAt = new Map(Object.entries(state.modifiedAt));
-  if (written.modifiedAt === undefined) modifiedAt.delete(raw);
+  if (written?.modifiedAt === undefined) modifiedAt.delete(raw);
   else modifiedAt.set(raw, written.modifiedAt);
   return {
     ...state,
@@ -234,16 +294,28 @@ export const stateWith = (state: LocalSyncState, raw: string, written: Written):
 
 /**
  * Syncs the files at `paths`, changed here, and nothing else, listing
- * neither side. It stops at the first it is not certain about, or that
- * fails. The state's cursor stays: the changes after it, those made here
+ * neither side. It sends nothing unless it is certain of them all, and stops
+ * at the first the server does not take, or that fails. The state's cursor stays: the changes after it, those made here
  * too, are told again to whoever follows from it, and known by content.
  */
 export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced> => {
   const { local, remote } = options;
   let state = options.state;
   const sent: ServerFile[] = [];
+  const deleted: NotePath[] = [];
   const settled: NotePath[] = [];
-  const ended = (rest: FilesSynced["rest"]): FilesSynced => ({ state, sent, settled, rest });
+  const ended = (rest: FilesSynced["rest"]): FilesSynced => ({
+    state,
+    sent,
+    deleted,
+    settled,
+    rest,
+  });
+  /** Takes in that the server has the file at `path`, spelled `spelled` there, as `written`. */
+  const took = (path: NotePath, spelled: NotePath, written: Written) => {
+    state = stateWith(state, path, written);
+    sent.push({ path: spelled, version: written.version, hash: written.hash });
+  };
 
   if (state.cursor === undefined) return ended(err(new NeedsFullSync("neverSynced")));
   const [copy] = Object.keys(state.unsentConflictCopies);
@@ -251,9 +323,14 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
   const rules = await syncedRules(local, state);
   if (rules._tag === "Err") return ended(rules);
 
-  for (const raw of new Set(options.paths.map(nfc))) {
-    const path = toPath(raw);
-    if (path === undefined) continue;
+  const paths = [...new Set(options.paths.map(nfc))].flatMap((raw) => toPath(raw) ?? []);
+  // One file alone is looked at once, below.
+  if (paths.length > 1) {
+    const certain = await allCertain(options, rules.value, paths);
+    if (certain._tag === "Err") return ended(certain);
+  }
+
+  for (const path of paths) {
     const decided = await decide(options, state, rules.value, path);
     if (decided._tag === "Err") return ended(decided);
     const change = decided.value;
@@ -264,9 +341,21 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
         const { content, onServer } = change;
         const written = await remote.write(onServer.path, content, onServer.version);
         if (written._tag === "Err") return ended(err(refused(path, written.error)));
-        const { version, hash } = written.value;
-        state = stateWith(state, path, written.value);
-        sent.push({ path: onServer.path, version, hash });
+        took(path, onServer.path, written.value);
+        break;
+      }
+      case "Create": {
+        const written = await remote.create(path, change.content);
+        if (written._tag === "Err") return ended(err(refused(path, written.error)));
+        took(path, path, written.value);
+        break;
+      }
+      case "Delete": {
+        const { onServer } = change;
+        const gone = await remote.deleteFile(onServer.path, onServer.version);
+        if (gone._tag === "Err") return ended(err(refused(path, gone.error)));
+        state = stateWith(state, path, undefined);
+        deleted.push(path);
         break;
       }
       default:

@@ -794,6 +794,59 @@ describe("looking at the folder for changes made outside Kushi", () => {
     tab.close();
   });
 
+  test("files made and deleted are not taken for changes made outside by the looks after, in any tab", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const memory = createMemoryServerVault({ files: { "a.md": "甲", "工作/b.md": "乙" } });
+    let lists = 0;
+    const server: ServerVault = {
+      ...memory,
+      list: async () => {
+        lists += 1;
+        return memory.list();
+      },
+    };
+    const tab = await openTab(folder, server);
+    const other = await openTab(folder, server);
+    tab.seen.lists = 0;
+    lists = 0;
+
+    await tab.vault.createNote(notePath("c.md"), "丙");
+    await tab.vault.createFile(notePath("工作/圖.png"), encodeUtf8("圖"));
+    await pass(folder, 0);
+    await moveToTrash(tab.vault, notePath("工作/b.md"));
+    await pass(folder, 0);
+    expect(await filesOn(memory)).toEqual({ "a.md": "甲", "c.md": "丙", "工作/圖.png": "圖" });
+    // Neither the changes nor their pushes coming back walk the folder, in either tab.
+    expect([tab.seen.lists, other.seen.lists]).toEqual([0, 0]);
+
+    for (let looks = 1; looks <= 3; looks += 1) {
+      await pass(folder, EVERY);
+      expect(tab.seen.lists).toBe(looks);
+    }
+    other.comeBack();
+    await locksSettled(folder);
+    expect(other.seen.lists).toBe(1);
+    // `filesOn` asks the memory server itself: no sync listed it.
+    expect(lists).toBe(0);
+    tab.close();
+    other.close();
+  });
+
+  test("where the rules have .trash/ synced, what another program changes in it is still found", async () => {
+    const folder = await newFolder();
+    const server = createMemoryServerVault({
+      files: { "a.md": "甲", ".trash/b.md": "乙", ".kushi/ignore": ".obsidian/\n" },
+    });
+    const tab = await openTab(folder, server);
+    await writeFile(await folder.getDirectoryHandle(".trash"), "b.md", "在 Obsidian 改的");
+
+    tab.comeBack();
+
+    await expect.poll(() => textOn(server, ".trash/b.md")).toBe("在 Obsidian 改的");
+    tab.close();
+  });
+
   test("saves that keep having the looks given up do not keep an outside change from being found after", async () => {
     stopTheClock();
     const folder = await newFolder();
@@ -1016,7 +1069,7 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     expect(tab.told).toEqual([]);
   });
 
-  test("a note made in a new folder, then deleted, is synced in full once each", async () => {
+  test("a note made in a new folder is synced in full, then deleted, alone", async () => {
     const { memory, server, fullSyncs, pushed } = pushingServer({ "a.md": "甲" });
     const folder = await newFolder();
     const tab = await openTab(folder, server);
@@ -1030,7 +1083,7 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     await moveToTrash(tab.vault, notePath("工作/b.md"));
     await expect.poll(pushed).toBe(2);
     await idle(folder, tab);
-    expect(fullSyncs() - before).toBe(2);
+    expect(fullSyncs() - before).toBe(1);
     expect(await onServer(memory, "工作/b.md")).toMatchObject({ _tag: "FileNotFound" });
   });
 
@@ -1367,6 +1420,129 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     });
   });
 
+  describe("a file made or deleted, synced alone (單檔同步)", () => {
+    /** What `folder` keeps of its last sync but for the cursor, and the hashes. */
+    const keptOf = async (folder: FileSystemDirectoryHandle) => {
+      const state = await readSyncState(folder);
+      return {
+        state: state._tag === "Ok" ? { ...state.value, cursor: "" } : state.error,
+        hashes: await kept(folder, "hashes.json"),
+      };
+    };
+
+    const changes: Readonly<Record<string, (vault: Vault) => Promise<unknown>>> = {
+      "a note made": (vault) => vault.createNote(notePath("工作/c.md"), "丙"),
+      "an attachment made": (vault) => vault.createFile(notePath("圖.png"), encodeUtf8("圖")),
+      "a note deleted": (vault) => moveToTrash(vault, notePath("工作/b.md")),
+    };
+    test.each(Object.entries(changes))("%s keeps what a full sync would", async (_, change) => {
+      const { server, fullSyncs, pushed } = pushingServer({ "a.md": "甲", "工作/b.md": "乙" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const before = fullSyncs();
+      await change(tab.vault);
+      await expect.poll(pushed).toBe(1);
+      await idle(folder, tab);
+      expect(fullSyncs() - before).toBe(0);
+      const alone = await keptOf(folder);
+
+      tab.vault.remote.retryNow?.();
+      await expect.poll(() => fullSyncs() - before).toBe(1);
+      await idle(folder, tab);
+
+      expect(alone).toEqual(await keptOf(folder));
+    });
+
+    test("a note deleted goes into both trashes, and one made again in its place is sent", async () => {
+      const { memory, server, fullSyncs, pushed } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const other = await openTab(folder, server);
+      const before = fullSyncs();
+
+      await moveToTrash(tab.vault, notePath("b.md"));
+      expect(tab.vault.remote.pending()).toBe(1);
+      await expect.poll(pushed).toBe(2);
+      await idle(folder, tab, other);
+      expect(await inFolder(folder, ".trash/b.md")).toBe("乙");
+      const trash = await memory.trash();
+      expect(trash._tag === "Ok" && trash.value.map(({ path }) => path)).toEqual(["b.md"]);
+      expect(other.told).toEqual(["b.md"]);
+
+      await other.vault.createNote(notePath("b.md"), "乙");
+      await expect.poll(pushed).toBe(4);
+      await idle(folder, tab, other);
+      // The version from before it was deleted is not what this tab goes by.
+      await save(tab, "b.md", "乙改");
+      await expect.poll(pushed).toBe(6);
+      await idle(folder, tab, other);
+
+      expect(await onServer(memory, "b.md")).toEqual(ok("乙改"));
+      expect(fullSyncs() - before).toBe(0);
+    });
+
+    test("a note deleted here and changed on another device meanwhile comes back as it is there", async () => {
+      const { memory, server, hold, release } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      hold();
+      await writeElsewhere(memory.asDevice("手機"), "b.md", "手機改的");
+
+      await moveToTrash(tab.vault, notePath("b.md"));
+      await expect.poll(() => inFolder(folder, "b.md")).toBe("手機改的");
+      await idle(folder, tab);
+      release();
+      await idle(folder, tab);
+
+      expect(await onServer(memory, "b.md")).toEqual(ok("手機改的"));
+      expect(await inFolder(folder, ".trash/b.md")).toBe("乙");
+    });
+
+    test("a note moved in Kushi keeps its history on the server, even to where one was just deleted", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const history = async (raw: string) => {
+        const read = await memory.history(notePath(raw));
+        return read._tag === "Ok" ? read.value.map(({ id }) => id) : read.error;
+      };
+      await save(tab, "a.md", "甲改");
+      await idle(folder, tab);
+      const before = await history("a.md");
+      expect(before).toHaveLength(2);
+
+      await moveToTrash(tab.vault, notePath("b.md"));
+      const version = await tab.vault.readVersion(notePath("a.md"));
+      if (version._tag === "Err") return panic("a.md is not in the folder");
+      await tab.vault.moveFile(notePath("a.md"), notePath("c.md"), version.value);
+      await idle(folder, tab);
+
+      expect(await filesOn(memory)).toEqual(["c.md"]);
+      expect(await history("c.md")).toEqual(before);
+      return undefined;
+    });
+
+    test("a note made where one was deleted, then moved, is not taken for one deleted", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      await moveToTrash(tab.vault, notePath("b.md"));
+      await tab.vault.createNote(notePath("b.md"), "新的");
+      await idle(folder, tab);
+      const before = await memory.history(notePath("b.md"));
+
+      const version = await tab.vault.readVersion(notePath("b.md"));
+      if (version._tag === "Err") return panic("b.md is not in the folder");
+      await tab.vault.moveFile(notePath("b.md"), notePath("c.md"), version.value);
+      await idle(folder, tab);
+
+      expect(await filesOn(memory)).toEqual(["a.md", "c.md"]);
+      expect(before).toMatchObject({ _tag: "Ok" });
+      expect(await memory.history(notePath("c.md"))).toEqual(before);
+      return undefined;
+    });
+  });
+
   /** `folder` as another tab has it, which cannot use `.kushi/` while `broken`. */
   const breakable = async (folder: FileSystemDirectoryHandle) => {
     const scratch = await (
@@ -1580,6 +1756,26 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       await expect.poll(() => textsKept(folder, memory)).toEqual(both("這裡存的"));
     });
 
+    test("a full sync that failed is still owed after it", async () => {
+      const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      let cut = false;
+      const tab = await openTab(folder, {
+        ...server,
+        list: async () => (cut ? err(new ServerUnreachable("offline")) : server.list()),
+      });
+      cut = true;
+      await writeFile(folder, "b.md", "在 Obsidian 改的");
+      tab.look();
+      await expect.poll(() => tab.vault.remote.online()).toBe(false);
+      cut = false;
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+
+      await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("在 Obsidian 改的"));
+      expect(await inFolder(folder, "a.md")).toBe("手機改的");
+    });
+
     test("moved elsewhere, everything syncs", async () => {
       const { memory, server } = pushingServer({ "a.md": "甲", "b.md": "乙" });
       const folder = await newFolder();
@@ -1658,12 +1854,14 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
   test("a file a full sync had to leave for the next waits (待送) until that", async () => {
     const { memory, server } = pushingServer({ "a.md": "甲" });
     const folder = await newFolder();
-    let refusals = 1;
+    // Once as it is sent alone, and once in the full sync that then runs.
+    let refusals = 2;
     const tab = await openTab(folder, {
       ...server,
       create: async (path, ...rest) => {
+        if (refusals === 0) return server.create(path, ...rest);
         refusals -= 1;
-        return refusals === 0 ? err(new AlreadyExists(path)) : server.create(path, ...rest);
+        return path === "b.md" ? err(new AlreadyExists(path)) : server.create(path, ...rest);
       },
     });
     await tab.vault.createNote(notePath("b.md"), "乙");

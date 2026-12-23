@@ -76,13 +76,6 @@ const fileIn = (
   }
 };
 
-/** The sync state once neither side holds the file at `raw`. */
-const stateWithout = (state: LocalSyncState, raw: string): LocalSyncState => {
-  const { [raw]: _file, ...files } = state.base.files;
-  const { [raw]: _time, ...modifiedAt } = state.modifiedAt;
-  return { ...state, base: { ...state.base, files }, modifiedAt };
-};
-
 /** Why the file at `path` (NFC) is not certain to be this sync's to change; undefined when it is. */
 const doubtAbout = (
   local: LocalFolder,
@@ -207,7 +200,7 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     if (deleted._tag === "Err") {
       return deleted.error._tag === "LocalChanged" ? unsure("changedHere") : err(deleted.error);
     }
-    state = stateWithout(state, path);
+    state = stateWith(state, path, undefined);
     known.delete(path);
     received.add(path);
     return ok(undefined);
