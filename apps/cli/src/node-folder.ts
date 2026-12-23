@@ -40,6 +40,7 @@ import {
   type LocalFolder,
   LocalChanged,
   LocalFolderFailed,
+  type FolderListing,
 } from "@kushi/core/sync/local-folder.ts";
 import type { ContentHash } from "@kushi/core/sync/protocol.ts";
 import { pathProblem } from "./file-names.ts";
@@ -96,6 +97,10 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     return err(new LocalFolderFailed(path, read.error));
   };
 
+  let lastListing: FolderListing | undefined;
+  /** The steps every listing has made so far: files and folders found, looked at and read. */
+  let listingProgress = 0;
+
   const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
     onDisk.clear();
     const entries: LocalEntry[] = [];
@@ -103,6 +108,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     const cacheText = await fromPromise(readFile(cachePath, "utf8"), () => undefined);
     const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
     const nextCache = new Map<string, HashCacheEntry>();
+    let hashed = 0;
 
     /**
      * The hash of the file at `absolutePath`, from the cache while its size
@@ -115,6 +121,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
       spelled: string,
     ): AsyncResult<ContentHash | undefined, LocalFolderFailed> => {
       const stats = await fromPromise(stat(absolutePath), failed(spelled));
+      listingProgress += 1;
       if (stats._tag === "Err") {
         return codeOf(stats.error.cause) === "ENOENT" ? ok(undefined) : stats;
       }
@@ -123,10 +130,12 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
       let hash = cachedHash(cache, path, size, modified);
       if (hash === undefined) {
         const content = await fromPromise(readFile(absolutePath), failed(spelled));
+        listingProgress += 1;
         if (content._tag === "Err") {
           return codeOf(content.error.cause) === "ENOENT" ? ok(undefined) : content;
         }
         hash = hashOf(content.value);
+        hashed += 1;
       }
       nextCache.set(path, { hash, size, modified });
       return ok(hash);
@@ -136,6 +145,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
       const listed = await fromPromise(readdir(dir, { withFileTypes: true }), failed(relative));
       if (listed._tag === "Err") return listed;
       for (const dirent of listed.value) {
+        listingProgress += 1;
         const spelled = relative === "" ? dirent.name : `${relative}/${dirent.name}`;
         if (spelled === LOCAL_STATE_FOLDER) continue;
         const parsed = parseNotePath(spelled.normalize("NFC"));
@@ -160,6 +170,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     const walked = await walk("");
     if (walked._tag === "Err") return walked;
     if (!sameHashCache(cache, nextCache)) await saveCache(cachePath, nextCache);
+    lastListing = { files: nextCache.size, hashed };
     return ok(entries);
   };
 
@@ -203,6 +214,8 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
   return {
     caseSensitive: options.caseSensitive,
     list,
+    lastListing: () => lastListing,
+    listingProgress: () => listingProgress,
     read: async (path) => {
       const read = await fromPromise(readFile(absolute(path)), (cause) => cause);
       if (read._tag === "Ok") return ok(new Uint8Array(read.value));

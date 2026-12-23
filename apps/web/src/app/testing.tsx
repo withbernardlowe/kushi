@@ -3,6 +3,7 @@ import { expect, onTestFinished } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { Diagnostics } from "../adapters/diagnostics.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import type { ThumbnailCache } from "../adapters/thumbnail-cache.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
@@ -11,6 +12,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
+import { reactErrors } from "./react-errors.ts";
 import { createAppRouter } from "./router.tsx";
 import { storeSidebarView } from "./vault/sidebar-view.ts";
 
@@ -48,11 +50,16 @@ for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
  * mode as `main.tsx` renders it, so effects run twice as in `pnpm dev`. Pass a
  * `clock` (`createManualClock`) to control when autosave writes, and a
  * `thumbnailCache` to keep the thumbnails (縮圖) from one render to the next.
+ * With `diagnostics` the app records to it, as `main.tsx` has it do.
  */
 export const renderApp = async (
   path: string,
   vaultSource: VaultSource,
-  options: { readonly clock?: Clock; readonly thumbnailCache?: ThumbnailCache } = {},
+  options: {
+    readonly clock?: Clock;
+    readonly thumbnailCache?: ThumbnailCache;
+    readonly diagnostics?: Diagnostics;
+  } = {},
 ) => {
   const router = createAppRouter({
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -61,7 +68,10 @@ export const renderApp = async (
   });
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = createRoot(
+    container,
+    options.diagnostics === undefined ? {} : reactErrors(options.diagnostics),
+  );
   rendered.push(root);
   await act(async () => {
     root.render(

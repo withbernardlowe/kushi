@@ -50,50 +50,13 @@ import type {
   VersionConflict,
   Written,
 } from "./protocol.ts";
+import type { NEEDS_FULL_SYNC_REASONS } from "./diagnostics/kinds/sync.ts";
 import { sendReports } from "./reports.ts";
+import { noSyncRun, type SyncRun } from "./sync-log.ts";
 import { noSentChanges, notingSent, type SentChanges } from "./sent-changes.ts";
 
-/** Why the single-file sync leaves a file to the full sync. */
-export type FullSyncReason =
-  /** No sync of the folder has finished yet. */
-  | "neverSynced"
-  /** The rules (`.kushi/ignore`) changed, or are not certain. */
-  | "rulesChanged"
-  /** The rules exclude the file. */
-  | "excluded"
-  /** A conflict copy is still to be sent. */
-  | "unsentConflictCopy"
-  /** An earlier sync left the file as it was, or unsynced. */
-  | "leftBefore"
-  /** The file is new, in a folder both sides did not hold after the last sync. */
-  | "newFolder"
-  /** No file is there, and Kushi did not delete one: it moved, another program deleted it, or it is a folder. */
-  | "goneHere"
-  /** A file gone from its path may be the new one at another, which keeps its history. */
-  | "moved"
-  /** Another file has the same name but for case, where that does not tell them apart. */
-  | "caseClash"
-  /** A folder was at the file's path. */
-  | "kindClash"
-  /** The file is over its size limit. */
-  | "tooLarge"
-  /** What version the server has is not known. */
-  | "unknownVersion"
-  /** The server has another version, no file there, or one where it is new here: changed on both sides. */
-  | "changedThere"
-  /** The server failed on the file, and may have taken it or not. */
-  | "serverFailed"
-  // Only when receiving (`receiveChanges`):
-  /** A change that is not of one file: a move, or a folder's. */
-  | "otherChange"
-  /** This device sent a change of the file that the sync state does not hold. */
-  | "sentBefore"
-  /** The folder no longer holds what both sides held: changed on both sides. */
-  | "changedHere"
-  /** This device cannot hold a file by that name. */
-  | "cannotHold"
-  /** When the version the server has was modified is not known. */
-  | "unknownTime";
+/** Why the single-file sync leaves a file to the full sync: each is told in `NEEDS_FULL_SYNC_REASONS`. */
+export type FullSyncReason = (typeof NEEDS_FULL_SYNC_REASONS)[number];
 
 /** The single-file sync is not certain what to do: the full sync is to run. */
 export class NeedsFullSync {
@@ -122,6 +85,8 @@ export type SyncFilesOptions = {
   readonly limits?: SizeLimits;
   /** Where to note what this sends, for the next full sync, until the state is kept. */
   readonly sent?: SentChanges;
+  /** Told how the sync goes, for the Diagnostic Log. The caller started it, and ends it. */
+  readonly run?: SyncRun;
 };
 
 /** What a single-file sync did, whether it got through every path or not. */
@@ -325,9 +290,11 @@ export const withReportsSent = async (
  * at the first the server does not take, or that fails. The state's cursor stays: the changes after it, those made here
  * too, are told again to whoever follows from it, and known by content.
  */
-export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced> => {
-  const { local } = options;
-  const remote = notingSent(options.remote, options.sent ?? noSentChanges());
+export const syncFiles = async (given: SyncFilesOptions): Promise<FilesSynced> => {
+  const { run = noSyncRun } = given;
+  const local = run.folder(given.local);
+  const options: SyncFilesOptions = { ...given, local };
+  const remote = notingSent(run.server(options.remote), options.sent ?? noSentChanges());
   let state = options.state;
   const sent: ServerFile[] = [];
   const deleted: NotePath[] = [];
@@ -345,6 +312,7 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
     sent.push({ path: spelled, version: written.version, hash: written.hash });
   };
 
+  run.step("compare");
   if (state.cursor === undefined) return ended(err(new NeedsFullSync("neverSynced")));
   const [copy] = Object.keys(state.unsentConflictCopies);
   if (copy !== undefined) return ended(err(new NeedsFullSync("unsentConflictCopy", copy)));
@@ -352,6 +320,7 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
   if (rules._tag === "Err") return ended(rules);
 
   const paths = [...new Set(options.paths.map(nfc))].flatMap((raw) => toPath(raw) ?? []);
+  run.found(paths.length);
   // One file alone is looked at once, below.
   if (paths.length > 1) {
     const certain = await allCertain(options, rules.value, paths);
@@ -359,9 +328,11 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
   }
 
   for (const path of paths) {
+    run.step("compare");
     const decided = await decide(options, state, rules.value, path);
     if (decided._tag === "Err") return ended(decided);
     const change = decided.value;
+    run.step("transfer");
     switch (change._tag) {
       case "Nothing":
         break;
@@ -390,8 +361,10 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
         return unreachable(change);
     }
     settled.push(path);
+    run.fileDone();
   }
 
+  run.step("reports");
   state = await withReportsSent(remote, state);
   return ended(ok(undefined));
 };

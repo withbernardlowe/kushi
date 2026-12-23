@@ -34,6 +34,8 @@ const browserProvider = playwright({
 
 export default defineConfig({
   test: {
+    // The server logs diagnostic events, one a line; a test that looks at them captures them.
+    onConsoleLog: (log) => (log.startsWith('{"_tag":"') ? false : undefined),
     projects: testProjects({
       browserName: testBrowserName,
       tracing,

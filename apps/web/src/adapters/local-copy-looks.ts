@@ -40,8 +40,10 @@ export type FolderLooksOptions = {
   readonly mayLook: () => boolean;
   /** The paths (NFC) Kushi changed and is about to send: no change made outside. */
   readonly aboutToSend: () => ReadonlySet<string>;
-  /** Told when a look found a change made outside Kushi. */
-  readonly changed: () => void;
+  /** Told when a look found a change made outside Kushi: one now and then, or on coming back. */
+  readonly changed: (by: "look" | "return") => void;
+  /** Told how long each look not given up took (ms), and whether it found such a change. */
+  readonly looked?: (by: "look" | "return", took: number, changed: boolean) => void;
   /** Told when the person came back to Kushi, maybe twice for one time. */
   readonly cameBack: () => void;
 };
@@ -106,15 +108,22 @@ export const folderLooks = (options: FolderLooksOptions): FolderLooks => {
     if (giveUp.signal.aborted) return;
     if (!settle) lookOwed = false;
     const sending = options.aboutToSend();
+    const by = settle ? "look" : "return";
+    const looked = (changed: boolean) => {
+      if (seen !== undefined) options.looked?.(by, lookTook, changed);
+    };
     if (seen === undefined || sameSnapshot(seen, lastLocal, sending)) {
+      looked(false);
       settling = undefined;
       return;
     }
     if (settle && !sameSnapshot(seen, settling, sending)) {
+      looked(false);
       settling = seen;
       return;
     }
-    options.changed();
+    looked(true);
+    options.changed(by);
   };
 
   /** Whether this tab is the one that looks at the folder now and then. */

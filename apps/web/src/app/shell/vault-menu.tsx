@@ -14,8 +14,8 @@ import { usePhoneLayout } from "./phone-layout.ts";
  * layout, a button for a menu of what acts on the whole vault or the app.
  * 離線存取… and 活動紀錄 are there only for a vault on a server, as their
  * commands have an action only there. In the phone layout it opens as a
- * Bottom Sheet and ends with what
- * the window's corner has on a computer: 深色 and 版本.
+ * Bottom Sheet and ends with what the window's corner has on a computer: 深色
+ * and 版本.
  */
 export const VaultMenu = (props: {
   readonly vaultName: string;
@@ -34,7 +34,7 @@ export const VaultMenu = (props: {
     <>
       <MenuButton
         buttonRef={button}
-        commands={[["offlineAccess", "activityLog", "switchVault"]]}
+        commands={[["offlineAccess", "activityLog", "switchVault"], ["markProblem"]]}
         actions={props.actions}
         {...(phone ? { more: app } : {})}
         className="vault-menu-button"

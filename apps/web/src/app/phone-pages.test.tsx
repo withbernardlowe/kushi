@@ -297,6 +297,7 @@ describe("the vault menu's end has what the corner has on a computer", () => {
     await userEvent.click(vaultMenu());
     expect(textsOf(".vault-menu [role=menuitem], dialog[open] [role=menuitem]")).toEqual([
       "切換筆記庫…",
+      "標記問題…",
       "深色 關",
       expect.stringMatching(/^版本/),
     ]);

@@ -37,6 +37,10 @@ declare global {
        * the deploy wizard writes a new one for each recovery.
        */
       readonly RECOVERY_CODE?: string;
+      /** Where this deployment runs, for its diagnostic events: production when missing. */
+      readonly KUSHI_ENVIRONMENT?: string;
+      /** The commit this deployment is of, for its diagnostic events (`wrangler deploy --var`). */
+      readonly KUSHI_COMMIT?: string;
       /**
        * Size limits in place of every deployment's (`SIZE_LIMITS`): only the
        * tests set them (vitest.config.ts), so they need not send 100 MB.

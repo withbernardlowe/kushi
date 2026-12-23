@@ -22,19 +22,37 @@ import {
   type VaultFolder,
   visibleTree,
 } from "@kushi/core/core/vault/index.ts";
-import { type AsyncResult, err, gen, match, ok } from "@kushi/core/lib/result/index.ts";
+import {
+  type AsyncResult,
+  err,
+  gen,
+  match,
+  ok,
+  unreachable,
+} from "@kushi/core/lib/result/index.ts";
 import type { ExtendedCapabilities } from "@kushi/core/sync/capabilities.ts";
+import {
+  type DiagnosticId,
+  failureOf,
+  fileAt,
+  folderAt as folderPath,
+} from "@kushi/core/sync/diagnostics/index.ts";
+import { adapterIn, vaultIn } from "../../adapters/remote-vault.ts";
 import { type Notices, showClosableWarning, useNotices } from "../notice/notices.ts";
 import { shownName } from "./moving.ts";
 import type { OpenNote } from "./open-notes.ts";
+import { useRecorder } from "./recording.ts";
 import { useSaving } from "./saving-context.ts";
 import { useCapabilities, useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** Where the open vault puts what is deleted (垃圾桶), and how the screen says it. */
 export type Trash = {
-  /** Puts the file at `path` there, as it is now. One that fails stays where it is. */
-  readonly putFile: (path: NotePath) => AsyncResult<void, TrashFileError>;
+  /**
+   * Puts the file at `path` there, as it is now, its requests part of
+   * `operation` in the Diagnostic Log (診斷紀錄). One that fails stays where it is.
+   */
+  readonly putFile: (path: NotePath, operation?: DiagnosticId) => AsyncResult<void, TrashFileError>;
   /** What the dialog says will happen. */
   readonly explanation: string;
   /** What the notice says was done, after 已把「〈名稱〉」. */
@@ -58,13 +76,16 @@ const TRASH_TRIES = 3;
  */
 const serverTrash = (vault: Vault, trashFile: ExtendedCapabilities["trashFile"]): Trash => ({
   // Deleted as it is now: one changed elsewhere since its version was read goes at its new one.
-  putFile: (path) =>
-    retryingChangedOutside(TRASH_TRIES, () =>
+  putFile: (path, operation) => {
+    const asked = adapterIn({ vault, capabilities: { trashFile } }, operation);
+    const put = asked.capabilities.trashFile ?? trashFile;
+    return retryingChangedOutside(TRASH_TRIES, () =>
       gen(async function* () {
-        const version = yield* await vault.readVersion(path);
-        return yield* await trashFile(path, version);
+        const version = yield* await asked.vault.readVersion(path);
+        return yield* await put(path, version);
       }),
-    ),
+    );
+  },
   explanation: "會移到垃圾桶，30 天內可以還原。",
   done: "移到垃圾桶",
 });
@@ -208,6 +229,28 @@ const deleteFolder = async (
     : err(new FolderNotDeleted(partly, notEmpty.path, notEmpty));
 };
 
+/** How a deletion went, as the Diagnostic Log (診斷紀錄) tells it. */
+const recordedAs = (error: DeleteFileError | DeleteFolderError) => {
+  switch (error._tag) {
+    case "FileNotFound":
+      return { outcome: "gone", ...failureOf(error) } as const;
+    case "FolderNotDeleted":
+      return {
+        outcome: error.partly ? "partly" : "failed",
+        ...failureOf(error.error),
+        // Whether it is a file or a folder follows from what failed.
+        stoppedAt:
+          error.error._tag === "FolderNotEmpty" ? folderPath(error.failed) : fileAt(error.failed),
+      } as const;
+    case "ChangedOutside":
+    case "NotSaved":
+    case "VaultAccessFailed":
+      return { outcome: "failed", ...failureOf(error) } as const;
+    default:
+      return unreachable(error);
+  }
+};
+
 /** What the file tree deletes: the file or the folder at `path`. */
 export type DeleteTarget = { readonly kind: "file" | "folder"; readonly path: NotePath };
 
@@ -255,6 +298,7 @@ export const useDeleteEntry = (): ((
   const listing = useVaultListing();
   const notices = useNotices();
   const router = useRouter();
+  const recorder = useRecorder();
   /** The path of the note open now: the person may have opened another meanwhile. */
   const current = (): NotePath | undefined => {
     const matched = router.matchRoute({ to: "/n/$" });
@@ -266,10 +310,24 @@ export const useDeleteEntry = (): ((
   const showNoNote = () => void router.navigate({ to: "/", replace: true });
   return async (trash, target, onGone) => {
     const { kind, path } = target;
+    const operation = recorder.start("EntryDeleted");
+    operation.step("save");
     await autosaves.flush();
+    operation.step("delete");
+    let files = 0;
     const deleting: Deleting = {
-      vault,
-      trash,
+      vault: vaultIn(vault, operation.id),
+      trash: {
+        ...trash,
+        putFile: (file) => {
+          const putting = trash.putFile(file, operation.id);
+          const count = (put: Awaited<typeof putting>) => {
+            if (put._tag === "Ok") files += 1;
+          };
+          void putting.then(count, () => undefined);
+          return putting;
+        },
+      },
       editorAt: openNotes.get,
       closedUnwritten: openNotes.hasUnwritten,
       // At once, not when a whole folder is done: nothing typed there is written any more.
@@ -278,6 +336,11 @@ export const useDeleteEntry = (): ((
       },
     };
     const deleted = await (kind === "folder" ? deleteFolder : deleteOneFile)(deleting, path);
+    operation.end({
+      path: kind === "folder" ? folderPath(path) : fileAt(path),
+      files,
+      ...(deleted._tag === "Ok" ? { outcome: "deleted" } : recordedAs(deleted.error)),
+    });
     if (deleted._tag === "Ok" || deleted.error._tag === "FileNotFound") onGone?.();
     if (deleted._tag === "Ok") {
       // A note of the folder gone outside before its turn: its page closes too, unless changes are left in it.

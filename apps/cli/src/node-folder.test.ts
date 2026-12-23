@@ -125,3 +125,40 @@ test("a file of the same size is read again once its modification time changed",
 
   expect(await hashAt(folder, "a.md")).toBe(sha256Hex(encodeUtf8("new")));
 });
+
+test("a listing tells how many files it had to read, for the Diagnostic Log", async () => {
+  const { root, folder } = await folderWith({ "a.md": "one", "b.md": "two" });
+  expect(folder.lastListing?.()).toBeUndefined();
+
+  await folder.list();
+  expect(folder.lastListing?.()).toEqual({ files: 2, hashed: 2 });
+
+  await writeFile(join(root, "b.md"), "three");
+  await folder.list();
+  expect(folder.lastListing?.()).toEqual({ files: 2, hashed: 1 });
+});
+
+test("a listing tells how it gets on, file by file, also when each has to be read", async () => {
+  const { root, folder } = await folderWith({});
+  for (let index = 0; index < 40; index += 1) await put(root, `${index}.md`, `text ${index}`);
+  const seen = [folder.listingProgress?.() ?? panic("no progress")];
+  const going = { on: true };
+
+  const listing = folder.list().finally(() => {
+    going.on = false;
+  });
+  while (going.on) {
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    seen.push(folder.listingProgress?.() ?? panic("no progress"));
+  }
+
+  expect((await listing)._tag).toBe("Ok");
+  // Not only at the start and the end; and it never goes back, in a later listing neither.
+  expect(new Set(seen).size).toBeGreaterThan(10);
+  await folder.list();
+  seen.push(folder.listingProgress?.() ?? panic("no progress"));
+  expect(seen).toEqual(seen.toSorted((one, other) => one - other));
+  expect(seen.at(-1)).toBeGreaterThan(seen.at(-2) ?? 0);
+});

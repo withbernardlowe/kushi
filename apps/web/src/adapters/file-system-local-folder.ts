@@ -38,6 +38,7 @@ import {
 } from "@kushi/core/sync/hash-cache.ts";
 import {
   CannotHoldName,
+  type FolderListing,
   type LocalEntry,
   type LocalFolder,
   LocalChanged,
@@ -183,6 +184,9 @@ export const openFileSystemLocalFolder = async (
 ): AsyncResult<FileSystemLocalFolder, LocalFolderFailed> => {
   /** Each path as last listed in full (NFC) → its spelling on disk. */
   let onDisk = new Map<string, string>();
+  let lastListing: FolderListing | undefined;
+  /** The steps every listing has made so far: files and folders found, looked at and read. */
+  let listingProgress = 0;
 
   /** The path on disk for `path`: its listed spelling, or its folder's spelling plus the name. */
   const diskPath = (path: string): string => {
@@ -371,6 +375,7 @@ export const openFileSystemLocalFolder = async (
       for (const handle of handles.value) {
         const going = givenUp(relative);
         if (going._tag === "Err") return going;
+        listingProgress += 1;
         const spelled = relative === "" ? handle.name : `${relative}/${handle.name}`;
         if (spelled === LOCAL_STATE_FOLDER) continue;
         const parsed = parseNotePath(spelled.normalize("NFC"));
@@ -400,6 +405,7 @@ export const openFileSystemLocalFolder = async (
         const going = givenUp(item.spelled);
         if (going._tag === "Err") return going;
         const file = await ifStillThere(item, () => item.handle.getFile());
+        listingProgress += 1;
         if (file._tag === "Err") return file;
         if (file.value === undefined) {
           gone.add(item);
@@ -416,6 +422,7 @@ export const openFileSystemLocalFolder = async (
 
     // Contents are read one file at a time, so that a listing without a
     // cache does not hold many large attachments in memory at once.
+    let hashed = 0;
     for (const item of found) {
       const going = givenUp(item.spelled);
       if (going._tag === "Err") return going;
@@ -428,8 +435,10 @@ export const openFileSystemLocalFolder = async (
       const cached = known.get(item);
       const entry =
         cached === undefined ? await ifStillThere(item, () => hashedFile(item.handle)) : ok(cached);
+      listingProgress += 1;
       if (entry._tag === "Err") return entry;
       if (entry.value === undefined) continue;
+      if (cached === undefined) hashed += 1;
       nextCache.set(item.path, entry.value);
       spellings.set(item.path, item.spelled);
       entries.push({ kind: "file", path: item.path, hash: entry.value.hash });
@@ -437,6 +446,7 @@ export const openFileSystemLocalFolder = async (
     const whole = givenUp("");
     if (whole._tag === "Err") return whole;
     onDisk = spellings;
+    lastListing = { files: nextCache.size, hashed };
     if (!sameHashCache(cache, nextCache)) await saveCache(nextCache);
     return ok(entries);
   };
@@ -635,6 +645,8 @@ export const openFileSystemLocalFolder = async (
   return ok({
     caseSensitive: caseSensitive.value,
     list,
+    lastListing: () => lastListing,
+    listingProgress: () => listingProgress,
     rehash,
     read: async (path) => {
       const found = await entryAt(path);

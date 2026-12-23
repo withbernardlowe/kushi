@@ -1,4 +1,4 @@
-import { createRootRouteWithContext, Link, useNavigate } from "@tanstack/react-router";
+import { createRootRouteWithContext, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useContext, useEffect, useState } from "react";
 import "../styles/fonts.css";
 import "../styles/tokens.css";
@@ -10,7 +10,7 @@ import "../styles/bottom-sheet.css";
 import "../styles/phone.css";
 import "../styles/keyboard.css";
 import "../styles/touch.css";
-import { type OfflineAccess, remoteOf } from "../../adapters/remote-vault.ts";
+import { type OfflineAccess, placeOf, remoteOf } from "../../adapters/remote-vault.ts";
 import type { VaultList, VaultStart } from "../../adapters/vault-source.ts";
 import { type AutosaveGroup, createAutosaveGroup } from "@kushi/core/core/saving/index.ts";
 import type { Vault } from "@kushi/core/core/vault/index.ts";
@@ -21,6 +21,7 @@ import { useBackCloses } from "../shell/back-closes.ts";
 import { usePhoneLayout } from "../shell/phone-layout.ts";
 import { useVisibleArea } from "../shell/visible-area.ts";
 import { VaultShell } from "../shell/vault-shell.tsx";
+import type { Startup } from "../startup.ts";
 import { ThemeToggle } from "../theme/theme-toggle.tsx";
 import { runningBuild } from "../update/running-build.ts";
 import { UpdateBar } from "../update/update-bar.tsx";
@@ -88,14 +89,15 @@ type ListShown = {
 type VaultState = ListShown | OpenVault | { readonly _tag: "Starting" };
 
 /** What an open vault takes from the router's context. */
-type VaultContext = Pick<AppRouterContext, "clock" | "thumbnailCache">;
+type VaultContext = Pick<AppRouterContext, "clock" | "thumbnailCache" | "diagnostics">;
 
 const openVault = (
   vault: Vault,
-  { clock, thumbnailCache }: VaultContext,
+  { clock, thumbnailCache, diagnostics }: VaultContext,
   capabilities: Capabilities = {},
   applying?: OfflineAccess,
 ): OpenVault => {
+  diagnostics.openVault(placeOf(vault));
   const listing = createVaultListing(vault);
   return {
     _tag: "Ready",
@@ -163,12 +165,16 @@ const useCheckOnComingBack = (comingBack: ComingBack | undefined) => {
  * Lists the open vault as it opens, and again whenever the person comes
  * back to Kushi, before the open notes are checked.
  */
-const useListing = (listing: VaultListing | undefined, comingBack: ComingBack | undefined) => {
+const useListing = (
+  listing: VaultListing | undefined,
+  comingBack: ComingBack | undefined,
+  startup: Startup,
+) => {
   useEffect(() => {
     if (listing === undefined || comingBack === undefined) return undefined;
-    void listing.list();
+    void listing.list().then(() => startup.listed(!listing.failed()));
     return comingBack.checkTree(listing.list);
-  }, [listing, comingBack]);
+  }, [listing, comingBack, startup]);
 };
 
 /**
@@ -217,7 +223,8 @@ const useRecentListed = (
 /** The writing screen once a vault is open, or the vault list until then. */
 const Workspace = () => {
   // Taken apart: the context is a new object after each navigation, what is in it is not.
-  const { vaultSource, clock, thumbnailCache } = Route.useRouteContext();
+  const { vaultSource, clock, thumbnailCache, diagnostics, startup } = Route.useRouteContext();
+  const router = useRouter();
   const navigate = useNavigate();
   const [state, setState] = useState<VaultState>({ _tag: "Starting" });
   // Bumped on each switch, so nothing shown for the last vault carries over.
@@ -228,18 +235,23 @@ const Workspace = () => {
   useSaveOnLeaving(autosaves);
   useCheckOnComingBack(ready?.comingBack);
   useRecentListed(ready?.listing, ready?.recentNotes);
-  useListing(ready?.listing, ready?.comingBack);
+  useListing(ready?.listing, ready?.comingBack, startup);
   useLiveChanges(ready?.capabilities.watch, ready?.comingBack);
 
   useEffect(() => {
     let live = true;
     void vaultSource.start().then((start) => {
-      if (live) setState(shown(start, { clock, thumbnailCache }));
+      if (!live) return;
+      const matched = router.matchRoute({ to: "/n/$" });
+      const { _splat: note } = matched === false ? {} : matched;
+      if (start._tag === "List") startup.listShown();
+      else startup.vaultOpened(note);
+      setState(shown(start, { clock, thumbnailCache, diagnostics }));
     });
     return () => {
       live = false;
     };
-  }, [vaultSource, clock, thumbnailCache]);
+  }, [vaultSource, clock, thumbnailCache, diagnostics, startup, router]);
   const server = vaultSource.server;
 
   /** Shows the list again, as it stands now, saying `problem` if anything went wrong. */
@@ -280,7 +292,7 @@ const Workspace = () => {
     await autosaves?.flush();
     if (autosaves?.pending() === true) return;
     await beforeSwitch?.();
-    setState(openVault(vault, { clock, thumbnailCache }, capabilities, applying));
+    setState(openVault(vault, { clock, thumbnailCache, diagnostics }, capabilities, applying));
     setGeneration((count) => count + 1);
   };
 

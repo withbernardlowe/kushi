@@ -30,7 +30,7 @@ describe("the server's own clients", () => {
 
 describe("a client whose document cannot be read", () => {
   test("gets a page that says so, and the Worker's log says why", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { challenge } = await pkce();
     const elsewhere = {
       clientId: "https://elsewhere.test/client.json",
@@ -41,6 +41,9 @@ describe("a client whose document cannot be read", () => {
 
     expect(page.status).toBe(400);
     expect(await page.text()).toContain("讀不到這個 app 的描述檔");
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("https://elsewhere.test/client.json"));
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("https://elsewhere.test/client.json"),
+      expect.anything(),
+    );
   });
 });

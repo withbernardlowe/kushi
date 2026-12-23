@@ -39,6 +39,7 @@ export {
   type LocalFolder,
   LocalChanged,
   LocalFolderFailed,
+  type FolderListing,
 } from "./local-folder.ts";
 export { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 export {
@@ -68,6 +69,18 @@ export {
 } from "./mirror.ts";
 export { type ChangesReceived, receiveChanges, type ReceiveOptions } from "./receive-changes.ts";
 export { forgetSent, noSentChanges, type SentChanges } from "./sent-changes.ts";
+export {
+  createSyncLog,
+  type LoggedFullSyncReason,
+  noSyncLog,
+  noSyncRun,
+  SLOW_FILE_MS,
+  type SyncLog,
+  type SyncLogOptions,
+  type SyncRun,
+  type SyncScope,
+  type SyncTrigger,
+} from "./sync-log.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
 export {
   type FilesSynced,

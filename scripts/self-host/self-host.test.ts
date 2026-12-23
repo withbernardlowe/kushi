@@ -284,6 +284,38 @@ describe("the Images binding of the repo's wrangler.jsonc", () => {
   });
 });
 
+describe("the automatic invocation logs, which hold the URLs of requests", () => {
+  const repo = parseJsonc(readFileSync("wrangler.jsonc", "utf8"));
+  const observability = {
+    enabled: true,
+    redact_query_string: true,
+    logs: { enabled: true, invocation_logs: false },
+  };
+
+  test("are off in production and in previews, whose events say which they are from", () => {
+    expect(repo).toMatchObject({
+      observability,
+      vars: { KUSHI_ENVIRONMENT: "production" },
+      previews: { observability, vars: { KUSHI_ENVIRONMENT: "preview" } },
+    });
+  });
+
+  test("are off on a server of one's own", () => {
+    const result = deployConfig(repo, {
+      accountId: "acc123",
+      workerName: "my-kushi",
+      domain: { kind: "workers.dev" },
+      withApp: false,
+      resources: { OAUTH_KV: "kv-id-1", ATTACHMENTS: "my-kushi-attachments" },
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      config: { observability, vars: { KUSHI_ENVIRONMENT: "production" } },
+    });
+  });
+});
+
 describe("serverOrigin", () => {
   const output = (...targets: string[]) =>
     [

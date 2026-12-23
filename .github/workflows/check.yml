@@ -157,7 +157,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm build
       - run: node scripts/verify-dist.ts
-      - run: pnpm exec wrangler deploy
+      - run: pnpm exec wrangler deploy --var "KUSHI_COMMIT:$KUSHI_COMMIT_SHA"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -180,6 +180,8 @@ jobs:
       # The PR head, not GITHUB_SHA: that is GitHub's merge commit, which the
       # PR page never shows.
       KUSHI_COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+      # What the app's build tells the Diagnostic Log; the Worker has its own in wrangler.jsonc.
+      KUSHI_ENVIRONMENT: preview
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v5
@@ -200,7 +202,7 @@ jobs:
           secrets="$RUNNER_TEMP/preview-secrets.json"
           jq -n '{SETUP_CODE: env.PREVIEW_SETUP_CODE, RECOVERY_CODE: env.PREVIEW_RECOVERY_CODE}
             | with_entries(select(.value != null and .value != ""))' > "$secrets"
-          pnpm exec wrangler preview --name "pr-$PR_NUMBER" --secrets-file "$secrets"
+          pnpm exec wrangler preview --name "pr-$PR_NUMBER" --secrets-file "$secrets" --var "KUSHI_COMMIT:$KUSHI_COMMIT_SHA"
           rm "$secrets"
           # The Preview domain in wrangler.jsonc serves each Preview at
           # <name>.kushi-preview.yurenju.me.

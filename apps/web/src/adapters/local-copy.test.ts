@@ -1,7 +1,7 @@
 // The Local Copy (本機副本) adapter on its own, over a folder in the origin
 // private file system and a memory server: what it keeps in the folder's
 // `.kushi/local/` across a reload.
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import {
@@ -9,6 +9,7 @@ import {
   type Changes,
   CursorExpired,
   createMemoryServerVault,
+  createSyncLog,
   LocalFolderFailed,
   ServerFailed,
   ServerUnreachable,
@@ -16,6 +17,8 @@ import {
   TooLarge,
   Unauthenticated,
 } from "@kushi/core/sync/index.ts";
+import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
+import { createMemoryRecorder, type DiagnosticEvent } from "@kushi/core/sync/diagnostics/index.ts";
 import type { ReportEvent } from "@kushi/core/sync/protocol.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import {
@@ -2436,5 +2439,346 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       expect(await inFolder(folder, "b.md")).toBe("FileNotFound");
       expect(await filesOn(memory)).toEqual({ "a.md": "甲" });
     });
+  });
+});
+
+describe("what the Diagnostic Log (診斷紀錄) is told of a Local Copy's syncs", () => {
+  /** `expect.poll` for what waits on real files: longer than its second, as `synced` does. */
+  const soon = <T>(read: () => T | Promise<T>) => expect.poll(read, { timeout: 5000 });
+  /** A log in memory, by a clock that moves only when the test says. */
+  const newLog = () => {
+    const clock = createManualClock();
+    const elapsed = () => clock.now().getTime();
+    const recorder = createMemoryRecorder({ clock: { now: elapsed, elapsed } });
+    const log = createSyncLog({ recorder, elapsed, after: clock.after });
+    return {
+      log,
+      advance: clock.advance,
+      events: recorder.events,
+      of: (tag: DiagnosticEvent["_tag"]) => recorder.events.filter((event) => event._tag === tag),
+      syncs: () => recorder.events.flatMap((event) => (event._tag === "Sync" ? [event] : [])),
+    };
+  };
+  const textThere = async (server: ServerVault, raw: string, text: string) => {
+    const read = await server.read(notePath(raw));
+    if (read._tag === "Err") return panic(`${raw} is not on the server`);
+    return server.write(notePath(raw), encodeUtf8(text), read.value.version);
+  };
+
+  test("the first sync, one after a save, and one of what the server pushed, each with why", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "甲", "b.md": "乙" } });
+    const { log, of, syncs } = newLog();
+    const operations: string[] = [];
+    const { vault, capabilities } = open(await newFolder(), memory, {
+      log,
+      serverFor: (operation) => {
+        operations.push(operation);
+        return memory;
+      },
+    });
+    onTestFinished(capabilities.watch?.(() => undefined) ?? (() => undefined));
+    await synced(vault);
+    expect(of("SyncStarted")).toMatchObject([{ scope: "full", triggers: ["open"] }]);
+    expect(syncs()).toMatchObject([
+      { scope: "full", triggers: ["open"], outcome: "ok", downloaded: 2, files: 2 },
+    ]);
+    // No hash was known yet: nothing was in the folder.
+    expect(syncs()[0]).toMatchObject({ hashCacheHits: 0 });
+    expect(Object.keys(syncs()[0]?.steps ?? {})).toEqual(
+      expect.arrayContaining(["lock", "readState", "listFolder", "listServer", "saveState"]),
+    );
+
+    await save(vault, "a.md", "甲改");
+    await soon(() => syncs()).toHaveLength(2);
+    expect(syncs()[1]).toMatchObject({
+      scope: "files",
+      triggers: ["save"],
+      outcome: "ok",
+      uploaded: 1,
+      differing: 1,
+    });
+
+    await textThere(memory.asDevice("手機"), "b.md", "乙改");
+    await soon(() => syncs()).toHaveLength(3);
+    expect(syncs()[2]).toMatchObject({
+      scope: "received",
+      triggers: ["push"],
+      outcome: "ok",
+      downloaded: 1,
+    });
+    // The requests of each are asked as part of it.
+    expect(operations).toEqual(expect.arrayContaining(syncs().map((each) => each.operation)));
+  });
+
+  test("why a sync of single files became a full one", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const { log, syncs } = newLog();
+    const { vault } = open(await newFolder(), server, { log });
+    await synced(vault);
+
+    await vault.createNote(notePath("新/b.md"), "乙");
+    await soon(() => textOn(server, "新/b.md")).toBe("乙");
+    await soon(() => syncs()).toHaveLength(3);
+
+    expect(syncs().slice(1)).toMatchObject([
+      { scope: "files", outcome: "needsFullSync", fullSyncReason: "newFolder" },
+      { scope: "full", outcome: "ok", fullSyncReason: "newFolder", triggers: ["save"] },
+    ]);
+  });
+
+  test("every trigger one sync answers, and how long it waited for its turn", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const { log, of, syncs, advance } = newLog();
+    const folder = await newFolder();
+    const events = new EventTarget();
+    let held: Promise<void> | undefined;
+    const exclusively = async <T>(run: () => Promise<T>): Promise<T> => {
+      await held;
+      return run();
+    };
+    const { vault } = open(folder, server, { log, events, exclusively });
+    await synced(vault);
+
+    const { promise, resolve } = Promise.withResolvers<void>();
+    held = promise;
+    await save(vault, "a.md", "甲改");
+    events.dispatchEvent(new Event("online"));
+    vault.remote.retryNow?.();
+    advance(40_000);
+    // It waits for another tab, say, and is seen to.
+    expect(of("SyncStalled")).toMatchObject([{ step: "lock" }]);
+    resolve();
+
+    await soon(() => syncs()).toHaveLength(2);
+    expect(syncs()[1]).toMatchObject({
+      scope: "full",
+      triggers: ["save", "online", "manual"],
+      steps: { lock: 40_000 },
+    });
+  });
+
+  test("a change made by another program, and the look that found it", async () => {
+    const server = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const { log, of, syncs } = newLog();
+    const folder = await newFolder();
+    const events = new EventTarget();
+    const { vault, capabilities } = open(folder, server, { log, events });
+    onTestFinished(capabilities.watch?.(() => undefined) ?? (() => undefined));
+    await synced(vault);
+
+    await writeFile(folder, "b.md", "乙");
+    events.dispatchEvent(new Event("focus"));
+
+    await soon(() => syncs()).toHaveLength(2);
+    expect(syncs()[1]).toMatchObject({ scope: "full", triggers: ["return"], uploaded: 1 });
+    expect(of("FolderLook")).toMatchObject([{ trigger: "return", changed: true }]);
+  });
+
+  test("a failure, then the retry", async () => {
+    const memory = createMemoryServerVault({ files: { "a.md": "甲" } });
+    const { log, syncs } = newLog();
+    let offline = true;
+    const server: ServerVault = {
+      ...memory,
+      list: async () => (offline ? err(new ServerUnreachable("offline")) : memory.list()),
+    };
+    open(await newFolder(), server, { log, retryEvery: 50 });
+    await soon(() => syncs().length).toBeGreaterThan(1);
+    offline = false;
+    await soon(() => syncs().at(-1)?.outcome).toBe("ok");
+    expect(syncs()[0]).toMatchObject({ outcome: "failed", error: "ServerUnreachable" });
+    expect(syncs().at(-1)).toMatchObject({ triggers: ["retry"] });
+  });
+
+  /** A watched Local Copy synced once, whose turns under the lock after `hold` wait to be let go, or fail. */
+  const holdingTurns = async (options: Partial<LocalCopyOptions> = {}) => {
+    const told = newLog();
+    const memory = createMemoryServerVault({ files: { "a.md": "甲" } });
+    let held: Promise<void> | undefined;
+    const copy = open(await newFolder(), memory, {
+      log: told.log,
+      exclusively: async (run) => {
+        await held;
+        return run();
+      },
+      ...options,
+    });
+    onTestFinished(copy.capabilities.watch?.(() => undefined) ?? (() => undefined));
+    await synced(copy.vault);
+    await soon(() => memory.subscribers()).toBe(1);
+    const hold = () => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      held = promise;
+      return { letGo: resolve, breakLock: () => reject(new RangeError("the lock broke")) };
+    };
+    /** Lets time pass until `count` syncs in all were told of as started: each waits over a second. */
+    const startsTold = (count: number) =>
+      soon(() => {
+        told.advance(500);
+        return told.of("SyncStarted").length;
+      }).toBe(count);
+    return { ...told, memory, copy, hold, startsTold };
+  };
+  /** The starts told of with no end told of. */
+  const unended = (events: readonly DiagnosticEvent[]) => {
+    const ended = new Set(events.flatMap((e) => (e._tag === "Sync" ? [e.operation] : [])));
+    return events.filter((e) => e._tag === "SyncStarted" && !ended.has(e.operation));
+  };
+
+  test("a push of many files that waited long has an end, and the full sync in its place too", async () => {
+    const { memory, hold, startsTold, events, syncs } = await holdingTurns();
+    const { letGo } = hold();
+    const phone = memory.asDevice("手機");
+    // Follows the server after the Local Copy does: what it was told, that was too.
+    let told = 0;
+    const listed = await memory.list();
+    await memory.subscribe(listed._tag === "Ok" ? listed.value.cursor : panic("not listed"), {
+      changes: ({ changes }) => {
+        told += changes.length;
+      },
+      lost: () => undefined,
+    });
+    for (let i = 0; i < 25; i += 1) {
+      await phone.create(notePath(`n${i}.md`), encodeUtf8("新"));
+    }
+    await soon(() => told).toBe(25);
+    await startsTold(2);
+    letGo();
+
+    await soon(() => syncs().at(-1)?.downloaded).toBe(25);
+    expect(syncs().slice(1)).toMatchObject([
+      { scope: "received", outcome: "needsFullSync", fullSyncReason: "manyChanges" },
+      { scope: "full", outcome: "ok", fullSyncReason: "manyChanges" },
+    ]);
+    expect(unended(events)).toEqual([]);
+  });
+
+  test("a push whose sync state cannot be read has an end", async () => {
+    const { own, state } = await breakable(await newFolder());
+    const { memory, hold, startsTold, events, syncs } = await holdingTurns({ folder: own });
+    const { letGo } = hold();
+    await textThere(memory.asDevice("手機"), "a.md", "甲改");
+    await startsTold(2);
+    state.broken = true;
+    letGo();
+    await soon(() => syncs().length).toBeGreaterThan(2);
+    expect(syncs()[1]).toMatchObject({ scope: "received", outcome: "failed" });
+    expect(unended(events)).toEqual([]);
+  });
+
+  test("a push still waiting when syncing stops has an end", async () => {
+    const elsewhere = open(await newFolder(), createMemoryServerVault({ files: {} }));
+    const { memory, copy, hold, startsTold, events, syncs } = await holdingTurns({
+      stopSync: async () => ok(elsewhere),
+    });
+    const { letGo } = hold();
+    await textThere(memory.asDevice("手機"), "a.md", "甲改");
+    await startsTold(2);
+    const stopping = copy.vault.remote.stopSync?.("opened");
+    letGo();
+    await stopping;
+    await soon(() => syncs().at(-1)?.outcome).toBe("dropped");
+    expect(unended(events)).toEqual([]);
+  });
+
+  test("a sync, or what was pushed, that a defect ends is told of as crashed", async () => {
+    const { memory, copy, hold, startsTold, syncs } = await holdingTurns();
+    const crashes: unknown[] = [];
+    // Expected here: not for Vitest, which listens to the window too.
+    const onRejection = (event: PromiseRejectionEvent) => {
+      if (!(event.reason instanceof RangeError)) return;
+      crashes.push(event.reason);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("unhandledrejection", onRejection, { capture: true });
+    onTestFinished(() =>
+      window.removeEventListener("unhandledrejection", onRejection, { capture: true }),
+    );
+    const { breakLock } = hold();
+    await textThere(memory.asDevice("手機"), "a.md", "甲改");
+    await startsTold(2);
+    copy.vault.remote.retryNow?.();
+    await startsTold(3);
+    breakLock();
+
+    await soon(() => crashes.length).toBe(2);
+    const ends = syncs().slice(1);
+    expect(ends.map((sync) => sync.outcome)).toEqual(["crashed", "crashed"]);
+    expect(ends.flatMap((sync) => sync.triggers)).toEqual(
+      expect.arrayContaining(["manual", "push"]),
+    );
+  });
+
+  test("a big folder read for the first time is not stalled", async () => {
+    const { log, advance, of, syncs } = newLog();
+    const folder = await newFolder();
+    const names = Array.from({ length: 6 }, (_, i) => `${i}.md`);
+    for (const name of names) await writeFile(folder, name, name);
+    // oxlint-disable-next-line typescript/unbound-method -- called with the file as `this` below
+    const { arrayBuffer } = File.prototype;
+    const reading = vi.spyOn(File.prototype, "arrayBuffer").mockImplementation(function (
+      this: File,
+    ) {
+      advance(10_000);
+      return arrayBuffer.call(this);
+    });
+    onTestFinished(() => reading.mockRestore());
+    open(folder, createMemoryServerVault({ files: {} }), { log });
+    await soon(() => syncs()).toHaveLength(1);
+    expect(syncs()).toMatchObject([{ outcome: "ok", uploaded: 6, hashCacheHits: 0 }]);
+    expect(of("SyncStalled")).toEqual([]);
+  });
+
+  test("syncs with nothing to do, before the page is hidden and may not come back", async () => {
+    const { log, of } = newLog();
+    const events = new EventTarget();
+    const { server, lists } = countingLists(createMemoryServerVault({ files: { "a.md": "甲" } }));
+    const { vault } = open(await newFolder(), server, { log, events });
+    await synced(vault);
+    const before = lists();
+    vault.remote.retryNow?.();
+    await soon(lists).toBeGreaterThan(before);
+    await synced(vault);
+    expect(of("IdleSyncs")).toEqual([]);
+    events.dispatchEvent(new Event("visibilitychange"));
+    expect(of("IdleSyncs")).toMatchObject([{ triggers: ["manual"], times: 1 }]);
+  });
+
+  test("changes nothing of what the folder, its sync state and the activity log hold", async () => {
+    const sessionWith = async (options: Partial<LocalCopyOptions>) => {
+      const memory = createMemoryServerVault(
+        { files: { "a.md": "甲", "b.md": "乙", "c.md": "丙" } },
+        { now: () => 1_000 },
+      );
+      const folder = await newFolder();
+      const { vault } = open(folder, memory, {
+        ...options,
+        now: () => new Date(2026, 11, 10, 9, 5),
+      });
+      await synced(vault);
+      await save(vault, "a.md", "甲改");
+      await soon(() => textOn(memory, "a.md")).toBe("甲改");
+      await vault.createNote(notePath("新/d.md"), "丁");
+      await soon(() => textOn(memory, "新/d.md")).toBe("丁");
+      // Changed on both sides: a conflict copy.
+      await textThere(memory.asDevice("手機"), "b.md", "那裡");
+      await writeFile(folder, "b.md", "這裡");
+      vault.remote.retryNow?.();
+      await soon(async () => (await pathsOn(memory)).length).toBe(5);
+      await soon(() => vault.remote.syncing()).toBe(false);
+      const { state } = await keptOf(folder);
+      const activity = await memory.activity();
+      return {
+        state,
+        files: await filesOn(memory),
+        here: await Promise.all((await pathsOn(memory)).map((raw) => inFolder(folder, raw))),
+        activity: activity._tag === "Ok" ? activity.value : activity.error,
+      };
+    };
+    const { log, syncs } = newLog();
+    const told = await sessionWith({ log });
+    expect(syncs().at(-1)).toMatchObject({ conflictCopies: 1 });
+    expect(told).toEqual(await sessionWith({}));
   });
 });

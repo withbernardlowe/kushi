@@ -2,8 +2,8 @@
 // server holds vaults (the in-memory sync protocol) and hands out tokens
 // that it checks on every request, so a revoked or foreign token fails
 // (Unauthenticated), and a vault it does not hold is Forbidden.
-import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
-import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { err, ok, panic, unreachable } from "@kushi/core/lib/result/index.ts";
+import { type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import {
   createMemoryServerVault,
   type MemoryServerSeed,
@@ -15,7 +15,19 @@ import {
   type ServerVault,
   Unauthenticated,
 } from "@kushi/core/sync/protocol.ts";
-import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
+import {
+  createMemoryEventBuffer,
+  diagnosticId,
+  type PathKey,
+} from "@kushi/core/sync/diagnostics/index.ts";
+import {
+  type Fetch,
+  HASH_HEADER,
+  type HttpInit,
+  type VaultSummary,
+  VERSION_HEADER,
+} from "@kushi/core/sync/http-server-vault.ts";
+import type { DiagnosticStore } from "./diagnostic-store.ts";
 import {
   type Authenticator,
   type OpenServer,
@@ -260,3 +272,111 @@ export const createMemoryFolders = () => {
   const changes = (root: string): string[] => logs.get(root)?.splice(0) ?? [];
   return { at, openFolder, changes };
 };
+
+/** What the CLI keeps for its Diagnostic Log, in memory. */
+export const createMemoryDiagnosticStore = (now: () => number): DiagnosticStore => {
+  const keys = new Map<string, PathKey>();
+  const nameOf = ({ server, vault }: Binding) => `${server} ${vault}`;
+  const device = diagnosticId("this-computer") ?? panic("an ID");
+  return {
+    events: createMemoryEventBuffer({ now }),
+    inVault: async () => false,
+    exclusively: (run) => run(),
+    device: async () => device,
+    readKey: async (place) => keys.get(nameOf(place)),
+    writeKey: async (place, key) => {
+      keys.set(nameOf(place), key);
+    },
+  };
+};
+
+/**
+ * A server over HTTP that holds the vault `vault` under the ID `vault-1`: as
+ * much of the API as a sync asks for, and the Diagnostic Log.
+ */
+export const createHttpServer = (vault: ServerVault) => {
+  const requests: { readonly method: string; readonly url: string; readonly init: HttpInit }[] = [];
+  const batches: unknown[] = [];
+  const how: {
+    /** How it answers what is of the Diagnostic Log, for a test to change. */
+    diagnostics: DiagnosticsAnswer;
+    /** The HTTP status it fails every upload with. */
+    uploadsFail: number | undefined;
+  } = { diagnostics: "takes", uploadsFail: undefined };
+  const server = {
+    ...how,
+    /** Every request it got. */
+    requests,
+    /** The bodies of the batches of events it took. */
+    batches,
+  };
+  const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => ({
+    status,
+    headers: { get: (name: string) => headers[name] ?? null },
+    arrayBuffer: async () =>
+      body instanceof Uint8Array ? new Uint8Array(body).buffer : new ArrayBuffer(0),
+    json: async () => body,
+  });
+  const failed = (error: { readonly _tag: string }) =>
+    error._tag === "FileNotFound" ? answer(404, { error: "file_not_found" }) : answer(500, {});
+
+  const ofDiagnostics = (name: string, init: HttpInit) => {
+    switch (server.diagnostics) {
+      case "old":
+        return answer(404, { error: "no_such_route" });
+      case "down":
+        return Promise.reject(new Error(`no route to ${name}`));
+      case "silent":
+        return new Promise<never>(() => undefined);
+      case "takes":
+        if (name === "path-key") return answer(200, { key: "ab".repeat(32) });
+        batches.push(JSON.parse(String(init.body)));
+        return answer(204, undefined);
+      default:
+        return unreachable(server.diagnostics);
+    }
+  };
+
+  const fetch: Fetch = async (raw, init) => {
+    const url = new URL(raw);
+    requests.push({ method: init.method, url: raw, init });
+    if (url.pathname === "/.well-known/kushi") return answer(200, { apiVersion: API_VERSION });
+    const name = /^\/api\/vaults\/vault-1\/([^/]+)$/.exec(url.pathname)?.[1] ?? "";
+    if (name === "path-key" || name === "diagnostics") return ofDiagnostics(name, init);
+    const parsed = parseNotePath(url.searchParams.get("path") ?? "-");
+    const path = parsed._tag === "Ok" ? parsed.value : panic(`a path in ${raw}`);
+    switch (`${init.method} ${name}`) {
+      case "GET list": {
+        const listing = await vault.list();
+        return listing._tag === "Ok" ? answer(200, listing.value) : failed(listing.error);
+      }
+      case "GET files": {
+        const read = await vault.read(path);
+        if (read._tag === "Err") return failed(read.error);
+        const { content, version, hash } = read.value;
+        return answer(200, content, { [VERSION_HEADER]: version, [HASH_HEADER]: hash });
+      }
+      case "PUT files": {
+        if (server.uploadsFail !== undefined) return answer(server.uploadsFail, {});
+        const content = init.body instanceof Uint8Array ? init.body : panic("bytes to upload");
+        const expected = init.headers["If-Match"];
+        const written =
+          expected === undefined
+            ? await vault.create(path, content)
+            : await vault.write(path, content, expected);
+        return written._tag === "Ok" ? answer(200, written.value) : failed(written.error);
+      }
+      case "PUT folders":
+        await vault.createFolder(path);
+        return answer(201, undefined);
+      case "POST reports":
+        return answer(204, undefined);
+      default:
+        return answer(404, { error: "no_such_route" });
+    }
+  };
+  return Object.assign(server, { fetch });
+};
+
+/** `takes`: a server of now; `old`: from before it; `down`: not reached; `silent`: never answers. */
+type DiagnosticsAnswer = "takes" | "old" | "down" | "silent";

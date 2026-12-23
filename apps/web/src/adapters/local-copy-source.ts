@@ -12,7 +12,8 @@ import {
   unreachable,
 } from "@kushi/core/lib/result/index.ts";
 import type { VaultSummary } from "@kushi/core/sync/http-server-vault.ts";
-import type { ServerVault, VaultAdapter } from "@kushi/core/sync/index.ts";
+import type { DiagnosticId } from "@kushi/core/sync/diagnostics/index.ts";
+import type { ServerVault, SyncLog, VaultAdapter } from "@kushi/core/sync/index.ts";
 import type { SettingStore } from "./kushi-server-source.ts";
 import type { DirectoryPicker } from "./local-vault-source.ts";
 import { localCopyAdapter } from "./local-copy.ts";
@@ -44,8 +45,10 @@ export type LocalCopySourceOptions = {
   readonly localCopies: LocalCopyMemory;
   /** Picks a folder on this computer; undefined where the browser has no picker. */
   readonly showDirectoryPicker: DirectoryPicker["showDirectoryPicker"];
-  /** `vault` on `server`, over the protocol. */
-  readonly serverVault: (server: string, vault: VaultSummary) => ServerVault;
+  /** `vault` on `server`, over the protocol; with `sync`, as the sync with that operation ID asks it. */
+  readonly serverVault: (server: string, vault: VaultSummary, sync?: DiagnosticId) => ServerVault;
+  /** Records the syncs of `vault` on `server` (診斷紀錄). */
+  readonly syncLog: (server: string, vault: VaultSummary) => SyncLog;
   /** `vault` on `server` opened from the server, as it is when it syncs to no folder. */
   readonly fromServer: (server: string, vault: VaultSummary) => SyncedAdapter;
   /** How long after a change made in Kushi a Local Copy syncs (ms). */
@@ -125,6 +128,8 @@ export const localCopySource = (options: LocalCopySourceOptions) => {
       vaultId: vault.id,
       folder,
       server: options.serverVault(server, vault),
+      serverFor: (sync) => options.serverVault(server, vault, sync),
+      log: options.syncLog(server, vault),
       origin: server,
       offlineAccess: offlineAccessSetting(options.settings, server, vault.id),
       synced: (at) =>

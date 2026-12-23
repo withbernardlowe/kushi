@@ -14,7 +14,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/kushi.js --banner:js=\"#!/usr/bin/env node\"",
+    "build": "node build.ts",
     "prepublishOnly": "pnpm run build"
   },
   "devDependencies": {

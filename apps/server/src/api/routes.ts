@@ -17,10 +17,17 @@ import {
   activityLimit,
   API_VERSION,
   checkApiVersion,
+  type Moved,
   type Report,
   REPORTS_MAX,
   reportedPaths,
 } from "@kushi/core/sync/protocol.ts";
+import {
+  extensionOf,
+  fileAt,
+  folderAt,
+  type PathKeyBody,
+} from "@kushi/core/sync/diagnostics/index.ts";
 import { MAX_NAME_LENGTH } from "../auth/account-object.ts";
 import { accounts } from "../auth/session.ts";
 import { grantCredential, scopesFor } from "../oauth/grant.ts";
@@ -35,6 +42,8 @@ import {
   reachableVaults,
   reachedVaults,
 } from "../access/access.ts";
+import { deviceEvents } from "../diagnostics/device-events.ts";
+import { logAllowed, logMove } from "../diagnostics/request-log.ts";
 import type { Env } from "../env.ts";
 import { READ_PAGE, type VaultObject } from "../vault/vault-object.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
@@ -52,20 +61,22 @@ const speaksOurVersion = (request: Request): boolean => {
 };
 
 const VAULT_ROUTE =
-  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|thumbnail|folders|live|move|notes|history|version|trash|append|activity|reports)$/;
+  /^\/api\/vaults\/([^/]+)\/(list|changes|search|files|thumbnail|folders|live|move|notes|history|version|trash|append|activity|reports|path-key|diagnostics)$/;
 
 /**
  * What a request needs: reading, appending, or changing something. A ticket
  * for a live connection only lets the client follow the changes, and a batch
  * read is POSTed but only reads: both are reading. Reports (回報) tell what
- * happened on a device that syncs, which a device that only reads does too.
+ * happened on a device that syncs, which a device that only reads does too;
+ * so do the events of the Diagnostic Log (診斷紀錄).
  */
 const abilityFor = (method: string, resource: string): Ability =>
   method === "GET" ||
   method === "HEAD" ||
   resource === "live" ||
   resource === "notes" ||
-  resource === "reports"
+  resource === "reports" ||
+  resource === "diagnostics"
     ? "read"
     : resource === "append"
       ? "append"
@@ -175,6 +186,13 @@ class Api {
     });
     if (allowed._tag === "OutOfReach") return refuse(403, { error: "forbidden" });
     if (allowed._tag === "MissingAbility") return missingAbility(this.credential, allowed.missing);
+    const path = parsedPath?._tag === "Ok" ? parsedPath.value : undefined;
+    logAllowed(request, {
+      vault: vaultId,
+      ...(path === undefined
+        ? {}
+        : { path: resource === "folders" ? folderAt(path) : fileAt(path) }),
+    });
     return this.vaultRoute(request, url, vaultId, resource);
   }
 
@@ -306,7 +324,15 @@ class Api {
     }
     if (to !== from && isWithin(to, from)) return badRequest("Nothing moves inside itself.");
     const options = { links, ...(expected === undefined ? {} : { expected }) } as const;
-    return answer(await vault.move(from, to, options, this.actor()), (moved) => reply(200, moved));
+    const outcome = await vault.move(from, to, options, this.actor());
+    // One that failed may be of nothing at all: then a name with an extension is taken for a file's.
+    const isFile =
+      outcome._tag === "Ok"
+        ? outcome.value.kind === "file"
+        : extensionOf(from) !== undefined || expected !== undefined;
+    const at = isFile ? fileAt : folderAt;
+    logMove(request, at(from), at(to));
+    return answer(outcome, ({ rewritten }) => reply(200, { rewritten } satisfies Moved));
   }
 
   private async vaultRoute(
@@ -318,6 +344,10 @@ class Api {
     const vault = this.env.VAULT.get(this.env.VAULT.idFromName(vaultId));
     const route = `${request.method} ${resource}`;
 
+    if (route === "GET path-key") {
+      return reply(200, { key: await vault.pathKey() } satisfies PathKeyBody);
+    }
+    if (route === "POST diagnostics") return deviceEvents(request, vaultId);
     if (route === "GET list") {
       const listing = await vault.list();
       const entries = listing.entries.filter((entry) => this.reaches(vaultId, entry.path));

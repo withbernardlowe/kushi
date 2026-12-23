@@ -2,9 +2,10 @@
 // minimum: whether its server can be reached now, how its sync stands, and
 // how much of it this device keeps (離線存取). The app asks for it by its
 // presence, never by the kind of adapter.
-import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
+import type { NoteFile, NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
+import type { DiagnosticId, NOTE_SOURCES, VaultPlace } from "@kushi/core/sync/diagnostics/index.ts";
 import type { ReadActivity, ReportEvent } from "@kushi/core/sync/protocol.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/mirror.ts";
 
@@ -174,6 +175,19 @@ export interface RemoteStatus {
    * sent once it can. Absent where there is no activity log.
    */
   readonly report?: (event: ReportEvent) => void;
+  /**
+   * Where the text of `file`, as `readNote` gave it, came from, for the
+   * Diagnostic Log (診斷紀錄): the server, the local cache, the changes
+   * waiting to be sent, or the folder on this computer. Undefined for a file
+   * this vault did not give.
+   */
+  readonly noteFrom?: (file: NoteFile) => (typeof NOTE_SOURCES)[number] | undefined;
+  /**
+   * The same vault, with its capabilities, whose requests to the server are
+   * told as part of the operation with this ID in the Diagnostic Log: what it
+   * does is the same. Absent where that is not told apart.
+   */
+  readonly inOperation?: (operation: DiagnosticId) => SyncedAdapter;
   /** Calls `listener` whenever anything above may have changed. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
 }
@@ -186,3 +200,28 @@ const isRemote = (vault: Vault): vault is RemoteVault => "remote" in vault;
 /** The remote status of `vault`; undefined for a vault that is not remote (a local folder). */
 export const remoteOf = (vault: Vault): RemoteStatus | undefined =>
   isRemote(vault) ? vault.remote : undefined;
+
+/**
+ * `adapter` for the operation with this ID in the Diagnostic Log
+ * (`RemoteStatus.inOperation`); itself when nothing is recorded, or when it
+ * does not tell operations apart.
+ */
+export const adapterIn = (
+  adapter: VaultAdapter,
+  operation: DiagnosticId | undefined,
+): VaultAdapter =>
+  operation === undefined
+    ? adapter
+    : (remoteOf(adapter.vault)?.inOperation?.(operation) ?? adapter);
+
+/** `vault` for the operation with this ID, as `adapterIn` gives it. */
+export const vaultIn = (vault: Vault, operation: DiagnosticId | undefined): Vault =>
+  adapterIn({ vault, capabilities: {} }, operation).vault;
+
+/** Where the events of the Diagnostic Log about `vault` go: to its server, or nowhere (本機模式). */
+export const placeOf = (vault: Vault): VaultPlace => {
+  const remote = remoteOf(vault);
+  return remote?.server === undefined || remote.vaultId === undefined
+    ? {}
+    : { server: remote.server, vault: remote.vaultId };
+};
