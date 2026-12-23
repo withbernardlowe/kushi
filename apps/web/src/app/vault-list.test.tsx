@@ -182,32 +182,32 @@ describe("the vault list", () => {
 
     // The server's only vault, and nothing on this computer yet: it opens at once.
     await signIn(server, device);
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
 
     await switchVault();
     await userEvent.click(page.getByRole("button", { name: "開啟電腦上的目錄" }));
-    await expect.element(row(`${draft}的筆記.md`)).toBeVisible();
+    await expect.element(row(`${draft}的筆記`)).toBeVisible();
     await switchVault();
     await userEvent.click(page.getByRole("button", { name: "開啟電腦上的目錄" }));
-    await expect.element(row(`${notes}的筆記.md`)).toBeVisible();
+    await expect.element(row(`${notes}的筆記`)).toBeVisible();
 
     await switchVault();
     expect(groupNames()).toEqual(["這台電腦上的目錄", "kushi.test"]);
     expect(vaultNames()).toEqual([draft, notes, "日記本"]);
     await userEvent.click(vaultRow(draft));
-    await expect.element(row(`${draft}的筆記.md`)).toBeVisible();
+    await expect.element(row(`${draft}的筆記`)).toBeVisible();
 
     const redirects: string[] = [];
     await comeBack(server, device, redirects);
-    await expect.element(row(`${draft}的筆記.md`)).toBeVisible();
+    await expect.element(row(`${draft}的筆記`)).toBeVisible();
     await switchVault();
     await userEvent.click(vaultRow("日記本"));
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     expect(redirects).toEqual([]);
 
     // The next visit comes back to the vault opened last, on the server.
     await comeBack(server, device, redirects);
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     expect(redirects).toEqual([]);
   });
 
@@ -218,15 +218,15 @@ describe("the vault list", () => {
     const device = newDevice();
     const { router } = await signIn(server, device);
     await userEvent.click(vaultRow("工作"));
-    await expect.element(row("會議.md")).toBeVisible();
-    await userEvent.click(row("會議.md"));
+    await expect.element(row("會議")).toBeVisible();
+    await userEvent.click(row("會議"));
     await expect.poll(() => addressOf(router)).toBe("/n/會議.md");
 
     await switchVault();
     expect(addressOf(router)).toBe("/");
     await userEvent.click(vaultRow("日常"));
-    await expect.element(row("散步.md")).toBeVisible();
-    expect(row("會議.md").query()).toBeNull();
+    await expect.element(row("散步")).toBeVisible();
+    expect(row("會議").query()).toBeNull();
   });
 
   test("each row says how this device keeps the vault, and 離線存取… on its ⋯ sets it", async () => {
@@ -241,7 +241,7 @@ describe("the vault list", () => {
     device.toPick.push(await folderOnComputer(draft));
     await signIn(server, device);
     await userEvent.click(page.getByRole("button", { name: "開啟電腦上的目錄" }));
-    await expect.element(row(`${draft}的筆記.md`)).toBeVisible();
+    await expect.element(row(`${draft}的筆記`)).toBeVisible();
     await switchVault();
 
     await expect.element(vaultRow(draft)).toHaveAccessibleDescription("本機模式");
@@ -270,7 +270,7 @@ describe("the vault list", () => {
     await signIn(server, newDevice());
     await userEvent.click(moreOn("日常"));
     await userEvent.click(page.getByRole("menuitem", { name: "打開" }));
-    await expect.element(row("散步.md")).toBeVisible();
+    await expect.element(row("散步")).toBeVisible();
   });
 
   test("with a folder on this computer, signing in lists the server's only vault rather than opening it", async () => {
@@ -282,7 +282,7 @@ describe("the vault list", () => {
     const requests: string[] = [];
     await renderApp("/", visit(server, device, { redirects, requests }));
     await userEvent.click(page.getByRole("button", { name: "開啟電腦上的目錄" }));
-    await expect.element(row(`${draft}的筆記.md`)).toBeVisible();
+    await expect.element(row(`${draft}的筆記`)).toBeVisible();
     await switchVault();
     await userEvent.click(page.getByRole("button", { name: "連到 Kushi 伺服器" }));
     await userEvent.fill(page.getByRole("textbox", { name: "伺服器網址" }), server.origin);

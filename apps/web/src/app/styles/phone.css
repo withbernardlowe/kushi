@@ -14,6 +14,8 @@
   inset-block-start: var(--visible-top);
   /* With an icon button's own space around its icon, in line with the text below. */
   padding-inline: var(--space-1);
+  /* Always drawn, scrolled or not. */
+  border-block-end-color: var(--line);
 
   & > .sync-status {
     justify-content: center;

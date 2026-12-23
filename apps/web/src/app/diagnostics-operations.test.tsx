@@ -145,15 +145,15 @@ describe("starting and opening a note", () => {
   test("counts putting it on the screen, and is told as opened when left before that", async () => {
     const frames: FrameRequestCallback[] = [];
     const { of } = await openLocal(notes());
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     const holding = vi
       .spyOn(window, "requestAnimationFrame")
       .mockImplementation((frame) => frames.push(frame));
     onTestFinished(() => holding.mockRestore());
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(editorText).toBe("# 想法\n");
     expect(of("NoteOpened")).toEqual([]);
-    await userEvent.click(row("索引.md"));
+    await userEvent.click(row("索引"));
     await expect.poll(editorText).toBe("[[想法]]\n");
     expect(of("NoteOpened")).toMatchObject([{ outcome: "opened", path: { path: "想法.md" } }]);
     for (const frame of frames.splice(0)) frame(performance.now());
@@ -171,11 +171,11 @@ describe("starting and opening a note", () => {
 
     const held = withHeldReads(notes());
     const slow = await openLocal(held.vault);
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     held.hold();
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(held.heldReads).toBeGreaterThan(0);
-    await userEvent.click(row("索引.md"));
+    await userEvent.click(row("索引"));
     held.releaseReads();
     await expect.poll(editorText).toBe("[[想法]]\n");
     await expect
@@ -240,7 +240,7 @@ describe("renaming, moving, deleting and importing", () => {
   test("a rename and a folder's move tell both paths and how many files and links", async () => {
     const vault = notes();
     const { of } = await openLocal(vault);
-    await renameTo("想法.md", "點子.md");
+    await renameTo("想法", "點子.md");
     await expect.poll(() => vault.textOf("索引.md")).toBe("[[點子]]\n");
     await moveTo("專案", "封存");
     await expect.poll(() => vault.textOf("封存/專案/計畫.md")).toBe("# 計畫\n");
@@ -270,9 +270,9 @@ describe("renaming, moving, deleting and importing", () => {
   test("a move and a deletion that fail tell why", async () => {
     const vault = notes();
     const { of } = await openLocal(vault);
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     vault.failWrites(true);
-    await moveTo("想法.md", "封存");
+    await moveTo("想法", "封存");
     await expect.poll(noticeText).toContain("沒有搬移");
     await deleteEntry("專案");
     await expect.poll(noticeText).toContain("「專案」沒有刪除");
@@ -294,7 +294,7 @@ describe("renaming, moving, deleting and importing", () => {
     const { of } = await openLocal(notes());
     await deleteEntry("專案");
     await expect.poll(noticeText).toContain("已把「專案」");
-    await deleteEntry("想法.md");
+    await deleteEntry("想法");
     await expect.poll(noticeText).toContain("已把「想法」");
     expect(of("EntryDeleted")).toMatchObject([
       { outcome: "deleted", files: 2, path: { kind: "folder", path: "專案" } },
@@ -387,9 +387,9 @@ describe("on a Kushi server", () => {
     await typeAtStart("新");
     clock.advance(1000);
     await expect.poll(() => of("NoteSaved")).toMatchObject([{ outcome: "saved" }]);
-    await userEvent.click(row("索引.md"));
+    await userEvent.click(row("索引"));
     await expect.poll(() => of("NoteOpened")).toHaveLength(2);
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(() => of("NoteOpened")).toHaveLength(3);
     expect(of("NoteOpened")).toMatchObject([
       { outcome: "opened", from: "server" },
@@ -500,8 +500,8 @@ describe("the requests of an operation on a server", () => {
       { "想法.md": "# 想法\n", "索引.md": "[[想法]]\n", "專案/計畫.md": "# 計畫\n" },
       "/",
     );
-    await renameTo("想法.md", "點子.md");
-    await expect.element(row("點子.md")).toBeVisible();
+    await renameTo("想法", "點子.md");
+    await expect.element(row("點子")).toBeVisible();
     expect(await requestsOf("EntryMoved")).toEqual(["POST move"]);
 
     await deleteEntry("專案");
@@ -548,10 +548,10 @@ describe("where a note opened came from", () => {
       "/n/想法.md",
     );
     await expect.poll(opened).toHaveLength(1);
-    await userEvent.click(row("索引.md"));
+    await userEvent.click(row("索引"));
     await expect.poll(opened).toHaveLength(2);
     goOffline(server);
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(editorText).toBe("# 想法\n");
     await expect.poll(opened).toMatchObject([
       { outcome: "opened", from: "server" },
@@ -638,11 +638,11 @@ const doEverything = async (
   await changeOutside();
   clock.advance(1000);
   await expect.poll(editorText).toBe("獨特的別處\n");
-  await renameTo("獨特甲.md", "獨特丁.md");
-  await expect.element(row("獨特丁.md")).toBeVisible();
+  await renameTo("獨特甲", "獨特丁.md");
+  await expect.element(row("獨特丁")).toBeVisible();
   await moveTo("獨特目錄", "獨特封存");
   await expect.element(row("獨特目錄")).toBeVisible();
-  await deleteEntry("獨特乙.md");
+  await deleteEntry("獨特乙");
   await expect.poll(noticeText).toContain("已把「獨特乙」");
   await importDropped([droppedFolder("獨特匯入", [droppedFile("獨特戊.md", "獨特的內容")])]);
   await expect.poll(noticeText).toContain("已把 1 篇筆記匯入");
@@ -671,7 +671,7 @@ describe("names and content stay on the device", () => {
       return vault.write(notePath("獨特甲.md"), encodeUtf8("獨特的別處\n"), there.value.version);
     });
     goOffline(server);
-    await deleteEntry("獨特丁.md");
+    await deleteEntry("獨特丁");
     await expect.poll(noticeText).toContain("已把「獨特丁」");
     goOnline(server);
     const sent = () => new Set(server.diagnostics().events.map((event) => event._tag));

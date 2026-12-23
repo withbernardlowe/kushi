@@ -54,7 +54,7 @@ describe("a note page", () => {
     const editor = await editorIn(await renderAt(SAMPLE));
     const style = getComputedStyle(editor);
     expect(style.fontSize).toBe("16px");
-    expect(Number.parseFloat(style.lineHeight)).toBeCloseTo(16 * 1.7, 1);
+    expect(Number.parseFloat(style.lineHeight)).toBe(27);
     expect(fontFamilies(style).slice(0, 5)).toEqual([
       "Kushi CJK Punct Sans",
       "Inter Variable",
@@ -70,10 +70,16 @@ describe("a note page", () => {
     expect(style.getPropertyValue("text-spacing-trim")).toBe(trimSupported ? "normal" : "");
     // measure: 46 characters of 16px.
     expect(editor.getBoundingClientRect().width).toBeCloseTo(46 * 16, 0);
+    // From a whole pixel, so every row starts on one: bullets are drawn alike.
+    const { top } = editor.getBoundingClientRect();
+    expect(Math.abs(top - Math.round(top))).toBeLessThan(0.02);
   });
 
-  test("sets headings and the gap between paragraphs in the note typography", async () => {
-    await page.viewport(1280, 800);
+  test.each([
+    ["a computer", 1280, 800],
+    ["a phone", 390, 844],
+  ])("on %s, sets headings and paragraph gaps in the note typography", async (_, width, height) => {
+    await page.viewport(width, height);
     const editor = await editorIn(await renderAt(SAMPLE));
     const lineWith = (text: string) =>
       Array.from(editor.querySelectorAll<HTMLElement>(".kushi-line")).find(
@@ -81,13 +87,23 @@ describe("a note page", () => {
       ) ?? panic(`no line ${text}`);
     const h1 = getComputedStyle(lineWith("# 在咖啡店寫字的一年"));
     expect(h1.fontSize).toBe("25.6px");
-    expect(Number.parseFloat(h1.lineHeight)).toBeCloseTo(25.6 * 1.3, 1);
+    expect(Number.parseFloat(h1.lineHeight)).toBe(33);
     const h2 = getComputedStyle(lineWith("## 工具"));
     expect(h2.fontSize).toBe("20.8px");
-    expect(Number.parseFloat(h2.lineHeight)).toBeCloseTo(20.8 * 1.3, 1);
+    expect(Number.parseFloat(h2.lineHeight)).toBe(27);
     const h3 = getComputedStyle(lineWith("### 筆電與編輯器"));
     expect(h3.fontSize).toBe("16px");
     expect(h3.fontWeight).toBe("700");
+    // Above and below each level.
+    const room = ({ paddingTop, paddingBottom }: CSSStyleDeclaration) => [
+      paddingTop,
+      paddingBottom,
+    ];
+    expect([h1, h2, h3].map(room)).toEqual([
+      ["28px", "4px"],
+      ["20px", "4px"],
+      ["12px", "4px"],
+    ]);
     // paragraph-gap: one character of the 16px body.
     expect(lineWith("").getBoundingClientRect().height).toBeCloseTo(16, 0);
   });

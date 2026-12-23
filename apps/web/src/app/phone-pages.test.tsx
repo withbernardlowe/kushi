@@ -136,7 +136,7 @@ describe("the note page", () => {
       "/n/projects/搬家/打包清單.md",
     );
     await userEvent.click(page.getByRole("button", { name: "打開搬家的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "估價比較.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "估價比較" }));
     await expect.poll(() => addressOf(router)).toBe("/n/projects/搬家/估價比較.md");
     await router.navigate({ to: "/n/$", params: { _splat: "想法.md" } });
     await expect.element(noteName("想法")).toBeVisible();
@@ -175,7 +175,7 @@ describe("‹ and the system's back", () => {
     await userEvent.click(row("甲"));
     await expect.element(noteName("甲")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "打開日記的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "乙.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "乙" }));
     await expect.element(noteName("乙")).toBeVisible();
     return router;
   };
@@ -269,7 +269,7 @@ describe("the focus on a new page", () => {
   test("goes to the next note's name from the top bar, and on back too", async () => {
     const { router } = await openVaultOf(["日記/甲.md", "日記/乙.md"], "/n/日記/甲.md");
     await userEvent.click(page.getByRole("button", { name: "打開日記的選單" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "乙.md" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "乙" }));
     await expect.element(noteName("乙")).toHaveFocus();
     page.getByRole("button", { name: "這篇筆記的選單" }).element().focus();
     router.history.back();

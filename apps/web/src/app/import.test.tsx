@@ -136,7 +136,7 @@ describe("importing by dropping files on the file tree", () => {
       files: { "收件匣.md": "", ".kushi/ignore": "*.tmp\n.obsidian/\n" },
     });
     await renderApp("/", ready(vault));
-    await expect.element(page.getByRole("treeitem", { name: "收件匣.md" })).toBeVisible();
+    await expect.element(page.getByRole("treeitem", { name: "收件匣" })).toBeVisible();
     drop(blankOfTree(), [
       droppedFolder("筆記", [
         droppedFolder(".obsidian", [droppedFile("workspace.json")]),

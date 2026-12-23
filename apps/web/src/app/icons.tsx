@@ -55,7 +55,7 @@ export const FolderIcon = () => (
   </svg>
 );
 
-/** ›, after the name of a folder that can be gone down into (Icons in docs/design-system.md). */
+/** ›, before a folder in the file tree (turned down when it is open), and after the name of one that can be gone down into (Icons in docs/design-system.md). */
 export const ChevronRightIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
     <path

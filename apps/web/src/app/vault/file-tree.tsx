@@ -24,6 +24,7 @@ import {
 import { isShortcut } from "../../editor/view/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { UnsyncedReason } from "@kushi/core/sync/index.ts";
+import { ChevronRightIcon } from "../icons.tsx";
 import { reasonLabel } from "../shell/sync-state.ts";
 import { EntryMenu, type MenuAt, type MenuTarget } from "./entry-menu.tsx";
 import { menuGroups } from "./menu-items.ts";
@@ -103,9 +104,12 @@ const FileRowName = (props: {
     </>
   );
 
-/** Each level indents by 1.25em (FileTree in docs/design-system.md). */
+/**
+ * Where a row's text starts: after the column the folders' chevrons are in,
+ * each level 1.25em further in (FileTree in docs/design-system.md).
+ */
 const indent = (depth: number) => ({
-  paddingInlineStart: `calc(var(--space-2) + ${depth * 1.25}em)`,
+  paddingInlineStart: `calc(var(--space-2) + var(--file-tree-chevron) + ${depth * 1.25}em)`,
 });
 
 type LevelProps = {
@@ -191,14 +195,15 @@ const EntryRows = (props: LevelProps) =>
           <span
             {...shared}
             role="treeitem"
-            className="file-tree-row"
+            className="file-tree-row file-tree-folder"
             tabIndex={tabIndex}
             aria-expanded={open}
             aria-owns={open ? props.groupId(entry.path) : undefined}
             onClick={() => props.toggle(entry.path)}
             onContextMenu={(event) => props.openMenu(entry, event)}
           >
-            {entry.name}
+            <ChevronRightIcon />
+            <span className="file-tree-name">{entry.name}</span>
           </span>
           {open && (
             <ul role="group" id={props.groupId(entry.path)} className="file-tree-level">

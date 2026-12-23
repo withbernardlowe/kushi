@@ -8,10 +8,12 @@ import {
   SAMPLE_NOTE,
   SAMPLE_NOTE_PATH,
 } from "@kushi/core/core/vault/sample-vault.ts";
-import { addressOf, renderApp, showFileTreeIn } from "./testing.tsx";
+import { withoutNoteExtension } from "@kushi/core/core/vault/index.ts";
+import { panic } from "@kushi/core/lib/result/index.ts";
+import { addressOf, openVaultOf, renderApp, showFileTreeIn } from "./testing.tsx";
 
 // These tests work in the file tree, which the sidebar shows once chosen.
-beforeEach(() => showFileTreeIn("我的筆記", "別的", "v", "另一個筆記庫"));
+beforeEach(() => showFileTreeIn("我的筆記", "別的", "v", "另一個筆記庫", "筆記庫"));
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -27,8 +29,9 @@ const sampleReady = (vault = createSampleVault()) =>
 
 const sidebar = () => page.getByRole("complementary");
 const tree = () => page.getByRole("navigation", { name: "目錄樹" });
-/** A row of the file tree, by its name. */
+/** A row of the file tree, by its name: a note's has no `.md`. */
 const row = (name: string) => page.getByRole("treeitem", { name, exact: true });
+const SAMPLE_NOTE_NAME = withoutNoteExtension(SAMPLE_NOTE_PATH);
 const rowNames = () =>
   Array.from(
     document.querySelectorAll<HTMLElement>("[data-entry-path]"),
@@ -132,7 +135,7 @@ describe("coming back to the vault opened last time", () => {
     await renderApp("/", needsPermission());
     await userEvent.click(openFolderButton());
     await expect.element(tree()).toBeVisible();
-    await expect.element(row("別的.md")).toBeVisible();
+    await expect.element(row("別的")).toBeVisible();
   });
 });
 
@@ -251,7 +254,7 @@ describe("the file tree from the keyboard", () => {
       files: { "a.png": "", "b.md": "", "c.pdf": "" },
     });
     await renderApp("/", sampleReady(vault));
-    await userEvent.click(row("b.md"));
+    await userEvent.click(row("b"));
     await userEvent.keyboard("{End}");
     expect(focused()).toBe("c.pdf");
     await userEvent.keyboard("{Home}");
@@ -305,19 +308,19 @@ describe("the file tree from the keyboard", () => {
 
   test("the Tab stop is the open note when there is one", async () => {
     await renderApp("/n/日記/2026-12-11.md", sampleReady());
-    await expect.element(row("2026-12-11.md")).toHaveAttribute("aria-current", "page");
+    await expect.element(row("2026-12-11")).toHaveAttribute("aria-current", "page");
     await tabIntoTree(true);
     expect(focused()).toBe("日記/2026-12-11.md");
   });
 
   test("tells a screen reader each row's level and whether a folder is open", async () => {
     await renderApp("/n/專案/Kushi/設計.md", sampleReady());
-    await expect.element(row("設計.md")).toHaveAttribute("aria-level", "3");
+    await expect.element(row("設計")).toHaveAttribute("aria-level", "3");
     await expect.element(row("Kushi")).toHaveAttribute("aria-level", "2");
     await expect.element(row("專案")).toHaveAttribute("aria-level", "1");
     await expect.element(row("專案")).toHaveAttribute("aria-expanded", "true");
     await expect.element(row("讀書會")).toHaveAttribute("aria-expanded", "false");
-    expect(row("設計.md").element().hasAttribute("aria-expanded")).toBe(false);
+    expect(row("設計").element().hasAttribute("aria-expanded")).toBe(false);
   });
 });
 
@@ -332,13 +335,97 @@ describe("how file tree rows look", () => {
     return color;
   };
 
-  test("names keep their extension, in a fainter ink", async () => {
+  /** Where what `row` says starts, from the left of the window. */
+  const textLeft = (name: string) => {
+    const texts = document.createTreeWalker(row(name).element(), NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    range.selectNodeContents(texts.nextNode() ?? panic(`${name} has no text`));
+    return range.getBoundingClientRect().left;
+  };
+  const chevronOf = (name: string) =>
+    row(name).element().querySelector("svg") ?? panic(`${name} has no chevron`);
+  /** Which way the chevron before `name` points: › is taller than wide, ⌄ wider than tall. */
+  const chevronPoints = (name: string) => {
+    const path = chevronOf(name).querySelector("path") ?? panic("an empty chevron");
+    const { width, height } = path.getBoundingClientRect();
+    return width > height ? "down" : "right";
+  };
+
+  test("a note's name has no .md, any other file's its extension, faint; the title has the whole name", async () => {
     await renderApp("/", sampleReady());
-    const readme = row("README.md").element();
-    const extension = readme.querySelector(".file-name-ext");
-    expect(extension?.textContent).toBe(".md");
-    expect(extension && getComputedStyle(extension).color).toBe(token("--ink-faint"));
-    expect(getComputedStyle(readme).color).toBe(token("--ink-muted"));
+    await userEvent.click(row("附件"));
+    const readme = row("README").element();
+    expect(readme.textContent).toBe("README");
+    expect(readme.getAttribute("title")).toBe("README.md");
+    const image = row("咖啡豆.jpg").element();
+    expect(image.textContent).toBe("咖啡豆.jpg");
+    expect(image.getAttribute("title")).toBe("咖啡豆.jpg");
+  });
+
+  test("a folder has a chevron before its name, right when closed and down when open", async () => {
+    await renderApp("/", sampleReady());
+    await expect.element(row("日記")).toHaveAttribute("aria-expanded", "false");
+    expect(chevronPoints("日記")).toBe("right");
+    expect(chevronOf("日記").getBoundingClientRect().right).toBeLessThan(textLeft("日記"));
+    // aria-expanded says it already.
+    expect(chevronOf("日記").getAttribute("aria-hidden")).toBe("true");
+
+    await userEvent.click(chevronOf("日記"));
+    await expect.element(row("日記")).toHaveAttribute("aria-expanded", "true");
+    expect(chevronPoints("日記")).toBe("down");
+    await userEvent.click(chevronOf("日記"));
+    await expect.element(row("日記")).toHaveAttribute("aria-expanded", "false");
+    expect(chevronPoints("日記")).toBe("right");
+  });
+
+  test("a note's name starts where a folder's at the same level does, 1.25em further in at each", async () => {
+    await renderApp("/n/專案/Kushi/設計.md", sampleReady());
+    await expect.element(row("設計")).toBeVisible();
+    await userEvent.click(row("附件"));
+    expect(textLeft("README")).toBeCloseTo(textLeft("日記"), 0);
+    expect(textLeft("咖啡豆.jpg")).toBeCloseTo(textLeft("Kushi"), 0);
+    expect(textLeft("Kushi") - textLeft("專案")).toBeCloseTo(1.25 * 13, 0);
+    expect(textLeft("設計") - textLeft("Kushi")).toBeCloseTo(1.25 * 13, 0);
+  });
+
+  test("a folder and a note of the same name differ, on screen and to a screen reader", async () => {
+    await openVaultOf(["收件匣/a.md", "收件匣.md"]);
+    await expect.element(row("收件匣").first()).toBeVisible();
+    const [folder, note] = row("收件匣").elements();
+    if (folder === undefined || note === undefined) panic("not both listed");
+    expect(folder.querySelector("svg")).not.toBeNull();
+    expect(note.querySelector("svg")).toBeNull();
+    expect(Number(getComputedStyle(folder).fontWeight)).toBeGreaterThan(
+      Number(getComputedStyle(note).fontWeight),
+    );
+    expect(folder.getAttribute("aria-expanded")).toBe("false");
+    expect(note.hasAttribute("aria-expanded")).toBe(false);
+  });
+
+  test("the box a name is typed in has its text where the names at its level start", async () => {
+    await renderApp("/", sampleReady());
+    await expect.element(row("README")).toBeVisible();
+    const nameLeft = textLeft("README");
+    const box = page.getByRole("textbox", { name: "新的名稱" });
+    const boxTextLeft = () => {
+      const element = box.element();
+      const { borderLeftWidth, paddingLeft } = getComputedStyle(element);
+      return (
+        element.getBoundingClientRect().left +
+        Number.parseFloat(borderLeftWidth) +
+        Number.parseFloat(paddingLeft)
+      );
+    };
+    row("README").element().focus();
+    await userEvent.keyboard("{F2}");
+    await expect.element(box).toHaveValue("README.md");
+    expect(boxTextLeft()).toBeCloseTo(nameLeft, 0);
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(row("日記"), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "新增目錄" }));
+    await expect.element(box).toHaveValue("未命名目錄");
+    expect(boxTextLeft()).toBeCloseTo(textLeft("2026-12-9"), 0);
   });
 
   test("a file that is not a note is faint all over, with no pointer", async () => {
@@ -354,7 +441,7 @@ describe("how file tree rows look", () => {
   test("a long name is cut short with …, and the whole name is its title", async () => {
     await renderApp("/", sampleReady());
     const name = "一個名字很長很長很長很長很長很長的筆記，長到側欄放不下.md";
-    const long = row(name).element();
+    const long = row(withoutNoteExtension(name)).element();
     expect(long.getAttribute("title")).toBe(name);
     expect(getComputedStyle(long).textOverflow).toBe("ellipsis");
     expect(long.scrollWidth).toBeGreaterThan(long.clientWidth);
@@ -388,7 +475,7 @@ describe("which folders are open", () => {
 
   test("opens the folders above a deep note opened from its address", async () => {
     await renderApp("/n/專案/Kushi/設計.md", sampleReady());
-    await expect.element(row("設計.md")).toHaveAttribute("aria-current", "page");
+    await expect.element(row("設計")).toHaveAttribute("aria-current", "page");
     expect(isOpen("專案")).toBe("true");
     expect(isOpen("Kushi")).toBe("true");
     expect(isOpen("讀書會")).toBe("false");
@@ -423,21 +510,21 @@ describe("changes made outside Kushi", () => {
 describe("opening a note", () => {
   test("clicking a note opens it in the editor at /n/<path>, marked as current", async () => {
     const { router } = await renderApp("/", sampleReady());
-    await userEvent.click(row(SAMPLE_NOTE_PATH));
+    await userEvent.click(row(SAMPLE_NOTE_NAME));
     await expect.poll(editorText).toBe(SAMPLE_NOTE);
     expect(addressOf(router)).toBe(`/n/${SAMPLE_NOTE_PATH}`);
-    await expect.element(row(SAMPLE_NOTE_PATH)).toHaveAttribute("aria-current", "page");
+    await expect.element(row(SAMPLE_NOTE_NAME)).toHaveAttribute("aria-current", "page");
     expect(page.getByText("從左邊選一篇筆記。").query()).toBeNull();
   });
 
   test("going back opens the note before", async () => {
     const { router } = await renderApp("/", sampleReady());
-    await userEvent.click(row("README.md"));
+    await userEvent.click(row("README"));
     await expect.poll(editorText).toBe("# 我的筆記\n");
     await userEvent.click(row("日記"));
-    await userEvent.click(row("2026-12-11.md"));
+    await userEvent.click(row("2026-12-11"));
     await expect.poll(editorText).toBe("# 2026-12-11\n");
-    await expect.element(row("README.md")).not.toHaveAttribute("aria-current");
+    await expect.element(row("README")).not.toHaveAttribute("aria-current");
 
     router.history.back();
     await expect.poll(editorText).toBe("# 我的筆記\n");

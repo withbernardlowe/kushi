@@ -56,8 +56,8 @@ describe("the menu of a folder in the breadcrumb, in the phone layout", () => {
   test("opens a sheet with the folder's folders and notes, the note open marked", async () => {
     await openAt("專案/企劃.md", "專案");
     await expect.element(menu("專案")).toBeVisible();
-    expect(items()).toEqual(["讀書會", "Kushi", "企劃.md"]);
-    await expect.element(item("企劃.md")).toHaveAttribute("aria-current", "page");
+    expect(items()).toEqual(["讀書會", "Kushi", "企劃"]);
+    await expect.element(item("企劃")).toHaveAttribute("aria-current", "page");
     const { left, right, bottom } = boxOf(sheet("專案"));
     expect({ left, right, bottom }).toEqual({ left: 0, right: 390, bottom: 844 });
   });
@@ -68,17 +68,17 @@ describe("the menu of a folder in the breadcrumb, in the phone layout", () => {
     await expect.element(menu("Kushi")).toBeVisible();
     await userEvent.click(item("筆記"));
     await expect.element(menu("筆記")).toBeVisible();
-    expect(items()).toEqual(["第二版", "想法.md"]);
+    expect(items()).toEqual(["第二版", "想法"]);
 
     await userEvent.click(item("筆記裡，退回Kushi"));
     await expect.element(menu("Kushi")).toBeVisible();
     await expect.element(item("筆記")).toHaveFocus();
     await userEvent.click(item("Kushi裡，退回專案"));
     await expect.element(menu("專案")).toBeVisible();
-    expect(items()).toEqual(["讀書會", "Kushi", "企劃.md"]);
+    expect(items()).toEqual(["讀書會", "Kushi", "企劃"]);
 
     await userEvent.click(item("Kushi"));
-    await userEvent.click(item("設計.md"));
+    await userEvent.click(item("設計"));
     await expect.poll(() => addressOf(router)).toBe("/n/專案/Kushi/設計.md");
     await closed();
     router.history.back();
@@ -117,16 +117,16 @@ describe("the menu of a folder in the breadcrumb, in the phone layout", () => {
     expect(boxOf(sheet("專案")).top).toBeGreaterThanOrEqual(24);
     const caption = document.querySelector(".folder-menu-caption") ?? panic("no line at the top");
     const { top } = caption.getBoundingClientRect();
-    const last = item("25.md").element();
+    const last = item("25").element();
     expect(last.getBoundingClientRect().top).toBeGreaterThan(844);
-    await userEvent.wheel(item("1.md"), { delta: { y: 3000 } });
+    await userEvent.wheel(item("1"), { delta: { y: 3000 } });
     await expect.poll(() => last.getBoundingClientRect().bottom).toBeLessThanOrEqual(844);
     expect(caption.getBoundingClientRect().top).toBe(top);
 
     // Another folder is shown from its top.
     await userEvent.click(item("Kushi"));
     await expect.element(menu("Kushi")).toBeVisible();
-    await expect.element(item("設計.md")).toBeVisible();
+    await expect.element(item("設計")).toBeVisible();
   });
 
   test("its last row goes on to the folder's page", async () => {

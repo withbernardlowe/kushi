@@ -104,6 +104,26 @@ describe("line breaks and paragraphs", () => {
     expect(lineAt(view, 0).getBoundingClientRect().height).toBeGreaterThan(gap * 1.5);
   });
 
+  test("a row of body text is 27px tall, whatever is in it", () => {
+    const lines = [
+      "正文 English",
+      "有 `code`、**粗體**、*強調*、==標記== 和 [連結](https://example.com)",
+      "- 項目 `code`",
+      "1. 項目",
+      "- [ ] 任務",
+      "> 引用 `code`",
+      "---",
+      "#### 標題",
+    ];
+    const view = mountForTest(lines.join("\n"));
+    for (const [index, line] of lines.entries()) {
+      const style = getComputedStyle(lineAt(view, index));
+      const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+      const height = lineAt(view, index).getBoundingClientRect().height - padding;
+      expect(height, `of ${line}`).toBeCloseTo(27, 1);
+    }
+  });
+
   test("the caret can stop on a blank line and text typed there lands on it", async () => {
     const view = mountForTest("one\n\n\ntwo");
     await userEvent.click(lineAt(view, 2));

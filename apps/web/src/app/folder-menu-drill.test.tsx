@@ -50,15 +50,15 @@ describe("going down in the menu of a folder in the breadcrumb", () => {
     await userEvent.click(item("Kushi"));
     await expect.element(menu("Kushi裡")).toBeVisible();
     expect(caption()).toEqual(["‹Kushi裡"]);
-    expect(items()).toEqual(["▸筆記", "設計.md"]);
+    expect(items()).toEqual(["▸筆記", "設計"]);
     await expect.element(item("筆記")).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
     await expect.element(menu("筆記裡")).toBeVisible();
-    expect(items()).toEqual(["▸第二版", "想法.md"]);
+    expect(items()).toEqual(["▸第二版", "想法"]);
     await userEvent.keyboard("{Enter}");
     await expect.element(menu("第二版裡")).toBeVisible();
-    await expect.element(item("草稿.md")).toHaveFocus();
+    await expect.element(item("草稿")).toHaveFocus();
   });
 });
 
@@ -113,7 +113,7 @@ describe("going back up", () => {
     await openVaultOf(FILES, "/n/專案/企劃.md");
     await openByKey();
     await userEvent.keyboard("{Enter}");
-    await expect.element(item("書單.md")).toHaveFocus();
+    await expect.element(item("書單")).toHaveFocus();
     await userEvent.keyboard("{ArrowUp}");
     await expect.element(item("讀書會裡，退回專案")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
@@ -216,7 +216,7 @@ describe("the menu, once gone down in", () => {
 
     await userEvent.click(segment("專案"));
     await expect.element(menu("專案裡")).toBeVisible();
-    expect(items()).toEqual(["▸讀書會", "▸Kushi", "企劃.md"]);
+    expect(items()).toEqual(["▸讀書會", "▸Kushi", "企劃"]);
   });
 
   test("opens a note, the filter folder and the file tree as they were", async () => {
@@ -236,7 +236,7 @@ describe("the menu, once gone down in", () => {
     await expect.poll(filterPathShown).toEqual(["全部"]);
     await goIntoKushi();
     expect(filterPathShown()).toEqual(["全部"]);
-    await userEvent.click(item("設計.md"));
+    await userEvent.click(item("設計"));
     await expect.poll(() => addressOf(router)).toBe("/n/專案/Kushi/設計.md");
     await closed();
     expect(filterPathShown()).toEqual(["全部"]);
@@ -263,19 +263,19 @@ describe("the folder gone down to, gone from the vault", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(item("第二版")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(item("草稿.md")).toHaveFocus();
+    await expect.element(item("草稿")).toHaveFocus();
 
     // Two levels at once.
     vault.deleteOutside("專案/Kushi/筆記/第二版/草稿.md");
     vault.deleteOutside("專案/Kushi/筆記/想法.md");
     comeBack();
     await expect.element(menu("Kushi裡")).toBeVisible();
-    expect(items()).toEqual(["設計.md"]);
-    await expect.element(item("設計.md")).toHaveFocus();
+    expect(items()).toEqual(["設計"]);
+    await expect.element(item("設計")).toHaveFocus();
     // Nor does it go down again by itself once the folder is back.
     vault.writeOutside("專案/Kushi/筆記/第二版/草稿.md", "");
     comeBack();
-    await expect.poll(items).toEqual(["▸筆記", "設計.md"]);
+    await expect.poll(items).toEqual(["▸筆記", "設計"]);
     expect(caption()).toEqual(["‹Kushi裡"]);
 
     for (const file of FILES) {

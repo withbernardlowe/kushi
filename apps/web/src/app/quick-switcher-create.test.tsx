@@ -145,7 +145,7 @@ describe("creating a note from it", () => {
     await expect.poll(() => document.activeElement).toBe(editor());
     await userEvent.keyboard("X");
     await expect.poll(editorText).toBe("X");
-    await expect.element(row("今天.md")).toBeVisible();
+    await expect.element(row("今天")).toBeVisible();
   });
 
   test("a click creates it, at the top with no note open, and the vault lists it", async () => {
@@ -156,7 +156,7 @@ describe("creating a note from it", () => {
     await userEvent.click(createRow());
     await expect.poll(() => addressOf(router)).toBe("/n/散步.md");
     expect(vault.textOf("散步.md")).toBe("");
-    await expect.element(row("散步.md")).toBeVisible();
+    await expect.element(row("散步")).toBeVisible();
     // The link suggestions find it too.
     await expect.poll(() => document.activeElement).toBe(editor());
     await userEvent.keyboard("[[[[散");
@@ -180,6 +180,6 @@ describe("creating a note from it", () => {
     expect(vault.textOf("旅行/京都/第一天.md")).toBe("");
     await expect.element(row("旅行")).toBeVisible();
     await expect.element(row("京都")).toBeVisible();
-    await expect.element(row("第一天.md")).toBeVisible();
+    await expect.element(row("第一天")).toBeVisible();
   });
 });
