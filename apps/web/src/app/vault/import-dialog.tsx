@@ -8,7 +8,7 @@ import {
   sourceText,
   summaryOf,
 } from "./importing.ts";
-import { useBackClosesDialog } from "../shell/dialog.tsx";
+import { useBackCloses } from "../shell/back-closes.ts";
 
 const counted = (count: number): string => count.toLocaleString("zh-TW");
 
@@ -52,7 +52,7 @@ type ImportDialogProps = {
 export const ImportDialog = (props: ImportDialogProps) => {
   const { pending } = props;
   const dialog = useRef<HTMLDialogElement>(null);
-  useBackClosesDialog(dialog, pending !== undefined);
+  useBackCloses(() => dialog.current?.close(), pending !== undefined);
   const ids = useId();
   const [target, setTarget] = useState(props.target);
   const [changing, setChanging] = useState(false);

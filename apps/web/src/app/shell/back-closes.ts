@@ -1,5 +1,6 @@
 import { type HistoryLocation, type RouterHistory, useRouteContext } from "@tanstack/react-router";
 import { useEffectEvent, useLayoutEffect } from "react";
+import { usePhoneLayout } from "./phone-layout.ts";
 
 /**
  * Has the system's back (Android's button, iPhone's swipe, the browser's ‹)
@@ -169,11 +170,17 @@ export const backClosesOn = (history: RouterHistory): BackCloses => {
 };
 
 /**
- * Has the system's back run `close` for as long as the component is there
- * and `open`: what is always there and opened by its props says when.
+ * In the phone layout, has the system's back run `close` for as long as the
+ * component is there and `open`: what is always there and opened by its
+ * props says when. A computer's back leaves the page, as it always has. All
+ * that opens over the page uses it: sheets, dialogs, search.
  */
 export const useBackCloses = (close: () => void, open = true): void => {
   const { backCloses } = useRouteContext({ from: "__root__" });
+  const closable = usePhoneLayout() && open;
   const onBack = useEffectEvent(close);
-  useLayoutEffect(() => (open ? backCloses.opened(() => onBack()) : undefined), [backCloses, open]);
+  useLayoutEffect(
+    () => (closable ? backCloses.opened(() => onBack()) : undefined),
+    [backCloses, closable],
+  );
 };

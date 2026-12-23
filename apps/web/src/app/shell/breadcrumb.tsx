@@ -14,7 +14,8 @@ import {
   type NotePath,
   splitExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { ChevronIcon } from "../icons.tsx";
+import { ChevronDownIcon } from "../icons.tsx";
+import { spacedPath } from "../vault/spaced-path.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useFileAddress } from "./addresses.ts";
@@ -179,11 +180,11 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
   const path = useFileAddress();
   const folder = path === undefined ? undefined : folderOf(path);
   if (path === undefined || folder === undefined) return <p className="note-place">{vault.name}</p>;
-  const above = foldersAbove(folder).map(nameOf);
+  const above = folderOf(folder);
   const shown = (
     <>
-      {above.length > 0 && <span className="note-place-above">{above.join(" / ")}</span>}
-      {above.length > 0 && <span className="note-place-separator">{" / "}</span>}
+      {above !== undefined && <span className="note-place-above">{spacedPath(above)}</span>}
+      {above !== undefined && <span className="note-place-separator">{" / "}</span>}
       <span className="note-place-folder">{nameOf(folder)}</span>
     </>
   );
@@ -193,7 +194,7 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
     <div className="note-place">
       <BreadcrumbFolder key={folder} folder={folder} current={path} onBrowse={props.onBrowse}>
         {shown}
-        <ChevronIcon />
+        <ChevronDownIcon />
       </BreadcrumbFolder>
     </div>
   );

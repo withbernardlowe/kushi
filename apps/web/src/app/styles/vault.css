@@ -177,7 +177,7 @@
 
 /* On a phone the list starts near the top, and how this device keeps a vault
    is under its name, which so has the row's width. */
-@media (width < 720px) {
+@media screen and (width < 720px) {
   .vault-list {
     --vault-list-block: var(--space-6);
     --vault-list-inline: var(--space-3);
@@ -898,7 +898,7 @@
 
 /* On a phone, right under the top: the list gives way for the buttons to stay
    above the keyboard, down to two rows; lower than that, the dialog scrolls. */
-@media (width < 720px) {
+@media screen and (width < 720px) {
   .move-dialog[open] {
     margin-block: var(--space-4) auto;
 

@@ -582,7 +582,7 @@ p.breadcrumb,
 /* In the phone layout it is the whole window above the keyboard: the box and
    取消 stay at the top, the rows scroll under them, each with its folder
    under the name and a line below it. */
-@media (width < 720px) {
+@media screen and (width < 720px) {
   .quick-switcher:modal {
     inset-block: var(--visible-top) auto;
     inline-size: 100%;
@@ -658,13 +658,6 @@ p.breadcrumb,
       padding-inline: var(--space-4);
       white-space: normal;
     }
-  }
-}
-
-/* The page behind keeps still under a finger, as behind a Bottom Sheet. */
-@media (width < 720px) and (pointer: coarse) {
-  :root:has(.quick-switcher:modal) {
-    overflow: hidden;
   }
 }
 

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { inChromium, mouse } from "../editor/view/testing.ts";
 import {
@@ -232,6 +232,21 @@ describe("‹ and the system's back", () => {
     await expect.element(topBar).toHaveAttribute("data-immersed", "false");
   });
 
+  test("back from the vault list, 切換筆記庫…, is the vault open before", async () => {
+    const { vault, router } = await openVaultOf(FILES);
+    await userEvent.click(vaultMenu());
+    await userEvent.click(page.getByRole("menuitem", { name: "切換筆記庫…" }));
+    await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
+    vault.writeOutside("新的.md", "");
+    router.history.back();
+    await expect.element(row("想法")).toBeVisible();
+    await expect.element(row("新的")).toBeVisible();
+    expect(addressOf(router)).toBe("/");
+    expect(indexIn(router)).toBe(0);
+    await userEvent.click(row("想法"));
+    await expect.element(noteName("想法")).toBeVisible();
+  });
+
   test("a note picked in the search from the list comes right after the list", async () => {
     const { router } = await openVaultOf(FILES);
     await userEvent.click(page.getByRole("button", { name: "搜尋" }));
@@ -249,6 +264,16 @@ describe("the focus on a new page", () => {
     await expect.element(noteName("想法")).toHaveFocus();
     await userEvent.click(back());
     await expect.element(row("想法")).toHaveFocus();
+  });
+
+  test("goes to the next note's name from the top bar, and on back too", async () => {
+    const { router } = await openVaultOf(["日記/甲.md", "日記/乙.md"], "/n/日記/甲.md");
+    await userEvent.click(page.getByRole("button", { name: "打開日記的選單" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "乙.md" }));
+    await expect.element(noteName("乙")).toHaveFocus();
+    page.getByRole("button", { name: "這篇筆記的選單" }).element().focus();
+    router.history.back();
+    await expect.element(noteName("甲")).toHaveFocus();
   });
 
   test("is on the list's heading when the note's row is not in view", async () => {
@@ -392,6 +417,21 @@ describe("crossing 720px", () => {
     await expect.element(row("筆記100號")).toBeVisible();
   });
 
+  test("on a folder page and back, ‹ still finds the list where it was", async () => {
+    await openVaultOf(MANY);
+    await scrollTo("筆記170號");
+    const { scrollTop } = listScroller();
+    await userEvent.click(page.getByRole("link", { name: "瀏覽目錄" }));
+    await expect.element(noteName("筆記庫")).toBeVisible();
+    await showOnComputer();
+    await expect.element(page.getByRole("tree")).toBeVisible();
+    await showOnPhone();
+    await expect.element(noteName("筆記庫")).toBeVisible();
+    await userEvent.click(back());
+    await expect.element(row("筆記170號")).toBeVisible();
+    expect(listScroller().scrollTop).toBe(scrollTop);
+  });
+
   test("the list page becomes the sidebar, and the main area asks to pick a note", async () => {
     await openVaultOf(FILES);
     await showOnComputer();
@@ -407,4 +447,27 @@ describe("commands", () => {
     await userEvent.keyboard("側欄");
     await expect.element(page.getByRole("option", { name: /側欄/ })).not.toBeInTheDocument();
   });
+});
+
+test.runIf(inChromium)("no style of the phone layout is for paper, however narrow", async () => {
+  await openVaultOf(FILES);
+  /** The queries for a narrow window in the app's styles, nested ones too, that hold now. */
+  const holding = (rules: CSSRuleList): string[] =>
+    Array.from(rules).flatMap((rule) => [
+      ...(rule instanceof CSSMediaRule &&
+      rule.conditionText.includes("720px") &&
+      !rule.conditionText.includes("pointer") &&
+      matchMedia(rule.conditionText).matches
+        ? [rule.conditionText]
+        : []),
+      ...("cssRules" in rule && rule.cssRules instanceof CSSRuleList ? holding(rule.cssRules) : []),
+    ]);
+  const inForce = () =>
+    Array.from(document.styleSheets).flatMap(({ cssRules }) => holding(cssRules));
+  expect(inForce()).not.toEqual([]);
+  await cdp().send("Emulation.setEmulatedMedia", { media: "print" });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setEmulatedMedia", { media: "" });
+  });
+  await expect.poll(inForce).toEqual([]);
 });

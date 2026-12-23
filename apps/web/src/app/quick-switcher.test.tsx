@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
-import { inChromium, ONE_CALL_AT_A_TIME_TIMEOUT_MS, whileRunning } from "../editor/view/testing.ts";
+import {
+  inChromium,
+  mouse,
+  ONE_CALL_AT_A_TIME_TIMEOUT_MS,
+  whileRunning,
+} from "../editor/view/testing.ts";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { platform } from "../editor/view/index.ts";
 import { addressOf, renderApp, showFileTreeIn, unmountApps, vaultMenuButton } from "./testing.tsx";
@@ -158,6 +163,34 @@ describe("closing it without opening a note", () => {
     await userEvent.click(document.body, { position: { x: 5, y: window.innerHeight - 5 } });
     await expect.poll(() => switcher().query()).toBeNull();
     expect(document.activeElement).toBe(row("寫作.md").element());
+  });
+});
+
+describe("in a browser without closedby, as Safari", () => {
+  /** Opens it, and has the browser do with it what it does when it does not know `closedby`. */
+  const openInSafari = async () => {
+    await renderApp("/", ready(notes()));
+    await expect.element(row("想法.md")).toBeVisible();
+    await pressShortcut();
+    await expect.element(searchBox()).toHaveFocus();
+    switcher().element().removeAttribute("closedby");
+  };
+
+  test("a click outside it closes it, one on it does not", async () => {
+    await openInSafari();
+    const { left, top } = switcher().element().getBoundingClientRect();
+    await mouse.click(left + 3, top + 3);
+    await expect.element(switcher()).toBeVisible();
+    await mouse.click(5, innerHeight - 5);
+    await expect.element(switcher()).not.toBeInTheDocument();
+  });
+
+  test("a press in it let go outside leaves it open", async () => {
+    await openInSafari();
+    const { left, top } = switcher().element().getBoundingClientRect();
+    await mouse.down(left + 3, top + 3);
+    await mouse.up(5, innerHeight - 5);
+    await expect.element(switcher()).toBeVisible();
   });
 });
 

@@ -1,5 +1,5 @@
 import { useContext, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronIcon } from "../icons.tsx";
+import { ChevronDownIcon } from "../icons.tsx";
 import { subscribeToTheme, themeInEffect, toggleTheme } from "../theme/theme.ts";
 import { runningBuild } from "../update/running-build.ts";
 import { UpdaterContext } from "../update/update-context.ts";
@@ -43,7 +43,7 @@ export const VaultMenu = (props: {
         sheetLabel="筆記庫選單"
       >
         <span className="vault-menu-name">{props.vaultName}</span>
-        <ChevronIcon />
+        <ChevronDownIcon />
       </MenuButton>
       {phone && versionOpen && (
         <VersionSheet updater={updater} opener={button} onClose={() => setVersionOpen(false)} />

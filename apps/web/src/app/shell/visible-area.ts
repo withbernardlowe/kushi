@@ -1,4 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
+import { onTouchScreen } from "./touch-screen.ts";
 
 /** Less than any phone's keyboard, more than a browser's own bars coming and going. */
 const KEYBOARD_AT_LEAST = 120;
@@ -45,7 +46,7 @@ export const useVisibleArea = (): void => {
       root.style.setProperty("--visible-top", zoomed ? "0px" : `${viewport.offsetTop}px`);
       if (tallest.width !== innerWidth) tallest = { width: innerWidth, height: 0 };
       tallest.height = Math.max(tallest.height, height, root.clientHeight);
-      const full = matchMedia("(pointer: coarse)").matches ? tallest.height : root.clientHeight;
+      const full = onTouchScreen() ? tallest.height : root.clientHeight;
       keyboardUp = isTyping() && full - height > KEYBOARD_AT_LEAST;
       if (keyboardUp) root.dataset["keyboard"] = "up";
       else delete root.dataset["keyboard"];

@@ -20,12 +20,10 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { DownIcon, FolderIcon, MoreIcon } from "../icons.tsx";
-import { BottomSheet } from "../shell/bottom-sheet.tsx";
-import { MenuList } from "../shell/menu-list.tsx";
-import { focusOnPage, useHeadingFocus } from "../shell/page-focus.ts";
+import { ChevronRightIcon, FolderIcon, MoreIcon } from "../icons.tsx";
+import { ItemsMenuButton } from "../shell/menu-button.tsx";
+import { focusOnPage, rowTo, useHeadingFocus } from "../shell/page-focus.ts";
 import { NewNoteButton } from "../shell/sidebar-entries.tsx";
-import { useSheetButton } from "../shell/use-sheet-button.ts";
 import { DeleteDialog } from "./delete-dialog.tsx";
 import { aboutFolder, type DeleteQuestion } from "./delete-question.ts";
 import { useDeleteEntry, useTrash } from "./deleting.ts";
@@ -36,6 +34,7 @@ import { useMoveEntry } from "./moving.ts";
 import { NEW_FOLDER_NAME, useNewFolder } from "./new-folder.ts";
 import { renamingOff, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
+import { spacedPath } from "./spaced-path.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -84,7 +83,6 @@ export const FolderPageMenu = (props: {
   const vault = useVault();
   const off = renamingOff(useRemoteStatus(vault), folder);
   const newKey = useNewKeyPage();
-  const { sheetOpen, button, sheetButtonProps, sheetProps } = useSheetButton(props.buttonRef);
   const groups = menuGroups(
     folder === undefined ? { kind: "root" } : { kind: "folder", path: folder },
     {
@@ -98,35 +96,16 @@ export const FolderPageMenu = (props: {
     },
   );
   return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className="top-bar-button"
-        aria-label="這個目錄的選單"
-        {...sheetButtonProps}
-      >
-        <MoreIcon />
-      </button>
-      {sheetOpen && (
-        <BottomSheet
-          {...sheetProps}
-          label="這個目錄的選單"
-          title={folder === undefined ? vault.name : nameOf(folder)}
-        >
-          {(close) => (
-            <MenuList
-              groups={groups}
-              label="目錄"
-              onChoose={(item) => {
-                close();
-                item.choose();
-              }}
-            />
-          )}
-        </BottomSheet>
-      )}
-    </>
+    <ItemsMenuButton
+      buttonRef={props.buttonRef}
+      className="top-bar-button"
+      label="這個目錄的選單"
+      sheetLabel="這個目錄的選單"
+      sheetTitle={folder === undefined ? vault.name : nameOf(folder)}
+      groups={groups.map((group) => group.map((item) => ({ ...item, run: item.choose })))}
+    >
+      <MoreIcon />
+    </ItemsMenuButton>
   );
 };
 
@@ -144,7 +123,7 @@ const Row = (props: { readonly entry: VaultEntry }) => {
       >
         <FolderIcon />
         <span className="folder-page-name">{name}</span>
-        <DownIcon />
+        <ChevronRightIcon />
       </Link>
     );
   }
@@ -171,13 +150,6 @@ export type FolderTrail = {
   /** How far down each folder's page was scrolled when it was left; the root's under "". */
   readonly scrolled: Map<string, number>;
 };
-
-/** The row in `list` of the entry at `path`, or of the folder it is somewhere in. */
-const rowTo = (list: Element, path: NotePath): HTMLElement | undefined =>
-  Array.from(list.querySelectorAll<HTMLElement>("[data-entry-path]")).find(({ dataset }) => {
-    const shown = dataset["entryPath"];
-    return shown !== undefined && (path === shown || path.startsWith(`${shown}/`));
-  });
 
 /** What the page lists until the vault is first listed. */
 const NOTHING_LISTED: readonly VaultEntry[] = [];
@@ -298,8 +270,7 @@ export const FolderPage = (props: {
         ? "這裡是空的。"
         : undefined;
   return (
-    // Laid out as the list page is.
-    <div className="list-page folder-page">
+    <div className="phone-page folder-page">
       <div ref={scroller} className="sidebar-body">
         {naming === "folder" && folder !== undefined ? (
           <div className="folder-page-naming">
@@ -315,7 +286,7 @@ export const FolderPage = (props: {
           </div>
         ) : (
           folder !== undefined && (
-            <p className="folder-page-path">{[vault.name, ...folder.split("/")].join(" / ")}</p>
+            <p className="folder-page-path">{`${vault.name} / ${spacedPath(folder)}`}</p>
           )
         )}
         <nav aria-label="目錄的內容">

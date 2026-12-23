@@ -6,7 +6,7 @@ import { FileName } from "../vault/file-name.tsx";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { isCompositionEvent } from "../../editor/view/index.ts";
 import { itemsIn, moveFocus } from "./menu.ts";
-import { BackIcon, DownIcon, FolderIcon } from "../icons.tsx";
+import { BackIcon, ChevronRightIcon, FolderIcon } from "../icons.tsx";
 
 /** The most notes and other files the menu lists; folders do not count. */
 const MOST_FILES = 30;
@@ -168,7 +168,7 @@ export const FolderMenu = (props: {
               <>
                 <FolderIcon />
                 <span className="folder-menu-name">{subfolder.name}</span>
-                <DownIcon />
+                <ChevronRightIcon />
               </>
             ) : (
               <>
