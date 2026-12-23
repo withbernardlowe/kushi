@@ -877,7 +877,7 @@
 }
 
 /* 搬移到…: the folders listed as LinkSuggest lists files, the chosen one on
-   the label tint; one that already has the name is faint. */
+   the label-raised tint; one that already has the name is faint. */
 .move-dialog[open] {
   display: flex;
   flex-direction: column;
@@ -925,7 +925,7 @@
   cursor: default;
 
   &[aria-selected="true"] {
-    background: var(--label);
+    background: var(--label-raised);
   }
 
   &[aria-disabled="true"] {

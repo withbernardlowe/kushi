@@ -499,8 +499,8 @@
 
 /*
  * LinkSuggest: the link suggestions float below the [[ as LinkPreview does,
- * outside the note's flow. The chosen option has the label tint, as a
- * menu's focused item does; a file other than a note shows its extension faint.
+ * outside the note's flow. The chosen option has the label-raised tint,
+ * as a menu's focused item does; a file other than a note shows its extension faint.
  */
 .kushi-link-suggestions {
   inset: auto;
@@ -531,7 +531,7 @@
   cursor: default;
 
   &[aria-selected="true"] {
-    background: var(--label);
+    background: var(--label-raised);
   }
 }
 
