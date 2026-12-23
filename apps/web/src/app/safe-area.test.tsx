@@ -7,6 +7,7 @@ import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
 import {
+  canBeTapped,
   openVaultOf,
   renderApp,
   showKeyboard,
@@ -45,6 +46,29 @@ describe("on a phone with a notch and a home bar", () => {
     scroller.scrollTop = scroller.scrollHeight;
     const last = page.getByRole("link", { name: /^筆記29 / });
     await expect.poll(() => boxOf(last).bottom).toBeLessThan(boxOf(button("新增筆記")).top);
+  });
+
+  test("the folder page does, and only its rows scroll, the keyboard up or not", async () => {
+    await openVaultOf(FILES, "/f");
+    const rows = page.getByRole("navigation", { name: "目錄的內容" });
+    await expect.element(rows).toBeVisible();
+    const root = document.documentElement;
+    expect(root.scrollHeight).toBe(844);
+    expect(boxOf(button("新增筆記")).bottom).toBe(HOME_BAR - 24);
+    const scroller = document.querySelector(".folder-page > .sidebar-body") ?? panic("no rows");
+    const last = rows.getByRole("link").last();
+    scroller.scrollTop = scroller.scrollHeight;
+    expect(boxOf(last).bottom).toBeLessThan(boxOf(button("新增筆記")).top);
+
+    await userEvent.click(button("這個目錄的選單"));
+    await userEvent.click(page.getByRole("menuitem", { name: "新增目錄" }));
+    const name = page.getByRole("textbox", { name: "新的名稱" });
+    await expect.element(name).toHaveFocus();
+    await showKeyboard(420);
+    expect(root.scrollHeight).toBe(844);
+    expect(canBeTapped(name.element())).toBe(true);
+    scroller.scrollTop = scroller.scrollHeight;
+    expect(boxOf(last).bottom).toBeLessThanOrEqual(420);
   });
 
   test("a note's top bar and the notices do", async () => {
@@ -127,4 +151,16 @@ test("on its side, in the computer's layout, the sidebar, top bar and text keep 
   expect(boxOf(page.getByRole("complementary")).left).toBe(59);
   expect(boxOf(button("這篇筆記的選單")).right).toBeLessThanOrEqual(1280 - 59);
   expect(boxOf(button("瀏覽目錄…")).bottom).toBeLessThanOrEqual(800 - 21);
+});
+
+test("a folder page in a phone's window with the notch at its side keeps clear of it", async () => {
+  await showOnPhone(700, 360);
+  showSafeAreas({ left: 47, right: 47, bottom: 21 });
+  await openVaultOf(FILES, "/f");
+  const row = page.getByRole("link", { name: "筆記0", exact: true });
+  await expect.element(row).toBeVisible();
+  expect(boxOf(row)).toMatchObject({ left: 47, right: 700 - 47 });
+  expect(boxOf(button("新增筆記")).right).toBeLessThanOrEqual(700 - 47);
+  expect(document.documentElement.scrollWidth).toBe(700);
+  expect(document.documentElement.scrollHeight).toBe(360);
 });

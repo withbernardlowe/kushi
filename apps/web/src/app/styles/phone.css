@@ -256,6 +256,19 @@
   border-block-end-color: transparent;
 }
 
+/* The page fills the window by itself, its rows down to the bottom edge, and
+   over a keyboard too: the main area adds nothing under it. */
+.app-shell[data-page="folder"] > .app-main:has(> .folder-page) {
+  padding-block-end: 0;
+}
+
+/* The last row can be scrolled clear of the keyboard, up while a folder is named. */
+.folder-page > .sidebar-body {
+  padding-block-end: calc(
+    var(--new-note-size) + 2 * var(--space-5) + var(--safe-bottom) + var(--keyboard-height)
+  );
+}
+
 .folder-page-path {
   margin: 0;
   padding: var(--space-1) var(--space-4) var(--space-3);
