@@ -2,9 +2,8 @@
 // merged, where any other file would get a conflict copy (衝突副本).
 import { describe, expect, test } from "vitest";
 import { taskStorePath } from "../core/tasks/index.ts";
-import { panic } from "../lib/result/index.ts";
+import { err, panic } from "../lib/result/index.ts";
 import { encodeUtf8 } from "../lib/utf8/index.ts";
-import { err } from "../lib/result/index.ts";
 import { LocalFolderFailed } from "./local-folder.ts";
 import type { MemoryLocalFolder } from "./memory-local-folder.ts";
 import { type MirrorReport, syncMirror } from "./mirror.ts";
@@ -65,18 +64,15 @@ const expectBoth = async (world: World, tasks: readonly string[], others: object
   });
 };
 
-/** Another sync finds nothing to do, on either side. */
-const expectSettled = async (world: World) => {
-  const before = [world.local.files(), await versionsOn(world.remote)];
-  const report = await sync(world);
-  expect([report.uploaded, report.downloaded, report.conflictCopies, report.skipped]).toEqual([
-    [],
-    [],
-    [],
-    [],
-  ]);
-  expect([world.local.files(), await versionsOn(world.remote)]).toEqual(before);
+/** What another sync does, and whether it leaves both sides as they were. */
+const syncedAgain = async (world: World) => {
+  const held = async () => [world.local.files(), await versionsOn(world.remote)];
+  const before = await held();
+  const { uploaded, downloaded, conflictCopies, skipped } = await sync(world);
+  const same = JSON.stringify(await held()) === JSON.stringify(before);
+  return { did: [...uploaded, ...downloaded, ...conflictCopies, ...skipped], same };
 };
+const NOTHING = { did: [], same: true };
 const versionsOn = async (remote: ServerVault) =>
   unwrap(await remote.list()).entries.flatMap((entry) =>
     entry.kind === "file" ? [[entry.path, entry.version]] : [],
@@ -106,7 +102,7 @@ describe("the tasks file changed on both sides", () => {
     });
     const problems = unwrap(await world.remote.activity({ problems: true }));
     expect(problems.entries).toEqual([]);
-    await expectSettled({ ...world, state: { ...world.state, ...report } });
+    expect(await syncedAgain({ ...world, state: { ...world.state, ...report } })).toEqual(NOTHING);
   });
 
   test("is merged too when both sides made it first", async () => {
@@ -117,7 +113,7 @@ describe("the tasks file changed on both sides", () => {
     const next = await fullSync(world);
 
     await expectBoth(world, ["買票", "打包"]);
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 
   test("is written only where changes are missing", async () => {
@@ -147,7 +143,7 @@ describe("the tasks file changed on both sides", () => {
     const next = await fullSync(world);
 
     await expectBoth(world, ["訂旅館", "打包"]);
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 });
 
@@ -170,7 +166,7 @@ describe("a tasks file that cannot be merged", () => {
     const expected = { [taskStorePath]: theirs, [COPY]: mine };
     expect(world.local.files()).toEqual(expected);
     expect(await onServer(world.remote)).toEqual({ ".kushi": "(folder)", ...expected });
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 
   test("not UTF-8 here, goes to a conflict copy", async () => {
@@ -186,23 +182,27 @@ describe("a tasks file that cannot be merged", () => {
 });
 
 describe("a merge that is disturbed", () => {
-  /** Runs `disturb` once, before the first call of `name` on `target`. */
-  const before = <T extends object, K extends keyof T>(
-    target: T,
-    name: K,
+  /** `remote`, where `disturb` runs once, before the first call of `name`. */
+  const before = (
+    remote: World["remote"],
+    name: "read" | "write",
     disturb: () => Promise<void>,
-  ): T => {
+  ): World["remote"] => {
     let due = true;
-    const call = target[name];
-    if (typeof call !== "function") return panic("not a function");
+    const calling = async (called: typeof name) => {
+      if (!due || called !== name) return;
+      due = false;
+      await disturb();
+    };
     return {
-      ...target,
-      [name]: async (...args: unknown[]) => {
-        if (due) {
-          due = false;
-          await disturb();
-        }
-        return call(...args);
+      ...remote,
+      read: async (...args) => {
+        await calling("read");
+        return remote.read(...args);
+      },
+      write: async (...args) => {
+        await calling("write");
+        return remote.write(...args);
       },
     };
   };
@@ -214,7 +214,7 @@ describe("a merge that is disturbed", () => {
     const next = await fullSync({ ...world, remote });
 
     await expectBoth(world, ["訂旅館", "買票", "打包", "洗衣服"]);
-    await expectSettled({ ...next, remote: world.remote });
+    expect(await syncedAgain({ ...next, remote: world.remote })).toEqual(NOTHING);
   });
 
   test("by a change there right before it is written there takes that in too", async () => {
@@ -224,7 +224,7 @@ describe("a merge that is disturbed", () => {
     const next = await fullSync({ ...world, remote });
 
     await expectBoth(world, ["訂旅館", "買票", "打包", "洗衣服"]);
-    await expectSettled({ ...next, remote: world.remote });
+    expect(await syncedAgain({ ...next, remote: world.remote })).toEqual(NOTHING);
   });
 
   test("by a change here while another device's comes down is merged with it", async () => {
@@ -235,7 +235,7 @@ describe("a merge that is disturbed", () => {
     const next = await fullSync({ ...world, remote });
 
     await expectBoth(world, ["訂旅館", "買票", "打包"]);
-    await expectSettled({ ...next, remote: world.remote });
+    expect(await syncedAgain({ ...next, remote: world.remote })).toEqual(NOTHING);
   });
 
   test("again and again, is left to the next sync, with nothing lost", async () => {
@@ -257,7 +257,7 @@ describe("a merge that is disturbed", () => {
     const next = await fullSync({ ...world, state: { ...world.state, ...report } });
     const others = Array.from({ length: count }, (_, index) => `插隊${index + 1}`);
     await expectBoth(world, ["訂旅館", "買票", "打包", ...others]);
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 
   test("by the file going away there is left to the next sync, which puts it back", async () => {
@@ -284,7 +284,7 @@ describe("a merge that is disturbed", () => {
     ]);
     const next = await fullSync({ ...world, state: { ...world.state, ...report } });
     await expectBoth(world, ["訂旅館", "買票", "打包"]);
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 
   /** The sync stopped with the merged file on the server only, and nothing it did kept in the folder. */
@@ -319,7 +319,7 @@ describe("a merge that is disturbed", () => {
       await editHere(world.local, washing);
       const next = await fullSync(world);
       await expectBoth(world, ["訂旅館", "買票", "打包", "洗衣服"]);
-      await expectSettled(next);
+      expect(await syncedAgain(next)).toEqual(NOTHING);
     },
   );
 
@@ -363,7 +363,7 @@ describe("the single-file sync (單檔同步)", () => {
     await fullSync(full);
     await expectBoth(world, ["訂旅館", "買票", "打包"]);
     expect(world.local.files()).toEqual(full.local.files());
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 
   test("of the tasks file another device changed ends with the same merge", async () => {
@@ -380,6 +380,6 @@ describe("the single-file sync (單檔同步)", () => {
     await fullSync(full);
     await expectBoth(world, ["訂旅館", "買票", "打包"]);
     expect(world.local.files()).toEqual(full.local.files());
-    await expectSettled(next);
+    expect(await syncedAgain(next)).toEqual(NOTHING);
   });
 });
