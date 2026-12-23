@@ -996,7 +996,8 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
 
     await expect.poll(() => inFolder(folder, "b.md")).toBe("手機改的");
     expect(await inFolder(folder, "a.md")).toBe("甲改");
-    expect(tab.told).toContain("b.md");
+    // Told once the sync that brought it down is over.
+    await expect.poll(() => tab.told).toContain("b.md");
   });
 
   test("saved in one tab, another does not sync in full, but shows it", async () => {
