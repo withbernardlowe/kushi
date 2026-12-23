@@ -63,9 +63,10 @@ PowerShell 寫成 `$env:KUSHI_TEST_BROWSER = "firefox"; pnpm exec vitest run --p
 - `showOnPhone()`：視窗換成 390×844，也可以給別的尺寸，例如 `showOnPhone(320, 640)`。整個檔案都測手機時寫成 `beforeEach(() => showOnPhone())`。`showOnComputer()` 換回電腦的視窗，用來測寬度跨過 720px。不用自己還原：`test-setup.ts` 在下一個測試前換回來。
 - `emulateTouchScreen()`：讓 `pointer: coarse` 成立，量 44px、16px 時用，測試結束時自動還原。它走 CDP，測試標 `runIf(inChromium)`。`touchDrag(起點, 終點)` 用一隻手指拖曳，也只能在 Chromium 跑；滑鼠的拖曳用 `mouse`，兩個瀏覽器都能跑。
 - **鍵盤**：`showKeyboard(看得到的高度, 往下移多少)` 模擬鍵盤升起：視窗大小不變，只有 `visualViewport` 變矮。把整個視窗變矮的瀏覽器用 `showOnPhone(390, 高度)`，兩種都要測。`canBeTapped(元素)` 檢查元素完整落在鍵盤上方、沒有被別的東西蓋住；要捲動才看得到的，先 `scrollIntoView`。
-- **系統返回**：呼叫 `renderApp` 回傳的 `router.history.back()`。Android 的返回鍵先關對話框、iPhone 滑動返回的動畫、真的鍵盤與安全區模擬不出來，要在真機上確認。
+- **安全區**：`showSafeAreas({ top: 47, bottom: 34 })` 給畫面瀏海與底部橫條，直接設 `--safe-*`，兩個瀏覽器都能跑。`env()` 本身有沒有讀到，自己開 app 時用 CDP 的 `Emulation.setSafeAreaInsetsOverride` 看。
+- **系統返回**：呼叫 `renderApp` 回傳的 `router.history.back()`。Android 的返回鍵先關對話框、iPhone 滑動返回的動畫、真的鍵盤（升起的動畫、iPhone 自己怎麼移動畫面、鍵盤上方的候選字列）、手機輸入法的組字與真的安全區模擬不出來，要在真機上確認。
 
-寫法見 `apps/web/src/app/note-menu-phone.test.tsx`（底部面板）和 `apps/web/src/app/phone-pages.test.tsx`（換頁、「‹」、44px）。手機打字後頂列會淡出、點不到，測試要先用 `mouse.move` 讓它回來。
+寫法見 `apps/web/src/app/note-menu-phone.test.tsx`（底部面板）和 `apps/web/src/app/phone-pages.test.tsx`（換頁、「‹」、44px）、`phone-typing.test.tsx`（鍵盤升起時打字）和 `safe-area.test.tsx`。手機打字後頂列會淡出、點不到，測試要先用 `mouse.move` 讓它回來。
 
 ### 只能在 Chromium 跑的測試
 
