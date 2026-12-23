@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { conflictCopyName } from "./conflict-copy.ts";
+import { conflictCopyName, isConflictCopyName } from "./conflict-copy.ts";
 
 /** 10 December, 09:05, in local time. */
 const at = new Date(2026, 11, 10, 9, 5);
@@ -44,5 +44,22 @@ describe("a conflict copy's file name", () => {
         expect(copy.endsWith(".md")).toBe(true);
       }),
     );
+  });
+});
+
+describe("telling a note's conflict copy by its name", () => {
+  test("knows the copies of the note, numbered ones too", () => {
+    expect(isConflictCopyName("散步（Kushi 衝突 12-10 09.05）.md", "散步.md")).toBe(true);
+    expect(isConflictCopyName("散步（Kushi 衝突 12-10 09.05 12）.md", "散步.md")).toBe(true);
+  });
+
+  test("takes no other note for one", () => {
+    expect(isConflictCopyName("散步.md", "散步.md")).toBe(false);
+    expect(isConflictCopyName("散步二（Kushi 衝突 12-10 09.05）.md", "散步.md")).toBe(false);
+    expect(isConflictCopyName("散步（舊）.md", "散步.md")).toBe(false);
+    // A copy of the copy is not one of the note itself.
+    expect(
+      isConflictCopyName("散步（Kushi 衝突 12-10 09.05）（Kushi 衝突 12-11 10.00）.md", "散步.md"),
+    ).toBe(false);
   });
 });

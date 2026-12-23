@@ -39,7 +39,7 @@ const REPORTS: ReportState = {
 describe("the reports a local cache keeps", () => {
   test("are read back after the page loads again", async () => {
     const name = databaseName();
-    await indexedDbCache(name, "vault").writeReports(REPORTS);
+    await indexedDbCache(name, "vault").updateReports(() => REPORTS);
 
     expect(await indexedDbCache(name, "vault").readReports()).toEqual(REPORTS);
     expect(await indexedDbCache(name, "another").readReports()).toEqual(NO_REPORT_STATE);
@@ -65,10 +65,12 @@ describe("the reports a local cache keeps", () => {
     });
     const cache = indexedDbCache(name, "vault");
 
-    await cache.writeReports(REPORTS);
+    await cache.updateReports(() => REPORTS);
 
     expect(await cache.readReports()).toEqual(REPORTS);
-    expect(await cache.readPending()).toEqual([{ type: "createFolder", path: "甲" }]);
+    expect((await cache.readPending())?.changes).toEqual([
+      { id: "older-0", type: "createFolder", path: "甲" },
+    ]);
   });
 });
 
@@ -82,17 +84,47 @@ test("the file list and the changes waiting, their modification times included, 
     cursor: "c",
   };
   const waiting = { text: "", token: "t" };
-  const pending: PendingChange[] = [
-    { type: "write", path: notePath("a.md"), base: "1", modifiedAt: 2_000, ...waiting },
-    { type: "create", path: notePath("c.md"), modifiedAt: 3_000, ...waiting },
-    { type: "create", path: notePath("d.md"), ...waiting },
-    { type: "delete", path: notePath("e.md"), base: "2" },
+  const changes: PendingChange[] = [
+    { id: "1", type: "write", path: notePath("a.md"), base: "1", modifiedAt: 2_000, ...waiting },
+    {
+      id: "2",
+      type: "create",
+      path: notePath("c.md"),
+      modifiedAt: 3_000,
+      tried: ["h"],
+      ...waiting,
+    },
+    { id: "3", type: "create", path: notePath("d.md"), ...waiting },
+    { id: "4", type: "delete", path: notePath("e.md"), base: "2" },
   ];
+  const sentAs = new Map([
+    [notePath("f.md"), { token: "t", version: "3", hash: "h", modifiedAt: 4_000 }],
+  ]);
   const cache = indexedDbCache(name, "vault");
   await cache.writeListing(listing);
-  await cache.writePending(pending);
+  await cache.updatePending(() => ({ changes, sentAs }));
 
   const again = indexedDbCache(name, "vault");
   expect(await again.readListing()).toEqual(listing);
-  expect(await again.readPending()).toEqual(pending);
+  expect(await again.readPending()).toEqual({ changes, sentAs });
+});
+
+test("two tabs changing the list and the reports at once lose nothing of each other's", async () => {
+  const name = databaseName();
+  const tabs = [indexedDbCache(name, "vault"), indexedDbCache(name, "vault")];
+  const folder = (id: string): PendingChange => ({ id, type: "createFolder", path: notePath(id) });
+
+  await Promise.all(
+    tabs.flatMap((tab, index) => [
+      tab.updatePending((list) => ({ ...list, changes: [...list.changes, folder(`${index}`)] })),
+      tab.updateReports((reports) => ({
+        ...reports,
+        reported: [...reports.reported, { path: `${index}`, reason: "TooLarge" }],
+      })),
+    ]),
+  );
+
+  const [tab] = tabs;
+  expect((await tab?.readPending())?.changes.map((change) => change.id)).toEqual(["0", "1"]);
+  expect((await tab?.readReports())?.reported.map((each) => each.path)).toEqual(["0", "1"]);
 });

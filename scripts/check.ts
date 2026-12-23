@@ -36,6 +36,9 @@ const OBSERVE_HINT =
   '  pnpm flaky:observe --note "<一兩句：為什麼看起來無關、順手看到的線索>" "<part of the test name>"\n' +
   "It runs the test alone and, if it passes, records it on the test's flaky issue (docs/agents/testing.md, 本機遇到時).";
 
+/** Shown right below the format step's output, in CI too: oxfmt does not know this repo's command. */
+const FORMAT_HINT = "Run `pnpm format` to fix it, then run this check again.";
+
 /**
  * How long one step may run before it counts as stuck. The slowest step is the
  * tests: in 40 CI runs (2026-12) the whole check took 64 to 148 seconds, on an
@@ -161,7 +164,9 @@ const truncate = (text: string): string => {
 
 /** What a failed step has to say: its output or, when it was stopped, where it was stuck. */
 const details = ({ step, output, stopped }: StepResult): string => {
-  if (stopped === undefined) return truncate(output);
+  if (stopped === undefined) {
+    return step.name === "format" ? `${truncate(output)}\n${FORMAT_HINT}` : truncate(output);
+  }
   const { limitMinutes, running } = stopped;
   const lastLines = output.trim().split("\n").slice(-LAST_LINES_OF_STOPPED_STEP).join("\n");
   return [
