@@ -49,8 +49,9 @@ import { sha256Hex } from "@kushi/core/lib/sha256/index.ts";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { linkNamesIn, type MovePlan } from "@kushi/core/editor/core/index.ts";
 import {
+  alreadySynced,
+  type Changes,
   followChanges,
-  type LocalEntry,
   type ContentHash,
   type LocalFolder,
   type LocalFolderFailed,
@@ -95,6 +96,14 @@ import {
   spelledAs,
   stateAfterMove,
 } from "./local-copy-rename.ts";
+import {
+  type FolderSnapshot,
+  leftBySync,
+  sameSnapshot,
+  snapshotOf,
+  syncedBetween,
+  withSynced,
+} from "./local-copy-snapshot.ts";
 import type { OfflineAccess, Progress, RemoteStatus, RemoteVault } from "./remote-vault.ts";
 
 export type LocalCopyOptions = {
@@ -243,21 +252,6 @@ const flatten = (entries: readonly VaultEntry[]): EntryInTree[] =>
         ],
   );
 
-/**
- * The folder as a listing sees it, to tell whether anything changed since
- * the last look; undefined when it cannot be listed.
- */
-const fingerprintOf = async (local: LocalFolder): Promise<string | undefined> => {
-  const listed = await local.list();
-  if (listed._tag === "Err") return undefined;
-  return listed.value
-    .map((entry: LocalEntry) =>
-      entry.kind === "file" ? `${entry.path}\0${entry.hash}` : entry.path,
-    )
-    .toSorted()
-    .join("\n");
-};
-
 /** The paths a sync sent from the folder that Kushi did not change itself: changed outside. */
 const changedOutside = (report: MirrorReport, sent: ReadonlySet<string>): string[] =>
   [
@@ -375,9 +369,9 @@ export const localCopyAdapter = (
   /** Whether syncing is stopped (停止同步): nothing syncs, nor looks at the folder, from then on. */
   let stopped = false;
   /** The folder as the last sync left it; a look that sees it otherwise syncs. */
-  let lastLocal: string | undefined;
+  let lastLocal: FolderSnapshot | undefined;
   /** The folder as the last look saw it, changed and maybe still changing. */
-  let settling: string | undefined;
+  let settling: FolderSnapshot | undefined;
   /** The look going on now, and how to give it up; `settle` as `look` takes it. */
   let looking: { readonly settle: boolean; readonly giveUp: AbortController } | undefined;
   const giveUpLook = () => looking?.giveUp.abort();
@@ -413,6 +407,21 @@ export const localCopyAdapter = (
     }
   })();
 
+  /**
+   * Takes in what another tab, or the CLI, synced since this one last knew,
+   * from the sync state the folder has now: shown here, and not taken for a
+   * change made outside Kushi. Runs under the lock.
+   */
+  const catchUp = async (kept: LocalSyncState): Promise<void> => {
+    // Never synced, or stopped elsewhere (停止同步): nothing was taken in.
+    if (kept.cursor === undefined) return;
+    const paths = syncedBetween(lastSync.base, kept.base);
+    if (paths.length === 0) return;
+    lastSync = { ...kept, hashes: await readHashCache(folder) };
+    if (lastLocal !== undefined) lastLocal = withSynced(lastLocal, kept.base, paths);
+    tell(paths);
+  };
+
   const syncOnce = (): AsyncResult<Synced, MirrorError> =>
     gen(async function* () {
       await recalled;
@@ -420,14 +429,16 @@ export const localCopyAdapter = (
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
       state = readSyncState(folder);
       const opened = yield* await local;
-      const { base, reports, unsentConflictCopies } = yield* await state;
+      const kept = yield* await state;
+      const { base, reports, unsentConflictCopies } = kept;
+      await catchUp(kept);
       const first = nothingSynced({ base });
       if (!first && downloading) {
         downloading = false;
         notify();
       }
       const sent: ReadonlySet<NotePath> = new Set(dirty);
-      const before = await fingerprintOf(opened);
+      const before = await snapshotOf(opened);
       const report = yield* await syncMirror({
         local: opened,
         remote: server,
@@ -456,19 +467,43 @@ export const localCopyAdapter = (
       state = Promise.resolve(ok(next));
       yield* await writeSyncState(folder, next);
       for (const path of sent) dirty.delete(path);
-      const after = await fingerprintOf(opened);
+      const after = await snapshotOf(opened);
       lastSync = { ...next, hashes: await readHashCache(folder) };
       for (const path of sent) movedFrom.delete(path);
-      // The folder changed while this sync ran, and not by it (a file too
-      // large deleted meanwhile, say): the next look sees it and syncs again.
-      lastLocal = after !== before && changedHere(report).length === 0 ? before : after;
+      // What another program changed while this sync ran is left for the next look to find.
+      lastLocal =
+        after === undefined ? before : leftBySync(before ?? new Map(), after, base, next.base);
       settling = undefined;
       return { report, sent };
     });
 
+  /** Whether the folder has all of `changes`, which the server pushed, already. Runs under the lock. */
+  const hasAlready = async ({ changes }: Changes): Promise<boolean> => {
+    await recalled;
+    const kept = await readSyncState(folder);
+    if (kept._tag === "Err" || kept.value.cursor === undefined) return false;
+    await catchUp(kept.value);
+    const { base, skipped } = kept.value;
+    const unsettled = new Set([...skipped, ...unsynced].map((file) => file.path));
+    for (const change of changes) {
+      if (!(await alreadySynced(server, base, unsettled, change))) return false;
+    }
+    return true;
+  };
+
+  /**
+   * Takes in changes the server pushed: syncs, unless each is synced already,
+   * as those this tab sent are. Waits for the sync going on, here or in
+   * another tab: it may be the one that made them.
+   */
+  const received = async (changes: Changes): Promise<void> => {
+    const upToDate = await takeTurn(async () => stopped || (await hasAlready(changes)));
+    if (!upToDate) schedule(0);
+  };
+
   const follow = (cursor: string) => {
     if (following !== undefined || watchers.size === 0 || stopped) return;
-    following = followChanges(server, cursor, () => schedule(0), {
+    following = followChanges(server, cursor, (changes) => void received(changes), {
       wait: backOff,
       // The cursor expired or the server refused: the next sync lists from scratch.
       failed: () => {
@@ -556,7 +591,7 @@ export const localCopyAdapter = (
     }
     const giveUp = new AbortController();
     looking = { settle, giveUp };
-    let seen: string | undefined;
+    let seen: FolderSnapshot | undefined;
     // Listing saves the hash cache into the folder: it runs under the same
     // lock as a sync, so no other writer sees the folder mid-write.
     await exclusively(async () => {
@@ -564,17 +599,17 @@ export const localCopyAdapter = (
       if (opened?._tag !== "Ok" || giveUp.signal.aborted) return;
       const { value: whole } = opened;
       const began = performance.now();
-      seen = await fingerprintOf({ ...whole, list: () => whole.list(giveUp.signal) });
+      seen = await snapshotOf({ ...whole, list: () => whole.list(giveUp.signal) });
       if (seen !== undefined) lookTook = performance.now() - began;
     });
     looking = undefined;
     if (giveUp.signal.aborted) return;
     if (!settle) lookOwed = false;
-    if (seen === undefined || seen === lastLocal) {
+    if (seen === undefined || sameSnapshot(seen, lastLocal)) {
       settling = undefined;
       return;
     }
-    if (settle && seen !== settling) {
+    if (settle && !sameSnapshot(seen, settling)) {
       settling = seen;
       return;
     }
