@@ -16,6 +16,8 @@ import {
   markerCodeOf,
   type ExceptionSource,
   noRecorder,
+  parsePathKey,
+  PATH_KEY_BYTES,
   personsWords,
   type PathKey,
   type Recorder,
@@ -52,7 +54,13 @@ export type Diagnostics = {
    * undefined when signed in to none or another. Nothing is sent before.
    */
   readonly signedInWith: (accessToken: (server: string) => Promise<string | undefined>) => void;
-  /** The key of the vault at `place` for path tokens (路徑代號), as this device keeps it: offline too. */
+  /**
+   * The key of the vault at `place` for path tokens (路徑代號), as this device
+   * keeps it: offline too. A server's vault has the one the server made,
+   * undefined until this device got it. Local mode's (`{}`, as `placeOf`
+   * gives) is made here the first time it is asked for: one for every folder,
+   * as the events do not say which folder they are about.
+   */
   readonly pathKey: (place: VaultPlace) => Promise<PathKey | undefined>;
   /** Records an exception nothing caught. */
   readonly caught: (error: unknown, from: ExceptionSource) => void;
@@ -88,12 +96,16 @@ export const noDiagnostics: Diagnostics = {
 
 const DEVICE_KEY = "kushi-device";
 
+const randomHex = (bytes: number): string =>
+  [...crypto.getRandomValues(new Uint8Array(bytes))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+
 /** A random ID; not `randomUUID`, which a page served over plain HTTP does not have. */
-const newId = (): DiagnosticId => {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return diagnosticId(hex) ?? panic("Hex digits are an ID.");
-};
+const newId = (): DiagnosticId => diagnosticId(randomHex(16)) ?? panic("Hex digits are an ID.");
+
+const newPathKey = (): PathKey =>
+  parsePathKey(randomHex(PATH_KEY_BYTES)) ?? panic("Hex digits are a key.");
 
 export type DiagnosticsOptions = {
   readonly environment: EventOrigin["environment"];
@@ -233,7 +245,8 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     signedInWith: (tokens) => {
       accessToken = tokens;
     },
-    pathKey: store.readKey,
+    pathKey: (place) =>
+      place.server === undefined ? store.keepKey(place, newPathKey()) : store.readKey(place),
     caught: (error, from) => exceptions.caught(error, from),
     mark: (words) => {
       const code = newMarkerCode();

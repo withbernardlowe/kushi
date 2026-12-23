@@ -24,6 +24,8 @@ export type DiagnosticStore = {
   /** The key of the vault at `place`, when this device has it: offline too. */
   readonly readKey: (place: VaultPlace) => Promise<PathKey | undefined>;
   readonly writeKey: (place: VaultPlace, key: PathKey) => Promise<void>;
+  /** The key of the vault at `place`, which `key` becomes when there is none yet, for every tab. */
+  readonly keepKey: (place: VaultPlace, key: PathKey) => Promise<PathKey | undefined>;
 };
 
 const EVENTS = "events";
@@ -187,6 +189,19 @@ export const indexedDbDiagnosticStore = ({
         "readwrite",
         async (transaction) => {
           transaction.objectStore(KEYS).put(key, placeKey(place));
+        },
+        undefined,
+      ),
+    keepKey: (place, key) =>
+      run(
+        [KEYS],
+        "readwrite",
+        async (transaction) => {
+          const store = transaction.objectStore(KEYS);
+          const kept = parsePathKey(await settled<unknown>(store.get(placeKey(place))));
+          if (kept !== undefined) return kept;
+          store.put(key, placeKey(place));
+          return key;
         },
         undefined,
       ),
