@@ -7,7 +7,13 @@ import {
   type FakeKushiServer,
 } from "../adapters/fake-kushi-server.ts";
 import { fakeVaultSource } from "../adapters/fake-vault-source.ts";
-import { type SettingStore, withKushiServer } from "../adapters/kushi-server-source.ts";
+import {
+  type KushiServerOptions,
+  type SettingStore,
+  withKushiServer,
+} from "../adapters/kushi-server-source.ts";
+import { indexedDbLocalCopyMemory } from "../adapters/local-copy-memory.ts";
+import { offlineAccessSetting } from "../adapters/offline-access.ts";
 import type { VaultSource } from "../adapters/vault-source.ts";
 import { createManualClock } from "@kushi/core/core/saving/manual-clock.ts";
 import { createMemoryVault } from "@kushi/core/core/vault/memory-vault.ts";
@@ -76,7 +82,12 @@ const newDevice = (server: FakeKushiServer) => {
     onTestFinished(diagnostics.start());
     return { diagnostics, clock };
   };
-  const source = (diagnostics: Diagnostics, callback?: string, redirects: string[] = []) =>
+  const source = (
+    diagnostics: Diagnostics,
+    callback?: string,
+    redirects: string[] = [],
+    options: Partial<KushiServerOptions> = {},
+  ) =>
     withKushiServer(fakeVaultSource({}), {
       appOrigin: APP_ORIGIN,
       fetch,
@@ -86,14 +97,15 @@ const newDevice = (server: FakeKushiServer) => {
       redirect: (url) => redirects.push(url),
       callback,
       diagnostics,
+      ...options,
     });
   /** Signs in, and opens the app on the server's one vault in a new tab. */
-  const signIn = async () => {
+  const signIn = async (options: Partial<KushiServerOptions> = {}) => {
     const opened = tab();
     const redirects: string[] = [];
     await source(opened.diagnostics, undefined, redirects).server?.signIn(server.origin);
     const callback = server.approve(redirects[0] ?? panic("never sent to sign in"));
-    await show(opened.diagnostics, source(opened.diagnostics, callback));
+    await show(opened.diagnostics, source(opened.diagnostics, callback, [], options));
     return opened;
   };
   /** Opens the app in another tab, signed in already. */
@@ -446,5 +458,47 @@ describe("where nothing may leave", () => {
     expect(await diagnostics.send()).toBe("sent");
     expect(exceptionsOn(server)).toEqual([]);
     expect(document.querySelector(".notice")).toBeNull();
+  });
+});
+
+describe("a Local Copy's syncs", () => {
+  test("reach the server with their requests' ID, and without any name", async () => {
+    const server = serverOf();
+    const device = newDevice(server);
+    const copies = `copies-${crypto.randomUUID()}`;
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle(`獨特的目錄-${crypto.randomUUID()}`, {
+      create: true,
+    });
+    onTestFinished(async () => {
+      unmountApps();
+      indexedDB.deleteDatabase(copies);
+      await root.removeEntry(folder.name, { recursive: true });
+    });
+    const localCopies = indexedDbLocalCopyMemory(copies);
+    await localCopies.remember(server.origin, "vault-1", folder);
+    offlineAccessSetting(device.settings, server.origin, "vault-1").write("folder");
+    /** The operations the vault was opened for, and whether each was a sync. */
+    const opened: { readonly operation: string | undefined; readonly inSync?: boolean }[] = [];
+    const { diagnostics } = await device.signIn({
+      localCopies,
+      openVault: ({ operation, inSync, ...at }) => {
+        opened.push({ operation, ...(inSync === undefined ? {} : { inSync }) });
+        return server.openVault(at);
+      },
+    });
+    const syncs = async () => {
+      await diagnostics.send();
+      return server.diagnostics().events.flatMap((event) => (event._tag === "Sync" ? [event] : []));
+    };
+
+    await expect
+      .poll(syncs)
+      .toMatchObject([
+        { scope: "full", triggers: ["open"], outcome: "ok", downloaded: 1, vault: "vault-1" },
+      ]);
+    const [first] = await syncs();
+    expect(opened).toContainEqual({ operation: first?.operation, inSync: true });
+    expect(server.diagnostics().bodies.join()).not.toMatch(/獨特/);
   });
 });

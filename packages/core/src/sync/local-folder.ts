@@ -36,11 +36,16 @@ export class LocalFolderFailed {
   ) {}
 }
 
+/** What listing a folder took: how many files it has, and how many had to be read to hash them. */
+export type FolderListing = { readonly files: number; readonly hashed: number };
+
 export interface LocalFolder {
   /** Whether two names differing only in case are two files here. */
   readonly caseSensitive: boolean;
   /** Every file, with its content hash, and every folder; excluded paths too. */
   readonly list: () => AsyncResult<readonly LocalEntry[], LocalFolderFailed>;
+  /** What the last listing that went through took, for the Diagnostic Log; a folder need not tell. */
+  readonly lastListing?: () => FolderListing | undefined;
   readonly read: (
     path: NotePath,
   ) => AsyncResult<Uint8Array<ArrayBuffer>, FileNotFound | LocalFolderFailed>;

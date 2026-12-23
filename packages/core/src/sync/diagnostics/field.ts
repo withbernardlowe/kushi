@@ -196,6 +196,10 @@ export const field = {
   oneOf: <const Word extends string>(words: readonly Word[]): Field<Word> =>
     plain((raw) => words.find((word) => word === raw)),
 
+  /** Some of a fixed list of words, in the list's order. */
+  someOf: <const Word extends string>(words: readonly Word[]): Field<readonly Word[]> =>
+    plain((raw) => (Array.isArray(raw) ? words.filter((word) => raw.includes(word)) : undefined)),
+
   /** An ID (`diagnosticId`). */
   id: plain(diagnosticId),
 

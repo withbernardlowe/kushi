@@ -3,10 +3,26 @@
 // recorder, the reading and the path tokens all follow from the fields.
 import { clientRequest } from "./client-request.ts";
 import { serverRequest } from "./server-request.ts";
+import {
+  folderLook,
+  idleSyncs,
+  sync,
+  syncFile,
+  syncResumed,
+  syncStalled,
+  syncStarted,
+} from "./sync.ts";
 import { uncaughtException } from "./uncaught-exception.ts";
 
 export const KINDS = {
   ClientRequest: clientRequest,
   ServerRequest: serverRequest,
+  SyncStarted: syncStarted,
+  Sync: sync,
+  IdleSyncs: idleSyncs,
+  SyncStalled: syncStalled,
+  SyncResumed: syncResumed,
+  SyncFile: syncFile,
+  FolderLook: folderLook,
   UncaughtException: uncaughtException,
 };
