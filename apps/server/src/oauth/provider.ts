@@ -39,6 +39,11 @@ const optionsFor = (origin: string, site: SiteHandler): OAuthProviderOptions => 
     clientRegistrationEndpoint: OAUTH_ROUTES.register,
     clientIdMetadataDocumentEnabled: true,
     scopesSupported: [...SCOPES],
+    // Without the description, which may hold what the client sent.
+    onError: ({ status, code }) => {
+      // oxlint-disable-next-line no-console -- the owner sees in Workers Logs what the provider refused
+      console.warn(`OAuth error response: ${status} ${code}`);
+    },
     // The bare origin, so one token covers the API and MCP.
     resourceMetadata: { resource: origin, authorization_servers: [origin] },
   };

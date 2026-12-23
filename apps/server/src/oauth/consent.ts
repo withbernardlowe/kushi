@@ -45,10 +45,8 @@ const failure = (error: AuthorizationError | CimdFetchError): Response => {
   if (error instanceof AuthorizationError) {
     return problemPage("無法授權", `這個授權要求有問題：${error.description}`);
   }
-  // The page cannot say why (the document's host is not the user's to fix),
-  // so the Worker's logs do: the URL and the fetch or validation failure.
-  // oxlint-disable-next-line eslint/no-console -- the only trace of this failure
-  console.error(error.message);
+  // The page cannot say why, as the document's host is not the user's to fix;
+  // the OAuth provider has printed the reason to the Worker's log.
   return problemPage("無法授權", "讀不到這個 app 的描述檔，無法確認它是誰。請稍後再試。");
 };
 

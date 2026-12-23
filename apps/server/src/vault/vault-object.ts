@@ -61,6 +61,7 @@ import {
   searchNotes,
   TRIGRAM_LENGTH,
 } from "@kushi/core/sync/search.ts";
+import { parsePathKey, type PathKey } from "@kushi/core/sync/diagnostics/index.ts";
 import { indexLinks, migrate, VAULT_MIGRATIONS } from "./migrations.ts";
 import { sha256Hex } from "../sha256.ts";
 
@@ -147,8 +148,10 @@ const storedPath = (raw: string): NotePath => {
   const parsed = parseNotePath(raw);
   return parsed._tag === "Ok"
     ? parsed.value
-    : panic(`The vault holds "${raw}", which is not a note path.`);
+    : panic("The vault holds something that is not a note path.");
 };
+
+// The messages of defects end up in Workers Logs, so none here holds a path or content.
 
 /** How many paths one page of a batch read (`readNotes`) covers. */
 export const READ_PAGE = 50;
@@ -181,7 +184,7 @@ const appendResultOf = (stored: string): AppendResult => {
         created: value.created,
         headingAdded: value.headingAdded,
       }
-    : panic(`A kept append result is broken: ${stored}`);
+    : panic("A kept append result is broken.");
 };
 
 /** How long a ticket for a live connection can be used. */
@@ -243,6 +246,12 @@ export class VaultObject extends DurableObject {
 
   private get sql(): SqlStorage {
     return this.ctx.storage.sql;
+  }
+
+  /** The vault's key for path tokens (路徑代號): always the same one. */
+  pathKey(): PathKey {
+    const { key } = this.sql.exec<{ key: string }>("SELECT key FROM path_key").one();
+    return parsePathKey(key) ?? panic("The vault's key for path tokens is broken.");
   }
 
   private row(path: string): FileRow | undefined {
@@ -608,12 +617,15 @@ export class VaultObject extends DurableObject {
       .one().seq;
     if (!/^\d+$/.test(cursor) || seen > last || seen < (oldest ?? 1) - 1) return undefined;
     const changes = this.sql
-      .exec<{ event: string }>("SELECT event FROM changes WHERE seq > ? ORDER BY seq", seen)
+      .exec<{ seq: number; event: string }>(
+        "SELECT seq, event FROM changes WHERE seq > ? ORDER BY seq",
+        seen,
+      )
       .toArray()
       .map(
         (row): ChangeEvent =>
           parseChangeEvent(JSON.parse(row.event)) ??
-          panic(`A logged change is broken: ${row.event}`),
+          panic(`The logged change ${row.seq} is broken.`),
       );
     return { changes, cursor: String(last) };
   }
@@ -934,9 +946,15 @@ export class VaultObject extends DurableObject {
 
   /**
    * Moves the file or folder at `from` to `to`, and with `links: "rewrite"`
-   * rewrites the links the move changes, all in one transaction.
+   * rewrites the links the move changes, all in one transaction. Also says
+   * which of the two it moved.
    */
-  move(from: NotePath, to: NotePath, options: MoveOptions, device = ""): Outcome<Moved> {
+  move(
+    from: NotePath,
+    to: NotePath,
+    options: MoveOptions,
+    device = "",
+  ): Outcome<Moved & { readonly kind: "file" | "folder" }> {
     return this.ctx.storage.transactionSync(() => {
       const row = this.row(from);
       if (row === undefined) return refused("not_found", { path: from });
@@ -962,7 +980,7 @@ export class VaultObject extends DurableObject {
         this.log({ type: "write", path, ...written, reason: "renameLinks" }, device);
         return { path, version: written.version, hash };
       });
-      return done({ rewritten });
+      return done({ rewritten, kind: row.kind === "file" ? "file" : "folder" });
     });
   }
 
@@ -1074,7 +1092,7 @@ export class VaultObject extends DurableObject {
     ): Generator<LoggedChange<string>> {
       for (const row of rows) {
         const stored: unknown = JSON.parse(row.event);
-        const event = parseChangeEvent(stored) ?? panic(`A logged change is broken: ${row.event}`);
+        const event = parseChangeEvent(stored) ?? panic(`The logged change ${row.seq} is broken.`);
         yield {
           id: activityId({ at: row.at, log: "change", seq: row.seq }),
           at: row.at,
@@ -1089,7 +1107,7 @@ export class VaultObject extends DurableObject {
         const event: unknown = JSON.parse(row.event);
         const report =
           parseReport({ id, at: row.at, event }) ??
-          panic(`A logged report is broken: ${row.event}`);
+          panic(`The logged report ${row.seq} is broken.`);
         yield { id, at: row.at, actor: row.actor, event: report.event };
       }
     };

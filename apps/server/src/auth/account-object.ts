@@ -168,7 +168,7 @@ const parseTransports = (text: string): string[] => {
 };
 
 const reachOf = (row: KeyRow): Reach =>
-  parseStoredReach(row.reach) ?? panic(`Key ${row.id} has a broken reach: ${row.reach}`);
+  parseStoredReach(row.reach) ?? panic(`Key ${row.id} has a broken reach.`);
 
 const keyView = (row: KeyRow): KeyView => ({
   id: row.id,

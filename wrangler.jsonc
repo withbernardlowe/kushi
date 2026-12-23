@@ -34,8 +34,14 @@
       "/live/*",
     ],
   },
-  // Workers Logs, so console.error shows on the Worker's Observability tab.
-  "observability": { "enabled": true },
+  // Workers Logs: the Diagnostic Log (診斷紀錄, ADR 0019) and exceptions. The
+  // automatic invocation logs stay off, as they hold each request's URL, and
+  // with it note paths and search words; the Worker logs each request itself
+  // (apps/server/src/diagnostics/).
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // Where the Worker runs, for its diagnostic events. The deploys add
+  // KUSHI_COMMIT with --var; without either the server works the same.
+  "vars": { "KUSHI_ENVIRONMENT": "production" },
   // One SQLite-backed Durable Object per vault, and one for the accounts and
   // their passkeys. These migrations declare the classes; each object's own
   // SQL schema migrates when the object starts.
@@ -79,8 +85,9 @@
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "306c1a1b6ef1406a934b48009f8a8b6d" }],
     "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
     "images": { "binding": "IMAGES" },
-    // Previews do not inherit it from production either.
-    "observability": { "enabled": true },
+    // Previews do not inherit these from production either.
+    "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+    "vars": { "KUSHI_ENVIRONMENT": "preview" },
   },
   // Production at kushi.yurenju.me; PR previews at
   // pr-<n>.kushi-preview.yurenju.me, a hostname that serves only Previews.

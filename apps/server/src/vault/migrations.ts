@@ -3,6 +3,7 @@
 // not had yet. (Not to be confused with the `migrations` in wrangler.jsonc,
 // which declare the Durable Object classes.)
 import { panic } from "@kushi/core/lib/result/index.ts";
+import { PATH_KEY_BYTES } from "@kushi/core/sync/diagnostics/index.ts";
 import { linkNamesIn } from "@kushi/core/editor/core/index.ts";
 
 /** Puts the names the links of the note at `path`, whose text is `text`, point to in the link index. */
@@ -189,6 +190,15 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        WHERE kind = 'file'`,
       Date.now(),
     );
+  },
+  // The vault's key for path tokens (路徑代號, ADR 0019): one row, random, in
+  // hex. It never changes, as the tokens in the Diagnostic Log are made with it.
+  (sql) => {
+    sql.exec("CREATE TABLE path_key (key TEXT NOT NULL)");
+    const key = [...crypto.getRandomValues(new Uint8Array(PATH_KEY_BYTES))]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    sql.exec("INSERT INTO path_key (key) VALUES (?)", key);
   },
 ];
 
