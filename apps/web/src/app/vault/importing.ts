@@ -36,6 +36,13 @@ import {
   IGNORE_FILE_PATH,
   parseExcludedPaths,
 } from "@kushi/core/sync/excluded-paths.ts";
+import {
+  type Failure,
+  failureOf,
+  folderAt,
+  noRecorder,
+  type Recorder,
+} from "@kushi/core/sync/diagnostics/index.ts";
 import { exceededLimit, type SizeLimits, sizeLabel } from "@kushi/core/sync/index.ts";
 import {
   IMPORT_FAILED_LISTED,
@@ -217,9 +224,14 @@ export const importInto = async (
     readonly onProgress?: (done: number, total: number) => void;
     /** The most the vault's server takes: a file over them is not sent. None for a vault on this computer. */
     readonly limits?: SizeLimits;
+    /** Where the import is recorded (診斷紀錄); nowhere by default. */
+    readonly recorder?: Recorder;
   } = {},
 ): Promise<ImportDone> => {
-  const { limits, ...running } = options;
+  const { limits, recorder = noRecorder, ...running } = options;
+  const operation = recorder.start("FilesImported");
+  /** Why the first file that did not come in did not. */
+  let why: Failure | undefined;
   const listed = await vault.listTree();
   const base: Omit<ImportInput, "identical"> = {
     source: pending.dropped.source,
@@ -243,8 +255,10 @@ export const importInto = async (
   /** Why each file that did not come in did not, by its path in the vault; too large aside. */
   const whyFailed = new Map<string, Exclude<ImportFailedReason["_tag"], "TooLarge">>();
   const refuse = (to: NotePath, limit: number) => {
+    const refused = new OverLimit(limit);
     overLimit.set(to, limit);
-    return err(new OverLimit(limit));
+    why ??= failureOf(refused);
+    return err(refused);
   };
   options.onProgress?.(0, plan.files.length);
   const outcome = await runImport(plan, {
@@ -254,6 +268,7 @@ export const importInto = async (
       createFile: async (path, bytes) => {
         const created = await vault.createFile(path, bytes);
         if (created._tag === "Ok") return created;
+        why ??= failureOf(created.error);
         switch (created.error._tag) {
           // The server's word is final: it may hold a file to a smaller limit.
           case "FileTooLarge":
@@ -284,7 +299,10 @@ export const importInto = async (
         async () => new Uint8Array(await file.arrayBuffer()),
         (cause) => new DroppedFileUnreadable(cause),
       );
-      if (bytes._tag === "Err") whyFailed.set(to, "Unreadable");
+      if (bytes._tag === "Err") {
+        whyFailed.set(to, "Unreadable");
+        why ??= failureOf(bytes.error);
+      }
       const limit =
         limits === undefined || bytes._tag === "Err"
           ? undefined
@@ -312,6 +330,16 @@ export const importInto = async (
     imported: outcome.written.length,
     notImported: failures.length,
     failed: failures.slice(0, IMPORT_FAILED_LISTED),
+  });
+  operation.end({
+    outcome:
+      failures.length === 0 ? "imported" : outcome.written.length === 0 ? "failed" : "partly",
+    ...why,
+    ...(target === undefined ? {} : { path: folderAt(target) }),
+    files: outcome.written.length,
+    failed: failures.length,
+    skipped: plan.skipped.length,
+    bytes: plan.files.reduce((sum, file) => sum + file.size, 0),
   });
   return { plan, outcome, tooLarge };
 };
