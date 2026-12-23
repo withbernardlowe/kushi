@@ -14,7 +14,7 @@ import {
   type NotePath,
   splitExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { ChevronIcon } from "../icons.tsx";
+import { ChevronDownIcon } from "../icons.tsx";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useFileAddress } from "./addresses.ts";
@@ -193,7 +193,7 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
     <div className="note-place">
       <BreadcrumbFolder key={folder} folder={folder} current={path} onBrowse={props.onBrowse}>
         {shown}
-        <ChevronIcon />
+        <ChevronDownIcon />
       </BreadcrumbFolder>
     </div>
   );

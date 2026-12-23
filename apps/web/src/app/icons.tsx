@@ -37,7 +37,7 @@ export const BackIcon = () => (
 );
 
 /** ⌄: a chevron pointing down, 14px in the sidebar (Icons in docs/design-system.md). */
-export const ChevronIcon = () => (
+export const ChevronDownIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
     <path
       d="M4.5 6.5 8 10l3.5-3.5"
@@ -56,7 +56,7 @@ export const FolderIcon = () => (
 );
 
 /** ›, after the name of a folder that can be gone down into (Icons in docs/design-system.md). */
-export const DownIcon = () => (
+export const ChevronRightIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
     <path
       d="m6 3.5 4.5 4.5L6 12.5"

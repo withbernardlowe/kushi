@@ -20,7 +20,7 @@ import {
   type VaultEntry,
   withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
-import { DownIcon, FolderIcon, MoreIcon } from "../icons.tsx";
+import { ChevronRightIcon, FolderIcon, MoreIcon } from "../icons.tsx";
 import { ItemsMenuButton } from "../shell/menu-button.tsx";
 import { focusOnPage, useHeadingFocus } from "../shell/page-focus.ts";
 import { NewNoteButton } from "../shell/sidebar-entries.tsx";
@@ -122,7 +122,7 @@ const Row = (props: { readonly entry: VaultEntry }) => {
       >
         <FolderIcon />
         <span className="folder-page-name">{name}</span>
-        <DownIcon />
+        <ChevronRightIcon />
       </Link>
     );
   }
