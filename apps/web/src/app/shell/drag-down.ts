@@ -21,7 +21,8 @@ type Press = {
 /**
  * Dragging a Bottom Sheet down to close it (docs/design-system.md): the
  * sheet follows the finger or the mouse from anywhere on it, and closes when
- * it is let go far enough down or in a flick; otherwise it goes back. Over
+ * it is let go far enough down or in a flick; otherwise it goes back. Only
+ * what is typed in keeps its own drags. Over
  * what scrolls, a finger scrolls first and drags only from the very top.
  * Put `sheet` and `handlers` on the sheet, `scroller` on what scrolls in it.
  */
@@ -34,8 +35,10 @@ export const useDragDown = <Sheet extends HTMLElement>(options: {
   /** A drag just ended: the click the mouse still makes of it chooses nothing. */
   const dragged = useRef(false);
 
-  const start = (x: number, y: number, at: number) => {
+  const start = (target: EventTarget | null, x: number, y: number, at: number) => {
     dragged.current = false;
+    // In what is typed in, a drag moves the caret or selects.
+    if (target instanceof Element && target.matches("input, textarea")) return;
     press.current = { x, y, last: { y, at }, speed: 0 };
   };
 
@@ -79,7 +82,7 @@ export const useDragDown = <Sheet extends HTMLElement>(options: {
   const onTouchStart = useEffectEvent((event: TouchEvent) => {
     const [touch, another] = event.touches;
     if (touch === undefined || another !== undefined) end(false);
-    else start(touch.clientX, touch.clientY, event.timeStamp);
+    else start(event.target, touch.clientX, touch.clientY, event.timeStamp);
   });
   const onTouchMove = useEffectEvent((event: TouchEvent) => {
     const [touch] = event.touches;
@@ -109,7 +112,7 @@ export const useDragDown = <Sheet extends HTMLElement>(options: {
   const handlers = {
     onPointerDown: (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button === 0) {
-        start(event.clientX, event.clientY, event.timeStamp);
+        start(event.target, event.clientX, event.clientY, event.timeStamp);
       }
     },
     onPointerMove: (event: PointerEvent) => {

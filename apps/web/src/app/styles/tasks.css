@@ -12,9 +12,24 @@
     font: var(--note-name);
   }
 
-  /* compact-width: a phone keeps the screen for the tasks. */
+  /* compact-width: a phone's rows go from edge to edge, the last clear of ＋. */
   @media screen and (width < 720px) {
-    padding: var(--space-5) var(--space-4) var(--space-6);
+    padding: 0 0 calc(var(--new-note-size) + 2 * var(--space-5) + var(--safe-bottom));
+
+    /* The top bar has it; the page still opens with the focus on it. */
+    & h1 {
+      position: absolute;
+      /* allow-px: the smallest box that is still read out. */
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    & > .tasks-off {
+      padding: var(--space-4) var(--space-4) 0;
+    }
   }
 }
 
@@ -100,6 +115,77 @@
   }
 }
 
+/* The box a task has, to say what this makes; it cannot be checked. */
+.new-task-check {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius-sm);
+}
+
+/* No outline, ground or focus-ring, as the quick switcher's: the caret says it. */
+.new-task-box {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 48px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  font: var(--ui-touch);
+  color: var(--ink);
+  caret-color: var(--caret);
+
+  &::placeholder {
+    color: var(--ink-meta);
+    opacity: 1;
+  }
+}
+
+/* The days to choose from, side by side (DayChips). */
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--chip-gap);
+}
+
+.day-chip {
+  padding: var(--chip-padding-block) var(--chip-padding-inline);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: none;
+  font: var(--ui-section);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--label-raised);
+  }
+
+  &[aria-pressed="true"] {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (pointer: coarse) {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+    padding-inline: var(--space-3);
+    font: var(--ui-touch-small);
+  }
+}
+
 /* As wide as in the design: the dates stand apart from the names. */
 .day-menu {
   box-sizing: border-box;
@@ -113,8 +199,8 @@
   gap: var(--space-2);
   padding: var(--space-2);
 
-  .bottom-sheet & {
-    padding: var(--space-3) var(--space-5);
+  .task-sheet & {
+    padding: 0;
   }
 }
 
@@ -293,12 +379,12 @@
   }
 }
 
-.task-row[data-task-state="done"] > .task-title {
+.task-row[data-task-state="done"] .task-title {
   color: var(--ink-meta);
   text-decoration: line-through currentColor;
 }
 
-.task-row[data-task-state="cancelled"] > .task-title {
+.task-row[data-task-state="cancelled"] .task-title {
   color: var(--ink-faint);
   text-decoration: line-through currentColor;
 }
@@ -331,7 +417,7 @@
   }
 }
 
-.task-row:not([data-task-state="open"]) > .task-date {
+.task-row:not([data-task-state="open"]) .task-date {
   color: var(--ink-meta);
 }
 
@@ -424,5 +510,118 @@
   @media (pointer: coarse) {
     min-block-size: var(--touch-target);
     padding-inline-end: var(--space-3);
+  }
+}
+
+/* The phone layout: rows from edge to edge, the day under the title, and all
+   of that opens the task's sheet. */
+@media screen and (width < 720px) {
+  .task-page .task-group-head,
+  .finished-tasks > .task-group-name {
+    padding-inline: var(--space-4);
+  }
+
+  .finished-tasks-toggle {
+    font: var(--ui-touch-small);
+  }
+
+  .task-row {
+    --task-title-size: 16px;
+    --task-box: 18px;
+    --task-row-padding: 0px;
+    align-items: center;
+    gap: 0;
+    padding-inline-end: var(--space-4);
+
+    & > .task-check {
+      /* The box is in line with the group's name. */
+      inline-size: 48px;
+      block-size: 48px;
+    }
+  }
+
+  .task-open {
+    flex: 1;
+    min-inline-size: 0;
+    box-sizing: border-box;
+    min-block-size: 52px;
+    padding: var(--space-2) 0;
+    border: none;
+    border-radius: var(--radius-item);
+    background: none;
+    font: inherit;
+    line-height: inherit;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: -2px;
+    }
+
+    & > * {
+      display: block;
+      margin: 0;
+      padding: 0;
+    }
+
+    & > .task-date:not(:has([data-overdue="true"])) {
+      color: var(--ink-meta);
+    }
+  }
+}
+
+/* What the Bottom Sheets that add and edit a task have in them. */
+.task-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) 0;
+
+  /* It has the focus as the sheet opens, but is nothing to press. */
+  &:focus {
+    outline: none;
+  }
+
+  /* As large as a sheet's other items, with a mouse too. */
+  & .day-chip {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+    padding-inline: var(--space-3);
+    font: var(--ui-touch-small);
+  }
+}
+
+.add-task-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.add-task-button {
+  min-block-size: var(--touch-target);
+  font: var(--ui-touch);
+  font-weight: 600;
+}
+
+.edit-task-title {
+  flex: none;
+  field-sizing: content;
+  min-block-size: var(--touch-target);
+  /* allow-px: what a line of 24px leaves of touch-target, its borders in it. */
+  padding: 9px var(--space-3);
+  font: var(--ui-touch);
+  overflow-wrap: anywhere;
+  resize: none;
+}
+
+/* The items go from edge to edge, as in the other sheets. */
+.edit-task-actions {
+  margin-inline: calc(-1 * var(--space-4));
+  border-block-start: 1px solid var(--line);
+
+  & .menu-item {
+    padding-inline: var(--space-4);
   }
 }

@@ -17,81 +17,14 @@
   padding-inline: var(--space-4);
 }
 
-/* The box a task has, to say what this makes; it cannot be checked. */
-.quick-add-check {
-  flex: none;
-  box-sizing: border-box;
-  inline-size: 16px;
-  block-size: 16px;
-  border: 1px solid var(--ink-faint);
-  border-radius: var(--radius-sm);
-}
-
-/* No outline, ground or focus-ring, as the quick switcher's: the caret says it. */
-.quick-add-box {
-  flex: 1;
-  min-inline-size: 0;
-  block-size: 48px;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: none;
-  font: var(--ui-touch);
-  color: var(--ink);
-  caret-color: var(--caret);
-
-  &::placeholder {
-    color: var(--ink-meta);
-    opacity: 1;
-  }
-}
-
 .quick-add-foot {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-4) var(--space-3);
-}
 
-.quick-add-days {
-  flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--chip-gap);
-}
-
-.quick-add-day {
-  padding: var(--chip-padding-block) var(--chip-padding-inline);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-full);
-  background: none;
-  font: var(--ui-section);
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-
-  &:hover,
-  &[aria-expanded="true"] {
-    background: var(--label-raised);
-  }
-
-  &[aria-pressed="true"] {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: var(--paper);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
-  }
-
-  @media (pointer: coarse) {
-    min-inline-size: var(--touch-target);
-    min-block-size: var(--touch-target);
-    padding-inline: var(--space-3);
-    font: var(--ui-touch-small);
+  & > .day-chips {
+    flex: 1;
   }
 }
 

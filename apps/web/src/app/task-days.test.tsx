@@ -6,12 +6,10 @@ import { createMemoryVault, type MemoryVault } from "@kushi/core/core/vault/memo
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { inChromium } from "../editor/view/testing.ts";
 import {
-  addressOf,
   canBeTapped,
   comeBack,
   emulateTouchScreen,
   renderApp,
-  showOnPhone,
   textsOf,
   unmountApps,
 } from "./testing.tsx";
@@ -329,52 +327,26 @@ describe("past midnight", () => {
   });
 });
 
-describe("on a phone", () => {
-  test("the days are in a sheet, and choosing one moves the task", async () => {
-    await showOnPhone();
-    const { router } = await openTasks([storedTask("訂旅館", { day: "2026-12-21" })]);
-    await userEvent.click(dateOf("訂旅館"));
-    await expect.element(page.getByRole("dialog", { name: "「訂旅館」的日期" })).toBeVisible();
-    await userEvent.click(item("明天"));
-    await expect.poll(rows).toEqual([["之後", [["訂旅館", "明天"]]]]);
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    await expect.element(dateOf("訂旅館")).toHaveFocus();
-    expect(addressOf(router)).toBe("/tasks");
-  });
-
-  test("so is the field, whose button takes the day", async () => {
+test.runIf(inChromium)(
+  "for a finger on a wide screen, what it taps is at least 44px, and a day waits for the button",
+  async () => {
     vi.spyOn(HTMLInputElement.prototype, "showPicker").mockReturnValue();
-    await showOnPhone(320, 640);
+    await emulateTouchScreen();
     await openTasks([storedTask("訂旅館")]);
+    const big = (element: Element) => {
+      const { width, height } = element.getBoundingClientRect();
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      expect(canBeTapped(element)).toBe(true);
+    };
+    big(inputDate().element());
+    big(dateOf("訂旅館").element());
     await choose(dateOf("訂旅館"), "選日期…");
-    await expect.element(field()).toBeVisible();
-    expect(document.documentElement.scrollWidth).toBe(window.innerWidth);
+    big(field().element());
+    big(page.getByRole("button", { name: "排到這天" }).element());
+    // An iPhone's wheels change the day at every turn.
+    await userEvent.fill(field(), "2026-12-30");
+    expect(rows()).toEqual([["沒排日期", [["訂旅館", "排日期"]]]]);
     await userEvent.click(page.getByRole("button", { name: "排到這天" }));
-    await expect.poll(rows).toEqual([["今天", [["訂旅館", "今天"]]]]);
-  });
-
-  test.runIf(inChromium)(
-    "what a finger taps is at least 44px, and a day waits for the button",
-    async () => {
-      vi.spyOn(HTMLInputElement.prototype, "showPicker").mockReturnValue();
-      await showOnPhone();
-      await emulateTouchScreen();
-      await openTasks([storedTask("訂旅館")]);
-      const big = (element: Element) => {
-        const { width, height } = element.getBoundingClientRect();
-        expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
-        expect(canBeTapped(element)).toBe(true);
-      };
-      big(inputDate().element());
-      big(dateOf("訂旅館").element());
-      await choose(dateOf("訂旅館"), "選日期…");
-      big(field().element());
-      big(page.getByRole("button", { name: "排到這天" }).element());
-      // An iPhone's wheels change the day at every turn.
-      await userEvent.fill(field(), "2026-12-30");
-      expect(rows()).toEqual([["沒排日期", [["訂旅館", "排日期"]]]]);
-      await userEvent.click(page.getByRole("button", { name: "排到這天" }));
-      await expect.poll(rows).toEqual([["之後", [["訂旅館", "12/30 週三"]]]]);
-    },
-  );
-});
+    await expect.poll(rows).toEqual([["之後", [["訂旅館", "12/30 週三"]]]]);
+  },
+);

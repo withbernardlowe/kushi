@@ -1,9 +1,10 @@
 import { type ToggleEvent, useEffect, useId, useState } from "react";
 import type { Clock } from "@kushi/core/core/saving/index.ts";
-import { type Day, dayLabel, quickDays } from "@kushi/core/core/tasks/index.ts";
+import { type Day, dayLabel } from "@kushi/core/core/tasks/index.ts";
 import { COMES_BACK, useBoxDialog } from "../shell/box-dialog.ts";
 import { useComposition } from "../shell/composition.ts";
 import { usePopover } from "../shell/use-popover.ts";
+import { DayChips, isOtherDay } from "./day-chips.tsx";
 import { DayField } from "./day-field.tsx";
 import { useTasks, useTaskStore } from "./task-store.ts";
 import { TasksOffNotice, tasksOffReason } from "./tasks-off-notice.tsx";
@@ -52,11 +53,11 @@ export const QuickAdd = (props: {
   return (
     <dialog className="dialog quick-add" aria-label="新增任務" {...COMES_BACK} {...dialogProps}>
       <div className="quick-add-head">
-        <span className="quick-add-check" aria-hidden="true" />
+        <span className="new-task-check" aria-hidden="true" />
         <input
           ref={box}
           type="text"
-          className="quick-add-box"
+          className="new-task-box"
           aria-label="新增任務"
           aria-describedby={cannot === undefined ? undefined : reasonId}
           placeholder="新增任務"
@@ -75,20 +76,13 @@ export const QuickAdd = (props: {
       </div>
       {cannot === undefined ? (
         <div className="quick-add-foot">
-          <div role="group" aria-label="排日期" className="quick-add-days">
-            {quickDays(today).map((quick) => (
-              <button
-                key={quick.name}
-                type="button"
-                className="quick-add-day"
-                aria-pressed={day === quick.day}
-                onClick={() => choose(day === quick.day ? null : quick.day)}
-              >
-                {quick.name}
-              </button>
-            ))}
+          <DayChips
+            today={today}
+            day={day}
+            onChoose={(chosen) => choose(day === chosen ? null : chosen)}
+          >
             <OtherDay today={today} day={day} onChoose={choose} />
-          </div>
+          </DayChips>
           <span className="quick-add-hint">Enter 新增</span>
         </div>
       ) : (
@@ -120,12 +114,12 @@ const OtherDay = (props: {
   const id = useId();
   const { open, setOpen, close, popoverRef } = usePopover();
   const [byPointer, setByPointer] = useState(false);
-  const other = day !== null && quickDays(today).every((quick) => quick.day !== day);
+  const other = isOtherDay(day, today);
   return (
     <>
       <button
         type="button"
-        className="quick-add-day"
+        className="day-chip"
         {...(other
           ? { "aria-pressed": true }
           : { "aria-haspopup": "dialog", "aria-expanded": open, popoverTarget: id })}

@@ -12,8 +12,20 @@ const focusDateOf = (task: Task): void => {
   if (date?.matches(":focus-visible") === true) date.scrollIntoView({ block: "nearest" });
 };
 
+/** The day a task is on, as `dayLabel` says it; nothing for a task on no day. */
+export const TaskDay = (props: { readonly task: Task; readonly today: Day }) => {
+  const { today } = props;
+  const { day, status } = props.task;
+  if (day === null) return null;
+  return (
+    <time dateTime={day} data-overdue={status === "open" && day < today}>
+      {dayLabel(day, today, status)}
+    </time>
+  );
+};
+
 /**
- * The day a task is on, as `dayLabel` says it. For an open task it is a
+ * The day a task is on (`TaskDay`). For an open task it is a
  * button that opens the choice of another; for a finished one, or while
  * tasks cannot be changed, only text, and nothing for a task on no day.
  */
@@ -23,22 +35,15 @@ export const TaskDate = (props: { readonly task: Task; readonly today: Day }) =>
   const store = useTaskStore();
   const { off } = useTasks();
   const label = day === null ? "排日期" : dayLabel(day, today, status);
-  const time = day !== null && (
-    <time dateTime={day} data-overdue={status === "open" && day < today}>
-      {label}
-    </time>
-  );
+  const time = day !== null && <TaskDay task={task} today={today} />;
   if (status !== "open" || off !== undefined) {
     return time && <span className="task-date">{time}</span>;
   }
-  const what = `「${task.title}」的日期`;
   return (
     <DayButton
       id={buttonIdOf(task)}
       className="task-date"
-      label={`${label}，${what}`}
-      sheetLabel={what}
-      sheetTitle={task.title}
+      label={`${label}，「${task.title}」的日期`}
       today={today}
       day={day}
       onChoose={(chosen) => {
