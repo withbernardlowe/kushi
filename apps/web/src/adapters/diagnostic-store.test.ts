@@ -92,6 +92,25 @@ describe("the events kept in the browser (裝置上的暫存)", () => {
     expect(left.at(-1)?.at).toBe(NOW + 11);
   });
 
+  test("are let go before a problem marker, however old it is", async () => {
+    const { store } = setUp(bytesOf(eventAt(NOW)) * 5);
+    const marker =
+      parseDiagnosticEvent({
+        _tag: "ProblemMarker",
+        id: "marker",
+        at: NOW,
+        source: "app",
+        environment: "development",
+        code: "K7M-3QX",
+      }) ?? panic("an event");
+    await store.events.add([kept(marker)]);
+    for (let at = NOW + 1; at < NOW + 20; at += 1) await store.events.add([kept(eventAt(at))]);
+    const left = idsOf(await store.events.read(SERVER, 30));
+    expect(left[0]).toBe("marker");
+    expect(left.at(-1)).toBe(`e${NOW + 19}`);
+    expect(left.length).toBeLessThan(8);
+  });
+
   test("written by two tabs at once are all kept", async () => {
     const { store, open } = setUp();
     const other = open();

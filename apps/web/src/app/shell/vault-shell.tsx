@@ -37,6 +37,7 @@ import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
+import { MarkProblemDialog } from "./mark-problem-dialog.tsx";
 import { NoteMenu } from "./note-menu.tsx";
 import { useListFocus, useTopBarLetsGo } from "./page-focus.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
@@ -110,10 +111,11 @@ export const VaultShell = (props: {
   const main = useRef<HTMLElement>(null);
   const [typing, reveal] = useImmersion(main);
   const navigate = useNavigate();
-  const { clock } = useRouteContext({ from: "__root__" });
+  const { clock, diagnostics } = useRouteContext({ from: "__root__" });
   const readActivity = remoteOf(props.vault)?.activity;
   const remote = useRemoteStatus(props.vault);
   const [settingOfflineAccess, setSettingOfflineAccess] = useState(false);
+  const [markingProblem, setMarkingProblem] = useState(false);
   const { openNotes } = useSaving();
   const file = useFileAddress();
   const note = file !== undefined && isNote(file) ? file : undefined;
@@ -276,6 +278,8 @@ export const VaultShell = (props: {
       ? {}
       : { activityLog: () => void navigate({ to: "/activity" }) }),
     switchVault: props.onSwitchVault,
+    // A vault on this computer only has nowhere to send a marker.
+    ...(remote === undefined ? {} : { markProblem: () => setMarkingProblem(true) }),
     ...noteActions(),
   };
   useCommandShortcuts(actions);
@@ -413,6 +417,13 @@ export const VaultShell = (props: {
             canSyncToFolder={remote.syncToFolder !== undefined}
             onApply={applyOfflineAccess}
             onClose={() => setSettingOfflineAccess(false)}
+          />
+        )}
+        {remote !== undefined && markingProblem && (
+          <MarkProblemDialog
+            offline={!remote.online}
+            onMark={diagnostics.mark}
+            onClose={() => setMarkingProblem(false)}
           />
         )}
         {remote !== undefined && stopping !== undefined && (

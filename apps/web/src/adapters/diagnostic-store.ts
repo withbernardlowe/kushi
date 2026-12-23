@@ -8,6 +8,7 @@ import {
   bytesOf,
   EVENT_AGE_MS,
   type EventBuffer,
+  isMarker,
   type KeptEvent,
   overCapacity,
   parseDiagnosticEvent,
@@ -115,7 +116,10 @@ export const indexedDbDiagnosticStore = ({
           total -= drop(store, await rowsIn(store.index(BY_TIME), expired));
           // Reading all of them happens only once in a while: it leaves room.
           if (total > limit) {
-            const rows = await rowsIn(store);
+            const rows = (await rowsIn(store)).map((row) => ({
+              ...row,
+              marker: isMarker(row.event),
+            }));
             total = rows.reduce((sum, { bytes }) => sum + bytes, 0);
             total -= drop(store, overCapacity(rows, limit));
           }

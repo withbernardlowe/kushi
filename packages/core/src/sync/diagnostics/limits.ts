@@ -1,6 +1,7 @@
 // How much of the Diagnostic Log a device keeps and sends at once.
+import { isRecord } from "../../lib/record/index.ts";
 import { encodeUtf8 } from "../../lib/utf8/index.ts";
-import type { DiagnosticEvent } from "./event.ts";
+import type { DiagnosticEvent, EventTag } from "./event.ts";
 
 /** How long an event is kept, on a device and in Workers Logs. A server takes none older. */
 export const EVENT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -28,9 +29,21 @@ export const bytesOf = (event: unknown): number => encodeUtf8(JSON.stringify(eve
 const LEFT_FULL = 0.9;
 
 /** An event as `overCapacity` weighs it. */
-export type Weighed = Pick<DiagnosticEvent, "at"> & { readonly bytes: number };
+export type Weighed = Pick<DiagnosticEvent, "at"> & {
+  readonly bytes: number;
+  /** Whether it is a problem marker (`isMarker`). */
+  readonly marker: boolean;
+};
 
-/** Which of `kept` go when they are more than `limit` bytes together: the oldest. */
+const MARKER: EventTag = "ProblemMarker";
+
+/** Whether `event`, as a device keeps it, is a problem marker (問題標記). */
+export const isMarker = (event: unknown): boolean => isRecord(event) && event["_tag"] === MARKER;
+
+/**
+ * Which of `kept` go when they are more than `limit` bytes together: the
+ * oldest, and problem markers only once nothing else is left.
+ */
 export const overCapacity = <Kept extends Weighed>(
   kept: readonly Kept[],
   limit: number = BUFFER_BYTES,
@@ -38,7 +51,7 @@ export const overCapacity = <Kept extends Weighed>(
   let total = kept.reduce((sum, each) => sum + each.bytes, 0);
   if (total <= limit) return [];
   const gone: Kept[] = [];
-  for (const each of kept.toSorted((a, b) => a.at - b.at)) {
+  for (const each of kept.toSorted((a, b) => Number(a.marker) - Number(b.marker) || a.at - b.at)) {
     if (total <= limit * LEFT_FULL) break;
     gone.push(each);
     total -= each.bytes;

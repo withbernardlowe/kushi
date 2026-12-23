@@ -80,6 +80,40 @@ export type Selection = {
 export const inRange = (groups: readonly EventGroup[], { from, to }: TimeRange): EventGroup[] =>
   groups.filter((group) => group.some(({ time }) => time >= from && time <= to));
 
+/** How long before a problem marker its story begins, and how long after it ends. */
+const BEFORE_MARKER = 15 * 60_000;
+const AFTER_MARKER = 5 * 60_000;
+
+/** The time to look at for what went on around `marker`. */
+export const rangeAround = ({ time }: TimedEvent): TimeRange => ({
+  from: time - BEFORE_MARKER,
+  to: time + AFTER_MARKER,
+});
+
+/** The marker (問題標記) with this code; the last, should two have the same. */
+export const markerIn = (groups: readonly EventGroup[], code: string): TimedEvent | undefined =>
+  groups
+    .flat()
+    .filter(({ tag, raw }) => tag === "ProblemMarker" && raw["code"] === code)
+    .reduce<TimedEvent | undefined>(
+      (last, each) => (last === undefined || each.time > last.time ? each : last),
+      undefined,
+    );
+
+/**
+ * The groups around `marker`: what its device did, and what the server did
+ * for its vault, for no vault, or for the device. Another device's are left
+ * out, with what the server did for them.
+ */
+export const aroundMarker = (groups: readonly EventGroup[], marker: TimedEvent): EventGroup[] => {
+  const vault = marker.raw["vault"];
+  return inRange(groups, rangeAround(marker)).filter((group) => {
+    const devices = new Set(group.flatMap(({ device }) => device ?? []));
+    if (devices.size > 0) return marker.device !== undefined && devices.has(marker.device);
+    return group.some(({ raw }) => raw["vault"] === undefined || raw["vault"] === vault);
+  });
+};
+
 /**
  * The groups `selection` asks for: with an event in the range, one of the
  * device, and one of the kind. The server's events name no device, so they

@@ -49,6 +49,7 @@ describe("the vault menu in the phone layout", () => {
       "離線存取…",
       "活動紀錄",
       "切換筆記庫…",
+      "標記問題…",
       "深色 關",
       `版本 ${runningBuild.commit}`,
     ]);

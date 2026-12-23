@@ -36,6 +36,9 @@ export {
   errorTagOf,
   fileAt,
   folderAt,
+  MARKER_WORDS_MOST,
+  type PersonsWords,
+  personsWords,
   type RecordedPath,
   type SentPath,
   type SourceFile,
@@ -59,8 +62,15 @@ export {
   BUFFER_BYTES,
   bytesOf,
   EVENT_AGE_MS,
+  isMarker,
   overCapacity,
 } from "./limits.ts";
+export {
+  MARKER_CODE_BYTES,
+  type MarkerCode,
+  markerCodeOf,
+  parseMarkerCode,
+} from "./marker-code.ts";
 export { createMemoryRecorder, type MemoryRecorder } from "./memory-recorder.ts";
 export {
   createOutbox,

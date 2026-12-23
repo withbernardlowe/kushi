@@ -11,8 +11,12 @@ import {
   type DiagnosticId,
   diagnosticId,
   type EventOrigin,
+  MARKER_CODE_BYTES,
+  type MarkerCode,
+  markerCodeOf,
   type ExceptionSource,
   noRecorder,
+  personsWords,
   type PathKey,
   type Recorder,
   recordingFetch,
@@ -52,11 +56,21 @@ export type Diagnostics = {
   readonly pathKey: (place: VaultPlace) => Promise<PathKey | undefined>;
   /** Records an exception nothing caught. */
   readonly caught: (error: unknown, from: ExceptionSource) => void;
+  /**
+   * Marks a problem (問題標記) in the open vault, with what the person wrote,
+   * sent as it is; gives the marker's code at once. The marker and all that
+   * was recorded before go right after, or once the server can be reached.
+   */
+  readonly mark: (words: string) => MarkerCode;
   /** Sends what is recorded so far now, where it may go. */
   readonly send: () => Promise<SendOutcome>;
   /** Listens to the window for exceptions and for when to send; gives what ends it. */
   readonly start: () => () => void;
 };
+
+const newMarkerCode = (): MarkerCode =>
+  markerCodeOf(crypto.getRandomValues(new Uint8Array(MARKER_CODE_BYTES))) ??
+  panic("Random bytes make a code.");
 
 /** Records nothing and sends nothing: what the app uses when it was given none. */
 export const noDiagnostics: Diagnostics = {
@@ -67,6 +81,7 @@ export const noDiagnostics: Diagnostics = {
   signedInWith: () => undefined,
   pathKey: async () => undefined,
   caught: () => undefined,
+  mark: () => newMarkerCode(),
   send: async () => "idle",
   start: () => () => undefined,
 };
@@ -220,6 +235,14 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     },
     pathKey: store.readKey,
     caught: (error, from) => exceptions.caught(error, from),
+    mark: (words) => {
+      const code = newMarkerCode();
+      // Those only counted so far are part of what went on.
+      exceptions.flush();
+      recorder.record({ _tag: "ProblemMarker", code, words: personsWords(words) });
+      void outbox.send();
+      return code;
+    },
     send: outbox.send,
     start,
   };
