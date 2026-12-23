@@ -37,8 +37,14 @@
   // Workers Logs: the Diagnostic Log (診斷紀錄, ADR 0019) and exceptions. The
   // automatic invocation logs stay off, as they hold each request's URL, and
   // with it note paths and search words; the Worker logs each request itself
-  // (apps/server/src/diagnostics/).
-  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // (apps/server/src/diagnostics/). Cloudflare still puts the URL beside every
+  // line a request logs, so its query is cut off too: note paths, search words
+  // and sign-in codes go only there, never in the URL's path.
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+  },
   // Where the Worker runs, for its diagnostic events. The deploys add
   // KUSHI_COMMIT with --var; without either the server works the same.
   "vars": { "KUSHI_ENVIRONMENT": "production" },
@@ -86,7 +92,11 @@
     "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "kushi-preview-attachments" }],
     "images": { "binding": "IMAGES" },
     // Previews do not inherit these from production either.
-    "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+    "observability": {
+      "enabled": true,
+      "redact_query_string": true,
+      "logs": { "enabled": true, "invocation_logs": false },
+    },
     "vars": { "KUSHI_ENVIRONMENT": "preview" },
   },
   // Production at kushi.yurenju.me; PR previews at
