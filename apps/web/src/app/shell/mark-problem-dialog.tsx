@@ -20,36 +20,73 @@ type MarkProblemDialogProps = {
  * opens as it mounts; unmount it once it closes.
  */
 export const MarkProblemDialog = (props: MarkProblemDialogProps) => {
-  const { dialog } = useModalDialog();
-  const ids = useId();
   const [code, setCode] = useState<MarkerCode | undefined>(undefined);
-  const close = () => dialog.current?.close();
+  return (
+    <ProblemDialog title={code === undefined ? "標記問題" : "已標記"} onClose={props.onClose}>
+      {(close) =>
+        code === undefined ? (
+          <WhatHappened
+            explanation="這句話會原樣送出。筆記內容和檔名不會。"
+            action="標記"
+            onSubmit={(words) => setCode(props.onMark(words))}
+            onCancel={close}
+          />
+        ) : (
+          <Marked code={code} onClose={close}>
+            {props.offline
+              ? "現在離線，連上之後會自動送出，送到之後 agent 才查得到。"
+              : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
+          </Marked>
+        )
+      }
+    </ProblemDialog>
+  );
+};
 
+/**
+ * 標記問題… for a vault on this computer (本機模式), which has no server to
+ * send to: the same question, then the diagnostic file (診斷檔) to download
+ * in place of a code. It closes as it asks for the file.
+ */
+export const MarkProblemInFileDialog = (props: {
+  /** The person asked for the file, with what they wrote. */
+  readonly onDownload: (words: string) => void;
+  readonly onClose: () => void;
+}) => (
+  <ProblemDialog title="標記問題" onClose={props.onClose}>
+    {(close) => (
+      <WhatHappened
+        explanation="這個筆記庫只在這台電腦上，所以不會送出，改成下載一個診斷檔。裡面有這句話，沒有筆記內容和檔名。"
+        action="下載診斷檔"
+        onSubmit={(words) => {
+          props.onDownload(words);
+          close();
+        }}
+        onCancel={close}
+      />
+    )}
+  </ProblemDialog>
+);
+
+const ProblemDialog = (props: {
+  readonly title: string;
+  readonly children: (close: () => void) => ReactNode;
+  readonly onClose: () => void;
+}) => {
+  const { dialog } = useModalDialog();
+  const title = useId();
   return (
     <dialog
       ref={dialog}
       className="dialog mark-problem-dialog"
-      aria-labelledby={`${ids}-title`}
+      aria-labelledby={title}
       closedby="any"
       onClose={props.onClose}
     >
-      <h1 id={`${ids}-title`} className="dialog-title">
-        {code === undefined ? "標記問題" : "已標記"}
+      <h1 id={title} className="dialog-title">
+        {props.title}
       </h1>
-      {code === undefined ? (
-        <WhatHappened
-          explanation="這句話會原樣送出。筆記內容和檔名不會。"
-          action="標記"
-          onSubmit={(words) => setCode(props.onMark(words))}
-          onCancel={close}
-        />
-      ) : (
-        <Marked code={code} onClose={close}>
-          {props.offline
-            ? "現在離線，連上之後會自動送出，送到之後 agent 才查得到。"
-            : "把編號貼給 agent，就能查前後發生的事。7 天內有效。"}
-        </Marked>
-      )}
+      {props.children(() => dialog.current?.close())}
     </dialog>
   );
 };

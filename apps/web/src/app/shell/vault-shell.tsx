@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { foldersTo, isNote, type NotePath, type Vault } from "@kushi/core/core/vault/index.ts";
 import { match } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
+import { downloadFile } from "../../adapters/download-file.ts";
 import {
   type BrowserOfflineAccess,
   type OfflineAccess,
@@ -37,7 +38,7 @@ import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
-import { MarkProblemDialog } from "./mark-problem-dialog.tsx";
+import { MarkProblemDialog, MarkProblemInFileDialog } from "./mark-problem-dialog.tsx";
 import { NoteMenu } from "./note-menu.tsx";
 import { useListFocus, useTopBarLetsGo } from "./page-focus.ts";
 import { usePhoneLayout } from "./phone-layout.ts";
@@ -233,6 +234,16 @@ export const VaultShell = (props: {
     });
   };
   const applyChosen = useEffectEvent((access: OfflineAccess) => applyOfflineAccess(access));
+  /** Marks a problem in local mode: in a file for the person to hand on, as nothing may be sent. */
+  const downloadDiagnostics = async (words: string) => {
+    const file = await diagnostics.markInFile(words);
+    downloadFile(file);
+    notices.show({
+      key: "diagnostic-file",
+      tone: "info",
+      text: `已下載診斷檔「${file.name}」。`,
+    });
+  };
   const ready = remote !== undefined;
   // Once: the shell is made again for each vault opened.
   const applied = useRef(false);
@@ -278,8 +289,7 @@ export const VaultShell = (props: {
       ? {}
       : { activityLog: () => void navigate({ to: "/activity" }) }),
     switchVault: props.onSwitchVault,
-    // A vault on this computer only has nowhere to send a marker.
-    ...(remote === undefined ? {} : { markProblem: () => setMarkingProblem(true) }),
+    markProblem: () => setMarkingProblem(true),
     ...noteActions(),
   };
   useCommandShortcuts(actions);
@@ -419,13 +429,19 @@ export const VaultShell = (props: {
             onClose={() => setSettingOfflineAccess(false)}
           />
         )}
-        {remote !== undefined && markingProblem && (
-          <MarkProblemDialog
-            offline={!remote.online}
-            onMark={diagnostics.mark}
-            onClose={() => setMarkingProblem(false)}
-          />
-        )}
+        {markingProblem &&
+          (remote === undefined ? (
+            <MarkProblemInFileDialog
+              onDownload={(words) => void downloadDiagnostics(words)}
+              onClose={() => setMarkingProblem(false)}
+            />
+          ) : (
+            <MarkProblemDialog
+              offline={!remote.online}
+              onMark={diagnostics.mark}
+              onClose={() => setMarkingProblem(false)}
+            />
+          ))}
         {remote !== undefined && stopping !== undefined && (
           <StopSyncDialog
             folder={remote.localFolder ?? props.vault.name}
