@@ -68,6 +68,7 @@ MCP 的工具（`apps/server/src/mcp/`）不走 HTTP，直接呼叫 Durable Obje
 
 每個筆記庫一個 `VaultObject`，它的方法是 RPC，不實作 `ServerVault`，參數多了 `actor`。
 
+- `files.text` 有文字的不一定是筆記：任務檔案的文字也存在這裡（`sync/kept-text.ts` 的 `isKeptAsText`），改了檔名的檔案也會帶著它。只給筆記的功能（搜尋、連結、批次讀取）要用路徑判斷（`isNote`、SQL 的 `A_NOTE`），不能只看有沒有文字。
 - 寫入變更紀錄都經過 `log()`。只有伺服器自己要用的欄位（例如 `delete` 的 `kind`）可以放進存下來的 JSON，`changesSince` 和即時推送用 `parseChangeEvent` 讀回存下來的 JSON，只留協定的欄位，所以這種欄位不能和協定的欄位同名。
 - 新的資料要跟變更紀錄和回報一樣只留 90 天（見 ADR 0016）時，清理加進 `forgetOldChanges`：定期的 `purge` 會呼叫它，讀變更紀錄和活動紀錄前也會，只加進 `purge` 的話讀取時會讀到過期的資料。
 - 寫入和建立時送上來的檔案內容先經過 `apps/server/src/api/files.ts` 的 `storeUpload`，才進 `create`、`write`；建立時要多帶的參數（例如 `conflictOf`）要加進 `Landing` 型別，筆記和附件（`createAttachment`）都要傳下去。

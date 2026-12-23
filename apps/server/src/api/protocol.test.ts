@@ -7,6 +7,7 @@ import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { taskStorePath } from "@kushi/core/core/tasks/task-store-path.ts";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import {
   API_VERSION_HEADER,
@@ -562,6 +563,81 @@ describe("uploads without a Content-Length", () => {
     expect(await response.json<ErrorBody>()).toEqual(
       expect.objectContaining({ error: "invalid_request" }),
     );
+  });
+});
+
+describe("the task store (任務庫)", () => {
+  /** Tasks nobody else in this file stores, so R2 has them only if the server put them there. */
+  const someTasks = (size = 0) =>
+    encodeUtf8(`{"id":"${crypto.randomUUID()}","title":"${"訂".repeat(size)}"}`);
+  const inR2 = async (content: Uint8Array) =>
+    (await env.ATTACHMENTS.head(sha256Hex(content))) !== null;
+  const store = notePath(taskStorePath);
+
+  test.each([
+    ["with a Kushi-Hash", (content: Uint8Array) => ({ [HASH_HEADER]: sha256Hex(content) })],
+    ["without one", () => ({})],
+  ])("creating it and writing it %s puts nothing in R2", async (_, hashed) => {
+    const vault = await createVault(token, crypto.randomUUID());
+    const [first, second] = [someTasks(), someTasks()];
+
+    const created = await put(vault, taskStorePath, first, hashed(first));
+    expect(created.status).toBe(201);
+    const { version } = must(await client(vault).read(store));
+    const written = await worker.default.fetch(`${ORIGIN}${apiPaths.file(vault, taskStorePath)}`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(API_VERSION),
+        "If-Match": version,
+        ...hashed(second),
+      },
+      body: second,
+    });
+    expect(written.status).toBe(200);
+
+    expect(must(await client(vault).read(store)).content).toEqual(second);
+    expect([await inR2(first), await inR2(second)]).toEqual([false, false]);
+  });
+
+  test("with content that is not its Kushi-Hash it is refused, small or large", async () => {
+    const vault = await createVault(token, crypto.randomUUID());
+    for (const content of [someTasks(), someTasks(limits.note / 3)]) {
+      const response = await put(vault, taskStorePath, content, {
+        [HASH_HEADER]: sha256Hex(encodeUtf8("別的")),
+      });
+      expect(await response.json<ErrorBody>()).toEqual({ error: "hash_mismatch" });
+    }
+    expect(must(await client(vault).list()).entries).toEqual([]);
+  });
+
+  test("over a note's limit it goes to R2, with a Kushi-Hash or without", async () => {
+    for (const hashed of [true, false]) {
+      const vault = await createVault(token, crypto.randomUUID());
+      const content = someTasks(limits.note / 3);
+      const headers = hashed ? { [HASH_HEADER]: sha256Hex(content) } : {};
+
+      expect((await put(vault, taskStorePath, content, headers)).status).toBe(201);
+
+      expect(must(await client(vault).read(store)).content).toEqual(content);
+      expect(await inR2(content)).toBe(true);
+    }
+  });
+
+  test("one kept in R2 from before reads the same, and leaves R2 with the next write", async () => {
+    const server = await open({ files: { ".kushi/ignore": "" } });
+    const [old, next] = [someTasks(), someTasks()];
+    const hash = sha256Hex(old);
+    await env.ATTACHMENTS.put(hash, old);
+    const vault = env.VAULT.get(env.VAULT.idFromName(vaultOf.get(server) ?? panic("no vault")));
+    must(await vault.createAttachment(store, hash));
+
+    const read = must(await server.read(store));
+    expect(read.content).toEqual(old);
+    must(await server.write(store, next, read.version));
+
+    expect(must(await server.read(store)).content).toEqual(next);
+    expect(await inR2(next)).toBe(false);
   });
 });
 

@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { SIZE_LIMITS } from "@kushi/core/sync/limits.ts";
+import { taskStorePath } from "@kushi/core/core/tasks/task-store-path.ts";
 import { panic, tryCatch } from "@kushi/core/lib/result/index.ts";
 import { sha256Hex as sha256HexNow } from "@kushi/core/lib/sha256/index.ts";
 import {
@@ -62,6 +64,7 @@ import {
   TRIGRAM_LENGTH,
 } from "@kushi/core/sync/search.ts";
 import { parsePathKey, type PathKey } from "@kushi/core/sync/diagnostics/index.ts";
+import { isKeptAsText } from "@kushi/core/sync/kept-text.ts";
 import { indexLinks, migrate, VAULT_MIGRATIONS } from "./migrations.ts";
 import { sha256Hex } from "../sha256.ts";
 
@@ -74,9 +77,9 @@ export type Outcome<T> =
   | { readonly _tag: "Err"; readonly error: ErrorBody };
 
 /**
- * Where a file's content is: a note's text, kept here, or, when `text` is
- * null, an attachment in R2 under `hash`. The Worker reads attachments from
- * R2 itself, so they never cross the RPC boundary (ADR 0015).
+ * Where a file's content is: the text of a note or of the task store, kept
+ * here (`isKeptAsText`), or, when `text` is null, an attachment in R2 under
+ * `hash`. The Worker reads attachments from R2 itself, so they never cross the RPC boundary (ADR 0015).
  */
 export type StoredContent = {
   readonly hash: ContentHash;
@@ -136,6 +139,13 @@ const LOGGED_ACTIVITY = "actor IS NOT NULL AND at IS NOT NULL";
  * the event the change becomes: a conflict copy.
  */
 const A_PROBLEM = "json_extract(event, '$.conflictOf') IS NOT NULL";
+
+/**
+ * The SQL condition on a row's `path` for a note's, as `isNote` tells it. Not
+ * every file with text here is one: the task store has text too, and so does
+ * a file that was either before it was renamed.
+ */
+const A_NOTE = "substr(path, -3) = '.md'";
 
 /** What a `delete` in the change log took away, as it is kept beside the event. */
 const deletedKindOf = (stored: unknown): "file" | "folder" =>
@@ -230,7 +240,8 @@ const randomTicket = (): string =>
 
 /**
  * One vault: its file list, the notes' text, and the change log, in the
- * object's SQLite. Notes (`.md` in UTF-8) keep their text here; every other
+ * object's SQLite. Notes (`.md` in UTF-8) and the task store keep their text
+ * here, of which only the notes' is indexed for search and links; every other
  * file is an attachment in R2 under its SHA-256, so the same content is
  * stored once. The API's Worker reads and writes attachments in R2 itself
  * (ADR 0015); this object only records their hashes. Live connections are WebSockets the object accepts with
@@ -386,7 +397,7 @@ export class VaultObject extends DurableObject {
   }
 
   /**
-   * Gets the content ready to store, before any check: a note's text, or an
+   * Gets the content ready to store, before any check: text kept here, or an
    * attachment put into R2 (content addressed, so putting it twice is the
    * same object). The check and the write that follow run without a gap.
    * Only for content small enough to cross the RPC boundary: the API stores
@@ -394,7 +405,7 @@ export class VaultObject extends DurableObject {
    */
   private async prepare(path: NotePath, content: Uint8Array<ArrayBuffer>): Promise<StoredContent> {
     const hash = await sha256Hex(content);
-    if (isNote(path)) {
+    if (isKeptAsText(path, content, this.env.TEST_SIZE_LIMITS ?? SIZE_LIMITS)) {
       const text = decodeUtf8(content);
       if (text._tag === "Ok") return { hash, text: text.value };
     }
@@ -448,7 +459,7 @@ export class VaultObject extends DurableObject {
       text,
       modifiedAt,
     );
-    indexLinks(this.sql, path, text ?? "");
+    indexLinks(this.sql, path, isNote(path) ? (text ?? "") : "");
     this.remember(path, hash, text, device, fresh);
     return { version, hash, modifiedAt };
   }
@@ -467,7 +478,7 @@ export class VaultObject extends DurableObject {
     if (
       fresh ||
       newest === undefined ||
-      startsNewVersion({ startedAt: newest.started_at, device: newest.device }, device, now)
+      startsNewVersion(path, { startedAt: newest.started_at, device: newest.device }, device, now)
     ) {
       this.sql.exec(
         "INSERT INTO history (path, started_at, saved_at, device, hash, text) VALUES (?, ?, ?, ?, ?, ?)",
@@ -490,9 +501,10 @@ export class VaultObject extends DurableObject {
   }
 
   /**
-   * Forgets what is kept no longer: files in the trash for 30 days, an
-   * attachment's versions saved 30 days ago, except its newest, and the
-   * changes and reports logged 90 days ago. A note's versions stay for good.
+   * Forgets what is kept no longer: files in the trash for 30 days, the
+   * versions of an attachment or of the task store saved 30 days ago, except
+   * the newest, and the changes and reports logged 90 days ago. A note's
+   * versions stay for good, also once it is renamed to something else.
    * Attachments themselves stay in R2, which every vault shares by content.
    */
   private purge(): void {
@@ -500,8 +512,9 @@ export class VaultObject extends DurableObject {
     const since = keptSince(Date.now());
     this.sql.exec("DELETE FROM trash WHERE deleted_at < ?", since);
     this.sql.exec(
-      `DELETE FROM history WHERE text IS NULL AND saved_at < ?
+      `DELETE FROM history WHERE (text IS NULL OR path = ?) AND saved_at < ?
        AND seq NOT IN (SELECT MAX(seq) FROM history GROUP BY path)`,
+      taskStorePath,
       since,
     );
   }
@@ -651,7 +664,7 @@ export class VaultObject extends DurableObject {
           // and `searchNotes` folds case as JavaScript does.
           this.sql
             .exec<{ path: string; text: string }>(
-              "SELECT path, text FROM files WHERE text IS NOT NULL",
+              `SELECT path, text FROM files WHERE text IS NOT NULL AND ${A_NOTE}`,
             )
             .toArray();
     return searchNotes(
@@ -757,7 +770,7 @@ export class VaultObject extends DurableObject {
     return this.sql
       .exec<FileRow>(
         `SELECT path, version, hash, text FROM files
-         WHERE kind = 'file' AND text IS NOT NULL AND path IN (${paths.map(() => "?").join(", ")})`,
+         WHERE kind = 'file' AND text IS NOT NULL AND ${A_NOTE} AND path IN (${paths.map(() => "?").join(", ")})`,
         ...paths,
       )
       .toArray()
@@ -971,6 +984,10 @@ export class VaultObject extends DurableObject {
         options.links === "rewrite" ? rewriteLinks(plan, this.notesToCheck(plan)) : [];
       this.addFolders(place.value, device);
       this.moveRows(from, to);
+      // Renamed to a note, or from one: only a note's links are in the index.
+      if (row.kind === "file" && isNote(from) !== isNote(to)) {
+        indexLinks(this.sql, to, isNote(to) ? (row.text ?? "") : "");
+      }
       this.log({ type: row.kind === "file" ? "moveFile" : "moveFolder", from, to }, device);
       const rewritten = rewrites.map((rewrite): RewrittenNote => {
         const path = plan.moves.get(rewrite.path) ?? rewrite.path;

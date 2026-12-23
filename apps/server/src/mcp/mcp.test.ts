@@ -426,6 +426,14 @@ describe("search", () => {
     expect(parsed(english, SEARCH).hits.map((hit) => hit.path)).toEqual(["專案/kushi.md"]);
   });
 
+  test("does not find the task store (任務庫)", async () => {
+    const { vault, mcp } = await agentWith({ ".kushi/tasks.json": "訂京都的旅館" }, "read");
+    for (const query of ["旅館", "京都的旅館"]) {
+      const found = await mcp.callTool({ name: "search", arguments: { vault, query } });
+      expect(parsed(found, SEARCH)).toEqual({ hits: [] });
+    }
+  });
+
   test("a vault the grant does not list cannot be searched", async () => {
     const { mcp } = await agentWith({ "a.md": "天氣" }, "read");
     const other = await createVault(ownerToken, crypto.randomUUID());
