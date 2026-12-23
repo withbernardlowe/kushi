@@ -253,3 +253,37 @@ test("the mirror syncs a folder in the browser with a vault on a server, both wa
   expect(await filesUnder(root)).toEqual(after);
   expect(await serverFiles(server)).toEqual(after);
 });
+
+test("a listing given up half way is no listing: the hash cache and the names' spelling stay", async () => {
+  // Stored in NFD, as macOS may store it.
+  const nfd = "caf\u00e9.md".normalize("NFD");
+  const root = await seeded({ "a.md": "a", [nfd]: "old", "z.md": "z" });
+  const folder = await opened(root);
+  await folder.list();
+  const cache = await peek(root, ".kushi/local/hashes.json");
+  await writeText(root, "a.md", "changed");
+
+  const giveUp = new AbortController();
+  // oxlint-disable-next-line typescript/unbound-method -- called with the handle as `this` below
+  const { getFile } = FileSystemFileHandle.prototype;
+  const spy = vi.spyOn(FileSystemFileHandle.prototype, "getFile").mockImplementation(function (
+    this: FileSystemFileHandle,
+  ) {
+    if (this.name.endsWith(".md")) giveUp.abort();
+    return getFile.call(this);
+  });
+  const listed = await folder.list(giveUp.signal);
+  spy.mockRestore();
+
+  expect(giveUp.signal.aborted).toBe(true);
+  expect(listed._tag).toBe("Err");
+  expect(await peek(root, ".kushi/local/hashes.json")).toEqual(cache);
+  const path = notePath("caf\u00e9.md");
+  const written = await folder.write(
+    path,
+    new TextEncoder().encode("new"),
+    await sha256Hex(new TextEncoder().encode("old")),
+  );
+  expect(written._tag).toBe("Ok");
+  expect(await filesUnder(root)).toEqual({ "a.md": "changed", [nfd]: "new", "z.md": "z" });
+});

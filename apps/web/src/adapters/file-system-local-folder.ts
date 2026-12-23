@@ -159,15 +159,24 @@ const copyFolder = async (
   }
 };
 
+/** The folder as a mirror's local side, whose listing can be given up half way. */
+export interface FileSystemLocalFolder extends LocalFolder {
+  /**
+   * Once `giveUp` aborts, the listing stops and fails: it never gives some of
+   * the files as if they were all, nor saves a hash cache with only those.
+   */
+  readonly list: (giveUp?: AbortSignal) => AsyncResult<readonly LocalEntry[], LocalFolderFailed>;
+}
+
 /**
  * The folder `root` as the local side of a mirror. Whether it tells names
  * apart by case is probed by writing a file in its state folder.
  */
 export const openFileSystemLocalFolder = async (
   root: FileSystemDirectoryHandle,
-): AsyncResult<LocalFolder, LocalFolderFailed> => {
-  /** Each path as listed (NFC) → its spelling on disk. */
-  const onDisk = new Map<string, string>();
+): AsyncResult<FileSystemLocalFolder, LocalFolderFailed> => {
+  /** Each path as last listed in full (NFC) → its spelling on disk. */
+  let onDisk = new Map<string, string>();
 
   /** The path on disk for `path`: its listed spelling, or its folder's spelling plus the name. */
   const diskPath = (path: string): string => {
@@ -312,8 +321,8 @@ export const openFileSystemLocalFolder = async (
     );
   };
 
-  const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
-    onDisk.clear();
+  const list: FileSystemLocalFolder["list"] = async (giveUp) => {
+    const spellings = new Map<string, string>();
     const entries: LocalEntry[] = [];
     const cacheText = await fromPromise(
       async () => (await (await cacheFile(false)).getFile()).text(),
@@ -322,6 +331,9 @@ export const openFileSystemLocalFolder = async (
     const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
     const nextCache = new Map<string, HashCacheEntry>();
 
+    /** The failure the listing ends with once given up; asked before each file, as there may be many. */
+    const givenUp = (path: string): Result<void, LocalFolderFailed> =>
+      giveUp?.aborted === true ? err(new LocalFolderFailed(path, giveUp.reason)) : ok(undefined);
     /** The folders and files found, in the order they are listed. */
     const found: ListedHandle[] = [];
     const walk = async (
@@ -331,6 +343,8 @@ export const openFileSystemLocalFolder = async (
       const handles = await fromPromise(() => handlesIn(folder), failed(relative));
       if (handles._tag === "Err") return handles;
       for (const handle of handles.value) {
+        const going = givenUp(relative);
+        if (going._tag === "Err") return going;
         const spelled = relative === "" ? handle.name : `${relative}/${handle.name}`;
         if (spelled === LOCAL_STATE_FOLDER) continue;
         const parsed = parseNotePath(spelled.normalize("NFC"));
@@ -357,6 +371,8 @@ export const openFileSystemLocalFolder = async (
       found.filter((item) => item.kind === "file"),
       LIST_CONCURRENCY,
       async (item) => {
+        const going = givenUp(item.spelled);
+        if (going._tag === "Err") return going;
         const file = await ifStillThere(item, () => item.handle.getFile());
         if (file._tag === "Err") return file;
         if (file.value === undefined) {
@@ -375,8 +391,10 @@ export const openFileSystemLocalFolder = async (
     // Contents are read one file at a time, so that a listing without a
     // cache does not hold many large attachments in memory at once.
     for (const item of found) {
+      const going = givenUp(item.spelled);
+      if (going._tag === "Err") return going;
       if (item.kind === "folder") {
-        onDisk.set(item.path, item.spelled);
+        spellings.set(item.path, item.spelled);
         entries.push({ kind: "folder", path: item.path });
         continue;
       }
@@ -387,9 +405,12 @@ export const openFileSystemLocalFolder = async (
       if (entry._tag === "Err") return entry;
       if (entry.value === undefined) continue;
       nextCache.set(item.path, entry.value);
-      onDisk.set(item.path, item.spelled);
+      spellings.set(item.path, item.spelled);
       entries.push({ kind: "file", path: item.path, hash: entry.value.hash });
     }
+    const whole = givenUp("");
+    if (whole._tag === "Err") return whole;
+    onDisk = spellings;
     if (!sameHashCache(cache, nextCache)) await saveCache(nextCache);
     return ok(entries);
   };
