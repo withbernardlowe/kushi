@@ -55,11 +55,17 @@ describe("pnpm check report", () => {
   });
 
   test("does not say to format when formatting passed, or was stopped before it could tell", () => {
-    const only = (step: typeof format, rest: Omit<StepResult, "step">) =>
-      report(step === undefined ? [] : [{ step, ...rest }]);
-    expect(only(lint, { ok: false, output: "error" })).not.toContain("pnpm format");
+    const withFormat = (result: Omit<StepResult, "step">) =>
+      report(
+        STEPS.map((step) =>
+          step === format ? { step, ...result } : { step, ok: step !== lint, output: "" },
+        ),
+      );
+    expect(withFormat({ ok: true, output: "" })).not.toContain("pnpm format");
     const stopped = { limitMinutes: 10, running: [] };
-    expect(only(format, { ok: false, output: "", stopped })).not.toContain("pnpm format");
+    const text = withFormat({ ok: false, output: "", stopped });
+    expect(text).toContain("✗ format failed");
+    expect(text).not.toContain("pnpm format");
   });
 
   test("says a step was stopped at the limit, and shows where it was stuck", () => {
