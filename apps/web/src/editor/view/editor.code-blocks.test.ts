@@ -9,6 +9,7 @@ import {
   lineElements,
   measureLayout,
   mountForTest as mount,
+  mouse,
   placeCaret,
   inChromium,
   unmountAll,
@@ -175,6 +176,65 @@ describe("code blocks", () => {
     expect(writeText).toHaveBeenCalledWith("const a = 1;\r\n\r\nb");
     expect(view.state().selection).toEqual(caret(0, 1));
     expect(view.text()).toBe("正文\r\n```ts\r\nconst a = 1;\r\n\r\nb\r\n```\r\n");
+  });
+
+  test("the block keeps 8px above its first line and below its last, and its lines are 24px tall", () => {
+    const view = mount(NOTE);
+    const block = (blockOf(view, 1) ?? panic("no code block")).getBoundingClientRect();
+    const rects = [1, 2, 3, 4].map((line) => lineAt(view, line).getBoundingClientRect());
+    for (const rect of rects) expect(rect.height).toBeCloseTo(24, 1);
+    expect((rects[0] ?? panic("no line")).top - block.top).toBeCloseTo(8, 1);
+    expect(block.bottom - (rects[3] ?? panic("no line")).bottom).toBeCloseTo(8, 1);
+    expect(block.top).toBeCloseTo(lineAt(view, 0).getBoundingClientRect().bottom, 1);
+    expect(block.bottom).toBeCloseTo(lineAt(view, 5).getBoundingClientRect().top, 1);
+  });
+
+  test("a click in the block goes to the character under it, and one in the room above or below to the ``` line there", async () => {
+    const view = mount(NOTE);
+    const block = (blockOf(view, 1) ?? panic("no code block")).getBoundingClientRect();
+    /** The middle of the character at `column` of `line`, whose text is one node. */
+    const middleOf = (line: number, column: number) => {
+      const walker = document.createTreeWalker(lineAt(view, line), NodeFilter.SHOW_TEXT);
+      const text = walker.nextNode() ?? panic(`no text on ${line}`);
+      const range = document.createRange();
+      range.setStart(text, column);
+      range.setEnd(text, column + 1);
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, y: rect.top + rect.height / 2 };
+    };
+    for (const line of [1, 2, 3, 4]) {
+      const { left, y } = middleOf(line, 2);
+      await mouse.click(left + 1, y);
+      await view.settled();
+      expect(view.state().selection).toEqual(caret(line, 2));
+      const drawn = document.querySelector(".kushi-caret") ?? panic("no caret drawn");
+      const box = drawn.getBoundingClientRect();
+      expect(box.left).toBeCloseTo(left, 0);
+      expect(Math.abs(box.top + box.height / 2 - y)).toBeLessThan(1);
+    }
+    for (const [line, y] of [
+      [1, block.top + 3],
+      [4, block.bottom - 3],
+    ] as const) {
+      await mouse.click(middleOf(line, 2).left + 1, y);
+      await view.settled();
+      expect(view.state().selection.focus.line).toBe(line);
+    }
+  });
+
+  test("dragging from the block's first line to the room under its last selects all it passes", async () => {
+    const view = mount(NOTE);
+    const block = (blockOf(view, 1) ?? panic("no code block")).getBoundingClientRect();
+    const first = lineAt(view, 1).getBoundingClientRect();
+    await mouse.down(first.left + 1, first.top + first.height / 2);
+    await mouse.move(first.left + 60, block.top + block.height / 2);
+    await mouse.move(first.left + 200, block.bottom - 3);
+    await mouse.up(first.left + 200, block.bottom - 3);
+    await view.settled();
+    expect(view.state().selection).toEqual({
+      anchor: { line: 1, column: 0 },
+      focus: { line: 4, column: 3 },
+    });
   });
 
   test("moving the caret through a code block moves nothing", async ({ signal }) => {
