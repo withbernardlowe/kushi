@@ -3,7 +3,8 @@
 // reads and writes the folder as in local mode, and runs the CLI's sync
 // engine (`syncMirror`) between the folder and the server while it is open:
 // as it opens, to catch up on what changed while it was closed; after each
-// change made in Kushi; as the server pushes what other devices change; and
+// change made in Kushi (of a note already on both sides, only that note, with
+// `syncFiles`); as the server pushes what other devices change; and
 // when another program (Obsidian, say) changes the folder, found by looking
 // at it now and then and on coming back to Kushi.
 // The binding and the sync state live in the folder's `.kushi/local/`, in the
@@ -54,7 +55,9 @@ import {
   followChanges,
   type ContentHash,
   type LocalFolder,
+  learnFrom,
   type LocalFolderFailed,
+  type MirrorBase,
   type MirrorError,
   type MirrorReport,
   namesAMoveChanges,
@@ -64,9 +67,11 @@ import {
   type Relinked,
   type RequestError,
   type RewrittenNote,
+  type ServerFile,
   type ServerMoveError,
   type ServerVault,
   type ServerVersion,
+  syncFiles,
   syncMirror,
   type TooLarge,
   type Unsubscribe,
@@ -253,7 +258,7 @@ const flatten = (entries: readonly VaultEntry[]): EntryInTree[] =>
   );
 
 /** The paths a sync sent from the folder that Kushi did not change itself: changed outside. */
-const changedOutside = (report: MirrorReport, sent: ReadonlySet<string>): string[] =>
+const changedOutside = (report: MirrorReport, sent: ReadonlyMap<string, number>): string[] =>
   [
     ...report.uploaded,
     ...report.deletedOnServer,
@@ -332,8 +337,13 @@ export const localCopyAdapter = (
   let transfer: Progress | undefined;
   /** Whether the folder has not yet held every file: notes not in it are read from the server. */
   let downloading = true;
-  /** Paths changed in Kushi and not yet synced (待送). */
-  const dirty = new Set<NotePath>();
+  /** Paths changed in Kushi and not yet synced (待送), each with which change was its last. */
+  const dirty = new Map<NotePath, number>();
+  let lastChange = 0;
+  /** Drops from `dirty` those of `sent`, as it was when a sync began, not changed again since. */
+  const noLongerDirty = (sent: ReadonlyMap<NotePath, number>) => {
+    for (const [path, change] of sent) if (dirty.get(path) === change) dirty.delete(path);
+  };
   /** Where each file moved in Kushi and not yet synced was at the last sync. */
   const movedFrom = new Map<NotePath, NotePath>();
   /** The versions on the server of the notes read from it, not yet in the folder. */
@@ -364,7 +374,21 @@ export const localCopyAdapter = (
   /** The sync running now; another asked for meanwhile runs after it. */
   let running: Promise<void> | undefined;
   let again = false;
+  /**
+   * Whether the next sync is a full one. Until it gets through: one that
+   * failed is owed, whatever is synced by itself meanwhile. The first is
+   * full, and has the server followed.
+   */
+  let fullOwed = true;
+  /** When the next full sync is due, and when what Kushi changed is to go. */
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let changedTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearChangedTimer = () => {
+    clearTimeout(changedTimer);
+    changedTimer = undefined;
+  };
+  /** The versions on the server of the files both sides hold; only in memory. */
+  let known = new Map<string, ServerFile>();
   let following: Unsubscribe | undefined;
   /** Whether syncing is stopped (停止同步): nothing syncs, nor looks at the folder, from then on. */
   let stopped = false;
@@ -380,8 +404,11 @@ export const localCopyAdapter = (
   /** How long the last look not given up took (ms). */
   let lookTook = 0;
 
-  /** What one sync brought: the engine's report, and the paths Kushi had changed. */
-  type Synced = { readonly report: MirrorReport; readonly sent: ReadonlySet<string> };
+  /** What one full sync brought: the engine's report, and the paths Kushi had changed. */
+  type Synced = {
+    readonly report: MirrorReport;
+    readonly sent: ReadonlyMap<string, number>;
+  };
 
   /**
    * What the last sync knew: the files both sides held, their modification
@@ -418,12 +445,26 @@ export const localCopyAdapter = (
     const paths = syncedBetween(lastSync.base, kept.base);
     if (paths.length === 0) return;
     lastSync = { ...kept, hashes: await readHashCache(folder) };
-    if (lastLocal !== undefined) lastLocal = withSynced(lastLocal, kept.base, paths);
+    leftSynced(kept.base, paths);
     tell(paths);
   };
 
+  /**
+   * Has the looks at the folder expect `paths` as synced in `base`, and the
+   * rest as before: what another program changed is still found, and as soon.
+   */
+  const leftSynced = (base: MirrorBase, paths: readonly string[]) => {
+    if (lastLocal !== undefined) lastLocal = withSynced(lastLocal, base, paths);
+    if (settling !== undefined) settling = withSynced(settling, base, paths);
+  };
+
+  /** Syncs everything, both sides listed. Runs under the lock. */
   const syncOnce = (): AsyncResult<Synced, MirrorError> =>
     gen(async function* () {
+      // It takes in all that was asked for before.
+      fullOwed = false;
+      clearTimeout(timer);
+      clearChangedTimer();
       await recalled;
       local ??= openFileSystemLocalFolder(folder);
       // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
@@ -437,7 +478,7 @@ export const localCopyAdapter = (
         downloading = false;
         notify();
       }
-      const sent: ReadonlySet<NotePath> = new Set(dirty);
+      const sent: ReadonlyMap<NotePath, number> = new Map(dirty);
       const before = await snapshotOf(opened);
       const report = yield* await syncMirror({
         local: opened,
@@ -466,15 +507,59 @@ export const localCopyAdapter = (
       };
       state = Promise.resolve(ok(next));
       yield* await writeSyncState(folder, next);
-      for (const path of sent) dirty.delete(path);
+      known = new Map(report.known);
+      // One that changed under the sync was not sent, and waits for the next.
+      const missed = new Set(
+        report.skipped.flatMap(({ path, reason }) => (reason === "changedDuringSync" ? path : [])),
+      );
+      noLongerDirty(new Map([...sent].filter(([path]) => !missed.has(nfc(path)))));
       const after = await snapshotOf(opened);
       lastSync = { ...next, hashes: await readHashCache(folder) };
-      for (const path of sent) movedFrom.delete(path);
+      for (const path of sent.keys()) movedFrom.delete(path);
       // What another program changed while this sync ran is left for the next look to find.
       lastLocal =
         after === undefined ? before : leftBySync(before ?? new Map(), after, base, next.base);
       settling = undefined;
       return { report, sent };
+    });
+
+  /**
+   * Syncs only the files changed in Kushi (單檔同步), listing neither side:
+   * "alone" when that did it. When a full sync is owed, or this is not
+   * certain to be right, everything syncs in full, what this got done until
+   * then kept. Runs under the lock.
+   */
+  const syncChangedOnce = (): AsyncResult<Synced | "alone", MirrorError> =>
+    gen(async function* () {
+      if (fullOwed || local === undefined) return yield* await syncOnce();
+      clearChangedTimer();
+      const opened = yield* await local;
+      // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
+      const kept = yield* await readSyncState(folder);
+      await catchUp(kept);
+      const sending: ReadonlyMap<NotePath, number> = new Map(dirty);
+      const synced = await syncFiles({
+        local: opened,
+        remote: server,
+        state: kept,
+        known,
+        paths: [...sending.keys()],
+      });
+      const { state: next, settled: paths, rest } = synced;
+      if (next !== kept) {
+        yield* await writeSyncState(folder, next);
+        state = Promise.resolve(ok(next));
+      }
+      for (const file of synced.sent) known.set(nfc(file.path), file);
+      if (paths.length > 0) {
+        lastSync = { ...next, hashes: await opened.rehash(paths) };
+        leftSynced(next.base, paths);
+        const alike = new Set<string>(paths);
+        noLongerDirty(new Map([...sending].filter(([path]) => alike.has(nfc(path)))));
+      }
+      if (rest._tag === "Ok") return "alone" as const;
+      if (rest.error._tag === "NeedsFullSync") return yield* await syncOnce();
+      return yield* fail(rest.error);
     });
 
   /** Whether the folder has all of `changes`, which the server pushed, already. Runs under the lock. */
@@ -485,8 +570,19 @@ export const localCopyAdapter = (
     await catchUp(kept.value);
     const { base, skipped } = kept.value;
     const unsettled = new Set([...skipped, ...unsynced].map((file) => file.path));
+    const reading: Pick<ServerVault, "read"> = {
+      read: async (path) => {
+        const read = await server.read(path);
+        if (read._tag === "Ok") {
+          const { version, hash } = read.value;
+          known.set(nfc(path), { path, version, hash });
+        }
+        return read;
+      },
+    };
     for (const change of changes) {
-      if (!(await alreadySynced(server, base, unsettled, change))) return false;
+      if (!(await alreadySynced(reading, base, unsettled, change))) return false;
+      learnFrom(known, base, change);
     }
     return true;
   };
@@ -499,6 +595,9 @@ export const localCopyAdapter = (
   const received = async (changes: Changes): Promise<void> => {
     const upToDate = await takeTurn(async () => stopped || (await hasAlready(changes)));
     if (!upToDate) schedule(0);
+    // Something still waits (待送) though no sync is to come for it: this tab's
+    // failed, and another may have sent it. Only a sync can tell.
+    else if (dirty.size > 0 && changedTimer === undefined) void syncChanged();
   };
 
   const follow = (cursor: string) => {
@@ -508,6 +607,7 @@ export const localCopyAdapter = (
       // The cursor expired or the server refused: the next sync lists from scratch.
       failed: () => {
         following = undefined;
+        fullOwed = true;
       },
     });
   };
@@ -515,20 +615,23 @@ export const localCopyAdapter = (
   /** The server cannot be reached: tried again later. */
   const lostServer = () => {
     online = false;
+    fullOwed = true;
     schedule(retryEvery);
   };
 
   /** Takes in how a sync went: the connection, what it brought, and what waits. */
-  const settled = (synced: Result<Synced, MirrorError>) => {
+  const settled = (synced: Result<Synced | "alone", MirrorError>) => {
     syncing = false;
     transfer = undefined;
     if (synced._tag === "Ok") {
       online = true;
+      lastSynced = now();
+      options.synced?.(lastSynced);
+    }
+    if (synced._tag === "Ok" && synced.value !== "alone") {
       downloading = false;
       progress = undefined;
       fromServer.clear();
-      lastSynced = now();
-      options.synced?.(lastSynced);
       const { report, sent } = synced.value;
       // A file the sync leaves out is changed in the folder all the
       // same, by another program: the first sync to leave it out says so.
@@ -543,15 +646,25 @@ export const localCopyAdapter = (
       retryDelay = nextRetryDelay(retryDelay, failed);
       retryAt = retryDelay === undefined ? undefined : new Date(Date.now() + retryDelay);
       if (retryDelay !== undefined) schedule(retryDelay);
-    } else if (synced.error._tag === "ServerUnreachable" || synced.error._tag === "ServerFailed") {
-      lostServer();
+    } else if (synced._tag === "Err") {
+      fullOwed = true;
+      const { _tag: reason } = synced.error;
+      if (reason === "ServerUnreachable" || reason === "ServerFailed") lostServer();
     }
     notify();
   };
 
-  /** Syncs now, or after the sync running now when one is. */
+  /** Syncs in full now, or after the sync running now when one is. */
   const sync = (): Promise<void> => {
-    if (stopped) return Promise.resolve();
+    fullOwed = true;
+    return syncChanged();
+  };
+
+  const somethingToSync = () => fullOwed || dirty.size > 0;
+
+  /** Syncs what Kushi changed, in full when that is owed or needed; now, or after the sync running now. */
+  const syncChanged = (): Promise<void> => {
+    if (stopped || !somethingToSync()) return Promise.resolve();
     if (running !== undefined) {
       again = true;
       return running;
@@ -561,18 +674,28 @@ export const localCopyAdapter = (
         again = false;
         syncing = true;
         notify();
-        settled(await takeTurn(syncOnce));
-      } while (again);
+        settled(await takeTurn(syncChangedOnce));
+      } while (again && somethingToSync());
       running = undefined;
       lookIfOwed();
     })();
     return running;
   };
 
-  /** Syncs `delay` ms from now, unless a sync is due sooner. */
+  /** Syncs in full `delay` ms from now. */
   const schedule = (delay: number) => {
     clearTimeout(timer);
     if (!stopped) timer = setTimeout(() => void sync(), delay);
+  };
+
+  /** Syncs what Kushi changed `syncDelay` ms from now, counting from its last change. */
+  const scheduleChanged = () => {
+    clearChangedTimer();
+    if (stopped) return;
+    changedTimer = setTimeout(() => {
+      changedTimer = undefined;
+      void syncChanged();
+    }, syncDelay);
   };
 
   events?.addEventListener("online", () => void sync());
@@ -695,9 +818,10 @@ export const localCopyAdapter = (
   /** Notes `path` as changed in Kushi, and syncs soon. */
   const changed = <T, E>(path: NotePath, result: Result<T, E>): Result<T, E> => {
     if (result._tag === "Ok") {
-      dirty.add(path);
+      lastChange += 1;
+      dirty.set(path, lastChange);
       notify();
-      schedule(syncDelay);
+      scheduleChanged();
     }
     return result;
   };
@@ -879,7 +1003,7 @@ export const localCopyAdapter = (
     const unsent = new Set<string>([
       ...report.unsynced.map((file) => file.path),
       ...report.skipped.flatMap((file) => (file.reason === "changedDuringSync" ? [file.path] : [])),
-      ...dirty,
+      ...dirty.keys(),
     ]);
     for (const raw of unsent) {
       const path = parseNotePath(raw);
@@ -1005,6 +1129,7 @@ export const localCopyAdapter = (
     const { promise: moved, resolve } = Promise.withResolvers<boolean>();
     renaming = { from, to, moved };
     clearTimeout(timer);
+    clearChangedTimer();
     const going = (async () => {
       syncing = true;
       notify();
@@ -1014,7 +1139,7 @@ export const localCopyAdapter = (
       running = undefined;
       if (again) {
         again = false;
-        schedule(0);
+        void syncChanged();
       }
       lookIfOwed();
       notify();
@@ -1127,6 +1252,7 @@ export const localCopyAdapter = (
       stopped = true;
       again = false;
       clearTimeout(timer);
+      clearChangedTimer();
       following?.();
       following = undefined;
       await running;

@@ -51,11 +51,13 @@ export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
   excludedOnServer,
+  type KnownFiles,
   type MirrorBase,
   type MirrorError,
   type MirrorOptions,
   type MirrorReport,
   pruneExcludedOnServer,
+  type ServerFile,
   type SkippedPath,
   type SkipReason,
   syncMirror,
@@ -63,6 +65,14 @@ export {
   type UnsyncedReason,
 } from "./mirror.ts";
 export { nextRetryDelay } from "./retry-delay.ts";
+export {
+  type FilesSynced,
+  type FullSyncReason,
+  learnFrom,
+  NeedsFullSync,
+  syncFiles,
+  type SyncFilesOptions,
+} from "./sync-files.ts";
 export {
   NO_REPORT_STATE,
   parseReportState,
