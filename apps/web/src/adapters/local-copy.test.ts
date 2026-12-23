@@ -1099,7 +1099,7 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     }
   };
 
-  const save = async ({ vault }: Tab, raw: string, text: string) => {
+  const save = async ({ vault }: Pick<Tab, "vault">, raw: string, text: string) => {
     const read = await vault.readNote(notePath(raw));
     if (read._tag === "Err") return panic(`${raw} cannot be read`, read.error);
     const written = await vault.writeNote(notePath(raw), text, read.value.version);
@@ -1497,6 +1497,35 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
 
       await expect.poll(() => onServer(memory, "b.md")).toEqual(ok("在 Obsidian 改的"));
       expect(await onServer(memory, "a.md")).toEqual(ok("甲改"));
+    });
+
+    test("watched only while a note is sent alone, it hears of other devices from then on", async () => {
+      const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      const sending = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const { vault, capabilities } = open(folder, {
+        ...server,
+        write: async (...args) => {
+          sending.resolve();
+          await gate.promise;
+          return server.write(...args);
+        },
+      });
+      await synced(vault);
+      const before = fullSyncs();
+      await save({ vault }, "a.md", "甲改");
+      await sending.promise;
+      const stop = capabilities.watch?.(() => undefined);
+      await nextTask();
+      gate.resolve();
+      await expect.poll(() => vault.remote.pending()).toBe(0);
+
+      await writeElsewhere(memory.asDevice("手機"), "b.md", "手機改的");
+
+      await expect.poll(() => inFolder(folder, "b.md")).toBe("手機改的");
+      expect(fullSyncs()).toBe(before);
+      stop?.();
     });
 
     test("the server no longer knowing where this tab was, a save has it followed again", async () => {

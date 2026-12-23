@@ -570,7 +570,11 @@ export const localCopyAdapter = (
         noLongerDirty(sent);
         for (const path of sent.keys()) if (!dirty.has(path)) movedFrom.delete(path);
       }
-      if (rest._tag === "Ok") return "alone" as const;
+      if (rest._tag === "Ok") {
+        // Watched only since this sync began, the server is not followed yet.
+        if (next.cursor !== undefined) follow(next.cursor);
+        return "alone" as const;
+      }
       if (rest.error._tag === "NeedsFullSync") return yield* await syncOnce();
       return yield* fail(rest.error);
     });
