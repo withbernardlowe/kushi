@@ -2004,6 +2004,31 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       expect(fullSyncs() - before).toBe(syncs);
       expect([...totals]).toEqual(told);
     });
+
+    test.each([
+      [19, 0, []],
+      [20, 1, [20]],
+    ])("%i files made on another device: %i full syncs", async (count, syncs, told) => {
+      const { memory, server, fullSyncs, hold, heldBack, release } = pushingServer({
+        "a.md": "甲",
+      });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const totals = totalsOf(tab.vault);
+      const before = fullSyncs();
+      hold();
+      const phone = memory.asDevice("手機");
+      for (const raw of newFiles(count)) await phone.create(notePath(raw), encodeUtf8(raw));
+      await expect.poll(heldBack).toBe(count);
+
+      release();
+      await expect.poll(() => tab.told.length, { timeout: 5000 }).toBe(count);
+      await idle(folder, tab);
+
+      expect(await inFolder(folder, `新${count - 1}.md`)).toBe(`新${count - 1}.md`);
+      expect(fullSyncs() - before).toBe(syncs);
+      expect([...totals]).toEqual(told);
+    });
   });
 
   test("a save another tab sent, this one's sync having failed, no longer waits (待送) here", async () => {

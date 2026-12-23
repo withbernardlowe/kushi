@@ -50,3 +50,20 @@ export const alreadySynced = async (
       return unreachable(change);
   }
 };
+
+/**
+ * How many files the folder whose last sync left `base` does not have as
+ * `changes`, oldest first, leave them: a count to go by, not to act on, as
+ * the server is not asked. Moves and folders are not counted.
+ */
+export const filesBehind = (base: MirrorBase, changes: readonly ChangeEvent[]): number => {
+  const latest = new Map<string, ContentHash | undefined>();
+  for (const change of changes) {
+    if (change.type === "write") latest.set(change.path.normalize("NFC"), change.hash);
+    else if (change.type === "delete") latest.set(change.path.normalize("NFC"), undefined);
+    else if (change.type === "create" && change.entry.kind === "file") {
+      latest.set(change.entry.path.normalize("NFC"), change.entry.hash);
+    }
+  }
+  return [...latest].filter(([raw, hash]) => base.files[raw] !== hash).length;
+};

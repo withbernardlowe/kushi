@@ -4,7 +4,7 @@ import { sha256Hex } from "../lib/sha256/index.ts";
 import { encodeUtf8 } from "../lib/utf8/index.ts";
 import { FileNotFound } from "../core/vault/index.ts";
 import { notePath } from "../core/vault/vault-contract.ts";
-import { alreadySynced as alreadySyncedWith } from "./already-synced.ts";
+import { alreadySynced as alreadySyncedWith, filesBehind } from "./already-synced.ts";
 import type { MirrorBase } from "./mirror.ts";
 import { type ChangeEvent, type ServerVault, ServerUnreachable } from "./protocol.ts";
 
@@ -117,4 +117,22 @@ describe("whether the folder has a pushed change already", () => {
     expect(await alreadySyncedWith(server, synced({}), new Set(["x"]), remove("x"))).toBe(false);
     expect(await alreadySynced(server, synced({ "b.md": "甲" }), move)).toBe(false);
   });
+});
+
+test("how many files are behind is told by the last change of each, folders not counted", () => {
+  const base = synced({ "a.md": "二", "b.md": "乙", "c.md": "丙" }, ["工作"]);
+
+  expect(
+    filesBehind(base, [
+      // Saved twice, and synced as it is now.
+      write("a.md", "一"),
+      write("a.md", "二"),
+      write("b.md", "乙改"),
+      remove("c.md"),
+      create("d.md", "丁"),
+      write("d.md", "丁改"),
+      createFolder("生活"),
+      remove("工作"),
+    ]),
+  ).toBe(3);
 });

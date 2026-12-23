@@ -52,6 +52,7 @@ import { decodeUtf8, encodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
 import { linkNamesIn, type MovePlan } from "@kushi/core/editor/core/index.ts";
 import {
   type Changes,
+  filesBehind,
   followChanges,
   type ContentHash,
   type LocalFolder,
@@ -626,14 +627,15 @@ export const localCopyAdapter = (
   /**
    * Takes `changes`, which the server pushed, into the folder, each file by
    * itself (單檔同步): those synced already, here or in another tab, are
-   * passed over. False when everything is to be synced in full instead. Runs
-   * under the lock.
+   * passed over. False when everything is to be synced in full instead, as
+   * for many at once (`LARGE_BATCH`). Runs under the lock.
    */
   const takeIn = async (changes: Changes): Promise<boolean> => {
     await recalled;
     const kept = await readSyncState(folder);
     if (kept._tag === "Err" || kept.value.cursor === undefined) return false;
     await catchUp(kept.value);
+    if (filesBehind(kept.value.base, changes.changes) >= LARGE_BATCH) return false;
     const opened = await local;
     if (opened?._tag !== "Ok") return false;
     const { value: whole } = opened;
