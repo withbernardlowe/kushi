@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { fromPromise, panic } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
+import { LOCAL_HASH_CACHE_PATH, parseHashCache } from "@kushi/core/sync/hash-cache.ts";
 import {
   describeHashCacheContract,
   describeLocalFolderContract,
@@ -11,6 +12,7 @@ import { createMemoryServerVault } from "@kushi/core/sync/memory-server.ts";
 import { EMPTY_MIRROR_BASE, type MirrorBase, syncMirror } from "@kushi/core/sync/mirror.ts";
 import type { ServerVault } from "@kushi/core/sync/protocol.ts";
 import { openFileSystemLocalFolder } from "./file-system-local-folder.ts";
+import { sha256Hex } from "./sha256.ts";
 
 // The origin private file system gives real FileSystemDirectoryHandles in
 // Chromium and Firefox alike, with no directory picker to click through.
@@ -19,6 +21,7 @@ const scratch = async (): Promise<FileSystemDirectoryHandle> =>
   (await navigator.storage.getDirectory()).getDirectoryHandle(SCRATCH, { create: true });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await (await navigator.storage.getDirectory()).removeEntry(SCRATCH, { recursive: true });
 });
 
@@ -107,6 +110,104 @@ test("a new file leaves no temporary file behind in .kushi/local", async () => {
   const temp = await (await root.getDirectoryHandle(".kushi")).getDirectoryHandle("local");
   expect(await filesUnder(await temp.getDirectoryHandle("tmp"))).toEqual({});
 });
+
+/** Runs `before` ahead of every `getFile()`, with the file's name and how often it was asked for. */
+const beforeGetFile = (before: (name: string, call: number) => Promise<void>) => {
+  // oxlint-disable-next-line typescript/unbound-method -- called with the handle as `this` below
+  const { getFile } = FileSystemFileHandle.prototype;
+  const calls = new Map<string, number>();
+  vi.spyOn(FileSystemFileHandle.prototype, "getFile").mockImplementation(async function (
+    this: FileSystemFileHandle,
+  ) {
+    const call = (calls.get(this.name) ?? 0) + 1;
+    calls.set(this.name, call);
+    await before(this.name, call);
+    return getFile.call(this);
+  });
+};
+
+const listingOf = async (root: FileSystemDirectoryHandle) => {
+  const entries = await (await opened(root)).list();
+  return entries._tag === "Ok" ? entries.value : panic("list failed", entries.error);
+};
+
+test("listing asks for many files at once, but never more than 32, and lists them all", async () => {
+  const files = Object.fromEntries(
+    Array.from({ length: 80 }, (_, i) => [`f${i % 4}/note-${i}.md`, `text ${i}`]),
+  );
+  const root = await seeded(files);
+  let running = 0;
+  let most = 0;
+  beforeGetFile(async () => {
+    running += 1;
+    most = Math.max(most, running);
+    // Held for a moment, so that every call allowed to overlap does.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running -= 1;
+  });
+
+  const first = await listingOf(root);
+  expect(most).toBeGreaterThan(1);
+  expect(most).toBeLessThanOrEqual(32);
+
+  const hashes = Object.fromEntries(
+    await Promise.all(
+      Object.entries(files).map(async ([path, text]): Promise<[string, string]> => [
+        path,
+        await sha256Hex(new TextEncoder().encode(text)),
+      ]),
+    ),
+  );
+  expect(
+    Object.fromEntries(first.flatMap((e) => (e.kind === "file" ? [[e.path, e.hash]] : []))),
+  ).toEqual(hashes);
+  expect(first.flatMap((e) => (e.kind === "folder" ? [e.path] : [])).toSorted()).toEqual([
+    ".kushi",
+    "f0",
+    "f1",
+    "f2",
+    "f3",
+  ]);
+  // From the cache: the same entries in the same order.
+  expect(await listingOf(root)).toEqual(first);
+});
+
+test.for([
+  ["looked at", 1],
+  ["read", 2],
+] as const)(
+  "a file that goes away before it is %s is not listed, nor kept in the hash cache",
+  async ([, goneAt]) => {
+    const root = await seeded({ "a.md": "a", "gone.md": "gone", "z.md": "z" });
+    beforeGetFile(async (name, call) => {
+      if (name === "gone.md" && call === goneAt) await root.removeEntry(name);
+    });
+    const files = (await listingOf(root)).filter((e) => e.kind === "file");
+    expect(files.map((e) => e.path).toSorted()).toEqual(["a.md", "z.md"]);
+    const cache = parseHashCache(await peek(root, LOCAL_HASH_CACHE_PATH));
+    expect([...cache.keys()]).toEqual(["a.md", "z.md"]);
+  },
+);
+
+test.for([
+  ["looked at", 1],
+  ["read", 2],
+] as const)(
+  "a file that cannot be %s fails the listing, and the hash cache is not written",
+  async ([, failsAt]) => {
+    const root = await seeded({ "a.md": "a", "日記/bad.md": "bad", "z.md": "z" });
+    beforeGetFile(async (name, call) => {
+      if (name === "bad.md" && call === failsAt) {
+        await Promise.reject(new DOMException("denied", "NotAllowedError"));
+      }
+    });
+    expect(await (await opened(root)).list()).toMatchObject({
+      _tag: "Err",
+      error: { _tag: "LocalFolderFailed", path: "日記/bad.md" },
+    });
+    expect(await peek(root, LOCAL_HASH_CACHE_PATH)).toBeUndefined();
+  },
+);
 
 /** Every file on `server`, as text, by path. */
 const serverFiles = async (server: ServerVault): Promise<Record<string, string>> => {
