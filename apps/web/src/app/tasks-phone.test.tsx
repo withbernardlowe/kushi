@@ -111,8 +111,10 @@ const leave = async (
     await mouse.move(200, top + 10);
     await mouse.down(200, top + 10);
     await mouse.move(200, top + 80);
-    await mouse.move(200, top + 260);
-    await mouse.up(200, top + 260);
+    // Let go inside the window: Firefox does not tell the page of a release below it.
+    const bottom = Math.min(top + 260, window.innerHeight - 4);
+    await mouse.move(200, bottom);
+    await mouse.up(200, bottom);
   }
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 };
