@@ -231,7 +231,7 @@ const packageImports: Rule = {
       undeclared:
         "`{{dependency}}` is not a dependency of {{pkg}}. " +
         "Use what {{pkg}} depends on instead, or, if it really needs it, add `{{dependency}}` " +
-        "to its package.json. The server and the CLI never depend on React or the editor's view. " +
+        "to its package.json. The server never depends on React or the editor's view. " +
         `See ${PACKAGES_DOC}.`,
       outside:
         "`{{specifier}}` reaches outside {{pkg}} into another package's files. " +

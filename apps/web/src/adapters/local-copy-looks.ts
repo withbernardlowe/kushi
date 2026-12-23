@@ -86,8 +86,7 @@ export const folderLooks = (options: FolderLooksOptions): FolderLooks => {
    * Looks at the folder for changes made outside Kushi, and tells when it
    * finds some. With `settle`, as when polling, it tells of a change only once two
    * looks in a row see the same folder: a folder another program moves one
-   * file at a time is then one folder move, not one per file (as
-   * `kushi sync --watch`). Coming back to Kushi tells at once. A look given
+   * file at a time is then one folder move, not one per file. Coming back to Kushi tells at once. A look given
    * up saw nothing: what it was looking for is left to the next.
    */
   const look = async (settle: boolean) => {

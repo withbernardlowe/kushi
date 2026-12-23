@@ -1,5 +1,5 @@
 // The sync protocol over HTTP: a `ServerVault` that talks to a Kushi server's
-// API with a bearer token. The app and the CLI use it, and the server's tests
+// API with a bearer token. The app uses it, and the server's tests
 // run the protocol contract through it against the real Worker. The wire
 // format (paths, headers, error bodies) is defined here, next to the client,
 // so the server answers in the shape this code reads.
@@ -272,7 +272,7 @@ export type HttpServerVaultOptions = {
   readonly openSocket?: OpenSocket;
   /**
    * Hashes what an upload sends, for its `Kushi-Hash`. `@kushi/core`'s
-   * pure-JS SHA-256 by default; the app and the CLI pass a native one, so a
+   * pure-JS SHA-256 by default; the app passes a native one, so a
    * large attachment does not hold the main thread.
    */
   readonly hash?: (content: Uint8Array<ArrayBuffer>) => Promise<ContentHash>;

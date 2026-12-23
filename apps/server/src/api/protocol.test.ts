@@ -1,5 +1,5 @@
 // The sync protocol against the real Worker, over HTTP: the same contract
-// the in-memory server passes, through the client the app and the CLI use.
+// the in-memory server passes, through the client the app uses.
 // Plus what only HTTP has: the protocol version each request claims, and
 // attachments stored in R2 once per content.
 import { exports as worker, env } from "cloudflare:workers";
@@ -41,7 +41,6 @@ import {
   APP,
   authorize,
   type Browser,
-  CLI,
   createVault,
   grantDirectly,
   grantIdOf,
@@ -49,6 +48,7 @@ import {
   routeFetchToWorker,
   signedInOwner,
 } from "../oauth/testing.ts";
+import { registerMcpClient } from "../mcp/testing.ts";
 import { workerSockets } from "../vault/testing.ts";
 import handler from "../index.ts";
 import { answerApi } from "./routes.ts";
@@ -60,7 +60,7 @@ let accountId = "";
 
 /** How the activity log names the devices the contract writes as. */
 const THIS_DEVICE = { clientName: "Kushi", device: "macOS 上的 Chrome" };
-const ANOTHER_DEVICE = { clientName: "Kushi CLI", device: "macOS" };
+const ANOTHER_DEVICE = { clientName: "Kushi", device: "Android 上的 Chrome" };
 
 beforeAll(async () => {
   routeFetchToWorker();
@@ -146,7 +146,7 @@ describeProtocolContract(open, {
     return client(vault, undefined, device(tokens.access_token, ANOTHER_DEVICE));
   },
   limits: env.TEST_SIZE_LIMITS ?? panic("vitest.config.ts sets TEST_SIZE_LIMITS"),
-  deviceNames: { opened: "Kushi · macOS 上的 Chrome", another: "Kushi CLI · macOS" },
+  deviceNames: { opened: "Kushi · macOS 上的 Chrome", another: "Kushi · Android 上的 Chrome" },
   integrationKey: async (server, name) => {
     const vault = vaultOf.get(server) ?? panic("Not a vault this test opened");
     const { key } = await createIntegrationKey(owner, {
@@ -196,7 +196,11 @@ describe("over HTTP", () => {
 
   test("a request with a revoked token is unauthenticated (401)", async () => {
     const vault = await createVault(token, crypto.randomUUID());
-    const tokens = await authorize(owner, { access: "read", vaults: "all" }, CLI);
+    const tokens = await authorize(
+      owner,
+      { access: "read", vaults: "all" },
+      await registerMcpClient(),
+    );
     await owner.send(`/auth/grants/${grantIdOf(tokens)}`, { method: "DELETE" });
 
     const listed = await client(vault, undefined, async () => tokens.access_token).list();

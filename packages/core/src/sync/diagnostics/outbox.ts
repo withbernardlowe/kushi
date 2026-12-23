@@ -1,7 +1,7 @@
 // What a device recorded, on its way out: kept in its buffer a moment after
 // it is recorded, then sent to the server the open vault is on, a batch at a
-// time. Which storage, which requests and which clock are the platform's, so
-// the app and the CLI send by the same rules. Nothing here fails: what cannot
+// time. Which storage, which requests and which clock are the platform's.
+// Nothing here fails: what cannot
 // be sent waits in the buffer.
 import { nextRetryDelay } from "../retry-delay.ts";
 import { type DiagnosticEvent, hasPaths, type SentEvent, sentEvent } from "./event.ts";

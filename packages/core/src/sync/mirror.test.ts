@@ -1,8 +1,9 @@
 import * as fc from "fast-check";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { err, match, panic } from "../lib/result/index.ts";
+import { err, match, panic, unreachable } from "../lib/result/index.ts";
 import { decodeUtf8, encodeUtf8 } from "../lib/utf8/index.ts";
 import { AlreadyExists, isWithin, type NotePath, parseNotePath } from "../core/vault/index.ts";
+import { CannotHoldName } from "./local-folder.ts";
 import { createMemoryLocalFolder, type MemoryLocalFolder } from "./memory-local-folder.ts";
 import { createMemoryServerVault } from "./memory-server.ts";
 import {
@@ -127,7 +128,7 @@ describe("a full mirror between a local folder and a vault on a server", () => {
         at.includes("衝突") ? err(new AlreadyExists(at)) : memory.create(at, content, options),
     };
     const first = await sync(local, failing, base);
-    // Saved and loaded again, as between two runs of the CLI.
+    // Saved and loaded again, as between two openings of the vault.
     const saved = parseLocalSyncState(
       JSON.parse(
         localStateText({
@@ -392,13 +393,13 @@ describe("a file the server fails on", () => {
 
   test("out of reach, the sync stops as before", async () => {
     const memory = createMemoryServerVault({ files: {} });
-    const unreachable = new ServerUnreachable("connection refused");
-    const remote = failingOn(memory, "b.md", unreachable);
+    const offline = new ServerUnreachable("connection refused");
+    const remote = failingOn(memory, "b.md", offline);
     const local = createMemoryLocalFolder({ "a.md": "a", "b.md": "b" });
 
     const synced = await syncMirror({ local, remote, base: EMPTY_MIRROR_BASE, now: () => AT });
 
-    expect(synced).toEqual(err(unreachable));
+    expect(synced).toEqual(err(offline));
   });
 });
 
@@ -769,5 +770,229 @@ describe("what an earlier sync sent, but failed before its state was kept", () =
 
     expect(local.files()).toEqual({ "a.md": "甲" });
     expect(await serverFiles(memory)).toEqual({ "a.md": "甲" });
+  });
+});
+
+/** What changed on the server since `cursor`, as `type from→to` or `type path` lines. */
+const changesOn = async (server: ServerVault, cursor: string): Promise<string[]> => {
+  const changes = await server.changesSince(cursor);
+  if (changes._tag === "Err") return panic("changesSince failed", changes.error);
+  return changes.value.changes.map((change) => {
+    switch (change.type) {
+      case "moveFile":
+      case "moveFolder":
+        return `${change.type} ${change.from}→${change.to}`;
+      case "create":
+        return `create ${change.entry.path}`;
+      case "write":
+      case "delete":
+        return `${change.type} ${change.path}`;
+      default:
+        return unreachable(change);
+    }
+  });
+};
+
+/** Moves a file or folder in the local folder, as Obsidian would. */
+const renameIn = async (local: MemoryLocalFolder, from: string, to: string) => {
+  const renamed = await local.rename(path(from), path(to), local.hashOf(path(from)));
+  if (renamed._tag === "Err") panic(`could not rename ${from}`, renamed.error);
+};
+
+/** An empty local folder and a server holding `files`, after their first sync. */
+const inSync = async (files: Record<string, string>) => {
+  const remote = createMemoryServerVault({ files });
+  const local = createMemoryLocalFolder({});
+  const { base, cursor } = await sync(local, remote, EMPTY_MIRROR_BASE);
+  return { remote, local, base, cursor };
+};
+
+test("a file another program saves while the sync downloads it is kept as a conflict copy", async () => {
+  const { remote, local, base } = await inSync({ "a.md": "v0" });
+  await writeOnServer(remote, "a.md", "server");
+  let saved = false;
+  const savedMeanwhile: ServerVault = {
+    ...remote,
+    read: async (at) => {
+      if (!saved) {
+        saved = true;
+        await local.write(path("a.md"), encodeUtf8("obsidian"), local.hashOf(path("a.md")));
+      }
+      return remote.read(at);
+    },
+  };
+
+  await sync(local, savedMeanwhile, base);
+
+  const expected = { "a.md": "server", "a（Kushi 衝突 12-10 09.05）.md": "obsidian" };
+  expect(local.files()).toEqual(expected);
+  expect(await serverFiles(remote)).toEqual(expected);
+});
+
+describe("renames made outside Kushi", () => {
+  test("a note renamed locally is moved on the server, keeping its history; links Obsidian rewrote go up as edits", async () => {
+    const { remote, local, base, cursor } = await inSync({
+      "舊.md": "內容",
+      "連結.md": "見 [[舊]]",
+    });
+    const before = await versionOn(remote, "舊.md");
+    await renameIn(local, "舊.md", "新.md");
+    await local.write(path("連結.md"), encodeUtf8("見 [[新]]"), base.files["連結.md"]);
+
+    await sync(local, remote, base);
+
+    expect(await serverFiles(remote)).toEqual({ "新.md": "內容", "連結.md": "見 [[新]]" });
+    expect(await changesOn(remote, cursor)).toEqual(["moveFile 舊.md→新.md", "write 連結.md"]);
+    expect(await versionOn(remote, "新.md")).toBe(before);
+  });
+
+  test("a folder renamed locally is one folder move on the server", async () => {
+    const { remote, local, base, cursor } = await inSync({
+      "舊/a.md": "a",
+      "舊/內/b.md": "b",
+      "舊/c.png": "png",
+      "x.md": "x",
+    });
+    await renameIn(local, "舊", "新");
+
+    await sync(local, remote, base);
+
+    const expected = { "新/a.md": "a", "新/內/b.md": "b", "新/c.png": "png", "x.md": "x" };
+    expect(await serverFiles(remote)).toEqual(expected);
+    expect(local.files()).toEqual(expected);
+    expect(await changesOn(remote, cursor)).toEqual(["moveFolder 舊→新"]);
+  });
+
+  test("a folder moved on another device is renamed here in one step, nothing downloaded again", async () => {
+    const { remote, local, base } = await inSync({
+      "舊/a.md": "a",
+      "舊/內/b.md": "b",
+      "x.md": "x",
+    });
+    await remote.move(path("舊"), path("甲/新"), { links: "keep" });
+    const done: string[] = [];
+    const watchedServer: ServerVault = {
+      ...remote,
+      read: async (at) => {
+        done.push(`read ${at}`);
+        return remote.read(at);
+      },
+    };
+    const watchedFolder: MemoryLocalFolder = {
+      ...local,
+      write: async (at, ...rest) => {
+        done.push(`write ${at}`);
+        return local.write(at, ...rest);
+      },
+      deleteFile: async (at, ...rest) => {
+        done.push(`delete ${at}`);
+        return local.deleteFile(at, ...rest);
+      },
+      rename: async (from, to, ...rest) => {
+        done.push(`rename ${from}→${to}`);
+        return local.rename(from, to, ...rest);
+      },
+    };
+
+    await sync(watchedFolder, watchedServer, base);
+
+    const expected = { "甲/新/a.md": "a", "甲/新/內/b.md": "b", "x.md": "x" };
+    expect(local.files()).toEqual(expected);
+    expect(await serverFiles(remote)).toEqual(expected);
+    expect(done).toEqual(["rename 舊→甲/新"]);
+  });
+});
+
+describe("excluded paths", () => {
+  test("nothing excluded moves either way, and its going away deletes nothing", async () => {
+    const onServer = {
+      "a.md": "a",
+      ".obsidian/app.json": "server's obsidian",
+      "node_modules/x.js": "server's module",
+    };
+    const remote = createMemoryServerVault({ files: onServer });
+    const local = createMemoryLocalFolder({
+      "node_modules/y.js": "local module",
+      ".git/HEAD": "ref",
+    });
+
+    const { base } = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await sync(local, remote, base);
+
+    expect(local.files()).toEqual({
+      "a.md": "a",
+      "node_modules/y.js": "local module",
+      ".git/HEAD": "ref",
+    });
+    expect(await serverFiles(remote)).toEqual(onServer);
+  });
+
+  test("a file moved into an excluded folder is deleted on the server, kept locally", async () => {
+    const { remote, local, base } = await inSync({ "a.md": "a" });
+    await renameIn(local, "a.md", "node_modules/a.md");
+
+    await sync(local, remote, base);
+
+    expect(await serverFiles(remote)).toEqual({});
+    expect(local.files()).toEqual({ "node_modules/a.md": "a" });
+  });
+
+  test("moving into and out of an excluded folder is a delete and a create, never a rename", async () => {
+    const remote = createMemoryServerVault({ files: { "a.md": "同" } });
+    const local = createMemoryLocalFolder({ "node_modules/舊.md": "同" });
+    const { base, cursor } = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await renameIn(local, "a.md", "node_modules/a.md");
+    await renameIn(local, "node_modules/舊.md", "b.md");
+
+    await sync(local, remote, base);
+
+    expect(await serverFiles(remote)).toEqual({ "b.md": "同" });
+    expect((await changesOn(remote, cursor)).toSorted()).toEqual(["create b.md", "delete a.md"]);
+    expect(local.files()).toEqual({ "node_modules/a.md": "同", "b.md": "同" });
+  });
+
+  test("a file the rules come to exclude after it synced is deleted on neither side", async () => {
+    const { remote, local, base } = await inSync({ "drafts/a.md": "draft", "b.md": "b" });
+    await local.write(path(".kushi/ignore"), encodeUtf8("drafts/\n"), undefined);
+
+    const next = await sync(local, remote, base);
+    await sync(local, remote, next.base);
+
+    const expected = { ".kushi/ignore": "drafts/\n", "drafts/a.md": "draft", "b.md": "b" };
+    expect(local.files()).toEqual(expected);
+    expect(await serverFiles(remote)).toEqual(expected);
+  });
+});
+
+describe("file names this device cannot hold", () => {
+  test("are skipped and told of, and stay on the server", async () => {
+    const onServer = { "a.md": "a", "問題:冒號.md": "colon" };
+    const remote = createMemoryServerVault({ files: onServer });
+    const memory = createMemoryLocalFolder({});
+    const local: MemoryLocalFolder = {
+      ...memory,
+      write: async (at, ...rest) =>
+        at.includes(":") ? err(new CannotHoldName(at, "冒號")) : memory.write(at, ...rest),
+    };
+
+    const first = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await sync(local, remote, first.base);
+
+    expect(first.skipped).toMatchObject([{ path: "問題:冒號.md", reason: "cannotHold" }]);
+    expect(local.files()).toEqual({ "a.md": "a" });
+    expect(await serverFiles(remote)).toEqual(onServer);
+  });
+
+  test("on a case-insensitive file system the second of two names differing in case is skipped", async () => {
+    const onServer = { "Note.md": "upper", "note.md": "lower" };
+    const remote = createMemoryServerVault({ files: onServer });
+    const local = createMemoryLocalFolder({}, { caseSensitive: false });
+
+    const { base, skipped } = await sync(local, remote, EMPTY_MIRROR_BASE);
+    await sync(local, remote, base);
+
+    expect(skipped).toMatchObject([{ reason: "caseClash" }]);
+    expect(Object.keys(local.files())).toHaveLength(1);
+    expect(await serverFiles(remote)).toEqual(onServer);
   });
 });

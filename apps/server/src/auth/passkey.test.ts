@@ -326,7 +326,9 @@ describe("the pages", () => {
 
     expect(before).toContain("建立第一個筆記庫");
     expect(before).toContain(`<a href="/">`);
-    expect(before).toContain("kushi import");
+    expect(before).toContain("拖到側欄");
+    expect(before).toContain("同步到電腦上的目錄");
+    expect(before).not.toContain("CLI");
     expect(after).not.toContain("建立第一個筆記庫");
   });
 

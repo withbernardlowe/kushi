@@ -1,4 +1,4 @@
-// The sync protocol between Kushi (the app, the CLI) and a Kushi server
+// The sync protocol between the Kushi app and a Kushi server
 // (Kushi 伺服器): what one vault on the server offers, and the changes it
 // reports. The in-memory server and the real Worker both implement
 // `ServerVault`; `describeProtocolContract` holds them to the same rules.
@@ -259,7 +259,7 @@ export type MoveOptions = {
    * `rewrite`: every note whose links the move changes is rewritten, in the
    * same step, to point where it pointed (ADR 0009), each logged with the
    * reason `renameLinks`. `keep`: no note is touched, for a client that has
-   * rewritten them itself (Obsidian, through the CLI).
+   * rewritten them itself (Obsidian, through a Local Copy).
    */
   readonly links: "rewrite" | "keep";
   /** Moves the file at `from` only if it is still this version; with it, a folder there is FileNotFound. */

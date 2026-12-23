@@ -1,6 +1,6 @@
 // The events a device keeps (裝置上的暫存) until they are sent, or for seven
-// days where there is nowhere to send them. Where they are kept is each
-// platform's: IndexedDB in the app, a file for the CLI.
+// days where there is nowhere to send them. Where they are kept is the
+// platform's: IndexedDB in the app.
 import type { DiagnosticEvent } from "./event.ts";
 import {
   BUFFER_BYTES,

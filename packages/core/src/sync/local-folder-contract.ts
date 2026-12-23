@@ -55,9 +55,8 @@ const hash = (text: string) => sha256Hex(encodeUtf8(text));
 const bytes = (text: string): Uint8Array<ArrayBuffer> => encodeUtf8(text);
 
 /**
- * The behaviour every local side of the mirror shares. The in-memory folder,
- * the CLI's folder on disk and the browser's File System Access folder each
- * call this with a way to open a folder holding a seed.
+ * The behaviour every local side of the mirror shares. The in-memory folder
+ * and the browser's File System Access folder each call this with a way to open a folder holding a seed.
  */
 export const describeLocalFolderContract = (open: OpenLocalFolder): void => {
   describe("a local folder", () => {
@@ -257,10 +256,10 @@ export type OpenedCachedFolder = OpenedLocalFolder & {
 };
 
 /**
- * The hash cache every local folder on a real file system keeps: the CLI's
- * folder on disk and the browser's File System Access folder. A file whose
+ * The hash cache a local folder on a real file system keeps: the browser's
+ * File System Access folder. A file whose
  * size and modification time have not changed is not read again; the cache
- * is in `.kushi/local/`, in the format both read.
+ * is in `.kushi/local/`, in the format of `hash-cache.ts`.
  */
 export const describeHashCacheContract = (
   open: (seed: LocalFolderSeed) => Promise<OpenedCachedFolder>,

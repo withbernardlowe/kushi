@@ -1,5 +1,5 @@
 // The local side of a full mirror (鏡像): a folder on this device that holds
-// every file of a vault. The CLI implements it over the file system; tests
+// every file of a vault. The app implements it over File System Access; tests
 // use the in-memory one. Another program (Obsidian, Kushi in local mode) may
 // write to the folder at any moment, so every change the mirror makes is
 // conditional on the file still being what the mirror last saw.

@@ -1,6 +1,6 @@
 // The Local Copy (本機副本): a vault on a Kushi server kept as real files in
 // a folder on this computer, which Obsidian and git can open too. Kushi
-// reads and writes the folder as in local mode, and runs the CLI's sync
+// reads and writes the folder as in local mode, and runs the full sync
 // engine (`syncMirror`) between the folder and the server while it is open:
 // as it opens, to catch up on what changed while it was closed; after each
 // change made in Kushi (of one file, only that file, with `syncFiles`); as
@@ -9,8 +9,8 @@
 // the folder, found by looking at it now and then and on coming back to Kushi.
 // Coming back also has the server followed anew (`followAnew`), as its
 // connection may have died without a word.
-// The binding and the sync state live in the folder's `.kushi/local/`, in the
-// CLI's format, so `kushi sync --watch` can take over (ADR 0013).
+// The binding and the sync state live in the folder's `.kushi/local/`, so
+// another tab or browser can take over (ADR 0013).
 //
 // Renaming and moving are the server's to do, links rewritten there, as when
 // it is read and written directly: what is unsent goes first, and then the
@@ -149,8 +149,8 @@ export type LocalCopyOptions = {
   readonly syncDelay?: number;
   /**
    * How long after one look at the folder for changes made outside Kushi, by
-   * Obsidian say, the next comes (ms); 10 s by default, as `kushi sync
-   * --watch`, and longer when a look takes long (`nextLookDelay`).
+   * Obsidian say, the next comes (ms); 10 s by default,
+   * and longer when a look takes long (`nextLookDelay`).
    */
   readonly lookEvery?: number;
   /**
@@ -466,7 +466,7 @@ export const localCopyAdapter = (
     }
   })();
 
-  /** Takes off the files left unsynced those `kept` tells another tab, or the CLI, has dealt with since. */
+  /** Takes off the files left unsynced those `kept` tells another tab or browser has dealt with since. */
   const dropResolved = ({ reports }: LocalSyncState) => {
     const left = new Set(reports.reported.map((file) => file.path));
     const still = unsynced.filter((file) => left.has(file.path));
@@ -476,7 +476,7 @@ export const localCopyAdapter = (
   };
 
   /**
-   * Takes in what another tab, or the CLI, synced since this one last knew,
+   * Takes in what another tab or browser synced since this one last knew,
    * from the sync state the folder has now: shown here, and not taken for a
    * change made outside Kushi. Runs under the lock.
    */
@@ -521,7 +521,7 @@ export const localCopyAdapter = (
         clearChangedTimer();
         await recalled;
         local ??= openFileSystemLocalFolder(folder);
-        // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
+        // Read again each time: another tab or browser may have synced meanwhile.
         state = readSyncState(folder);
         const opened = yield* await local;
         const kept = yield* await state;
@@ -607,7 +607,7 @@ export const localCopyAdapter = (
         run.step("readState");
         clearChangedTimer();
         const opened = yield* await local;
-        // Read again each time: another tab, or `kushi sync`, may have synced meanwhile.
+        // Read again each time: another tab or browser may have synced meanwhile.
         const kept = yield* await readSyncState(folder);
         await catchUp(kept);
         const sending: ReadonlyMap<NotePath, number> = new Map(dirty);

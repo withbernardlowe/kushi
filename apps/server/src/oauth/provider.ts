@@ -34,8 +34,8 @@ const optionsFor = (origin: string, site: SiteHandler): OAuthProviderOptions => 
     },
     authorizeEndpoint: OAUTH_ROUTES.authorize,
     tokenEndpoint: OAUTH_ROUTES.token,
-    // MCP clients register themselves; the app and the CLI use their
-    // client ID metadata documents (./clients.ts).
+    // MCP clients register themselves; the app uses its client
+    // ID metadata document (./clients.ts).
     clientRegistrationEndpoint: OAUTH_ROUTES.register,
     clientIdMetadataDocumentEnabled: true,
     scopesSupported: [...SCOPES],

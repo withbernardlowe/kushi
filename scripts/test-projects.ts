@@ -5,10 +5,9 @@
 import { configDefaults } from "vitest/config";
 
 // Plain Node, globs from the repo root: the packages without a DOM that do
-// not run in workerd (@kushi/core, the CLI), and tooling.
+// not run in workerd (@kushi/core), and tooling.
 export const NODE_TESTS = [
   "packages/*/src/**/*.test.ts",
-  "apps/cli/src/**/*.test.ts",
   "scripts/**/*.test.ts",
   "lint/**/*.test.ts",
 ];

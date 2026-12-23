@@ -5,14 +5,14 @@
 接上 Kushi 伺服器時，app 不鏡像全文：
 
 - **檔案清單一律存在本機**。連結建議、連結解析、快速切換只需要清單，所以照常運作。
-- **筆記文字只在看到時下載**：打開筆記時，以及筆記清單要顯示它的預覽（Preview）時，後者只限看得見和快要捲到的列，用批次讀取一次拿幾十篇（#337）。下載過的留在本機快取（Local Cache）。每台裝置的每個筆記庫各自設定離線存取（Offline Access）：預設「只存看過的筆記」；選「在這個瀏覽器存下全部筆記」時用批次讀取把全文抓下來；也可以「同步到電腦上的目錄」（見 [ADR 0013](0013-local-copy-runs-the-cli-sync-engine-in-the-browser.md)）。
+- **筆記文字只在看到時下載**：打開筆記時，以及筆記清單要顯示它的預覽（Preview）時，後者只限看得見和快要捲到的列，用批次讀取一次拿幾十篇（#337）。下載過的留在本機快取（Local Cache）。每台裝置的每個筆記庫各自設定離線存取（Offline Access）：預設「只存看過的筆記」；選「在這個瀏覽器存下全部筆記」時用批次讀取把全文抓下來；也可以「同步到電腦上的目錄」（見 [ADR 0013](0013-local-copy-runs-the-sync-engine-in-the-browser.md)）。
 - **需要全部文字的操作交給伺服器**：改名時改寫連結、搜尋，以及之後的反向連結。伺服器用和 app 同一份連結解析與改寫的程式碼，並在每次寫入筆記時更新連結索引。目錄改名連同改寫連結，在伺服器上一個 transaction 裡原子完成，任何裝置都不會看到斷掉的連結。
-- **離線時停用改名和搬移**，筆記和目錄都一樣，所有遠端轉接器皆然，同步到電腦上的目錄（本機副本，Local Copy，見 [ADR 0013](0013-local-copy-runs-the-cli-sync-engine-in-the-browser.md)）時也一樣。離線時仍能編輯、建立、刪除，恢復連線後再送出。
+- **離線時停用改名和搬移**，筆記和目錄都一樣，所有遠端轉接器皆然，同步到電腦上的目錄（本機副本，Local Copy，見 [ADR 0013](0013-local-copy-runs-the-sync-engine-in-the-browser.md)）時也一樣。離線時仍能編輯、建立、刪除，恢復連線後再送出。
 - 另一台裝置的修改由伺服器即時推送過來。
 
 轉接器分成兩層能力：每個遠端轉接器都實作 `Vault` 介面與 ADR 0008 的最低能力；Kushi 伺服器另外提供**擴充能力**（目錄整個搬移、伺服器端改名並改寫連結、批次讀取、即時推送、歷史和還原、搜尋）。功能依轉接器有沒有某項能力決定怎麼做，不判斷轉接器的種類。不另外提供通用的原子多檔提交：需要原子性的操作（目錄改名、改名時改寫連結）各自在伺服器上一次完成（#173）。
 
-伺服器每個筆記庫用一個 Durable Object，以 SQLite 存檔案清單、筆記文字與歷史、變更紀錄、連結索引和搜尋索引；附件放在 R2，以內容雜湊當 key。CLI 把伺服器上的筆記庫雙向同步到電腦上的一個目錄，所以 Obsidian、git 照樣能打開同一個筆記庫；agent 透過伺服器上的 MCP 讀寫筆記。
+伺服器每個筆記庫用一個 Durable Object，以 SQLite 存檔案清單、筆記文字與歷史、變更紀錄、連結索引和搜尋索引；附件放在 R2，以內容雜湊當 key。app 能把伺服器上的筆記庫雙向同步到電腦上的一個目錄（本機副本，見 [ADR 0013](0013-local-copy-runs-the-sync-engine-in-the-browser.md)），所以 Obsidian、git 照樣能打開同一個筆記庫；agent 透過伺服器上的 MCP 讀寫筆記。
 
 ## Considered Options
 
@@ -24,8 +24,8 @@
 
 ## Consequences
 
-- 推翻 overview 原本的「從 client side 開始」：Kushi 現在有自己的伺服器，但它由使用者自架，檔案仍能透過 CLI 同步成一般的目錄。
+- 推翻 overview 原本的「從 client side 開始」：Kushi 現在有自己的伺服器，但它由使用者自架，檔案仍能同步成電腦上一般的目錄。
 - 使用者要有 Cloudflare 帳號並付 Workers Paid 方案；部署、升級、救回都由部署精靈帶著做。
-- repo 改成 pnpm workspace：`apps/web`（Kushi app）、`apps/server`（Worker 與 Durable Object）、`apps/cli`，共用的領域邏輯與同步協定放在 `packages/core`，伺服器和 app 用同一份連結解析的程式碼。
+- repo 改成 pnpm workspace：`apps/web`（Kushi app）、`apps/server`（Worker 與 Durable Object），共用的領域邏輯與同步協定放在 `packages/core`，伺服器和 app 用同一份連結解析的程式碼。
 - 離線時不能改名。離線存取是「只存看過的筆記」的裝置，離線時只能打開下載過的筆記。
 - 本機快取不是唯一的副本：未送出的修改要盡快推上去，快取要能從伺服器重建。

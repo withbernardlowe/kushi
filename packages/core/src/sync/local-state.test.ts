@@ -1,6 +1,6 @@
-// The format of a Local Copy's `.kushi/local/`, shared by the CLI and the
-// app. The texts below are what the CLI writes; a change that breaks them
-// breaks a folder one of the two has bound for the other.
+// The format of a Local Copy's `.kushi/local/`, which stays in
+// the owner's folders. A change that breaks the texts below breaks the
+// folders synced before it.
 import { expect, test } from "vitest";
 import {
   EMPTY_LOCAL_SYNC_STATE,
@@ -66,7 +66,7 @@ const STATE_TEXT = `{
 }
 `;
 
-test("a binding reads from and writes to the CLI's text", () => {
+test("a binding reads from and writes to the text kept in the folder", () => {
   const binding = parseLocalBinding(JSON.parse(BINDING_TEXT));
 
   expect(binding).toEqual({ server: "https://kushi.example.com", vault: "vault-1" });
@@ -75,7 +75,7 @@ test("a binding reads from and writes to the CLI's text", () => {
   );
 });
 
-test("a sync state reads from and writes to the CLI's text", () => {
+test("a sync state reads from and writes to the text kept in the folder", () => {
   const state = parseLocalSyncState(JSON.parse(STATE_TEXT));
 
   expect(state).toEqual({

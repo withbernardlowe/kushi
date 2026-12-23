@@ -1,10 +1,10 @@
 // The full mirror (鏡像): keeps a local folder holding every file of a vault
-// on a Kushi server, in both directions. The CLI uses it; a Dropbox adapter
-// will too. Each sync compares three lists: the local folder, the server, and
-// the base, what both sides held after the last sync. A side that differs
-// from the base changed; when both changed, the server's version stays at the
-// path and the local one goes to a conflict copy (衝突副本), so no change is
-// lost.
+// on a Kushi server, in both directions. The app's Local Copy (本機副本) uses
+// it; a Dropbox adapter will too. Each sync compares three lists: the local
+// folder, the server, and the base, what both sides held after the last sync.
+// A side that differs from the base changed; when both changed, the server's
+// version stays at the path and the local one goes to a conflict copy
+// (衝突副本), so no change is lost.
 import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
 import { conflictCopyName } from "../core/saving/index.ts";
@@ -33,7 +33,6 @@ import { noSyncRun, type SyncRun } from "./sync-log.ts";
 import { forgetSent, noSentChanges, notingSent, type SentChanges } from "./sent-changes.ts";
 import {
   type ContentHash,
-  type ListedFile,
   type ListEntry,
   type Report,
   type ReportEvent,
@@ -125,8 +124,6 @@ export type MirrorReport = {
   readonly movedLocally: readonly MovedPath[];
   readonly conflictCopies: readonly string[];
   readonly skipped: readonly SkippedPath[];
-  /** Files the rules exclude that the server still holds (`kushi prune-ignored` removes them). */
-  readonly excludedOnServer: readonly string[];
   /**
    * Files that did not sync (沒同步的檔案), by path: too large for the
    * server, or the server failed on them. The rest synced all the same.
@@ -340,9 +337,6 @@ export const syncMirror = async (
   const unsentCopies = new Map(Object.entries(options.unsentConflictCopies ?? {}));
   /** The conflict copies this sync made locally. */
   const madeCopies = new Set<string>();
-  const excludedOnServer = [...remoteFiles.keys()]
-    .filter((path) => excluded(path, "file"))
-    .toSorted(byPath);
 
   /** Names in use, by folder, for picking conflict copy names. */
   const taken = new Set<string>([...localFiles.keys(), ...remoteFiles.keys()]);
@@ -788,7 +782,6 @@ export const syncMirror = async (
     movedLocally,
     conflictCopies,
     skipped,
-    excludedOnServer,
     unsynced: unsynced.toSorted((a, b) => byPath(a.path, b.path)),
     reports: { reported: reports.reported, unsent },
     // A copy on the server now, or gone from the folder, needs no mark.
@@ -919,63 +912,4 @@ const syncFolders = async (
     }
   }
   return ok({ folders: result.toSorted(byPath), listed: listing.value.entries });
-};
-
-/** The rules that apply to a mirror right now, with both sides' files listed. */
-const currentRules = async (
-  local: LocalFolder,
-  remote: ServerVault,
-): AsyncResult<
-  { readonly rules: ExcludedPaths; readonly remoteFiles: readonly ListedFile[] },
-  MirrorError
-> => {
-  const listing = await remote.list();
-  if (listing._tag === "Err") return listing;
-  const localListing = await local.list();
-  if (localListing._tag === "Err") return localListing;
-  const remoteFiles = listing.value.entries.filter((entry) => entry.kind === "file");
-  const hasLocal = localListing.value.some(
-    (entry) => entry.kind === "file" && nfc(entry.path) === IGNORE_FILE_PATH,
-  );
-  const remoteIgnore = remoteFiles.find((entry) => nfc(entry.path) === IGNORE_FILE_PATH);
-  const rules = await loadRules(local, remote, hasLocal, remoteIgnore);
-  return rules._tag === "Err" ? rules : ok({ rules: rules.value, remoteFiles });
-};
-
-/**
- * The files the rules exclude that the server still holds: excluded after
- * they were synced, or put there by another client.
- */
-export const excludedOnServer = async (
-  local: LocalFolder,
-  remote: ServerVault,
-): AsyncResult<readonly ListedFile[], MirrorError> => {
-  const current = await currentRules(local, remote);
-  if (current._tag === "Err") return current;
-  const { rules, remoteFiles } = current.value;
-  return ok(
-    remoteFiles
-      .filter((file) => rules.isExcluded(nfc(file.path), "file"))
-      .toSorted((a, b) => byPath(a.path, b.path)),
-  );
-};
-
-/**
- * Deletes on the server (into its trash) the files the rules exclude,
- * leaving the local folder alone. Gives the paths deleted.
- */
-export const pruneExcludedOnServer = async (
-  local: LocalFolder,
-  remote: ServerVault,
-): AsyncResult<readonly string[], MirrorError> => {
-  const excluded = await excludedOnServer(local, remote);
-  if (excluded._tag === "Err") return excluded;
-  const deleted: string[] = [];
-  for (const file of excluded.value) {
-    const removed = soft(await remote.deleteFile(file.path, file.version));
-    if (removed._tag === "Err") return removed;
-    // Changed or gone meanwhile: left for another run.
-    if (removed.value._tag === "Ok") deleted.push(file.path);
-  }
-  return ok(deleted);
 };
