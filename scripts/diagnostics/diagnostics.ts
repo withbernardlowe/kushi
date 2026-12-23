@@ -22,13 +22,14 @@ import {
   selected,
   timeline,
 } from "./timeline.ts";
-import { RETENTION, workersLogs, workersLogsSettings } from "./workers-logs.ts";
+import { RETENTION, workersLogs, workersLogsRows, workersLogsSettings } from "./workers-logs.ts";
 
 export type { DiagnosticsFetch } from "./problem.ts";
 
 const USAGE = `Usage: pnpm diagnostics [--from <time>] [--to <time>] [--device <id>] [--kind <kind>] [--json] [--app <origin>]
        pnpm diagnostics <code> [--json] [--app <origin>]
        pnpm diagnostics --file <path> [<code> or the options above]
+       pnpm diagnostics --rows [--from <time>] [--to <time>]
   <code>        What 標記問題… gave (K7M-3QX): what its device and the server did from 15
                 minutes before the marker to 5 minutes after.
   --from, --to  How long ago (30m, 2h, 3d) or a time with its zone (2026-12-20T21:00+08:00).
@@ -38,6 +39,8 @@ const USAGE = `Usage: pnpm diagnostics [--from <time>] [--to <time>] [--device <
                 server's log, without a token; all of it when no time is given.
   --kind        A kind of event (ServerRequest) or what a request asked for (files, search).
   --json        The events as they were logged, one on each line.
+  --rows        Every row Workers Logs holds, whole and with what it adds itself, one on each
+                line. It may hold URLs, and so names: do not pass it on.
   --app         The deployed app whose source maps to read stacks with.
 See ${DOCUMENT}.`;
 
@@ -104,7 +107,25 @@ const parseApp = (text: string): string => {
   return url.origin;
 };
 
+/** The time range `--rows` asks for, which goes with nothing that chooses events. */
+const parseRows = (
+  positionals: readonly string[],
+  options: Readonly<Record<string, unknown>> & {
+    readonly from?: string | undefined;
+    readonly to?: string | undefined;
+  },
+  now: number,
+): TimeRange => {
+  const extra = ["device", "kind", "file"].filter((name) => options[name] !== undefined);
+  if (extra.length > 0 || options["json"] === true || positionals.length > 0) {
+    throw new Problem(`--rows takes only --from and --to.\n${USAGE}`, 2);
+  }
+  return parseRange(options.from ?? "1h", options.to, now);
+};
+
 type Asked = {
+  /** The time range to print every row of, in place of events. */
+  readonly rows?: undefined;
   /** Which events: those around a problem marker, or those a selection takes. */
   readonly of: MarkerCode | Selection;
   /** The path of the diagnostic file to look in; undefined for the server's log. */
@@ -134,7 +155,11 @@ const parseCode = (
   return code;
 };
 
-const parseCommand = (args: readonly string[], deps: DiagnosticsDeps, now: number): Asked => {
+const parseCommand = (
+  args: readonly string[],
+  deps: DiagnosticsDeps,
+  now: number,
+): Asked | { readonly rows: TimeRange } => {
   let values;
   let positionals;
   try {
@@ -148,12 +173,14 @@ const parseCommand = (args: readonly string[], deps: DiagnosticsDeps, now: numbe
         kind: { type: "string" },
         file: { type: "string" },
         json: { type: "boolean", default: false },
+        rows: { type: "boolean", default: false },
         app: { type: "string", default: deps.app },
       },
     }));
   } catch (error) {
     throw new Problem(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`, 2);
   }
+  if (values.rows) return { rows: parseRows(positionals, values, now) };
   return {
     of: parseCode(positionals, values) ?? {
       range:
@@ -236,7 +263,15 @@ const lookFor = async (selection: Selection, source: EventSource): Promise<Looke
 
 const look = async (args: readonly string[], deps: DiagnosticsDeps): Promise<void> => {
   const now = deps.now();
-  const { of, file, json, app } = parseCommand(args, deps, now);
+  const asked = parseCommand(args, deps, now);
+  if (asked.rows !== undefined) {
+    const settings = workersLogsSettings(deps.env);
+    const { rows, notices } = await workersLogsRows(settings, deps.fetch, asked.rows);
+    for (const notice of notices) deps.stderr(`${notice}\n`);
+    for (const row of rows) deps.stdout(`${JSON.stringify(row)}\n`);
+    return;
+  }
+  const { of, file, json, app } = asked;
   const source =
     file === undefined
       ? workersLogs(workersLogsSettings(deps.env), deps.fetch, now)

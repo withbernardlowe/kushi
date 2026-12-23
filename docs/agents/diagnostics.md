@@ -24,6 +24,7 @@ pnpm diagnostics --from 3h --to 1h                 # 三小時前到一小時前
 pnpm diagnostics --from 2026-12-20T21:00+08:00     # 從那時到現在
 pnpm diagnostics --from 1d --device 3f2a91c0       # 一台裝置，和伺服器替它做的事
 pnpm diagnostics --from 1d --kind files            # 有要求 files 的操作
+pnpm diagnostics --rows --from 10m                 # 原始的每一列 log，見下面「原始的 log」
 pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡，標記的前後
 ```
 
@@ -36,7 +37,20 @@ pnpm diagnostics --file kushi-diagnostics-K7M-3QX.jsonl K7M-3QX   # 診斷檔裡
 - 什麼都沒找到時，它會說這段時間裡有哪些種類和裝置。
 - `--json`：一行一筆，給出 log 裡原本的事件，欄位最完整，ID 也不縮短。要統計或篩選就用它接 `jq`。
 
+- `--rows`：印出原始的每一列，只能和 `--from`、`--to` 一起用，見下面。
+
 結束代碼：`0` 查完了（沒找到也是），`1` 查不了，`2` 參數不對。「結果不完整」這類提醒印在 stderr。
+
+### 原始的 log
+
+`--json` 只給出事件本身。`--rows` 給出 Workers Logs 的每一列，一行一筆 JSON，包括 Cloudflare 自己加的欄位（`$metadata`、`$workers`）和不是診斷紀錄的 log。時間是寫進 log 的時間，不是事件發生的時間。token 和其他輸出一樣不會印出來。
+
+**事件裡沒有網址，但原始的一列不一定**：Cloudflare 的文件列出 `$metadata.url`、`$metadata.trigger` 和 `$workers.event`，沒有說關掉 invocation log 之後它們會不會消失，還沒在正式的部署上確認過（#391）。網址裡可能有筆記路徑和搜尋字詞，所以平常不要用 `--rows`，也不要把它的輸出貼進對話、issue 或 PR。只想知道有沒有網址時，列出含網址或 API 路徑的欄位名稱就好，不印值：
+
+```bash
+pnpm --silent diagnostics --rows --from 10m |
+  jq -r 'paths(strings | test("https?://|/api/|^[A-Z]+ /")) | map(tostring) | join(".")' | sort | uniq -c
+```
 
 ## 怎麼讀
 
