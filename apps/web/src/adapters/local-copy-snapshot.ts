@@ -39,16 +39,6 @@ export const snapshotOf = async (local: LocalFolder): Promise<FolderSnapshot | u
   );
 };
 
-export const sameSnapshot = (
-  one: FolderSnapshot | undefined,
-  other: FolderSnapshot | undefined,
-): boolean =>
-  one === other ||
-  (one !== undefined &&
-    other !== undefined &&
-    one.size === other.size &&
-    [...one].every(([path, held]) => other.get(path) === held));
-
 /** What the sync state says is in the folder: the files and folders both sides hold. */
 const snapshotOfBase = (base: MirrorBase): FolderSnapshot =>
   new Map([
@@ -61,6 +51,17 @@ const differing = (one: FolderSnapshot, other: FolderSnapshot): string[] =>
   [...new Set([...one.keys(), ...other.keys()])].filter(
     (path) => one.get(path) !== other.get(path),
   );
+
+/** Whether `one` and `other` hold the same, but for what is at the paths in `except`. */
+export const sameSnapshot = (
+  one: FolderSnapshot | undefined,
+  other: FolderSnapshot | undefined,
+  except: ReadonlySet<string>,
+): boolean =>
+  one === other ||
+  (one !== undefined &&
+    other !== undefined &&
+    differing(one, other).every((path) => except.has(path)));
 
 /** The files and folders synced otherwise in `after` than in `before`. */
 export const syncedBetween = (before: MirrorBase, after: MirrorBase): string[] =>

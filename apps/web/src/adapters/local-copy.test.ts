@@ -852,6 +852,38 @@ describe("looking at the folder for changes made outside Kushi", () => {
     other.close();
   });
 
+  test("coming back with a save about to be sent does not sync in full for it, yet finds an outside change", async () => {
+    stopTheClock();
+    const folder = await newFolder();
+    const memory = createMemoryServerVault({ files: { "a.md": "甲", "b.md": "乙" } });
+    let lists = 0;
+    const server: ServerVault = {
+      ...memory,
+      list: async () => {
+        lists += 1;
+        return memory.list();
+      },
+    };
+    const tab = await openTab(folder, server, { syncDelay: 500 });
+    lists = 0;
+
+    await save(tab.vault, "a.md", "甲改");
+    tab.comeBack();
+    await locksSettled(folder);
+    expect(tab.seen.lists).toBe(1);
+    expect(lists).toBe(0);
+    await pass(folder, 500);
+    expect(await filesOn(memory)).toEqual({ "a.md": "甲改", "b.md": "乙" });
+    expect(lists).toBe(0);
+
+    await save(tab.vault, "a.md", "又改");
+    await writeFile(folder, "b.md", "在 Obsidian 改的");
+    tab.comeBack();
+    await locksSettled(folder);
+    expect(await filesOn(memory)).toEqual({ "a.md": "又改", "b.md": "在 Obsidian 改的" });
+    tab.close();
+  });
+
   test("where the rules have .trash/ synced, what another program changes in it is still found", async () => {
     const folder = await newFolder();
     const server = createMemoryServerVault({

@@ -812,11 +812,13 @@ export const localCopyAdapter = (
     looking = undefined;
     if (giveUp.signal.aborted) return;
     if (!settle) lookOwed = false;
-    if (seen === undefined || sameSnapshot(seen, lastLocal)) {
+    // What Kushi changed and is about to send is no change made outside.
+    const sending = new Set(changedTimer === undefined ? [] : [...dirty.keys()].map(nfc));
+    if (seen === undefined || sameSnapshot(seen, lastLocal, sending)) {
       settling = undefined;
       return;
     }
-    if (settle && !sameSnapshot(seen, settling)) {
+    if (settle && !sameSnapshot(seen, settling, sending)) {
       settling = seen;
       return;
     }
