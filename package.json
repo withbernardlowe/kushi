@@ -13,6 +13,7 @@
     "test:perf": "vitest run --project perf",
     "check": "node scripts/check.ts",
     "check:fast": "node scripts/check.ts --fast",
+    "diagnostics": "node scripts/diagnostics/cli.ts",
     "flaky:observe": "node scripts/flaky/observe.ts",
     "perf:compare": "node scripts/perf/compare.ts"
   },

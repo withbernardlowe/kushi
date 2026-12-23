@@ -41,6 +41,7 @@ After each Edit/Write, a PostToolUse hook formats the file with oxfmt and lints 
 - Adding or changing a keyboard shortcut → `docs/keyboard-shortcuts.md`
 - Touching the editor's input handling, or fixing a Chinese IME bug → `docs/agents/editor-input.md`
 - Changing the sync protocol (ServerVault ops, events) → `docs/agents/sync-protocol.md`
+- The user reports a problem in the deployed app (failed or slow sync, a broken screen) or pastes a problem number, or you add a diagnostic event → `docs/agents/diagnostics.md` (`pnpm diagnostics` looks it up)
 - Running the `implement-spec` skill → `docs/agents/implement-spec.md`
 - Before writing HTML, CSS, or using browser APIs → consult the `modern-web-guidance` skill
 

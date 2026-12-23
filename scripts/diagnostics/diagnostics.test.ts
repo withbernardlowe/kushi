@@ -1,0 +1,461 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+import { isRecord } from "../../packages/core/src/lib/record/index.ts";
+import { type DiagnosticsFetch, runDiagnostics } from "./diagnostics.ts";
+
+const NOW = Date.parse("2026-12-20T12:00:00Z");
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const TOKEN = "made-up-token-value";
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+const ENV = { KUSHI_LOGS_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
+const COMMIT = "4b23d6c0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6";
+const APP = "https://kushi.test";
+
+type Fields = Readonly<Record<string, unknown>>;
+
+const record = (value: unknown): Fields => (isRecord(value) ? value : {});
+const parsed = (json: string): Fields => {
+  const value: unknown = JSON.parse(json);
+  return record(value);
+};
+
+const serverEvent = (id: string, at: number, fields: Fields = {}): Fields => ({
+  _tag: "ServerRequest",
+  id,
+  at,
+  source: "server",
+  environment: "production",
+  route: "list",
+  status: 200,
+  durationMs: 12,
+  ...fields,
+});
+
+const appEvent = (id: string, at: number, fields: Fields = {}): Fields => ({
+  _tag: "MadeUpSync",
+  id,
+  at,
+  source: "app",
+  environment: "production",
+  device: "device-one",
+  sentAt: at,
+  receivedAt: at,
+  ...fields,
+});
+
+type Row = Readonly<Record<string, unknown>> & { readonly timestamp: number };
+
+/** One row of the API's answer, holding `source` as logged at `timestamp`. */
+const row = (source: unknown, timestamp: number, id: string): Row => ({
+  $metadata: { id, level: "log" },
+  dataset: "cloudflare-workers",
+  source,
+  timestamp,
+});
+
+const rows = (events: readonly Fields[]): Row[] =>
+  events.map((event, index) =>
+    row(event, Number(event["receivedAt"] ?? event["at"]), `row-${index}`),
+  );
+
+/** Workers Logs holding `logged`, newest first, as many at a time as asked for. */
+const workersLogs = (logged: readonly Row[]) => {
+  const requests: { url: string; authorization: string | undefined; body: Fields }[] = [];
+  const answer = (body: Fields): Response => {
+    const { from, to } = record(body["timeframe"]);
+    const matching = logged
+      .filter(({ timestamp }) => timestamp >= Number(from) && timestamp <= Number(to))
+      .toSorted((a, b) => b.timestamp - a.timestamp);
+    const after = matching.findIndex((each) => record(each["$metadata"])["id"] === body["offset"]);
+    const events = matching.slice(after + 1, after + 1 + Number(body["limit"]));
+    return Response.json({
+      success: true,
+      errors: [],
+      result: { events: { count: matching.length, events } },
+    });
+  };
+  const fetch: DiagnosticsFetch = async (url, init) => {
+    const body = parsed(init?.body ?? "{}");
+    requests.push({ url, authorization: init?.headers?.["Authorization"], body });
+    return answer(body);
+  };
+  return { fetch, requests };
+};
+
+const run = async (
+  args: readonly string[],
+  fetch: DiagnosticsFetch,
+  env: Readonly<Record<string, string | undefined>> = ENV,
+) => {
+  let stdout = "";
+  let stderr = "";
+  const code = await runDiagnostics(args, {
+    env,
+    fetch,
+    now: () => NOW,
+    app: APP,
+    stdout: (text) => (stdout += text),
+    stderr: (text) => (stderr += text),
+  });
+  return { code, stdout, stderr };
+};
+
+const runOn = (args: readonly string[], events: readonly Fields[]) =>
+  run(args, workersLogs(rows(events)).fetch);
+
+/** The IDs of the events `--json` printed, in order. */
+const idsOf = (stdout: string): string[] =>
+  stdout
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => String(parsed(line)["id"]));
+
+const noFetch: DiagnosticsFetch = () => Promise.reject(new Error("nothing should be fetched"));
+
+describe("asking Workers Logs", () => {
+  test("asks for the log lines of the last hour, with the token, saving nothing", async () => {
+    const logs = workersLogs([]);
+    await run([], logs.fetch);
+    expect(logs.requests).toHaveLength(1);
+    expect(logs.requests[0]).toMatchObject({
+      url: `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/observability/telemetry/query`,
+      authorization: `Bearer ${TOKEN}`,
+      body: { view: "events", dry: true, limit: 2000, timeframe: { to: NOW } },
+    });
+  });
+
+  test("reads an event whether the log line came as an object, as JSON, or inside a message", async () => {
+    const logs = workersLogs([
+      row(serverEvent("object", NOW - 3000), NOW - 3000, "a"),
+      row(JSON.stringify(serverEvent("text", NOW - 2000)), NOW - 2000, "b"),
+      row({ message: JSON.stringify(serverEvent("message", NOW - 1000)) }, NOW - 1000, "c"),
+      row({ message: [JSON.stringify(serverEvent("list", NOW - 500))] }, NOW - 500, "d"),
+      {
+        ...row("", NOW - 400, "e"),
+        $metadata: { id: "e", message: JSON.stringify(serverEvent("metadata", NOW - 400)) },
+      },
+      row("a line that is no event", NOW - 300, "f"),
+    ]);
+    const { code, stdout } = await run(["--json"], logs.fetch);
+    expect(code).toBe(0);
+    expect(idsOf(stdout)).toEqual(["object", "text", "message", "list", "metadata"]);
+  });
+
+  test("goes on to the next page until it has everything", async () => {
+    const events = Array.from({ length: 4500 }, (_, index) =>
+      serverEvent(`event-${index}`, NOW - 5000 + index),
+    );
+    const logs = workersLogs(rows(events));
+    const { stdout, stderr } = await run(["--json"], logs.fetch);
+    expect(idsOf(stdout)).toEqual(events.map((event) => event["id"]));
+    expect(logs.requests.map(({ body }) => body["offset"])).toEqual([
+      undefined,
+      "row-2500",
+      "row-500",
+    ]);
+    expect(stderr).toBe("");
+  });
+
+  test("says when it could not get everything", async () => {
+    const page = rows(
+      Array.from({ length: 2000 }, (_, index) => serverEvent(`e-${index}`, NOW - 5000 + index)),
+    );
+    const { code, stderr } = await run(["--json"], async () =>
+      Response.json({ success: true, result: { events: { count: 9000, events: page } } }),
+    );
+    expect(code).toBe(0);
+    expect(stderr).toContain("incomplete");
+  });
+
+  test("says when a log line of an event was cut off", async () => {
+    const logs = workersLogs([row('{"_tag":"ServerRequest","id":"cu', NOW - 1000, "a")]);
+    const { stderr } = await run([], logs.fetch);
+    expect(stderr).toContain("1 log line");
+  });
+});
+
+describe("choosing events", () => {
+  const events = [
+    serverEvent("old", NOW - 5 * HOUR),
+    serverEvent("middle", NOW - 3 * HOUR),
+    serverEvent("recent", NOW - 10 * MINUTE),
+  ];
+
+  test("by a time range, told as how long ago or as a time with its zone", async () => {
+    expect(idsOf((await runOn(["--json", "--from", "4h"], events)).stdout)).toEqual([
+      "middle",
+      "recent",
+    ]);
+    const { stdout } = await runOn(
+      ["--json", "--from", "2026-12-20T14:30:00+08:00", "--to", "2h"],
+      events,
+    );
+    expect(idsOf(stdout)).toEqual(["old", "middle"]);
+  });
+
+  test("finds what happened in the range and was only sent later", async () => {
+    const late = appEvent("late", NOW - 5 * HOUR, {
+      sentAt: NOW - 10 * MINUTE,
+      receivedAt: NOW - 10 * MINUTE,
+    });
+    const { stdout } = await runOn(["--json", "--from", "6h", "--to", "4h"], [late, ...events]);
+    expect(new Set(idsOf(stdout))).toEqual(new Set(["late", "old"]));
+  });
+
+  test("by device: its own events, and the server's of the same operations", async () => {
+    const { stdout } = await runOn(
+      ["--json", "--device", "device-one"],
+      [
+        appEvent("mine", NOW - 1000, { operation: "op-1" }),
+        serverEvent("for-mine", NOW - 1500, { operation: "op-1" }),
+        appEvent("other", NOW - 1000, { operation: "op-2", device: "device-two" }),
+        serverEvent("for-other", NOW - 1500, { operation: "op-2" }),
+        serverEvent("nobody", NOW - 1200),
+      ],
+    );
+    expect(idsOf(stdout)).toEqual(["for-mine", "mine"]);
+  });
+
+  test("by kind of event, or by what a request asked for, with the rest of the operation", async () => {
+    const logged = [
+      appEvent("sync", NOW - 1000, { operation: "op-1" }),
+      serverEvent("request", NOW - 1500, { operation: "op-1", route: "files" }),
+      serverEvent("alone", NOW - 1200),
+    ];
+    const bySync = await runOn(["--json", "--kind", "MadeUpSync"], logged);
+    expect(idsOf(bySync.stdout)).toEqual(["request", "sync"]);
+    const byRoute = await runOn(["--json", "--kind", "files"], logged);
+    expect(idsOf(byRoute.stdout)).toEqual(["request", "sync"]);
+  });
+
+  test("names the kinds and devices there are when nothing matches", async () => {
+    const { code, stdout } = await runOn(
+      ["--kind", "Typo"],
+      [appEvent("one", NOW - 1000), serverEvent("two", NOW - 1000)],
+    );
+    expect(code).toBe(0);
+    expect(stdout).toContain("No events");
+    expect(stdout).toContain("MadeUpSync, ServerRequest");
+    expect(stdout).toContain("device-one");
+  });
+
+  test.each([
+    [["--from", "yesterday"], "--from"],
+    [["--from", "2026-12-20T10:00:00"], "zone"],
+    [["--from", "1h", "--to", "2h"], "before"],
+    [["--from", "8d"], "7 days"],
+    [["--colour"], "Usage"],
+    [["something"], "Usage"],
+  ])("refuses %j before asking anything", async (args, message) => {
+    const { code, stderr } = await run(args, noFetch);
+    expect(code).toBe(2);
+    expect(stderr).toContain(message);
+  });
+});
+
+describe("putting events in order", () => {
+  test("by time, those of one operation or one request together, each once", async () => {
+    const { stdout } = await runOn(
+      ["--json"],
+      [
+        appEvent("sync", NOW - 1000, { operation: "op-1" }),
+        serverEvent("between", NOW - 3000, { operation: "op-2" }),
+        serverEvent("first", NOW - 4000, { operation: "op-1" }),
+        serverEvent("answered", NOW - 2500, { operation: "op-3", request: "request-1" }),
+        appEvent("asked", NOW - 2400, { request: "request-1" }),
+        appEvent("sync", NOW - 1000, { operation: "op-1" }),
+      ],
+    );
+    expect(idsOf(stdout)).toEqual(["first", "sync", "between", "answered", "asked"]);
+  });
+
+  test("corrects a device whose clock is wrong", async () => {
+    const slow = { sentAt: NOW - 2 * HOUR, receivedAt: NOW };
+    const { stdout } = await runOn(
+      [],
+      [
+        serverEvent("server", NOW - 5000, { operation: "op-1" }),
+        appEvent("app", NOW - 2 * HOUR - 4000, { ...slow, operation: "op-1" }),
+      ],
+    );
+    expect(stdout).toMatch(/11:59:55\.000Z.*ServerRequest[^]*11:59:56\.000Z.*MadeUpSync/);
+  });
+
+  test("keeps a device's own order when one batch took longer to arrive than the next", async () => {
+    const { stdout } = await runOn(
+      ["--json"],
+      [
+        appEvent("first", NOW - 9000, { sentAt: NOW - 8000, receivedAt: NOW - 6000 }),
+        appEvent("second", NOW - 8500, { sentAt: NOW - 5000, receivedAt: NOW - 4900 }),
+      ],
+    );
+    expect(idsOf(stdout)).toEqual(["first", "second"]);
+  });
+});
+
+describe("what it prints", () => {
+  test("a line for each event, and a heading over an operation of several", async () => {
+    const { stdout } = await runOn(
+      [],
+      [
+        serverEvent("request", NOW - 2000, {
+          operation: "op-1",
+          steps: { authorize: 2, answer: 10 },
+          path: { token: "f-7k3m9qx2ab", extension: "md", size: 120 },
+        }),
+        appEvent("sync", NOW - 1000, { operation: "op-1", durationMs: 1500, note: "two words\n" }),
+      ],
+    );
+    expect(stdout).toContain("op-1");
+    expect(stdout).toContain(
+      "2026-12-20T11:59:58.000Z  server  ServerRequest  12 ms  route=list status=200 steps=authorize:2,answer:10 path=f-7k3m9qx2ab(md, 120 B)",
+    );
+    expect(stdout).toContain(
+      '2026-12-20T11:59:59.000Z  app device-one  MadeUpSync  1500 ms  note="two words\\n"',
+    );
+  });
+
+  test("--json gives the events as they were logged, unknown fields too", async () => {
+    const event = appEvent("one", NOW - 1000, { sentAt: NOW, receivedAt: NOW - 1, novel: [1] });
+    const { stdout } = await runOn(["--json"], [event]);
+    expect(JSON.parse(stdout)).toEqual(event);
+  });
+});
+
+describe("settings and refusals", () => {
+  test("names each variable that is missing, and the document; never falls back on another token", async () => {
+    const { code, stderr } = await run([], noFetch, {
+      CLOUDFLARE_API_TOKEN: "made-up-deploy-token",
+    });
+    expect(code).toBe(1);
+    expect(stderr).toContain("KUSHI_LOGS_TOKEN");
+    expect(stderr).toContain("CLOUDFLARE_ACCOUNT_ID");
+    expect(stderr).toContain("docs/agents/diagnostics.md");
+    expect(stderr).not.toContain("made-up-deploy-token");
+  });
+
+  test("refuses values that cannot be right, without showing them", async () => {
+    const swapped = { KUSHI_LOGS_TOKEN: `${TOKEN}\n x`, CLOUDFLARE_ACCOUNT_ID: TOKEN };
+    const { code, stderr } = await run([], noFetch, swapped);
+    expect(code).toBe(1);
+    expect(stderr).toContain("KUSHI_LOGS_TOKEN");
+    expect(stderr).toContain("CLOUDFLARE_ACCOUNT_ID");
+    expect(stderr).not.toContain(TOKEN);
+  });
+
+  test.each([
+    [403, 10000],
+    [401, 9109],
+    [400, 10000],
+  ])("explains the permission it needs on %i with code %i", async (status, errorCode) => {
+    const { code, stderr } = await run([], async () =>
+      Response.json(
+        { success: false, errors: [{ code: errorCode, message: `no: ${TOKEN}` }] },
+        { status },
+      ),
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain("Workers Observability Read");
+    expect(stderr).toContain("docs/agents/diagnostics.md");
+    expect(stderr).not.toContain(TOKEN);
+  });
+
+  test("says how long to wait when it asked too often", async () => {
+    const { code, stderr } = await run(
+      [],
+      async () => new Response("{}", { status: 429, headers: { "Retry-After": "42" } }),
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain("42");
+  });
+
+  test("never prints the token, whatever comes back", async () => {
+    const outputs = [
+      await run([], () => Promise.reject(new TypeError(`bad header Bearer ${TOKEN}`))),
+      await run([], async () => new Response(`<html>${TOKEN}`, { status: 502 })),
+      await run([], async () =>
+        Response.json({ success: false, errors: [{ message: TOKEN }] }, { status: 400 }),
+      ),
+      await runOn(["--json"], [serverEvent("a", NOW - 1, { echoed: TOKEN })]),
+      await runOn([], [serverEvent("a", NOW - 1, { echoed: TOKEN })]),
+    ];
+    expect(outputs.map(({ code }) => code)).toEqual([1, 1, 1, 0, 0]);
+    for (const { stdout, stderr } of outputs) expect(stdout + stderr).not.toContain(TOKEN);
+  });
+});
+
+describe("stacks", () => {
+  // Column 9 (from 1) of line 1 is line 3, column 5 of the source.
+  const map = {
+    version: 3,
+    sources: ["../../src/app/made-up.ts"],
+    names: [],
+    mappings: "QAEI",
+  };
+  const thrown = (commit: string) =>
+    appEvent("thrown", NOW - 1000, {
+      commit,
+      stack: [
+        { source: "index-B1x2.js", line: 1, column: 9 },
+        { source: "index-B1x2.js", line: 7, column: 1 },
+        { source: "gone-C3y4.js", line: 1, column: 9 },
+      ],
+    });
+
+  /** The app at `origin` as deployed from COMMIT: a file it does not have gives index.html. */
+  const withApp = (origin: string, logged: readonly Fields[]): DiagnosticsFetch => {
+    const logs = workersLogs(rows(logged));
+    return async (url, init) => {
+      if (url.startsWith("https://api.cloudflare.com/")) return logs.fetch(url, init);
+      expect(init?.headers?.["Authorization"]).toBeUndefined();
+      if (url === `${origin}/version.json`) return Response.json({ commit: COMMIT });
+      if (url === `${origin}/assets/index-B1x2.js.map`) return Response.json(map);
+      return new Response("<!doctype html>");
+    };
+  };
+
+  test("are told as places in the source when that version is deployed", async () => {
+    const { stdout } = await run([], withApp(APP, [thrown(COMMIT.slice(0, 7))]));
+    expect(stdout).toContain("at apps/web/src/app/made-up.ts:3:5 (index-B1x2.js:1:9)");
+    expect(stdout).toContain("at index-B1x2.js:7:1");
+    expect(stdout).toContain("at gone-C3y4.js:1:9");
+  });
+
+  test("of another version stay as they are, with its commit and how to build it", async () => {
+    const other = "aaaaaaa1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7";
+    const { stdout } = await run([], withApp(APP, [thrown(other)]));
+    expect(stdout).toContain("at index-B1x2.js:1:9");
+    expect(stdout).not.toContain("made-up.ts");
+    expect(stdout).toContain(`git worktree add ../kushi-aaaaaaa ${other}`);
+    expect(stdout).toContain("--app http://localhost:4173");
+  });
+
+  test("are read from the app --app names", async () => {
+    const local = "http://localhost:4173";
+    const { stdout } = await run(["--app", `${local}/`], withApp(local, [thrown(COMMIT)]));
+    expect(stdout).toContain("apps/web/src/app/made-up.ts:3:5");
+  });
+
+  test("stay as they are when the app cannot be reached", async () => {
+    const logs = workersLogs(rows([thrown(COMMIT)]));
+    const { code, stdout } = await run([], (url, init) =>
+      url.startsWith(APP) ? Promise.reject(new TypeError("offline")) : logs.fetch(url, init),
+    );
+    expect(code).toBe(0);
+    expect(stdout).toContain("at index-B1x2.js:1:9");
+    expect(stdout).toContain(APP);
+  });
+});
+
+test("runs in plain Node, without a build", () => {
+  // Node cannot load every file of the packages: it only strips types.
+  const cli = fileURLToPath(new URL("cli.ts", import.meta.url));
+  const { status, stderr } = spawnSync(process.execPath, [cli], {
+    encoding: "utf8",
+    env: { ...process.env, KUSHI_LOGS_TOKEN: "", CLOUDFLARE_ACCOUNT_ID: "" },
+  });
+  expect(stderr).toContain("KUSHI_LOGS_TOKEN is not set");
+  expect(status).toBe(1);
+});
