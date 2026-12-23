@@ -347,6 +347,7 @@ describe("the command does the same whatever becomes of what it records", () => 
     const broken = async () => panic("broken");
     w.keepIn(() => ({
       events: { add: broken, read: broken, remove: broken },
+      inVault: broken,
       exclusively: broken,
       device: broken,
       readKey: broken,

@@ -198,7 +198,9 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
       const kept = await store.readKey({ server, vault });
       if (kept !== undefined) return kept;
       const key = await client.pathKey(server, vault);
-      if (key !== undefined && key !== "unsupported") await store.writeKey({ server, vault }, key);
+      if (key !== undefined && key !== "forbidden" && key !== "unsupported") {
+        await store.writeKey({ server, vault }, key);
+      }
       return key;
     },
   });

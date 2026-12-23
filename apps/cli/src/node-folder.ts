@@ -98,6 +98,8 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
   };
 
   let lastListing: FolderListing | undefined;
+  /** The steps every listing has made so far: files and folders found, looked at and read. */
+  let listingProgress = 0;
 
   const list = async (): AsyncResult<readonly LocalEntry[], LocalFolderFailed> => {
     onDisk.clear();
@@ -119,6 +121,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
       spelled: string,
     ): AsyncResult<ContentHash | undefined, LocalFolderFailed> => {
       const stats = await fromPromise(stat(absolutePath), failed(spelled));
+      listingProgress += 1;
       if (stats._tag === "Err") {
         return codeOf(stats.error.cause) === "ENOENT" ? ok(undefined) : stats;
       }
@@ -127,6 +130,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
       let hash = cachedHash(cache, path, size, modified);
       if (hash === undefined) {
         const content = await fromPromise(readFile(absolutePath), failed(spelled));
+        listingProgress += 1;
         if (content._tag === "Err") {
           return codeOf(content.error.cause) === "ENOENT" ? ok(undefined) : content;
         }
@@ -141,6 +145,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
       const listed = await fromPromise(readdir(dir, { withFileTypes: true }), failed(relative));
       if (listed._tag === "Err") return listed;
       for (const dirent of listed.value) {
+        listingProgress += 1;
         const spelled = relative === "" ? dirent.name : `${relative}/${dirent.name}`;
         if (spelled === LOCAL_STATE_FOLDER) continue;
         const parsed = parseNotePath(spelled.normalize("NFC"));
@@ -210,6 +215,7 @@ export const createNodeLocalFolder = (root: string, options: NodeFolderOptions):
     caseSensitive: options.caseSensitive,
     list,
     lastListing: () => lastListing,
+    listingProgress: () => listingProgress,
     read: async (path) => {
       const read = await fromPromise(readFile(absolute(path)), (cause) => cause);
       if (read._tag === "Ok") return ok(new Uint8Array(read.value));

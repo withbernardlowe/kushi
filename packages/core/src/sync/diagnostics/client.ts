@@ -72,6 +72,7 @@ export const createDiagnosticsClient = ({
       const { status } = response;
       if (status >= 200 && status < 300) return "taken";
       if (status === 404) return "unsupported";
+      if (status === 403) return "forbidden";
       if (status === 413) return "refused";
       if (status !== 400) return "failed";
       const refusal = await bodyOf(response);
@@ -83,6 +84,7 @@ export const createDiagnosticsClient = ({
       const response = await send(server, diagnosticsPaths.pathKey(vault), { method: "GET" });
       if (response === undefined) return undefined;
       if (response.status === 404) return "unsupported";
+      if (response.status === 403) return "forbidden";
       return response.status === 200 ? parsePathKeyBody(await bodyOf(response)) : undefined;
     },
   };

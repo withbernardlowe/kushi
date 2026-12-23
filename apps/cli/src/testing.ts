@@ -280,6 +280,7 @@ export const createMemoryDiagnosticStore = (now: () => number): DiagnosticStore 
   const device = diagnosticId("this-computer") ?? panic("an ID");
   return {
     events: createMemoryEventBuffer({ now }),
+    inVault: async () => false,
     exclusively: (run) => run(),
     device: async () => device,
     readKey: async (place) => keys.get(nameOf(place)),

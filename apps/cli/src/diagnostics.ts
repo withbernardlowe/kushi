@@ -45,10 +45,18 @@ export const noSyncDiagnostics: SyncDiagnostics = {
 
 /** The Diagnostic Log of one command. */
 export type CliDiagnostics = {
-  /** Starts recording the syncs of the folder bound to the vault at `place`. A command has one. */
+  /**
+   * Starts recording the syncs of the folder bound to the vault at `place`. A
+   * command has one. Nothing is recorded when the store is kept in a vault.
+   */
   readonly open: (place: Binding) => Promise<SyncDiagnostics>;
   /** Sends what waits, for a short while, before the command ends; what does not go stays. */
   readonly finish: () => Promise<void>;
+  /**
+   * Whether `finish` gave up on a request. A connection being made cannot be
+   * given up itself: it keeps the program going until it times out.
+   */
+  readonly gaveUp: () => boolean;
 };
 
 /** The most a command waits at its end for what it recorded to be sent. */
@@ -83,10 +91,10 @@ export const createCliDiagnostics = (options: CliDiagnosticsOptions): CliDiagnos
 
   /** Aborts once the command waits no longer. */
   const over = new AbortController();
-  const gaveUp = new Promise<never>((_, reject) => {
+  const ended = new Promise<never>((_, reject) => {
     over.signal.addEventListener("abort", () => reject(new Error("The command ends.")));
   });
-  gaveUp.catch(() => undefined);
+  ended.catch(() => undefined);
 
   let accessToken: () => string | undefined = () => undefined;
   /**
@@ -112,7 +120,7 @@ export const createCliDiagnostics = (options: CliDiagnosticsOptions): CliDiagnos
   const client = createDiagnosticsClient({
     // Whatever becomes of the request, it is not waited for once the command ends.
     fetch: (url, init) =>
-      Promise.race([options.fetch(url, { ...init, signal: over.signal }), gaveUp]),
+      Promise.race([options.fetch(url, { ...init, signal: over.signal }), ended]),
     accessToken: async () => (reached ? accessToken() : undefined),
     now,
   });
@@ -125,14 +133,18 @@ export const createCliDiagnostics = (options: CliDiagnosticsOptions): CliDiagnos
       const kept = await store.readKey({ server, vault });
       if (kept !== undefined) return kept;
       const key = await client.pathKey(server, vault);
-      if (key !== undefined && key !== "unsupported") await store.writeKey({ server, vault }, key);
+      if (key !== undefined && key !== "forbidden" && key !== "unsupported") {
+        await store.writeKey({ server, vault }, key);
+      }
       return key;
     },
   });
   let log: SyncLog | undefined;
+  let gaveUp = false;
 
   return {
     open: async (place) => {
+      if (await store.inVault().catch(() => true)) return noSyncDiagnostics;
       const device = await store.device().catch(newId);
       const recorder = createRecorder({
         clock: { now, elapsed },
@@ -166,10 +178,14 @@ export const createCliDiagnostics = (options: CliDiagnosticsOptions): CliDiagnos
       if (log === undefined) return;
       log.flush();
       const sent = new AbortController();
-      void options.sleep(FINISH_MS, sent.signal).then(() => over.abort());
+      void options.sleep(FINISH_MS, sent.signal).then(() => {
+        gaveUp = !sent.signal.aborted;
+        over.abort();
+      });
       await outbox.send();
       sent.abort();
       outbox.stop();
     },
+    gaveUp: () => gaveUp,
   };
 };

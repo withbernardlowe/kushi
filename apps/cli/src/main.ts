@@ -75,20 +75,22 @@ const commit = process.env["KUSHI_CLI_COMMIT"];
 const now = () => new Date();
 const fetch = globalThis.fetch.bind(globalThis);
 
+const diagnostics = createCliDiagnostics({
+  store: nodeDiagnosticStore(configDir(), { now: Date.now }),
+  fetch,
+  environment: commit === undefined ? "development" : "production",
+  commit,
+  now: Date.now,
+  elapsed: () => performance.now(),
+  newId: randomUUID,
+  after,
+  sleep,
+});
+
 process.exitCode = await runCli(process.argv.slice(2), {
   cwd: process.cwd(),
   store: nodeStore(configDir()),
-  diagnostics: createCliDiagnostics({
-    store: nodeDiagnosticStore(configDir(), { now: Date.now }),
-    fetch,
-    environment: commit === undefined ? "development" : "production",
-    commit,
-    now: Date.now,
-    elapsed: () => performance.now(),
-    newId: randomUUID,
-    after,
-    sleep,
-  }),
+  diagnostics,
   openFolder: openNodeFolder,
   stdout: (text) => process.stdout.write(`${text}\n`),
   stderr: (text) => process.stderr.write(`${text}\n`),
@@ -105,3 +107,11 @@ process.exitCode = await runCli(process.argv.slice(2), {
   sleep,
   signal: stop.signal,
 });
+
+// Nothing of the command itself is under way any more. What was said goes out
+// first: where writing to a pipe is not done at once, exiting would cut it off.
+if (diagnostics.gaveUp()) {
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  await new Promise((resolve) => process.stderr.write("", resolve));
+  process.exit();
+}
