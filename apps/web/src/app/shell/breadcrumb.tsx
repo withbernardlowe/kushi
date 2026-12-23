@@ -12,7 +12,7 @@ import {
   isInDotEntry,
   nameOf,
   type NotePath,
-  splitExtension,
+  withoutNoteExtension,
 } from "@kushi/core/core/vault/index.ts";
 import { ChevronDownIcon } from "../icons.tsx";
 import { spacedPath } from "../vault/spaced-path.ts";
@@ -108,6 +108,7 @@ const inPlaceOf = (folder: NotePath, from: NotePath, to: NotePath): NotePath | u
 /** The folders above the note at `path`, each a button unless in a dot folder, then its name. */
 const PathToNote = (props: {
   readonly path: NotePath;
+  readonly nameGone: boolean;
   readonly onBrowse: (folder: NotePath) => void;
 }) => {
   const { path } = props;
@@ -138,10 +139,16 @@ const PathToNote = (props: {
     // Tabbing to a folder cut off scrolls it into view; now the path starts at its start again.
     currentTarget.scrollLeft = 0;
   };
-  const [stem, extension] = splitExtension(nameOf(path));
   return (
     // The role is said again for Safari, which drops it from a list drawn without bullets.
-    <ol ref={list} role="list" className="breadcrumb-path" title={path} onBlur={onBlur}>
+    <ol
+      ref={list}
+      role="list"
+      className="breadcrumb-path"
+      data-name={props.nameGone ? "drawn" : "said"}
+      title={path}
+      onBlur={onBlur}
+    >
       {foldersAbove(path).map((folder) => (
         <li
           key={folder}
@@ -161,8 +168,7 @@ const PathToNote = (props: {
         </li>
       ))}
       <li aria-current="page">
-        <span className="breadcrumb-name">{stem}</span>
-        <span className="breadcrumb-extension">{extension}</span>
+        <span className="breadcrumb-name">{withoutNoteExtension(nameOf(path))}</span>
       </li>
     </ol>
   );
@@ -203,10 +209,13 @@ export const NotePlace = (props: { readonly onBrowse: (folder: NotePath) => void
 /**
  * Where the open note is (AppShell in docs/design-system.md): its folders,
  * each a button for a menu of what is in it (only text in a dot folder, which
- * is never listed), then its name, which is only text. Before a note is
+ * is never listed), then its name, which is only text, drawn only once the
+ * page no longer shows it, but always said to a screen reader. Before a note is
  * picked, or at a folder's address, the vault's name; on the activity log, 活動紀錄.
  */
 export const Breadcrumb = (props: {
+  /** The page does not show the note's name now (`PageScroll`). */
+  readonly nameGone: boolean;
   /** The rest of what is in a folder is wanted: shows it in the file tree. */
   readonly onBrowse: (folder: NotePath) => void;
 }) => {
@@ -217,7 +226,7 @@ export const Breadcrumb = (props: {
   if (path === undefined) return <p className="breadcrumb">{vault.name}</p>;
   return (
     <nav className="breadcrumb" aria-label="麵包屑">
-      <PathToNote path={path} onBrowse={props.onBrowse} />
+      <PathToNote path={path} nameGone={props.nameGone} onBrowse={props.onBrowse} />
     </nav>
   );
 };

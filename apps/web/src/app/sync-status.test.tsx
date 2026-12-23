@@ -203,9 +203,9 @@ describe("the sync status on the top bar", () => {
     clock.advance(1000);
     await expect.poll(statusText).toBe("離線 · 1 筆待送");
     // Typing immersed: the rest of the top bar has gone, the status has not.
-    const sidebarButton =
-      document.querySelector<HTMLElement>(".top-bar-button") ?? panic("no ☰ on screen");
-    await expect.poll(shownOpacity(sidebarButton)).toBe(0);
+    const noteMenu =
+      document.querySelector<HTMLElement>(".top-bar > .top-bar-button") ?? panic("no ⋯ on screen");
+    await expect.poll(shownOpacity(noteMenu)).toBe(0);
     expect(shownOpacity(status())()).toBe(1);
   });
 

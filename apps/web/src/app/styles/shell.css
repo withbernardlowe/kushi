@@ -1,7 +1,8 @@
 /* AppShell's top bar (docs/design-system.md). */
 
-/* ☰ and the breadcrumb on the left, ⋯ on the right, a line below. While
-   writing it fades out (immersion) and cannot be clicked. */
+/* Over the main area: the breadcrumb on the left, ⋯ on the right, a line
+   below once the page is scrolled. While writing it fades out (immersion)
+   and cannot be clicked. */
 .top-bar {
   grid-area: bar;
   position: sticky;
@@ -13,10 +14,26 @@
   box-sizing: border-box;
   block-size: var(--bar-height);
   padding: var(--safe-top) var(--space-2) 0;
-  border-block-end: 1px solid var(--line);
+  /* A folder's own space-1 makes the rest of space-5. */
+  padding-inline-start: calc(var(--space-5) - var(--space-1));
+  /* Always there, so nothing moves as it is drawn. */
+  border-block-end: 1px solid transparent;
   background: var(--paper);
   font: var(--ui-body);
   color: var(--ink-muted);
+
+  &[data-scrolled="true"] {
+    border-block-end-color: var(--line);
+  }
+
+  /* With the sidebar closed ☰ is over its start. */
+  .app-shell[data-sidebar="closed"]:not([data-page]) > & {
+    padding-inline-start: calc(2 * var(--space-2) + var(--control-height));
+  }
+}
+
+.top-bar,
+.sidebar-toggle {
   transition: opacity var(--duration-bar-in);
 
   /* Faded out it cannot be clicked. Not inert: the mouse over it must still
@@ -80,8 +97,23 @@
   }
 }
 
-/* The open note: folders in ink-meta, its name in ink-muted, the extension
-   in ink-faint. Too long, it is cut with an ellipsis. */
+/* ☰, over the start of the top row: the sidebar's while that is open, the
+   top bar's otherwise. In line with what is centred above the top bar's line. */
+.sidebar-toggle {
+  /* allow-px: the top bar's 1px line. */
+  --toggle-top: calc(var(--safe-top) + (var(--topbar-height) - 1px - var(--control-height)) / 2);
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: start;
+  position: sticky;
+  inset-block-start: var(--toggle-top);
+  z-index: 2;
+  margin-block-start: var(--toggle-top);
+  margin-inline-start: var(--space-2);
+}
+
+/* The open note: folders in ink-meta, its name in ink-muted. Too long, it is
+   cut with an ellipsis. */
 .breadcrumb {
   flex: 1;
   min-inline-size: 0;
@@ -96,12 +128,31 @@ p.breadcrumb,
 }
 
 .breadcrumb-path {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
 
   & > li {
     display: inline;
+  }
+
+  /* The page shows the name: only the folders are drawn, the name still said. */
+  &[data-name="said"] {
+    & > li[aria-current="page"] {
+      position: absolute;
+      /* At the start, or it would be more to scroll to after a long path. */
+      inset: 0 auto auto 0;
+      /* allow-px: the smallest box that is still read out. */
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    & > li:nth-last-child(2) > .breadcrumb-separator {
+      display: none;
+    }
   }
 }
 
@@ -136,8 +187,7 @@ p.breadcrumb,
   color: var(--ink-meta);
 }
 
-.breadcrumb-separator,
-.breadcrumb-extension {
+.breadcrumb-separator {
   color: var(--ink-faint);
 }
 

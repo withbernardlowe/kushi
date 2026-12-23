@@ -36,6 +36,7 @@ import { VaultContext } from "../vault/vault-context.ts";
 import { useFileAddress } from "./addresses.ts";
 import { Breadcrumb } from "./breadcrumb.tsx";
 import { useImmersion } from "./immersion.ts";
+import { usePageScroll } from "./page-scroll.ts";
 import { LocalCopyFolderDialog, type NonEmptyFolder } from "./local-copy-folder-dialog.tsx";
 import { type CommandActions, useCommandShortcuts } from "./commands.ts";
 import { MarkProblemDialog, MarkProblemInFileDialog } from "./mark-problem-dialog.tsx";
@@ -130,6 +131,7 @@ export const VaultShell = (props: {
   useListFocus(listPage, onListPage, note);
   const topBar = useRef<HTMLElement>(null);
   useTopBarLetsGo(topBar);
+  const { scrolled, nameGone } = usePageScroll(main, topBar);
   /** The folder the address names, which the phone layout has a page for. */
   const { address: atFolder, folder, trail, goUp, leaveDeleted } = useFolderPage(note);
   const onFolderPage = phone && atFolder !== undefined;
@@ -301,23 +303,33 @@ export const VaultShell = (props: {
           data-sidebar={sidebarOpen ? "open" : "closed"}
           data-page={phonePage?.kind}
         >
+          {/* ☰ belongs to the sidebar while that is open, and to the top bar otherwise. It is one
+              button outside both, so it keeps its place and the focus, and is the first Tab stop. */}
+          {!phone && (
+            <button
+              type="button"
+              className="top-bar-button sidebar-toggle"
+              aria-label="側欄"
+              aria-expanded={sidebarOpen}
+              data-immersed={immersed && !sidebarOpen}
+              onClick={toggleSidebar}
+              onFocus={reveal}
+            >
+              <SidebarIcon />
+            </button>
+          )}
           {/* ⋯ and the sync status keep their places in both layouts, and so their open menus' focus. */}
-          <header ref={topBar} className="top-bar" data-immersed={immersed} onFocus={reveal}>
+          <header
+            ref={topBar}
+            className="top-bar"
+            data-immersed={immersed}
+            data-scrolled={scrolled}
+            onFocus={reveal}
+          >
             {phonePage !== undefined ? (
               <PhoneTopBarStart page={phonePage} actions={actions} />
             ) : (
-              <>
-                <button
-                  type="button"
-                  className="top-bar-button"
-                  aria-label="側欄"
-                  aria-expanded={sidebarOpen}
-                  onClick={toggleSidebar}
-                >
-                  <SidebarIcon />
-                </button>
-                <Breadcrumb onBrowse={browse} />
-              </>
+              <Breadcrumb nameGone={nameGone} onBrowse={browse} />
             )}
             <SyncStatus
               vaultName={props.vault.name}
@@ -352,7 +364,9 @@ export const VaultShell = (props: {
               {phone && <h1 className="visually-hidden">筆記清單</h1>}
               {!phone && (
                 <div className="sidebar-head">
-                  <VaultMenu vaultName={props.vault.name} actions={actions} />
+                  <div className="sidebar-title">
+                    <VaultMenu vaultName={props.vault.name} actions={actions} />
+                  </div>
                   <SearchEntry onOpen={openSwitcher} />
                   {sidebarView === "folders" && (
                     <RecentlyModifiedEntry ref={switchView} onBack={() => showInSidebar("notes")} />

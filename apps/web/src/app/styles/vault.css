@@ -212,8 +212,9 @@
   }
 }
 
-/* AppShell: the top bar across the top, then the sidebar, a fixed column
-   rather than a layer over the text, and the main area. With the sidebar
+/* AppShell: the sidebar as high as the window, a fixed column rather than a
+   layer over the text; beside it the top bar and the main area. ☰ is over
+   the start of the first row, whichever is there. With the sidebar
    closed the main area takes the whole width, so the text column, centred
    in it, moves once. */
 .app-shell {
@@ -221,7 +222,7 @@
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   grid-template-rows: var(--bar-height) minmax(0, 1fr);
   grid-template-areas:
-    "bar bar"
+    "side bar"
     "side main";
   box-sizing: border-box;
   min-block-size: 100dvh;
@@ -244,10 +245,10 @@
 .sidebar {
   grid-area: side;
   position: sticky;
-  inset-block-start: var(--bar-height);
-  block-size: calc(100dvh - var(--bar-height));
+  inset-block-start: 0;
+  block-size: 100dvh;
   box-sizing: border-box;
-  padding-block-end: var(--safe-bottom);
+  padding-block: var(--safe-top) var(--safe-bottom);
   display: flex;
   flex-direction: column;
   border-inline-end: 1px solid var(--line);
@@ -261,7 +262,18 @@
 /* The vault menu and 搜尋 stay at the top while the tree below them scrolls. */
 .sidebar-head {
   flex: none;
-  padding: var(--space-3) var(--space-2) var(--space-1);
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+/* The first row: the vault's name, after ☰ and in line with the top bar. */
+.sidebar-title {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  block-size: var(--topbar-height);
+  padding-inline-start: calc(var(--control-height) + var(--space-1));
+  /* As the top bar has its line, so what is centred in both is in line. */
+  border-block-end: 1px solid transparent;
 }
 
 .sidebar-body {
