@@ -417,6 +417,21 @@ describe("crossing 720px", () => {
     await expect.element(row("筆記100號")).toBeVisible();
   });
 
+  test("on a folder page and back, ‹ still finds the list where it was", async () => {
+    await openVaultOf(MANY);
+    await scrollTo("筆記170號");
+    const { scrollTop } = listScroller();
+    await userEvent.click(page.getByRole("link", { name: "瀏覽目錄" }));
+    await expect.element(noteName("筆記庫")).toBeVisible();
+    await showOnComputer();
+    await expect.element(page.getByRole("tree")).toBeVisible();
+    await showOnPhone();
+    await expect.element(noteName("筆記庫")).toBeVisible();
+    await userEvent.click(back());
+    await expect.element(row("筆記170號")).toBeVisible();
+    expect(listScroller().scrollTop).toBe(scrollTop);
+  });
+
   test("the list page becomes the sidebar, and the main area asks to pick a note", async () => {
     await openVaultOf(FILES);
     await showOnComputer();

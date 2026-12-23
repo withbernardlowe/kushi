@@ -46,6 +46,7 @@ import {
   ImportRunContext,
   useConfirmLeavingWhileImporting,
 } from "../vault/import-progress.ts";
+import { createLeftListPlace } from "../vault/list-place.ts";
 import { MoveEntryDialog } from "../vault/move-dialog.tsx";
 import { useMoves } from "../vault/moves.ts";
 import { useNewNote } from "../vault/new-note.ts";
@@ -143,6 +144,8 @@ export const VaultShell = (props: {
   /** The phone layout's list page shows now. */
   const onListPage = phone && atRoot;
   const listPage = useRef<HTMLDivElement>(null);
+  /** Where the list page is while the computer's layout shows the file tree in its place. */
+  const [leftPlace] = useState(createLeftListPlace);
   useListFocus(listPage, onListPage, note);
   const topBar = useRef<HTMLElement>(null);
   useTopBarLetsGo(topBar);
@@ -450,7 +453,11 @@ export const VaultShell = (props: {
                   />
                 </div>
               ) : (
-                <NoteList filterFolder={filterFolder} onFilter={choose} />
+                <NoteList
+                  filterFolder={filterFolder}
+                  onFilter={choose}
+                  leftPlace={phone ? leftPlace : undefined}
+                />
               )}
               {phone ? (
                 <NewNoteButton onNewNote={newNote} />

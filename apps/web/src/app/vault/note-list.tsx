@@ -5,6 +5,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -29,6 +30,7 @@ import {
 import type { Clock } from "@kushi/core/core/saving/index.ts";
 import { DropLabel, useDropTarget } from "./drop-import.tsx";
 import { FilterChips } from "./filter-chips.tsx";
+import type { LeftListPlace } from "./list-place.ts";
 import { useNotePreview, useNotePreviews, useNoteThumbnail } from "./note-previews.ts";
 import { useSaving } from "./saving-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
@@ -220,13 +222,14 @@ const Notes = (props: {
   readonly status: string | undefined;
   /** What the notes scroll in. */
   readonly scroller: RefObject<Element | null>;
+  readonly leftPlace: LeftListPlace | undefined;
 }) => {
-  const { groups } = props;
-  const follow = useNearRows(props.scroller);
+  const { groups, filterFolder, scroller, leftPlace } = props;
+  const follow = useNearRows(scroller);
   const { _splat: raw } = useParams({ strict: false });
   const current = notePathOf(raw ?? "");
   const paths = groups.flatMap((group) => group.notes.map((note) => note.path));
-  const [count, setCount] = useState(BATCH);
+  const [count, setCount] = useState(() => leftPlace?.leftIn(filterFolder)?.count ?? BATCH);
   /** The row last focused: the Tab stop while it is listed. */
   const [active, setActive] = useState<NotePath | undefined>(undefined);
   const listed = paths.slice(0, count);
@@ -245,6 +248,21 @@ const Notes = (props: {
     ).find((element) => element.dataset["notePath"] === path);
     row?.focus();
   };
+
+  const putBack = useEffectEvent((element: Element) => {
+    const left = leftPlace?.leftIn(filterFolder);
+    if (left !== undefined) element.scrollTop = left.scrollTop;
+  });
+  const leave = useEffectEvent((element: Element) => {
+    leftPlace?.leave(filterFolder, { count, scrollTop: element.scrollTop });
+  });
+  useLayoutEffect(() => {
+    // Not `scroller`, whose ref is set only after the effects of what is in it.
+    const element = navRef.current?.parentElement;
+    if (element === null || element === undefined) return undefined;
+    putBack(element);
+    return () => leave(element);
+  }, []);
 
   // A row that moves to another group is drawn anew, and one of the next
   // batch is not drawn yet: the focus goes to it once it is.
@@ -341,6 +359,8 @@ export const NoteList = (props: {
   /** The filter folder (篩選目錄); undefined for the whole vault. */
   readonly filterFolder: NotePath | undefined;
   readonly onFilter: (folder: NotePath | undefined) => void;
+  /** Keeps where the list is as it is taken away, and has it start there when made again. */
+  readonly leftPlace?: LeftListPlace | undefined;
 }) => {
   const { filterFolder } = props;
   const listing = useVaultListing();
@@ -377,6 +397,7 @@ export const NoteList = (props: {
           filterFolder={filterFolder}
           status={statusOf()}
           scroller={scroller}
+          leftPlace={props.leftPlace}
         />
       </div>
     </>
