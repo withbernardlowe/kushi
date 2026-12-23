@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { indexedDbDiagnosticStore } from "../adapters/diagnostic-store.ts";
 import { createDiagnostics, type Diagnostics } from "../adapters/diagnostics.ts";
 import {
@@ -26,7 +27,7 @@ import {
   REQUEST_HEADER,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import type { HttpInit } from "@kushi/core/sync/http-server-vault.ts";
-import { renderApp, unmountApps } from "./testing.tsx";
+import { paletteRows, renderApp, unmountApps } from "./testing.tsx";
 
 const APP_ORIGIN = "https://app.kushi.test";
 const NAME = "獨特的檔名";
@@ -331,6 +332,21 @@ describe("paths and the vault's key", () => {
 
     server.setOffline(true);
     expect(await device.tab().diagnostics.pathKey(place)).toBe(FAKE_PATH_KEY);
+  });
+});
+
+describe("the quick switcher (快速切換) on a server's vault", () => {
+  test("finds a note by its path token, with the key this device keeps when offline", async () => {
+    const server = serverOf();
+    const { diagnostics } = await newDevice(server).signIn();
+    // Asks for the key, as it does by itself soon after a vault opens.
+    await diagnostics.send();
+    server.setOffline(true);
+
+    await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
+    await expect.element(page.getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard(pathToken(FAKE_PATH_KEY, "file", notePath(`${NAME}.md`)));
+    await expect.poll(paletteRows).toEqual([NAME]);
   });
 });
 
