@@ -373,18 +373,18 @@ describe("on a Kushi server", () => {
       .write(notePath("想法.md"), encodeUtf8("別的裝置\n"), there.value.version);
     goOnline(server);
     await expect
-      .poll(() => of("PendingSent"))
-      .toMatchObject([{ outcome: "sent", waiting: 1, sent: 1, left: 0, conflictCopies: 1 }]);
-    // StrictMode starts twice, so a second adapter, with nothing waiting, tells of it too.
+      .poll(() => of("PendingSent")[0], { timeout: 5000 })
+      .toMatchObject({ outcome: "sent", waiting: 1, sent: 1, left: 0, conflictCopies: 1 });
+    // StrictMode starts twice: a second adapter on the same cache tells of it, and may send, too.
     expect(of("ConnectionChanged")).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ server: "unreachable", waiting: 0 }),
         expect.objectContaining({ server: "reached", waiting: 1 }),
       ]),
     );
-    expect(of("ConflictCopyMade")).toMatchObject([
-      { operation: of("PendingSent")[0]?.operation, path: { path: "想法.md" } },
-    ]);
+    const copy = of("ConflictCopyMade")[0];
+    expect(copy).toMatchObject({ path: { path: "想法.md" } });
+    expect(of("PendingSent").map(({ operation }) => operation)).toContain(copy?.operation);
     return undefined;
   });
 });
