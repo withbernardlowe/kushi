@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
-import type { NotePath } from "@kushi/core/core/vault/index.ts";
+import { isWithin, type NotePath, parseNotePath } from "@kushi/core/core/vault/index.ts";
 import { inPhoneLayout } from "./phone-layout.ts";
 
 /**
@@ -53,6 +53,18 @@ export const useTopBarLetsGo = (bar: RefObject<HTMLElement | null>): void => {
   );
 };
 
+/**
+ * The row in `page` that led to `path`, in the note list or on a folder page:
+ * the note's or the folder's own, or that of the folder it is somewhere in.
+ */
+export const rowTo = (page: Element, path: NotePath): HTMLElement | undefined =>
+  Array.from(page.querySelectorAll<HTMLElement>("[data-note-path], [data-entry-path]")).find(
+    ({ dataset }) => {
+      const shown = parseNotePath(dataset["notePath"] ?? dataset["entryPath"] ?? "");
+      return shown._tag === "Ok" && isWithin(path, shown.value);
+    },
+  );
+
 /** Whether `element` is wholly in view in what it scrolls in. */
 const inView = (element: Element, scroller: Element): boolean => {
   const { top, bottom } = element.getBoundingClientRect();
@@ -79,9 +91,7 @@ export const useListFocus = (
   useLayoutEffect(() => {
     const element = page.current;
     if (!shown || element === null) return undefined;
-    const row = Array.from(element.querySelectorAll<HTMLElement>("[data-note-path]")).find(
-      ({ dataset }) => dataset["notePath"] === lastNote.current,
-    );
+    const row = lastNote.current === undefined ? undefined : rowTo(element, lastNote.current);
     const scroller = row?.closest(".sidebar-body");
     const rowShown = row !== undefined && scroller instanceof Element && inView(row, scroller);
     focusOnPage(rowShown ? row : element.querySelector("h1"));

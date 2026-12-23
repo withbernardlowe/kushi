@@ -22,7 +22,7 @@ import {
 } from "@kushi/core/core/vault/index.ts";
 import { ChevronRightIcon, FolderIcon, MoreIcon } from "../icons.tsx";
 import { ItemsMenuButton } from "../shell/menu-button.tsx";
-import { focusOnPage, useHeadingFocus } from "../shell/page-focus.ts";
+import { focusOnPage, rowTo, useHeadingFocus } from "../shell/page-focus.ts";
 import { NewNoteButton } from "../shell/sidebar-entries.tsx";
 import { DeleteDialog } from "./delete-dialog.tsx";
 import { aboutFolder, type DeleteQuestion } from "./delete-question.ts";
@@ -150,13 +150,6 @@ export type FolderTrail = {
   /** How far down each folder's page was scrolled when it was left; the root's under "". */
   readonly scrolled: Map<string, number>;
 };
-
-/** The row in `list` of the entry at `path`, or of the folder it is somewhere in. */
-const rowTo = (list: Element, path: NotePath): HTMLElement | undefined =>
-  Array.from(list.querySelectorAll<HTMLElement>("[data-entry-path]")).find(({ dataset }) => {
-    const shown = dataset["entryPath"];
-    return shown !== undefined && (path === shown || path.startsWith(`${shown}/`));
-  });
 
 /** What the page lists until the vault is first listed. */
 const NOTHING_LISTED: readonly VaultEntry[] = [];
