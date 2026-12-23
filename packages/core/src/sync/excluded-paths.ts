@@ -3,6 +3,8 @@
 // gitignore syntax, and sync like any other file, so every device leaves out
 // the same things.
 
+import { decodeUtf8 } from "../lib/utf8/index.ts";
+
 /** Where a vault keeps its rules. */
 export const IGNORE_FILE_PATH = ".kushi/ignore";
 
@@ -104,6 +106,12 @@ const excludedByRules = (rules: readonly Rule[], path: string, kind: EntryKind):
     if (rule.pattern.test(path)) excluded = !rule.negated;
   }
   return excluded;
+};
+
+/** The rules of a vault whose `.kushi/ignore` holds `content`; the defaults without one, or one not in UTF-8. */
+export const excludedPathsIn = (content: Uint8Array<ArrayBuffer> | undefined): ExcludedPaths => {
+  const text = content === undefined ? undefined : decodeUtf8(content);
+  return parseExcludedPaths(text?._tag === "Ok" ? text.value : DEFAULT_IGNORE_TEXT);
 };
 
 const isLocalState = (path: string): boolean =>

@@ -5,10 +5,20 @@
  */
 import { type AsyncResult, err, ok } from "../../lib/result/index.ts";
 import { moveOneFile } from "./moving.ts";
-import { childPath, folderOf, nameOf, type NotePath, splitExtension } from "./note-path.ts";
+import {
+  childPath,
+  folderOf,
+  isWithin,
+  nameOf,
+  type NotePath,
+  splitExtension,
+} from "./note-path.ts";
 import { type AlreadyExists, type MoveFileError, type Vault, VaultAccessFailed } from "./vault.ts";
 
-const TRASH_FOLDER = ".trash";
+const TRASH_FOLDER = childPath(undefined, ".trash");
+
+/** Whether `path` is `.trash/` itself or anything in it. */
+export const isInTrash = (path: string): boolean => isWithin(path, TRASH_FOLDER);
 
 /** Why a file did not go to the trash; it is where it was. FileNotFound: nothing is at its path. */
 export type TrashFileError = Exclude<MoveFileError, AlreadyExists>;

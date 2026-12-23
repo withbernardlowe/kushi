@@ -7,7 +7,6 @@
 // lost.
 import { type AsyncResult, err, gen, ok, panic, type Result } from "../lib/result/index.ts";
 import { sha256Hex } from "../lib/sha256/index.ts";
-import { decodeUtf8 } from "../lib/utf8/index.ts";
 import { conflictCopyName } from "../core/saving/index.ts";
 import {
   type AlreadyExists,
@@ -20,12 +19,7 @@ import {
   parseNotePath,
   splitExtension,
 } from "../core/vault/index.ts";
-import {
-  DEFAULT_IGNORE_TEXT,
-  type ExcludedPaths,
-  IGNORE_FILE_PATH,
-  parseExcludedPaths,
-} from "./excluded-paths.ts";
+import { type ExcludedPaths, excludedPathsIn, IGNORE_FILE_PATH } from "./excluded-paths.ts";
 import { exceededLimit, SIZE_LIMITS, type SizeLimits } from "./limits.ts";
 import type { LocalFolder, LocalFolderFailed } from "./local-folder.ts";
 import {
@@ -263,7 +257,7 @@ const loadRules = async (
   remoteFile: ServerFile | undefined,
 ): AsyncResult<ExcludedPaths, MirrorError> => {
   const path = toPath(IGNORE_FILE_PATH);
-  if (path === undefined) return ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  if (path === undefined) return ok(excludedPathsIn(undefined));
   const bytes = hasLocal
     ? await local.read(path)
     : remoteFile === undefined
@@ -271,12 +265,11 @@ const loadRules = async (
       : await remote
           .read(remoteFile.path)
           .then((read) => (read._tag === "Ok" ? ok(read.value.content) : read));
-  if (bytes === undefined) return ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+  if (bytes === undefined) return ok(excludedPathsIn(undefined));
   if (bytes._tag === "Err") {
-    return isFatal(bytes.error) ? err(bytes.error) : ok(parseExcludedPaths(DEFAULT_IGNORE_TEXT));
+    return isFatal(bytes.error) ? err(bytes.error) : ok(excludedPathsIn(undefined));
   }
-  const text = decodeUtf8(bytes.value);
-  return ok(parseExcludedPaths(text._tag === "Ok" ? text.value : DEFAULT_IGNORE_TEXT));
+  return ok(excludedPathsIn(bytes.value));
 };
 
 /** Syncs the local folder and the vault on the server once. */

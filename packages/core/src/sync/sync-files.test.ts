@@ -79,6 +79,23 @@ const syncedWorld = async (
 const writeHere = async (local: MemoryLocalFolder, raw: string, text: string) =>
   unwrap(await local.write(notePath(raw), encodeUtf8(text), local.hashOf(notePath(raw))));
 
+/** Where Kushi puts the file at `raw` when it is deleted. */
+const inTrash = (raw: string) => notePath(`.trash/${raw}`);
+
+/** Deletes the file at `raw` in the folder as Kushi does: into `.trash/`. */
+const trashHere = async (local: MemoryLocalFolder, raw: string) =>
+  unwrap(await local.rename(notePath(raw), inTrash(raw), local.hashOf(notePath(raw)) ?? ""));
+
+/** Renames the file at `from` in the folder. */
+const moveHere = async (local: MemoryLocalFolder, from: string, to: string) =>
+  unwrap(await local.rename(notePath(from), notePath(to), local.hashOf(notePath(from)) ?? ""));
+
+/** Deletes the file at `raw` on the server, as another device. */
+const deleteThere = async (remote: MemoryServerVault, raw: string) => {
+  const { version } = unwrap(await remote.read(notePath(raw)));
+  return unwrap(await remote.asDevice("手機").deleteFile(notePath(raw), version));
+};
+
 /** Writes `text` over the file at `raw` on the server, as another device. */
 const writeThere = async (remote: MemoryServerVault, raw: string, text: string) => {
   const there = unwrap(await remote.read(notePath(raw)));
@@ -109,11 +126,15 @@ const neverWalked = (local: MemoryLocalFolder): MemoryLocalFolder => ({
   list: async () => panic("the folder was listed"),
 });
 
-/** Syncs only `paths` of `world`, which may list neither side. */
+/** Syncs only `paths` of `world`, Kushi having deleted those of `deleted`; it may list neither side. */
 const syncOnly = (
   { local, remote, state, known }: World,
   paths: readonly string[],
-  options: { readonly remote?: ServerVault; readonly limits?: SizeLimits } = {},
+  options: {
+    readonly remote?: ServerVault;
+    readonly limits?: SizeLimits;
+    readonly deleted?: readonly string[];
+  } = {},
 ) =>
   syncFiles({
     local: neverWalked(local),
@@ -121,6 +142,7 @@ const syncOnly = (
     state,
     known,
     paths: paths.map(notePath),
+    deleted: new Map((options.deleted ?? []).map((raw) => [raw, inTrash(raw)])),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
   });
 
@@ -146,6 +168,86 @@ describe("syncing only the files changed here (單檔同步)", () => {
     expect(localStateText(synced.state)).toBe(localStateText(state));
   });
 
+  /** What a change leaves, synced alone and in full: each in a world of its own. */
+  const bothWays = async (
+    files: Readonly<Record<string, string>>,
+    change: (local: MemoryLocalFolder) => Promise<unknown>,
+    paths: readonly string[],
+    deleted: readonly string[] = [],
+  ) => {
+    const changed = async () => {
+      const world = await syncedWorld(files);
+      world.setTime(2000);
+      await change(world.local);
+      return world;
+    };
+    const one = await changed();
+    const full = await changed();
+    const synced = await syncOnly(one, paths, { deleted });
+    const { state } = await fullSync(full.local, full.remote, full.state);
+    expect(synced.rest).toEqual(ok(undefined));
+    expect(await onServer(one.remote)).toEqual(await onServer(full.remote));
+    expect(one.local.files()).toEqual(full.local.files());
+    expect(localStateText(synced.state)).toBe(localStateText(state));
+    return { ...one, synced };
+  };
+
+  test("a new note and a new attachment leave the same as a full sync", async () => {
+    const { remote, synced } = await bothWays(
+      { "a.md": "甲", "工作/b.md": "乙" },
+      async (local) => {
+        await writeHere(local, "工作/c.md", "丙");
+        await writeHere(local, "圖.png", "圖");
+      },
+      ["工作/c.md", "圖.png"],
+    );
+
+    expect(await onServer(remote)).toMatchObject({ "工作/c.md": "丙", "圖.png": "圖" });
+    expect(synced.sent.map(({ path }) => path)).toEqual(["工作/c.md", "圖.png"]);
+  });
+
+  test("a file Kushi deleted leaves the same as a full sync, and is in the server's trash", async () => {
+    const { local, remote, synced } = await bothWays(
+      { "a.md": "甲", "工作/b.md": "乙" },
+      (each) => trashHere(each, "工作/b.md"),
+      ["工作/b.md"],
+      ["工作/b.md"],
+    );
+
+    expect(await onServer(remote)).toEqual({ "a.md": "甲", 工作: "(folder)" });
+    expect(unwrap(await remote.trash()).map(({ path }) => path)).toEqual(["工作/b.md"]);
+    expect(local.files()).toEqual({ "a.md": "甲", ".trash/工作/b.md": "乙" });
+    expect(synced).toMatchObject({ sent: [], deleted: ["工作/b.md"], settled: ["工作/b.md"] });
+  });
+
+  test("a file edited, then deleted, before either was synced is deleted", async () => {
+    const { remote } = await bothWays(
+      { "a.md": "甲", "b.md": "乙" },
+      async (local) => {
+        await writeHere(local, "b.md", "乙改");
+        await trashHere(local, "b.md");
+      },
+      ["b.md"],
+      ["b.md"],
+    );
+
+    expect(await onServer(remote)).toEqual({ "a.md": "甲" });
+  });
+
+  test("a file made and deleted before it was synced sends nothing", async () => {
+    const { remote } = await bothWays(
+      { "a.md": "甲" },
+      async (local) => {
+        await writeHere(local, "b.md", "乙");
+        await trashHere(local, "b.md");
+      },
+      ["b.md"],
+      ["b.md"],
+    );
+
+    expect(await onServer(remote)).toEqual({ "a.md": "甲" });
+  });
+
   test("saved again and again, each save goes on the version the last one made", async () => {
     let world = await syncedWorld({ "a.md": "甲" });
     for (const text of ["一", "二", "三"]) {
@@ -168,6 +270,7 @@ describe("syncing only the files changed here (單檔同步)", () => {
     expect(synced).toEqual({
       state: world.state,
       sent: [],
+      deleted: [],
       settled: ["a.md"],
       rest: ok(undefined),
     });
@@ -208,6 +311,8 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
     /** What happens after the first sync; gives the world as it then is. */
     readonly then: (world: World) => Promise<World | void>;
     readonly paths?: readonly string[];
+    /** Those Kushi deleted, of `paths`. */
+    readonly deleted?: readonly string[];
     readonly reason: string;
   };
   const cases: Readonly<Record<string, Case>> = {
@@ -315,16 +420,127 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
       },
       reason: "unsentConflictCopy",
     },
-    "the file is new": {
-      then: ({ local }) => writeHere(local, "b.md", "乙"),
+    "the server has a file where one is new here": {
+      then: async ({ local, remote }) => {
+        await writeHere(local, "b.md", "乙");
+        unwrap(await remote.asDevice("手機").create(notePath("b.md"), encodeUtf8("手機的")));
+      },
       paths: ["b.md"],
-      reason: "newFile",
+      reason: "changedThere",
     },
-    "the file is gone from the folder": {
+    "the server has a folder where a file is new here": {
+      then: async ({ local, remote }) => {
+        await writeHere(local, "b.md", "乙");
+        unwrap(await remote.createFolder(notePath("b.md")));
+      },
+      paths: ["b.md"],
+      reason: "changedThere",
+    },
+    "a new file is in a new folder": {
+      files: { "a.md": "甲", "工作/b.md": "乙" },
+      then: ({ local }) => writeHere(local, "工作/新/c.md", "丙"),
+      paths: ["工作/新/c.md"],
+      reason: "newFolder",
+    },
+    "a new file has the name of another but for case, and the folder cannot hold both": {
+      options: { caseSensitive: false },
+      then: ({ local }) => writeHere(local, "A.md", "大寫"),
+      paths: ["A.md"],
+      reason: "caseClash",
+    },
+    "a new file is over the size limit": {
+      options: { limits: LIMITS },
+      then: ({ local }) => writeHere(local, "b.md", "超過上限的一篇筆記"),
+      paths: ["b.md"],
+      reason: "tooLarge",
+    },
+    "a folder is new": {
+      then: async ({ local }) => {
+        unwrap(await local.createFolder(notePath("工作")));
+      },
+      paths: ["工作"],
+      reason: "goneHere",
+    },
+    "the file is gone from the folder, and Kushi did not delete it": {
       then: async ({ local }) => {
         unwrap(await local.deleteFile(notePath("a.md"), local.hashOf(notePath("a.md")) ?? ""));
       },
+      paths: ["a.md"],
       reason: "goneHere",
+    },
+    "another device changed the file deleted here": {
+      then: async ({ local, remote }) => {
+        await trashHere(local, "a.md");
+        await writeThere(remote, "a.md", "手機改的");
+      },
+      paths: ["a.md"],
+      deleted: ["a.md"],
+      reason: "changedThere",
+    },
+    "another device deleted the file deleted here": {
+      then: async ({ local, remote }) => {
+        await trashHere(local, "a.md");
+        await deleteThere(remote, "a.md");
+      },
+      paths: ["a.md"],
+      deleted: ["a.md"],
+      reason: "changedThere",
+    },
+    "the version of the file deleted here is not known": {
+      then: async (world) => {
+        await trashHere(world.local, "a.md");
+        return { ...world, known: new Map() };
+      },
+      paths: ["a.md"],
+      deleted: ["a.md"],
+      reason: "unknownVersion",
+    },
+    "the file deleted here has the name of another but for case": {
+      files: { "a.md": "甲", "A.md": "大寫" },
+      options: { caseSensitive: false },
+      then: async ({ local }) => {
+        const [held] = Object.keys(local.files());
+        await trashHere(local, held ?? "");
+      },
+      paths: ["A.md"],
+      deleted: ["A.md"],
+      reason: "caseClash",
+    },
+    "the trash is synced too, so what goes there moves": {
+      files: { "a.md": "甲", ".kushi/ignore": "" },
+      then: ({ local }) => trashHere(local, "a.md"),
+      paths: ["a.md"],
+      deleted: ["a.md"],
+      reason: "moved",
+    },
+    "a file moved": {
+      then: ({ local }) => moveHere(local, "a.md", "b.md"),
+      paths: ["a.md", "b.md"],
+      reason: "goneHere",
+    },
+    "a file moved, where it went told of first": {
+      then: ({ local }) => moveHere(local, "a.md", "b.md"),
+      paths: ["b.md", "a.md"],
+      reason: "goneHere",
+    },
+    "a file moved to where another was deleted": {
+      files: { "a.md": "甲", "b.md": "乙" },
+      then: async ({ local }) => {
+        await trashHere(local, "b.md");
+        await moveHere(local, "a.md", "b.md");
+      },
+      paths: ["b.md", "a.md"],
+      reason: "goneHere",
+    },
+    "a new file holds what a file deleted here held": {
+      then: async ({ local }) => {
+        await writeHere(local, "a.md", "甲改");
+        await trashHere(local, "a.md");
+        await writeHere(local, "b.md", "甲");
+      },
+      paths: ["a.md", "b.md"],
+      deleted: ["a.md"],
+      reason: "moved",
     },
   };
 
@@ -339,10 +555,13 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
     const here = world.local.files();
     const there = await onServer(world.remote);
 
-    const synced = await syncOnly(world, paths, each.options);
+    const synced = await syncOnly(world, paths, {
+      ...each.options,
+      ...(each.deleted === undefined ? {} : { deleted: each.deleted }),
+    });
 
     expect(synced.rest).toMatchObject({ error: { _tag: "NeedsFullSync", reason: each.reason } });
-    expect(synced).toMatchObject({ state: world.state, sent: [], settled: [] });
+    expect(synced).toMatchObject({ state: world.state, sent: [], deleted: [], settled: [] });
     // It touched neither side, so the full sync finds what it would have found.
     expect(world.local.files()).toEqual(here);
     expect(await onServer(world.remote)).toEqual(there);
@@ -386,7 +605,42 @@ describe("what the single-file sync leaves to a full sync (退回完整同步)",
   });
 });
 
+test("a file moved keeps its history, the single-file sync tried first", async () => {
+  const world = await syncedWorld({ "a.md": "甲", "c.md": "丙" });
+  await writeThere(world.remote, "a.md", "甲改");
+  const after = await fullSync(world.local, world.remote, world.state);
+  const before = unwrap(await world.remote.history(notePath("a.md")));
+  await moveHere(world.local, "a.md", "b.md");
+
+  const { state } = await syncOnly({ ...world, ...after }, ["b.md", "a.md"]);
+  await fullSync(world.local, world.remote, state);
+
+  expect(before).toHaveLength(2);
+  expect(unwrap(await world.remote.history(notePath("b.md")))).toEqual(before);
+  expect(unwrap(await world.remote.trash())).toEqual([]);
+});
+
 describe("a single-file sync cut short", () => {
+  test("a delete not answered is not taken for synced, and the full sync finds it done", async () => {
+    const world = await syncedWorld({ "a.md": "甲", "b.md": "乙" });
+    await trashHere(world.local, "a.md");
+    const cutOff: ServerVault = {
+      ...world.remote,
+      deleteFile: async (...args) => {
+        await world.remote.deleteFile(...args);
+        return err(new ServerUnreachable("no answer"));
+      },
+    };
+
+    const synced = await syncOnly(world, ["a.md"], { remote: cutOff, deleted: ["a.md"] });
+
+    expect(synced.rest).toMatchObject({ error: { _tag: "ServerUnreachable" } });
+    expect(synced).toMatchObject({ state: world.state, deleted: [], settled: [] });
+    const { state } = await fullSync(world.local, world.remote, synced.state);
+    expect(Object.keys(state.base.files)).toEqual(["b.md"]);
+    expect(world.local.files()).toEqual({ "b.md": "乙", ".trash/a.md": "甲" });
+  });
+
   test("a write not answered is not taken for synced; tried again, it is found on the server", async () => {
     const world = await syncedWorld({ "a.md": "甲" });
     await writeHere(world.local, "a.md", "甲改");
@@ -469,7 +723,7 @@ test("whatever changed on either side, going by the single files first ends as a
   const names = ["a.md", "b.md", "工作/c.md", "d.png"];
   const change = fc.record({
     raw: fc.constantFrom(...names, "new.md"),
-    where: fc.constantFrom("here", "there", "deletedHere", "deletedThere"),
+    where: fc.constantFrom("here", "there", "trashedHere", "deletedHere", "deletedThere"),
     text: fc.constantFrom("一", "二", "三"),
   });
   await fc.assert(
@@ -481,7 +735,14 @@ test("whatever changed on either side, going by the single files first ends as a
           const hash = world.local.hashOf(path);
           const there = await world.remote.read(path);
           if (where === "here") await writeHere(world.local, raw, text);
-          else if (where === "deletedHere") {
+          else if (where === "trashedHere") {
+            // As Kushi does, a number in the name where the trash has one by it already.
+            let to = inTrash(raw);
+            for (let number = 2; world.local.hashOf(to) !== undefined; number += 1) {
+              to = inTrash(`${number} ${raw}`);
+            }
+            if (hash !== undefined) unwrap(await world.local.rename(path, to, hash));
+          } else if (where === "deletedHere") {
             if (hash !== undefined) unwrap(await world.local.deleteFile(path, hash));
           } else if (there._tag === "Err") continue;
           else if (where === "there") await writeThere(world.remote, raw, text);
@@ -490,12 +751,17 @@ test("whatever changed on either side, going by the single files first ends as a
         return world;
       };
       const dirty = changes.flatMap(({ raw, where }) =>
-        where === "here" || where === "deletedHere" ? [raw] : [],
+        where === "there" || where === "deletedThere" ? [] : [raw],
       );
+      // Those whose last change was Kushi deleting them.
+      const last = new Map(
+        changes.flatMap(({ raw, where }) => (dirty.includes(raw) ? [[raw, where] as const] : [])),
+      );
+      const deleted = [...last].flatMap(([raw, where]) => (where === "trashedHere" ? [raw] : []));
       const one = await setUp();
       const full = await setUp();
 
-      const single = await syncOnly(one, dirty);
+      const single = await syncOnly(one, dirty, { deleted });
       const ended = await fullSync(one.local, one.remote, single.state);
       const { state } = await fullSync(full.local, full.remote, full.state);
 
