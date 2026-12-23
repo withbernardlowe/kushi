@@ -170,17 +170,17 @@ describe("offline on a Kushi server", () => {
     const server = fakeKushiServer({ vaults: diary });
     const device = newDevice();
     await signIn(server, device);
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     expect(await textOn(server, "新的.md")).toBeUndefined();
     goOffline(server);
     const { clock } = await comeBack(server, device);
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     await userEvent.keyboard("{ControlOrMeta>}o{/ControlOrMeta}");
     await userEvent.keyboard("新的{Enter}");
     await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
     await userEvent.keyboard("離線寫的");
     clock.advance(1000);
-    await expect.element(row("新的.md")).toBeVisible();
+    await expect.element(row("新的")).toBeVisible();
     goOnline(server);
     await expect.poll(() => textOn(server, "新的.md")).toBe("離線寫的");
   });
@@ -211,7 +211,7 @@ describe("offline on a Kushi server", () => {
     await expect.element(newNote).not.toHaveAttribute("aria-disabled");
     await userEvent.click(newNote);
     await expect.poll(() => addressOf(router)).toBe("/n/日記/未命名.md");
-    await expect.element(row("未命名.md")).toBeVisible();
+    await expect.element(row("未命名")).toBeVisible();
     await expect.poll(() => document.activeElement?.matches(".kushi-editor-text")).toBe(true);
     await expect.poll(noticeText).toBe("離線時無法改名。");
     const name = page.getByRole("textbox", { name: "筆記名稱" });
@@ -252,9 +252,9 @@ describe("offline on a Kushi server", () => {
   test("offline, 改名 and 搬移到… are off, saying why", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     goOffline(server);
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     const rename = page.getByRole("menuitem", { name: /改名/ });
     await expect.element(rename).toHaveAttribute("aria-disabled", "true");
     await expect.element(rename).toHaveAccessibleDescription("離線時無法改名");
@@ -300,9 +300,9 @@ describe("offline on a Kushi server", () => {
   test("offline, creating an integration key is off, saying why", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     goOffline(server);
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     const create = page.getByRole("menuitem", { name: /整合金鑰/ });
     await expect.element(create).toHaveAttribute("aria-disabled", "true");
     await expect.element(create).toHaveAccessibleDescription("離線時無法建立整合金鑰");
@@ -316,7 +316,7 @@ describe("offline on a Kushi server", () => {
   test("offline, F2 on a row says renaming waits for the connection", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     goOffline(server);
     // A folder: clicking it opens it, focus staying on its row.
     await userEvent.click(row("日記"));
@@ -355,10 +355,10 @@ describe("offline on a Kushi server", () => {
   test("back online, 改名 works again", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     goOffline(server);
     goOnline(server);
-    await userEvent.click(row("a.md"), { button: "right" });
+    await userEvent.click(row("a"), { button: "right" });
     await expect
       .element(page.getByRole("menuitem", { name: /改名/ }))
       .not.toHaveAttribute("aria-disabled", "true");
@@ -433,7 +433,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
   test("puts it in the server's trash, logged as deleted, and says so in the remote words", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await askToDelete("a.md");
+    await askToDelete("a");
     await expect.element(page.getByRole("dialog", { name: "刪除「a」？" })).toBeVisible();
     await expect.element(dialog()).toHaveAccessibleDescription("會移到垃圾桶，30 天內可以還原。");
 
@@ -443,13 +443,13 @@ describe("deleting a file of a vault on a Kushi server", () => {
     expect(await trashedOn(server)).toEqual(["a.md"]);
     expect(await foldersOn(server)).toEqual(["日記"]);
     expect(await eventsOn(server)).toEqual([{ type: "delete", path: "a.md", kind: "file" }]);
-    expect(row("a.md").query()).toBeNull();
+    expect(row("a").query()).toBeNull();
   });
 
   test("changed on another device just before the server takes the deletion, it is read and deleted again", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await askToDelete("a.md");
+    await askToDelete("a");
     server.beforeNextDelete(() => writeElsewhere(server, "手機寫的"));
     await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
@@ -459,7 +459,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
   test("renamed on another device while the dialog is open: nothing is deleted, and it says so", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await askToDelete("a.md");
+    await askToDelete("a");
     const phone = server.vault("日記本").asDevice("手機");
     await phone.move(notePath("a.md"), notePath("甲.md"), { links: "keep" });
     await userEvent.click(dialogButton("刪除"));
@@ -472,7 +472,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     const server = fakeKushiServer({ vaults: diary });
     const { router } = await signIn(server, newDevice(), "/n/a.md");
     await typeInOpenNote();
-    await deleteEntry("a.md");
+    await deleteEntry("a");
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     await expect.poll(() => addressOf(router)).toBe("/");
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
@@ -486,19 +486,19 @@ describe("deleting a file of a vault on a Kushi server", () => {
     const server = fakeKushiServer({ vaults: diary });
     const device = newDevice();
     await signIn(server, device);
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     goOffline(server);
     // The key asks as the menu does.
-    row("a.md").element().focus();
+    row("a").element().focus();
     await pressDelete();
     await userEvent.click(dialogButton("刪除"));
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
-    expect(row("a.md").query()).toBeNull();
+    expect(row("a").query()).toBeNull();
     expect(await textOn(server, "a.md")).toBe("# 甲\n");
 
     await comeBack(server, device);
     await expect.element(row("日記")).toBeVisible();
-    expect(row("a.md").query()).toBeNull();
+    expect(row("a").query()).toBeNull();
     await expect
       .poll(() => document.querySelector(".sync-status")?.textContent)
       .toBe("離線 · 1 筆待送");
@@ -514,7 +514,7 @@ describe("deleting a file of a vault on a Kushi server", () => {
     await expect.poll(editorText).toBe("# 甲\n");
     goOffline(server);
     await typeInOpenNote();
-    await deleteEntry("a.md");
+    await deleteEntry("a");
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     await expect.poll(() => addressOf(router)).toBe("/");
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
@@ -522,21 +522,21 @@ describe("deleting a file of a vault on a Kushi server", () => {
     goOnline(server);
     await expect.poll(() => trashedOn(server)).toEqual(["a.md"]);
     expect(await trashedText(server)).toBe("# 新甲\n");
-    expect(row("a.md").query()).toBeNull();
+    expect(row("a").query()).toBeNull();
   });
 
   test("deleted offline but changed on another device meanwhile, it stays, is on the tree again, and is reported", async () => {
     const server = fakeKushiServer({ vaults: diary });
     await signIn(server, newDevice());
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     goOffline(server);
-    await deleteEntry("a.md");
+    await deleteEntry("a");
     await expect.poll(noticeText).toBe("已把「a」移到垃圾桶。");
     await writeElsewhere(server, "手機寫的");
 
     goOnline(server);
 
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     await expect
       .poll(() => eventsOn(server))
       .toContainEqual({
@@ -714,7 +714,7 @@ describe("離線存取", () => {
     const server = fakeKushiServer({ vaults: twoVaults });
     const device = newDevice();
     await signInTo(server, device, "工作");
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     await openOfflineAccess();
     await userEvent.click(option(KEEP_ALL));
     await userEvent.click(page.getByRole("button", { name: "套用" }));
@@ -724,14 +724,14 @@ describe("離線存取", () => {
     expect(server.reads()).toEqual([]);
 
     await switchVault("日常");
-    await expect.element(row("b.md")).toBeVisible();
+    await expect.element(row("b")).toBeVisible();
     await openOfflineAccess();
     await expect.element(option(KEEP_OPENED)).toBeChecked();
     await userEvent.click(page.getByRole("button", { name: "取消" }));
     expect(server.batchReads().flat()).not.toContain("b.md");
 
     await switchVault("工作");
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     server.setOffline(true);
     await comeBack(server, device, "/n/專案/路線圖.md");
     await expect.poll(editorText).toBe("# 路線圖\n");

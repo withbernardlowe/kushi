@@ -23,7 +23,7 @@ const statusText = () => status().query()?.textContent ?? "";
 const listed = () =>
   Array.from(document.querySelectorAll("dialog [role=status] li"), (item) => item.textContent);
 
-/** Opens `vault` and the dialog deleting the file named `name`, from its row's menu. */
+/** Opens `vault` and the dialog deleting the file named `name` (a note without `.md`), from its row's menu. */
 const openAsking = async (vault: MemoryVault, name: string) => {
   await renderApp("/", fakeVaultSource({ start: { _tag: "Ready", vault } }));
   await askToDelete(name);
@@ -35,7 +35,7 @@ describe("checking the links to a file before deleting it", () => {
       vaultOf({ "想法.md": "", "日記/週一.md": "[[想法]]" }),
     );
     hold();
-    await openAsking(vault, "想法.md");
+    await openAsking(vault, "想法");
     await expect.poll(statusText).toContain("正在檢查連結…");
     await expect
       .element(dialog())
@@ -57,7 +57,7 @@ describe("checking the links to a file before deleting it", () => {
         "寫作.md": "![[想法]]",
         "清單.md": "`[[想法]]` [[不存在]]",
       }),
-      "想法.md",
+      "想法",
     );
     await expect.poll(statusText).toContain("有 3 篇筆記連到它，刪除後這些連結會找不到筆記：");
     expect(listed().toSorted()).toEqual(["寫作", "工作/週報", "日記/週一"].toSorted());
@@ -73,20 +73,20 @@ describe("checking the links to a file before deleting it", () => {
         return vault.readNote(path);
       },
     };
-    await openAsking(slowFirst, "想法.md");
+    await openAsking(slowFirst, "想法");
     await expect.poll(statusText).toContain("有 7 篇筆記連到它");
     expect(listed()).toEqual(["日記/1", "日記/2", "日記/3", "日記/4", "日記/5", "還有 2 篇"]);
   });
 
   test("exactly 5 are all listed, with nothing left to count", async () => {
     const linking = [1, 2, 3, 4, 5].map((day) => [`日記/${day}.md`, "[[想法]]"] as const);
-    await openAsking(vaultOf({ "想法.md": "", ...Object.fromEntries(linking) }), "想法.md");
+    await openAsking(vaultOf({ "想法.md": "", ...Object.fromEntries(linking) }), "想法");
     await expect.poll(statusText).toContain("有 5 篇筆記連到它");
     expect(listed()).toEqual(["日記/1", "日記/2", "日記/3", "日記/4", "日記/5"]);
   });
 
   test("with none, no warning is shown, only said to screen readers", async () => {
-    await openAsking(vaultOf({ "想法.md": "[[想法]]", "清單.md": "" }), "想法.md");
+    await openAsking(vaultOf({ "想法.md": "[[想法]]", "清單.md": "" }), "想法");
     await expect.element(dialogButton("刪除")).toBeEnabled();
     expect(statusText()).toBe("沒有筆記連到它。");
     expect(document.querySelector(".dialog-warning")).toBeNull();
@@ -104,7 +104,7 @@ describe("checking the links to a file before deleting it", () => {
       },
     });
     hold();
-    await openAsking(vault, "想法.md");
+    await openAsking(vault, "想法");
     await expect.poll(heldReads).toBeGreaterThan(0);
     const started = heldReads();
     expect(started).toBeLessThan(40);
@@ -137,7 +137,7 @@ describe("checking the links to a file before deleting it", () => {
     });
 
     test("are counted beside the notes linking there", async () => {
-      await openAsking(unreadable(vaultWithTwo(), ["日記/週一.md"]), "想法.md");
+      await openAsking(unreadable(vaultWithTwo(), ["日記/週一.md"]), "想法");
       await expect.poll(statusText).toContain("有 1 篇筆記連到它");
       expect(listed()).toEqual(["日記/週二"]);
       expect(statusText()).toContain("有 1 篇筆記讀不到，沒有檢查。");
@@ -145,7 +145,7 @@ describe("checking the links to a file before deleting it", () => {
 
     test("with no link in the rest, it does not say no note links there, and 刪除 still works", async () => {
       const vault = vaultWithTwo();
-      await openAsking(unreadable(vault, ["日記/週一.md", "日記/週二.md"]), "想法.md");
+      await openAsking(unreadable(vault, ["日記/週一.md", "日記/週二.md"]), "想法");
       await expect.poll(statusText).toBe("有 2 篇筆記讀不到，沒有檢查。");
       await expect.element(status().getByText("有 2 篇筆記讀不到，沒有檢查。")).toBeVisible();
       await userEvent.click(dialogButton("刪除"));

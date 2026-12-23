@@ -41,14 +41,14 @@ describe("the menu of a folder with many files", () => {
     await openVaultOf(filesIn("書", 30), "/n/書/1.md");
     await openMenuOf("書");
     expect(items()).toHaveLength(30);
-    expect(items().at(-1)).toBe("30.md");
+    expect(items().at(-1)).toBe("30");
   });
 
   test("lists 30 of 31 notes, the last row saying one is left, even the note open", async () => {
     await openVaultOf(filesIn("書", 31), "/n/書/31.md");
     await openMenuOf("書");
     expect(items()).toHaveLength(31);
-    expect(items().slice(-2)).toEqual(["30.md", "還有 1 篇"]);
+    expect(items().slice(-2)).toEqual(["30", "還有 1 篇"]);
     expect(textsOf(".folder-menu [aria-current]")).toEqual([]);
   });
 
@@ -59,13 +59,13 @@ describe("the menu of a folder with many files", () => {
     );
     await openMenuOf("書");
     expect(items()).toHaveLength(2 + 30 + 1);
-    expect(items().slice(-4)).toEqual(["28.md", "1.png", "2.png", "還有 3 個檔案"]);
+    expect(items().slice(-4)).toEqual(["28", "1.png", "2.png", "還有 3 個檔案"]);
   });
 
   test("counts notes and other files together when both are left out", async () => {
     await openVaultOf([...filesIn("書", 32), ...filesIn("書", 2, ".png")], "/n/書/1.md");
     await openMenuOf("書");
-    expect(items().slice(-2)).toEqual(["30.md", "還有 4 個檔案"]);
+    expect(items().slice(-2)).toEqual(["30", "還有 4 個檔案"]);
   });
 });
 

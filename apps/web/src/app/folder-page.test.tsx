@@ -408,7 +408,7 @@ describe("on a computer's window", () => {
     await open("/f/projects/搬家");
     await expect.element(treeRow("搬家")).toHaveFocus();
     await expect.element(treeRow("搬家")).toHaveAttribute("aria-expanded", "true");
-    await expect.element(treeRow("打包清單.md")).toBeVisible();
+    await expect.element(treeRow("打包清單")).toBeVisible();
     await expect.element(page.getByText("從左邊選一篇筆記。")).toBeVisible();
     expect(document.querySelector(".breadcrumb")?.textContent).toBe("筆記庫");
   });

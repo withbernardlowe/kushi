@@ -52,7 +52,7 @@ describe("renaming a file rewrites the links to it", () => {
   test("in every other note, keeping what they show and every other byte, and says how many notes changed", async () => {
     const vault = links();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect
       .poll(() => vault.textOf("日記/週一.md"))
@@ -92,7 +92,7 @@ describe("renaming a file rewrites the links to it", () => {
     });
     await renderApp("/", ready(vault));
     await userEvent.click(row("筆記"));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect
       .poll(() => vault.textOf("日記/混合.md"))
@@ -108,7 +108,7 @@ describe("renaming a file rewrites the links to it", () => {
   test("shows how far it is while it reads the notes", async () => {
     const { vault, hold, heldReads, releaseReads } = withHeldReads(links());
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     hold();
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(heldReads).toBe(4);
@@ -129,7 +129,7 @@ describe("renaming a file rewrites the links to it", () => {
       },
     };
     await renderApp("/", ready(heldWrites));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(() => held.length).toBe(1);
     expect(noticeText()).toBe("正在更新連結 0/2");
@@ -145,9 +145,9 @@ describe("renaming a file rewrites the links to it", () => {
     const before = vault.versionOf("日記/週一.md") ?? panic("no note");
     await renderApp("/", ready(vault));
     await userEvent.click(row("日記"));
-    await userEvent.click(row("週二.md"));
+    await userEvent.click(row("週二"));
     await userEvent.keyboard("{F2}週三{Enter}");
-    await expect.element(row("週三.md")).toBeVisible();
+    await expect.element(row("週三")).toBeVisible();
     await expect.poll(noticeText).toBe("沒有需要更新的連結。");
     expect(vault.versionOf("日記/週一.md")).toEqual(before);
   });
@@ -156,7 +156,7 @@ describe("renaming a file rewrites the links to it", () => {
     const vault = links();
     await renderApp("/", ready(vault));
     vault.failWrites(true);
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toContain("「想法」沒有改名。");
     expect(noticeText()).not.toContain("更新");
@@ -171,7 +171,7 @@ describe("renaming a file rewrites the links to it", () => {
       "日記/週一.md",
       "外面加的一行。\n今天的[[想法|點子]]，見 [[想法#第一節]]。\r\n",
     );
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toBe("更新了 2 篇筆記的連結。");
     expect(vault.textOf("日記/週一.md")).toBe(
@@ -186,12 +186,12 @@ describe("renaming a file rewrites the links to it", () => {
   test("notes whose rewrite cannot be written are listed in a notice, each opening its note", async () => {
     const vault = withFailingWrites(links(), ["日記/週一.md", "寫作.md"]);
     const { router } = await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toContain("這 2 篇筆記的連結沒有更新");
     await expect.element(noticeNote("日記/週一")).toBeVisible();
     await expect.element(noticeNote("寫作")).toBeVisible();
-    await expect.element(row("靈感.md")).toBeVisible();
+    await expect.element(row("靈感")).toBeVisible();
     await userEvent.click(noticeNote("日記/週一"));
     await expect.poll(() => addressOf(router)).toBe("/n/日記/週一.md");
     expect(noticeText()).toContain("這 2 篇筆記的連結沒有更新");
@@ -205,7 +205,7 @@ describe("renaming a file rewrites the links to it", () => {
         path === "寫作.md" ? err(new VaultAccessFailed("cannot read")) : vault.readNote(path),
     };
     await renderApp("/", ready(unreadable));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toContain("更新了 1 篇筆記的連結，這 1 篇筆記的連結沒有更新");
     await expect.element(noticeNote("寫作")).toBeVisible();
@@ -223,7 +223,7 @@ describe("renaming a file rewrites the links to it", () => {
       },
     };
     await renderApp("/", ready(alwaysChanged));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toContain("這 1 篇筆記的連結沒有更新");
     await expect.element(noticeNote("寫作")).toBeVisible();
@@ -255,7 +255,7 @@ describe("renaming a file rewrites the links in the open note through the editor
   };
 
   const renameIdea = async () => {
-    await userEvent.click(row("想法.md"), { button: "right", force: true });
+    await userEvent.click(row("想法"), { button: "right", force: true });
     await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
     await userEvent.keyboard("新的靈感{Enter}");
     await expect.poll(noticeText).toBe("更新了 1 篇筆記的連結。");
@@ -288,7 +288,7 @@ describe("renaming a file rewrites the links in the open note through the editor
     const clock = createManualClock();
     const { router } = await renderApp("/n/日記/寫作.md", ready(vault), { clock });
     await expect.poll(editorText).toBe("見 [想法](../想法.md)。\n");
-    await userEvent.click(row("寫作.md"), { button: "right" });
+    await userEvent.click(row("寫作"), { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: "搬移到…" }));
     hold();
     await userEvent.keyboard("/{Enter}");

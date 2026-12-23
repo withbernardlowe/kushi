@@ -52,9 +52,9 @@ const IN_PROJECTS = [
   "▸讀書會 2",
   "▸讀書會 10",
   "▸Kushi",
-  "第 1 次.md",
-  "第 10 次.md",
-  "第 2 次.md",
+  "第 1 次",
+  "第 10 次",
+  "第 2 次",
   "白板.canvas",
   "地圖 2.png",
   "地圖 10.png",
@@ -69,22 +69,39 @@ describe("the menu of a folder in the breadcrumb", () => {
     expect(items()).toEqual(IN_PROJECTS);
   });
 
+  test("a note has its whole file name in its title, another file its extension in the item too", async () => {
+    await openVaultOf(FILES, "/n/專案/第 2 次.md");
+    await userEvent.click(segment("專案"));
+    await expect.element(item("第 1 次")).toHaveAttribute("title", "第 1 次.md");
+    await expect.element(item("白板.canvas")).toHaveAttribute("title", "白板.canvas");
+  });
+
+  test("a folder and a note of the same name differ, on screen and to a screen reader", async () => {
+    await openVaultOf(["專案/收件匣/a.md", "專案/收件匣.md"], "/n/專案/收件匣.md");
+    await userEvent.click(segment("專案"));
+    await expect.element(menu()).toBeVisible();
+    expect(items()).toEqual(["▸收件匣", "收件匣"]);
+    const [folder, note] = item("收件匣").elements();
+    expect(folder?.getAttribute("aria-haspopup")).toBe("menu");
+    expect(note?.hasAttribute("aria-haspopup")).toBe(false);
+  });
+
   test("marks the note open, for a screen reader too", async () => {
     await openVaultOf(FILES, "/n/專案/第 2 次.md");
     await userEvent.click(segment("專案"));
-    await expect.element(item("第 2 次.md")).toHaveAttribute("aria-current", "page");
-    expect(textsOf(".folder-menu [aria-current]")).toEqual(["第 2 次.md"]);
+    await expect.element(item("第 2 次")).toHaveAttribute("aria-current", "page");
+    expect(textsOf(".folder-menu [aria-current]")).toEqual(["第 2 次"]);
   });
 
   test("a note chosen opens, the menu closing and the filter folder as it was", async () => {
     const { router } = await openVaultOf(FILES, "/n/專案/第 2 次.md");
     await userEvent.click(segment("專案"));
-    await userEvent.click(item("第 10 次.md"));
+    await userEvent.click(item("第 10 次"));
     await expect.poll(() => addressOf(router)).toBe("/n/專案/第 10 次.md");
     await expect.element(menu()).not.toBeInTheDocument();
     expect(filterPathShown()).toEqual(["全部"]);
     await userEvent.click(segment("專案"));
-    await expect.element(item("第 10 次.md")).toHaveAttribute("aria-current", "page");
+    await expect.element(item("第 10 次")).toHaveAttribute("aria-current", "page");
   });
 
   test("a file that is not a note is off: choosing it does nothing", async () => {
@@ -126,7 +143,7 @@ describe("the menu of a folder in the breadcrumb", () => {
     await expect.poll(caption).toEqual(["專案裡"]);
     await userEvent.click(segment("Kushi"));
     await expect.poll(caption).toEqual(["Kushi裡"]);
-    expect(items()).toEqual(["設計.md"]);
+    expect(items()).toEqual(["設計"]);
     await expect.element(segment("專案")).toHaveAttribute("aria-expanded", "false");
   });
 });
@@ -158,7 +175,7 @@ describe("the menu of a folder, from the keyboard", () => {
     await userEvent.keyboard("{Home}");
     await expect.element(item("讀書會 2")).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowUp}");
-    await expect.element(item("第 1 次.md")).toHaveFocus();
+    await expect.element(item("第 1 次")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/專案/第 1 次.md");
     await expect.element(menu()).not.toBeInTheDocument();
@@ -200,28 +217,28 @@ describe("the menu of a folder, the vault listed again while it is open", () => 
   test("follows what is in the folder", async () => {
     const { vault } = await openVaultOf(FILES, "/n/專案/第 2 次.md");
     await userEvent.click(segment("專案"));
-    await expect.element(item("第 1 次.md")).toBeVisible();
+    await expect.element(item("第 1 次")).toBeVisible();
     vault.deleteOutside("專案/第 1 次.md");
     vault.writeOutside("專案/新的.md", "", new Date(2026, 11, 10, 21, 59));
     comeBack();
     await expect
       .poll(items)
-      .toEqual([...IN_PROJECTS.slice(0, 3), "新的.md", "第 10 次.md", ...IN_PROJECTS.slice(5)]);
+      .toEqual([...IN_PROJECTS.slice(0, 3), "新的", "第 10 次", ...IN_PROJECTS.slice(5)]);
   });
 
   test("keeps the focus on an item that moves, and in the menu when the item goes", async () => {
     const { vault } = await openVaultOf(FILES, "/n/專案/第 2 次.md");
     await userEvent.click(segment("專案"));
-    await expect.element(item("第 10 次.md")).toBeVisible();
-    item("第 10 次.md").element().focus();
+    await expect.element(item("第 10 次")).toBeVisible();
+    item("第 10 次").element().focus();
     vault.writeOutside("專案/第 10 次.md", "", new Date(2026, 11, 10, 21, 59));
     comeBack();
-    await expect.poll(() => items()[3]).toBe("第 10 次.md");
-    await expect.element(item("第 10 次.md")).toHaveFocus();
+    await expect.poll(() => items()[3]).toBe("第 10 次");
+    await expect.element(item("第 10 次")).toHaveFocus();
 
     vault.deleteOutside("專案/第 10 次.md");
     comeBack();
-    await expect.element(item("第 10 次.md")).not.toBeInTheDocument();
+    await expect.element(item("第 10 次")).not.toBeInTheDocument();
     await expect.element(item("讀書會 2")).toHaveFocus();
   });
 
@@ -230,7 +247,7 @@ describe("the menu of a folder, the vault listed again while it is open", () => 
     await expect.element(segment("專案")).toBeVisible();
     segment("專案").element().focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(item("a.md")).toHaveFocus();
+    await expect.element(item("a")).toHaveFocus();
     vault.deleteOutside("專案/a.md");
     vault.deleteOutside("專案/b.md");
     comeBack();

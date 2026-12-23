@@ -108,7 +108,7 @@ describe("the note name", () => {
       "日記/散步.md",
       "# 河堤\n傍晚沿著河堤走到第二座橋。\n",
     );
-    await userEvent.click(row("散步.md"), { button: "right" });
+    await userEvent.click(row("散步"), { button: "right" });
     await userEvent.click(page.getByRole("menuitem", { name: /改名/ }));
     await userEvent.keyboard("散步到河{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/日記/散步到河.md");

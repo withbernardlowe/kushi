@@ -738,6 +738,9 @@
 }
 
 .file-tree {
+  /* The column before every name, 20px, which the folders' chevrons are in. */
+  --file-tree-chevron: calc(var(--space-4) + var(--space-1));
+
   position: relative;
   /* The whole sidebar takes a drop: below the last row is the root. */
   min-block-size: 100%;
@@ -797,7 +800,29 @@
   text-overflow: ellipsis;
 }
 
-/* A name keeps its extension, faint, so `.md` reads as a quiet suffix. */
+/* A folder stands out from the notes: heavier and darker, a chevron in the
+   column before its name. */
+.file-tree-folder {
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+  color: var(--ink-quote);
+
+  & svg {
+    flex: none;
+    inline-size: 14px;
+    block-size: 14px;
+    /* allow-px: the icon's own 14px, so it and its margins take up just its column. */
+    margin-inline: calc(-1 * var(--file-tree-chevron)) calc(var(--file-tree-chevron) - 14px);
+  }
+
+  /* › turned to point down. */
+  &[aria-expanded="true"] svg {
+    rotate: 90deg;
+  }
+}
+
+/* The extension of a file that is not a note reads as a quiet suffix. */
 .file-name-ext {
   color: var(--ink-faint);
 }
@@ -1032,13 +1057,14 @@
 }
 
 /* A file the last sync left unsynced: its name, then a warn triangle at the
-   row's end. The name alone is cut short with "…". */
+   row's end. */
 .file-tree-row-marked {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
+/* The name in a row with an icon, which alone is cut short with "…". */
 .file-tree-name {
   flex: 1;
   min-inline-size: 0;
