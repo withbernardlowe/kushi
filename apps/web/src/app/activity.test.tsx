@@ -100,6 +100,22 @@ const screenText = () =>
     ),
   }));
 
+test("a change to the tasks says 任務, which opens the task page", async () => {
+  const server = createMemoryServerVault({ files: {} }, { now: () => TODAY.getTime() });
+  await server.create(notePath(".kushi/tasks.json"), encodeUtf8('{"version":1,"tasks":[]}'));
+  const vault = kushiServerVault("日記本", server);
+  const { router } = await renderApp(
+    "/activity",
+    fakeVaultSource({ start: { _tag: "Ready", vault } }),
+    { clock: createManualClock(TODAY) },
+  );
+  const line = page.getByText("建立任務");
+  await expect.element(line).toBeVisible();
+  await userEvent.click(line.getByRole("link", { name: "任務" }));
+  await expect.element(page.getByRole("heading", { name: "任務" })).toBeVisible();
+  expect(addressOf(router)).toBe("/tasks");
+});
+
 describe("the activity log", () => {
   test("shows each change grouped by day, newest first: when, what, and the device that made it", async () => {
     await openActivity();

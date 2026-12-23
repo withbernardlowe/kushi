@@ -1,6 +1,7 @@
 import { useHeadingFocus } from "../shell/page-focus.ts";
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { match } from "@kushi/core/lib/result/index.ts";
 import type {
   ActivityEntry,
   ActivityQuery,
@@ -228,12 +229,18 @@ const ProblemMark = () => (
   </span>
 );
 
-/** A piece of a sentence: its text, or a path as a link that opens its file. */
+/** A piece of a sentence: its text, or a link: a path to its file, 任務 to the task page. */
 const SentencePiece = (props: { readonly part: SentencePart }) =>
-  props.part._tag === "Text" ? (
-    props.part.text
-  ) : (
-    <Link to="/n/$" params={{ _splat: props.part.path }} className="activity-path">
-      {props.part.path}
-    </Link>
-  );
+  match(props.part, {
+    Text: ({ text }): ReactNode => text,
+    File: ({ path }): ReactNode => (
+      <Link to="/n/$" params={{ _splat: path }} className="activity-path">
+        {path}
+      </Link>
+    ),
+    Tasks: (): ReactNode => (
+      <Link to="/tasks" className="activity-path">
+        任務
+      </Link>
+    ),
+  });
