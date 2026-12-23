@@ -34,6 +34,8 @@ const device = ({ buffer }: { readonly buffer?: EventBuffer } = {}) => {
   };
   const server = Object.assign(answers, {
     keyAsked: 0,
+    /** The vaults this device may not read. */
+    closed: new Set<string>(),
     batches,
     events: () => batches.flatMap((batch) => batch.events),
     statuses: () =>
@@ -46,11 +48,12 @@ const device = ({ buffer }: { readonly buffer?: EventBuffer } = {}) => {
     buffer: kept,
     after: clock.after,
     exclusively: (run) => run(),
-    pathKey: async () => {
+    pathKey: async (_, vault) => {
       server.keyAsked += 1;
-      return server.key;
+      return server.closed.has(vault) ? "forbidden" : server.key;
     },
     post: async (origin, vault, events) => {
+      if (server.closed.has(vault)) return "forbidden";
       batches.push({ server: origin, vault, events });
       return server.answer === "never" ? new Promise(() => undefined) : server.answer;
     },
@@ -187,6 +190,52 @@ describe("sending events (診斷紀錄)", () => {
     await pass(5_000);
     expect(server.keyAsked).toBe(1);
     expect(server.batches).toEqual([]);
+  });
+});
+
+describe("a vault this device may not read any more", () => {
+  const path = fileAt(notePath("旅行/京都.md"));
+  const WORK: VaultPlace = { server: SERVER, vault: "work" };
+
+  test("keeps its events, and does not hold up the other vaults' or a later round", async () => {
+    const { buffer, outbox, recorder, recorderFor, server, pass } = device();
+    server.closed.add("work");
+    // More than a page, so that the open vault's come on a later one.
+    for (let count = 0; count < 120; count += 1) {
+      recorderFor(WORK).record(request(500, count % 2 === 0 ? {} : { path }));
+    }
+    outbox.openVault(TRAVEL);
+    recorder.record(request(200));
+
+    expect(await outbox.send()).toBe("sent");
+    expect(server.statuses()).toEqual([200]);
+    expect(await buffer.read(SERVER, 200)).toHaveLength(120);
+
+    recorder.record(request(201));
+    await pass(60_000);
+    expect(server.statuses()).toEqual([200, 201]);
+
+    server.closed.clear();
+    await outbox.send();
+    expect(server.events()).toHaveLength(122);
+  });
+
+  test("is asked about later each time when it is the open one, and the others' go", async () => {
+    const { outbox, recorder, recorderFor, server, pass } = device();
+    server.closed.add("travel");
+    outbox.openVault(TRAVEL);
+    recorder.record(request(200));
+    recorderFor(WORK).record(request(201));
+
+    expect(await outbox.send()).toBe("failed");
+    expect(server.statuses()).toEqual([201]);
+
+    const asked = server.keyAsked;
+    await pass(14_999);
+    expect(server.keyAsked).toBe(asked);
+    server.closed.clear();
+    await pass(1);
+    expect(server.statuses()).toEqual([201, 200]);
   });
 });
 

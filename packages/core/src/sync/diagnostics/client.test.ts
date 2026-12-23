@@ -62,7 +62,7 @@ test.each([
   [400, { error: "bad_request" }, "refused"],
   [400, { error: "incompatible_api_version", server: 2 }, "unsupported"],
   [401, { error: "invalid_token" }, "failed"],
-  [403, { error: "forbidden" }, "failed"],
+  [403, { error: "forbidden" }, "forbidden"],
   [429, {}, "failed"],
   [500, {}, "failed"],
 ])("a batch answered %i %o is %s", async (status, body, outcome) => {
@@ -75,6 +75,7 @@ test("asks for a vault's key", async () => {
   expect(asked[0]?.url).toBe(`${SERVER}/api/vaults/v1/path-key`);
   expect(await clientOf(200, { key: "旅行" }).client.pathKey(SERVER, "v1")).toBeUndefined();
   expect(await clientOf(404).client.pathKey(SERVER, "v1")).toBe("unsupported");
+  expect(await clientOf(403).client.pathKey(SERVER, "v1")).toBe("forbidden");
   expect(await clientOf(500).client.pathKey(SERVER, "v1")).toBeUndefined();
 });
 

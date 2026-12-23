@@ -8,9 +8,18 @@
 // becomes a file of its own, put in place by rename and never changed. To
 // send, a command first takes the files, by giving each another name: of two
 // that rename the same file, one finds it gone.
-import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
 import { fromPromise, panic, tryCatch } from "@kushi/core/lib/result/index.ts";
 import {
@@ -27,12 +36,18 @@ import {
   parsePathKey,
   type PathKey,
 } from "@kushi/core/sync/diagnostics/index.ts";
+import { LOCAL_BINDING_PATH } from "@kushi/core/sync/local-state.ts";
 import { type Binding, readJson, writeJson } from "./store.ts";
 
 export type DiagnosticStore = {
   /** What is recorded and not sent yet. It is read and removed from only inside `exclusively`. */
   readonly events: EventBuffer;
-  /** Runs `run` with the events that no other command is sending. */
+  /**
+   * Whether it is kept in a folder bound to a vault, where a sync would take
+   * it for the user's files: then nothing may be recorded.
+   */
+  readonly inVault: () => Promise<boolean>;
+  /** Runs `run` with the events for the server that no other command is sending. */
   readonly exclusively: OutboxOptions["exclusively"];
   /** This device's ID, the same for every command. */
   readonly device: () => Promise<DiagnosticId>;
@@ -44,8 +59,11 @@ export type DiagnosticStore = {
 const SEND_MOST_MS = 5 * 60_000;
 /** Whoever took a file this long ago is gone: well over `SEND_MOST_MS`. */
 const TAKEN_MOST_MS = 15 * 60_000;
-/** The most files taken at once. The rest waits for the next time. */
-const TAKE_MOST = 500;
+/**
+ * What a file takes on most disks is a multiple of this. As each weighs that
+ * much at least, there are never more than about a thousand of them.
+ */
+const BLOCK_BYTES = 4096;
 
 /** What `going` gives; undefined when it fails. */
 const quietly = async <T>(going: Promise<T>): Promise<T | undefined> => {
@@ -56,7 +74,9 @@ const quietly = async <T>(going: Promise<T>): Promise<T | undefined> => {
 /** A file of events, told by its name, so that clearing up reads none. */
 type EventFile = {
   readonly name: string;
-  /** When the newest event in it happened, and the size of it, as `overCapacity` weighs it. */
+  /** The server its events are for (`serverTag`). */
+  readonly server: string;
+  /** When the newest event in it happened, and what it takes on disk, as `overCapacity` weighs it. */
   readonly at: number;
   readonly bytes: number;
   readonly marker: false;
@@ -66,15 +86,23 @@ type EventFile = {
   readonly takenAt: number | undefined;
 };
 
-const NAME = /^((\d+)-(\d+)-[0-9a-f-]{36})\.(?:tmp|jsonl(?:\.(\d+))?)$/;
+/** The server at `origin` in a file's name, which an origin itself cannot be part of. */
+const serverTag = (origin: string | undefined): string =>
+  createHash("sha256")
+    .update(origin ?? "")
+    .digest("hex")
+    .slice(0, 16);
+
+const NAME = /^(\d+)-(\d+)-([0-9a-f]{16})-[0-9a-f-]{36}\.(?:tmp|jsonl(?:\.(\d+))?)$/;
 
 const parseName = (name: string): EventFile | undefined => {
-  const [, , at, bytes, takenAt] = NAME.exec(name) ?? [];
-  if (at === undefined || bytes === undefined) return undefined;
+  const [, at, bytes, server, takenAt] = NAME.exec(name) ?? [];
+  if (at === undefined || bytes === undefined || server === undefined) return undefined;
   return {
     name,
     at: Number(at),
-    bytes: Number(bytes),
+    bytes: Math.ceil(Number(bytes) / BLOCK_BYTES) * BLOCK_BYTES,
+    server,
     marker: false,
     whole: !name.endsWith(".tmp"),
     takenAt: takenAt === undefined ? undefined : Number(takenAt),
@@ -93,6 +121,23 @@ const parseLine = (line: string): KeptEvent | undefined => {
 };
 
 const newId = (): DiagnosticId => diagnosticId(randomUUID()) ?? panic("A UUID is an ID.");
+
+/** Where `path` really is, symbolic links followed as far as it is there. */
+const realPathOf = async (path: string): Promise<string> => {
+  const real = await quietly(realpath(path));
+  if (real !== undefined) return real;
+  const parent = dirname(path);
+  return parent === path ? path : join(await realPathOf(parent), basename(path));
+};
+
+/** Whether `path` is a folder bound to a vault, or in one. */
+const inBoundFolder = async (path: string): Promise<boolean> => {
+  for (let folder = await realPathOf(resolve(path)); ; folder = dirname(folder)) {
+    const binding = join(folder, ...LOCAL_BINDING_PATH.split("/"));
+    if ((await fromPromise(access(binding), () => undefined))._tag === "Ok") return true;
+    if (dirname(folder) === folder) return false;
+  }
+};
 
 /** The store on disk, in a folder of its own under `configDir`. */
 export const nodeDiagnosticStore = (
@@ -125,11 +170,14 @@ export const nodeDiagnosticStore = (
     return files.filter((file) => !gone.has(file));
   };
 
-  /** Puts `kept` in a file of its own; false when the disk does not take it. */
-  const write = async (kept: readonly KeptEvent[]): Promise<boolean> => {
+  /** Puts `kept`, all for `server`, in a file of its own; false when the disk does not take it. */
+  const write = async (
+    server: string | undefined,
+    kept: readonly KeptEvent[],
+  ): Promise<boolean> => {
     const text = kept.map((each) => `${JSON.stringify(each)}\n`).join("");
     const at = Math.max(...kept.map(({ event }) => event.at));
-    const name = `${Math.max(0, Math.round(at))}-${Buffer.byteLength(text)}-${randomUUID()}`;
+    const name = `${Math.max(0, Math.round(at))}-${Buffer.byteLength(text)}-${serverTag(server)}-${randomUUID()}`;
     const written = await fromPromise(
       async () => {
         await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -144,6 +192,7 @@ export const nodeDiagnosticStore = (
 
   /** What this command took to send, while it does. */
   type Taken = {
+    readonly server: string;
     readonly until: number;
     readonly events: EventBuffer;
     /** The events left of each file, by ID, under the name it was taken as. */
@@ -154,20 +203,22 @@ export const nodeDiagnosticStore = (
   };
   let taken: Taken | undefined;
 
-  const take = async (): Promise<Taken> => {
+  const take = async (server: string): Promise<Taken> => {
     const at = now();
     const took: Taken = {
+      server,
       until: at + SEND_MOST_MS,
       events: createMemoryEventBuffer({ now, bytes: Infinity }),
       files: new Map(),
     };
     const free = (await cleared())
       .filter(
-        ({ whole, takenAt }) =>
-          whole && (takenAt === undefined || Math.abs(at - takenAt) > TAKEN_MOST_MS),
+        (file) =>
+          file.whole &&
+          file.server === serverTag(server) &&
+          (file.takenAt === undefined || Math.abs(at - file.takenAt) > TAKEN_MOST_MS),
       )
-      .toSorted((a, b) => a.at - b.at)
-      .slice(0, TAKE_MOST);
+      .toSorted((a, b) => a.at - b.at);
     for (const { name } of free) {
       const before = name.replace(/\.\d+$/, "");
       const mine = `${before}.${at}`;
@@ -187,11 +238,11 @@ export const nodeDiagnosticStore = (
   };
 
   /** Gives back what was not sent. */
-  const giveBack = async ({ files }: Taken): Promise<void> => {
+  const giveBack = async ({ server, files }: Taken): Promise<void> => {
     for (const [name, { before, size, left }] of files) {
       if (left.size === size && size > 0) {
         await quietly(rename(join(dir, name), join(dir, before)));
-      } else if (left.size === 0 || (await write([...left.values()]))) {
+      } else if (left.size === 0 || (await write(server, [...left.values()]))) {
         await remove(name);
       }
     }
@@ -201,7 +252,9 @@ export const nodeDiagnosticStore = (
     events: {
       add: async (kept) => {
         if (kept.length === 0) return;
-        await write(kept);
+        for (const [server, events] of Map.groupBy(kept, (each) => each.server)) {
+          await write(server, events);
+        }
         await cleared();
       },
       read: async (server, most, after) =>
@@ -218,8 +271,9 @@ export const nodeDiagnosticStore = (
         }
       },
     },
-    exclusively: async (run) => {
-      const took = await take();
+    inVault: async () => (await inBoundFolder(root)) || (await inBoundFolder(dir)),
+    exclusively: async (run, server) => {
+      const took = await take(server);
       taken = took;
       try {
         return await run();

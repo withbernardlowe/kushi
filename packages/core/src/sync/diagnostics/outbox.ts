@@ -12,14 +12,20 @@ import type { PathKey } from "./path-token.ts";
 
 /**
  * How a batch was answered: `taken`; `refused` as it is, so that sending it
- * again would change nothing; `unsupported` by a server from before the
- * Diagnostic Log; `failed`, which may go better later.
+ * again would change nothing; `forbidden` for this vault, and only for it, as
+ * this device may not read it (any more); `unsupported` by a server from
+ * before the Diagnostic Log; `failed`, which may go better later.
  */
-export type PostOutcome = "taken" | "refused" | "unsupported" | "failed";
+export type PostOutcome = "taken" | "refused" | "forbidden" | "unsupported" | "failed";
+
+/** A vault's key as it was answered; undefined when it could not be had, which may go better later. */
+export type PathKeyOutcome = PathKey | "forbidden" | "unsupported" | undefined;
 
 /**
  * How sending went: everything that may go was `sent`; there is nowhere to
  * send (`idle`); another tab is at it (`busy`); or as for a `PostOutcome`.
+ * What is of a vault that is not open and may not be read waits, and is no
+ * failure: it may stay so for good.
  */
 export type SendOutcome = "sent" | "idle" | "busy" | "unsupported" | "failed";
 
@@ -41,16 +47,17 @@ export type OutboxOptions = {
   /**
    * Runs `run` while nothing else that shares the buffer sends from it, such
    * as another tab; gives undefined, not running it, when something does.
+   * Meanwhile only events for `server` are read and removed.
    */
-  readonly exclusively: <T>(run: () => Promise<T>) => Promise<T | undefined>;
+  readonly exclusively: <T>(run: () => Promise<T>, server: string) => Promise<T | undefined>;
   /** Sends one batch of events of the vault `vault` to `server`. */
   readonly post: (
     server: string,
     vault: string,
     events: readonly SentEvent[],
   ) => Promise<PostOutcome>;
-  /** The key of `vault` for path tokens; undefined while it cannot be had. */
-  readonly pathKey: (server: string, vault: string) => Promise<PathKey | "unsupported" | undefined>;
+  /** The key of `vault` for path tokens. */
+  readonly pathKey: (server: string, vault: string) => Promise<PathKeyOutcome>;
 };
 
 export type Outbox = {
@@ -124,22 +131,28 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
   /** Sends what the buffer has for `server`, whose vault `opened` is open. */
   const sendTo = async (server: string, opened: string): Promise<SendOutcome> => {
     const keys = new Map<string, PathKey | undefined>();
+    /** The vaults of which nothing goes this time. */
+    const forbidden = new Set<string>();
+    const took = (vault: string, key: PathKeyOutcome): void => {
+      if (key === "forbidden") forbidden.add(vault);
+      keys.set(vault, key === "forbidden" || key === "unsupported" ? undefined : key);
+    };
     // The open vault's is asked for though nothing waits: to have it offline.
     const openedKey = await inTime(options.pathKey(server, opened), undefined);
     if (openedKey === "unsupported") return "unsupported";
-    keys.set(opened, openedKey);
+    took(opened, openedKey);
     const keyOf = async (vault: string): Promise<PathKey | undefined> => {
       if (!keys.has(vault)) {
-        const key = await inTime(options.pathKey(server, vault), undefined);
-        keys.set(vault, key === "unsupported" ? undefined : key);
+        took(vault, await inTime(options.pathKey(server, vault), undefined));
       }
       return keys.get(vault);
     };
     let held = openedKey === undefined;
+    const failed = () => held || forbidden.has(opened);
     let last: DiagnosticEvent | undefined;
     for (;;) {
       const page = await buffer.read(server, BATCH_EVENTS, last);
-      if (page.length === 0) return held ? "failed" : "sent";
+      if (page.length === 0) return failed() ? "failed" : "sent";
       last = page.at(-1);
       for (const [vault, events] of Map.groupBy(page, (event) => event.vault)) {
         // Of no vault: there is nowhere to send it. What is kept for a server always has one.
@@ -147,7 +160,9 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
           await buffer.remove(events.map((event) => ({ event, server })));
           continue;
         }
+        if (forbidden.has(vault)) continue;
         const key = events.some(hasPaths) ? await keyOf(vault) : undefined;
+        if (forbidden.has(vault)) continue;
         const ready = events.filter((event) => key !== undefined || !hasPaths(event));
         held ||= ready.length < events.length;
         for (const batch of batchesOf(
@@ -162,6 +177,10 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
             "failed",
           );
           if (outcome === "unsupported" || outcome === "failed") return outcome;
+          if (outcome === "forbidden") {
+            forbidden.add(vault);
+            break;
+          }
           await buffer.remove(batch);
         }
       }
@@ -176,7 +195,7 @@ export const createOutbox = (options: OutboxOptions): Outbox => {
     if (place?.server === undefined) return "idle";
     const { server, vault } = place;
     if (unsupported.has(server)) return "unsupported";
-    const outcome = (await options.exclusively(() => sendTo(server, vault))) ?? "busy";
+    const outcome = (await options.exclusively(() => sendTo(server, vault), server)) ?? "busy";
     if (outcome === "unsupported") unsupported.add(server);
     retryDelay = nextRetryDelay(retryDelay, outcome === "failed");
     if (retryDelay !== undefined) sendIn(retryDelay);
