@@ -547,8 +547,8 @@ describe("the keyboard", () => {
     const { router } = await open("/", vaultWith(EVERY_GROUP));
     await expect.poll(names).toHaveLength(6);
     search().element().focus();
-    // Past the two rows of filter chips.
-    await userEvent.keyboard("{Tab>3/}");
+    // Past the 任務 row and the two rows of filter chips.
+    await userEvent.keyboard("{Tab>4/}");
     await expect.element(row("導航模式")).toHaveFocus();
     await userEvent.keyboard("{ArrowUp}");
     await expect.element(row("導航模式")).toHaveFocus();
