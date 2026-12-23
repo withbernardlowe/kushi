@@ -121,7 +121,7 @@ describe("the breadcrumb", () => {
 
   test("follows the note opened from the file tree", async () => {
     await renderApp("/", sampleReady());
-    await userEvent.click(page.getByRole("treeitem", { name: "README.md" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "README" }));
     await expect.poll(breadcrumb).toBe("README.md");
   });
 });

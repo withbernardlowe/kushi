@@ -62,7 +62,7 @@ describe("moving a file to another folder", () => {
   test("a note moves to the folder typed and chosen with Enter", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("封存{Enter}");
     await expect.poll(() => vault.textOf("封存/想法.md")).toBe("# 想法\n");
     expect(vault.textOf("想法.md")).toBeUndefined();
@@ -86,7 +86,7 @@ describe("moving a file to another folder", () => {
       folders: ["封存"],
     });
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     // In the tree's order: 封存 sorts before Daily.
     expect(listedFolders()).toEqual(["/", "封存", "Daily", "Daily/Trips"]);
     await userEvent.keyboard("trip");
@@ -99,7 +99,7 @@ describe("moving a file to another folder", () => {
   test("↑ and ↓ go through the folders listed, and Enter moves to the one chosen", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("日記");
     expect(listedFolders()).toEqual(["日記", "日記/旅行"]);
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}{ArrowDown}{Enter}");
@@ -113,7 +113,7 @@ describe("moving a file to another folder", () => {
   ])("an IME's Enter (%s) picks a candidate and does not move", async (_, composing) => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("封存");
     filterBox()
       .element()
@@ -126,7 +126,7 @@ describe("moving a file to another folder", () => {
   test("a click on a folder moves there", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.click(moveDialog().getByRole("option", { name: "封存" }));
     await expect.poll(() => vault.textOf("封存/想法.md")).toBe("# 想法\n");
   });
@@ -135,7 +135,7 @@ describe("moving a file to another folder", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     await userEvent.click(row("日記"));
-    await moveFromMenu("2026-12-10.md");
+    await moveFromMenu("2026-12-10");
     await userEvent.keyboard("/{Enter}");
     await expect.poll(() => vault.textOf("2026-12-10.md")).toBe("# 散步\n");
     expect(vault.textOf("日記/2026-12-10.md")).toBeUndefined();
@@ -144,9 +144,9 @@ describe("moving a file to another folder", () => {
   test("afterwards the folders above the file are open, and focus is on its row", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("旅行{Enter}");
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     await expect.element(row("旅行")).toHaveAttribute("aria-expanded", "true");
     await expect.poll(focusedRow).toBe("日記/旅行/想法.md");
   });
@@ -159,7 +159,7 @@ describe("a move the dialog does not make", () => {
       files: { "想法.md": "# 想法\n", "封存/想法.MD": "# 舊的\n" },
     });
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("封存");
     const said = "「封存」裡已經有「想法.MD」。";
     await expect.element(moveDialog().getByText(said)).toBeVisible();
@@ -177,7 +177,7 @@ describe("a move the dialog does not make", () => {
   test("Esc closes it, leaves the file where it was, and gives focus back to the row", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("封存{Escape}");
     await expect.poll(() => moveDialog().query()).toBeNull();
     expect(vault.textOf("想法.md")).toBe("# 想法\n");
@@ -188,7 +188,7 @@ describe("a move the dialog does not make", () => {
   test("取消 closes it, leaving the file where it was", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.click(moveDialog().getByRole("button", { name: "取消" }));
     await expect.poll(() => moveDialog().query()).toBeNull();
     expect(vault.textOf("想法.md")).toBe("# 想法\n");
@@ -198,7 +198,7 @@ describe("a move the dialog does not make", () => {
     const vault = notes();
     const version = vault.versionOf("想法.md");
     await renderApp("/", ready(vault));
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await expect
       .element(moveDialog().getByRole("option", { name: /目前所在/ }))
       .toHaveAttribute("aria-selected", "true");
@@ -214,7 +214,7 @@ describe("a move that fails", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     vault.failWrites(true);
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("封存{Enter}");
     await expect.poll(noticeText).toContain("「想法」沒有搬移。");
     expect(vault.textOf("想法.md")).toBe("# 想法\n");
@@ -226,12 +226,12 @@ describe("moving the open note", () => {
   test("moves the address and the breadcrumb to its new path, the editor still showing it", async () => {
     const { router } = await renderApp("/n/想法.md", ready(notes()));
     await expect.poll(editorText).toBe("# 想法\n");
-    await moveFromMenu("想法.md");
+    await moveFromMenu("想法");
     await userEvent.keyboard("封存{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/封存/想法.md");
     await expect.poll(breadcrumb).toContain("封存");
     expect(breadcrumb()).toContain("想法.md");
     await expect.poll(editorText).toBe("# 想法\n");
-    await expect.element(row("想法.md")).toHaveAttribute("aria-current", "page");
+    await expect.element(row("想法")).toHaveAttribute("aria-current", "page");
   });
 });

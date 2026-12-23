@@ -79,7 +79,7 @@ describe("the file tree, coming back to Kushi", () => {
   test("is listed again when the tab shows again", async () => {
     const vault = createSampleVault();
     await renderApp("/", ready(vault));
-    await expect.element(row("README.md")).toBeVisible();
+    await expect.element(row("README")).toBeVisible();
     vault.writeOutside("從 Obsidian 來的.md", "# 新的\n");
     shownAgain();
     await expect.poll(rowPaths).toContain("從 Obsidian 來的.md");
@@ -93,7 +93,7 @@ describe("the file tree, coming back to Kushi", () => {
     await renderApp("/", ready(vault));
     await userEvent.click(row("日記"));
     await userEvent.click(row("專案"));
-    await expect.element(row("a.md")).toBeVisible();
+    await expect.element(row("a")).toBeVisible();
     vault.deleteOutside("日記/a.md");
     focusBack();
     await expect.poll(rowPaths).toEqual(["專案", "專案/b.md"]);
@@ -114,7 +114,7 @@ describe("the file tree, coming back to Kushi", () => {
     };
     await renderApp("/", ready(failing));
     await userEvent.click(row("日記"));
-    await expect.element(row("2026-12-10.md")).toBeVisible();
+    await expect.element(row("2026-12-10")).toBeVisible();
     const before = rowPaths();
     fails = true;
     focusBack();
@@ -126,7 +126,7 @@ describe("the file tree, coming back to Kushi", () => {
   test("is listed once when coming back fires again before the listing is done", async () => {
     const { vault, listings, releaseListing } = withHeldListings(createSampleVault());
     await renderApp("/", ready(vault));
-    await expect.element(row("README.md")).toBeVisible();
+    await expect.element(row("README")).toBeVisible();
     focusBack();
     shownAgain();
     focusBack();

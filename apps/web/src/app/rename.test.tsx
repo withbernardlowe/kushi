@@ -62,7 +62,7 @@ const renameFromMenu = async (name: string) => {
 describe("renaming a file in the file tree", () => {
   test("F2 on a note turns its row into a box holding its name, the part before the extension selected", async () => {
     await renderApp("/", ready(notes()));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}");
     await expect.element(nameBox()).toHaveValue("想法.md");
     await expect.element(nameBox()).toHaveFocus();
@@ -79,7 +79,7 @@ describe("renaming a file in the file tree", () => {
   ])("an IME's Enter (%s) picks a candidate and does not rename", async (_, composing) => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感");
     nameBox()
       .element()
@@ -92,11 +92,11 @@ describe("renaming a file in the file tree", () => {
   test("Enter renames the note, and the tree lists it under its new name", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}");
     await userEvent.keyboard("靈感{Enter}");
-    await expect.element(row("靈感.md")).toBeVisible();
-    expect(row("想法.md").query()).toBeNull();
+    await expect.element(row("靈感")).toBeVisible();
+    expect(row("想法").query()).toBeNull();
     expect(vault.textOf("靈感.md")).toBe("# 想法\n");
     expect(vault.textOf("想法.md")).toBeUndefined();
   });
@@ -131,7 +131,7 @@ describe("renaming a file in the file tree", () => {
 
   test("the menu closes on Esc and gives focus back to the row", async () => {
     await renderApp("/", ready(notes()));
-    await userEvent.click(row("寫作.md"), { button: "right" });
+    await userEvent.click(row("寫作"), { button: "right" });
     await expect.element(page.getByRole("menuitem", { name: /改名/ })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => page.getByRole("menu").query()).toBeNull();
@@ -140,7 +140,7 @@ describe("renaming a file in the file tree", () => {
 
   test("after renaming from the keyboard, focus is on the row under its new name", async () => {
     await renderApp("/", ready(notes()));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(focusedRow).toBe("靈感.md");
   });
@@ -157,11 +157,11 @@ describe("renaming a file in the file tree", () => {
     };
     await renderApp("/n/寫作.md", ready(slow));
     await expect.poll(editorText).toBe("# 寫作\n");
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await userEvent.click(editor());
     move.release();
-    await expect.element(row("靈感.md")).toBeVisible();
+    await expect.element(row("靈感")).toBeVisible();
     await userEvent.keyboard("{Control>}{End}{/Control}字");
     await expect.poll(editorText).toBe("# 寫作\n字");
   });
@@ -169,9 +169,9 @@ describe("renaming a file in the file tree", () => {
   test("Esc leaves the name as it was, and focus on the row", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Escape}");
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     expect(nameBox().query()).toBeNull();
     expect(focusedRow()).toBe("想法.md");
     expect(vault.textOf("想法.md")).toBe("# 想法\n");
@@ -181,10 +181,10 @@ describe("renaming a file in the file tree", () => {
   test("leaving the box renames, as Enter does", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感");
-    await userEvent.click(row("寫作.md"));
-    await expect.element(row("靈感.md")).toBeVisible();
+    await userEvent.click(row("寫作"));
+    await expect.element(row("靈感")).toBeVisible();
     expect(vault.textOf("靈感.md")).toBe("# 想法\n");
   });
 
@@ -192,9 +192,9 @@ describe("renaming a file in the file tree", () => {
     const vault = notes();
     const version = vault.versionOf("想法.md");
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}{Enter}");
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     expect(vault.versionOf("想法.md")).toEqual(version);
   });
 });
@@ -212,7 +212,7 @@ describe("a name the rename box cannot take", () => {
       files: { "想法.md": "# 想法\n", "寫作.md": "", "readme.md": "" },
     });
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}");
     await userEvent.fill(nameBox(), name);
     await expect.element(page.getByText(said)).toBeVisible();
@@ -226,11 +226,11 @@ describe("a name the rename box cannot take", () => {
   test("leaving the box with a name it cannot take leaves the name as it was", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}");
     await userEvent.fill(nameBox(), "寫作.md");
-    await userEvent.click(row("寫作.md"));
-    await expect.element(row("想法.md")).toBeVisible();
+    await userEvent.click(row("寫作"));
+    await expect.element(row("想法")).toBeVisible();
     expect(nameBox().query()).toBeNull();
     expect(vault.textOf("想法.md")).toBe("# 想法\n");
   });
@@ -250,12 +250,12 @@ describe("renaming the open note", () => {
   test("moves the address and the breadcrumb to its new path, the editor still showing it", async () => {
     const { router } = await renderApp("/n/想法.md", ready(notes()));
     await expect.poll(editorText).toBe("# 想法\n");
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/靈感.md");
     await expect.poll(breadcrumb).toBe("靈感.md");
     await expect.poll(editorText).toBe("# 想法\n");
-    await expect.element(row("靈感.md")).toHaveAttribute("aria-current", "page");
+    await expect.element(row("靈感")).toHaveAttribute("aria-current", "page");
   });
 
   test("writes what was typed before to the old path first, so nothing is lost", async () => {
@@ -265,7 +265,7 @@ describe("renaming the open note", () => {
     await expect.poll(editorText).toBe("# 想法\n");
     editor().focus();
     await userEvent.keyboard("{Control>}{End}{/Control}還沒存的字");
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(() => vault.textOf("靈感.md")).toBe("# 想法\n還沒存的字");
     expect(vault.textOf("想法.md")).toBeUndefined();
@@ -276,7 +276,7 @@ describe("renaming the open note", () => {
     const clock = createManualClock();
     const { router } = await renderApp("/n/想法.md", ready(vault), { clock });
     await expect.poll(editorText).toBe("# 想法\n");
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
     await expect.poll(() => addressOf(router)).toBe("/n/靈感.md");
     await expect.poll(editorText).toBe("# 想法\n");
@@ -293,9 +293,9 @@ describe("after renaming", () => {
   test("link suggestions list the new name, not the old one", async () => {
     await renderApp("/n/寫作.md", ready(notes()));
     await expect.poll(editorText).toBe("# 寫作\n");
-    await renameFromMenu("想法.md");
+    await renameFromMenu("想法");
     await userEvent.keyboard("靈感{Enter}");
-    await expect.element(row("靈感.md")).toBeVisible();
+    await expect.element(row("靈感")).toBeVisible();
     editor().focus();
     await userEvent.keyboard("{Control>}{End}{/Control}[[[[");
     const suggested = () =>
@@ -311,9 +311,9 @@ describe("after renaming", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     vault.changeBeforeNextWrite("想法.md", "# 在 Obsidian 改過\n");
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
-    await expect.element(row("靈感.md")).toBeVisible();
+    await expect.element(row("靈感")).toBeVisible();
     expect(vault.textOf("靈感.md")).toBe("# 在 Obsidian 改過\n");
     await expect.poll(noticeText).toBe("沒有需要更新的連結。");
   });
@@ -322,17 +322,17 @@ describe("after renaming", () => {
     const vault = notes();
     await renderApp("/", ready(vault));
     vault.failWrites(true);
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}靈感{Enter}");
     await expect.poll(noticeText).toContain("「想法」沒有改名。");
     expect(vault.textOf("想法.md")).toBe("# 想法\n");
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
   });
 
   test("a name taken meanwhile outside Kushi says so, and writes over nothing", async () => {
     const vault = notes();
     await renderApp("/", ready(vault));
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await userEvent.keyboard("{F2}");
     vault.writeOutside("靈感.md", "從 Obsidian 來的");
     await userEvent.keyboard("靈感{Enter}");

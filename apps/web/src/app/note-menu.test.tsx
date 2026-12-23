@@ -157,7 +157,7 @@ describe("搬移到… from ⋯", () => {
     expect(vault.textOf("想法.md")).toBeUndefined();
     expect(page.getByRole("dialog").query()).toBeNull();
     await expect.poll(() => addressOf(router)).toBe("/n/封存/想法.md");
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
   });
 
   test("a move that fails says so, the note where it was and still open, focus back on ⋯", async () => {

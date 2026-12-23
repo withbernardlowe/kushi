@@ -70,7 +70,7 @@ const newNoteIn = async (name: string) => {
 
 /** Opens the menu of the file tree's blank space: the root's. */
 const openBlankMenu = async () => {
-  await expect.element(row("想法.md")).toBeVisible();
+  await expect.element(row("想法")).toBeVisible();
   const tree =
     document.querySelector<HTMLElement>('nav[aria-label="目錄樹"]') ?? panic("no file tree");
   const { height } = tree.getBoundingClientRect();
@@ -99,7 +99,7 @@ describe("making a note from the file tree (新增筆記)", () => {
     await newNoteIn("日記");
     await expect.poll(() => addressOf(router)).toBe("/n/日記/未命名.md");
     expect(vault.textOf("日記/未命名.md")).toBe("");
-    await expect.element(row("未命名.md")).toBeVisible();
+    await expect.element(row("未命名")).toBeVisible();
     await expect.element(row("日記")).toHaveAttribute("aria-expanded", "true");
     await expect.element(nameField()).toHaveFocus();
     expect(selectedInName()).toBe("未命名");
@@ -175,7 +175,7 @@ describe("making a note from the file tree (新增筆記)", () => {
     await expect.poll(caretInEditor).toEqual({ line: 0, column: 0 });
     expect(nameField().element().textContent).toBe("未命名");
     expect(addressOf(router)).toBe("/n/日記/未命名.md");
-    await userEvent.click(row("想法.md"));
+    await userEvent.click(row("想法"));
     await expect.poll(() => addressOf(router)).toBe("/n/想法.md");
     expect(vault.textOf("日記/未命名.md")).toBe("");
   });
@@ -183,7 +183,7 @@ describe("making a note from the file tree (新增筆記)", () => {
   test("a 未命名.md made outside Kushi since the listing is not overwritten: the next number is used", async () => {
     const vault = notes();
     const { router } = await renderApp("/", ready(vault));
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     vault.writeOutside("未命名.md", "外面寫的");
     await newNoteAtTop();
     await expect.poll(() => addressOf(router)).toBe("/n/未命名 2.md");
@@ -211,11 +211,11 @@ describe.each([
   test("makes 未命名.md at the top, not beside the note open, and opens it, 未命名 selected in its note name", async () => {
     const vault = notes();
     const { router } = await renderApp("/n/日記/散步.md", ready(vault));
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     await makeNote();
     await expect.poll(() => addressOf(router)).toBe("/n/未命名.md");
     expect(vault.textOf("未命名.md")).toBe("");
-    await expect.element(row("未命名.md")).toBeVisible();
+    await expect.element(row("未命名")).toBeVisible();
     await expect.element(nameField()).toHaveFocus();
     expect(selectedInName()).toBe("未命名");
   });
@@ -226,7 +226,7 @@ describe.each([
       files: { "想法.md": "", "未命名.md": "舊的" },
     });
     const { router } = await renderApp("/", ready(vault));
-    await expect.element(row("想法.md")).toBeVisible();
+    await expect.element(row("想法")).toBeVisible();
     vault.writeOutside("未命名 2.md", "外面寫的");
     await makeNote();
     await expect.poll(() => addressOf(router)).toBe("/n/未命名 3.md");
@@ -239,7 +239,7 @@ describe.each([
 test("a double click on ＋ 新增筆記 makes one note", async () => {
   const vault = notes();
   const { router } = await renderApp("/", ready(vault));
-  await expect.element(row("想法.md")).toBeVisible();
+  await expect.element(row("想法")).toBeVisible();
   await userEvent.dblClick(page.getByRole("button", { name: "新增筆記", exact: true }));
   await expect.poll(() => addressOf(router)).toBe("/n/未命名.md");
   await expect.element(nameField()).toHaveFocus();
