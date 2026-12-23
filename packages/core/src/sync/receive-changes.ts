@@ -23,7 +23,6 @@ import type {
   ServerVersion,
   WithModifiedAt,
 } from "./protocol.ts";
-import { sendReports } from "./reports.ts";
 import {
   clashesInCase,
   type FullSyncReason,
@@ -33,6 +32,7 @@ import {
   refused,
   stateWith,
   syncedRules,
+  withReportsSent,
 } from "./sync-files.ts";
 
 export type ReceiveOptions = {
@@ -252,10 +252,6 @@ export const receiveChanges = async (options: ReceiveOptions): Promise<ChangesRe
     if (taken._tag === "Err") return ended(taken);
   }
 
-  // As a full sync does with the reports (回報) it could not send before.
-  const { reported, unsent } = state.reports;
-  if (received.size > 0 && unsent.length > 0) {
-    state = { ...state, reports: { reported, unsent: await sendReports(remote, unsent) } };
-  }
+  if (received.size > 0) state = await withReportsSent(remote, state);
   return ended(ok(undefined));
 };

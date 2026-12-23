@@ -302,6 +302,19 @@ export const stateWith = (
 };
 
 /**
+ * `state` once the reports (回報) that could not be sent before are, as a
+ * full sync does; those that still cannot stay in it.
+ */
+export const withReportsSent = async (
+  remote: ServerVault,
+  state: LocalSyncState,
+): Promise<LocalSyncState> => {
+  const { reported, unsent } = state.reports;
+  if (unsent.length === 0) return state;
+  return { ...state, reports: { reported, unsent: await sendReports(remote, unsent) } };
+};
+
+/**
  * Syncs the files at `paths`, changed here, and nothing else, listing
  * neither side. It sends nothing unless it is certain of them all, and stops
  * at the first the server does not take, or that fails. The state's cursor stays: the changes after it, those made here
@@ -373,11 +386,7 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
     settled.push(path);
   }
 
-  // As a full sync does with the reports (回報) it could not send before.
-  const { reported, unsent } = state.reports;
-  if (unsent.length > 0) {
-    state = { ...state, reports: { reported, unsent: await sendReports(remote, unsent) } };
-  }
+  state = await withReportsSent(remote, state);
   return ended(ok(undefined));
 };
 

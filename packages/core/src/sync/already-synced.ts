@@ -4,7 +4,7 @@
 // sync, so nobody has to remember which versions it wrote.
 import { unreachable } from "../lib/result/index.ts";
 import type { NotePath } from "../core/vault/index.ts";
-import type { MirrorBase } from "./mirror.ts";
+import { type MirrorBase, nfc } from "./mirror.ts";
 import type { ChangeEvent, ContentHash, ServerVault } from "./protocol.ts";
 
 /**
@@ -24,7 +24,7 @@ export const alreadySynced = async (
 ): Promise<boolean> => {
   /** Whether the folder has the file at `path` as pushed (`hash` undefined: gone), or as it is now. */
   const hasFile = async (path: NotePath, hash: ContentHash | undefined): Promise<boolean> => {
-    const raw = path.normalize("NFC");
+    const raw = nfc(path);
     if (unsettled.has(raw)) return false;
     const synced = base.files[raw];
     if (synced === hash) return true;
@@ -32,7 +32,7 @@ export const alreadySynced = async (
     if (read._tag === "Ok") return read.value.hash === synced;
     return read.error._tag === "FileNotFound" && synced === undefined;
   };
-  const hasFolder = (path: NotePath): boolean => base.folders.includes(path.normalize("NFC"));
+  const hasFolder = (path: NotePath): boolean => base.folders.includes(nfc(path));
 
   switch (change.type) {
     case "write":
@@ -59,10 +59,10 @@ export const alreadySynced = async (
 export const filesBehind = (base: MirrorBase, changes: readonly ChangeEvent[]): number => {
   const latest = new Map<string, ContentHash | undefined>();
   for (const change of changes) {
-    if (change.type === "write") latest.set(change.path.normalize("NFC"), change.hash);
-    else if (change.type === "delete") latest.set(change.path.normalize("NFC"), undefined);
+    if (change.type === "write") latest.set(nfc(change.path), change.hash);
+    else if (change.type === "delete") latest.set(nfc(change.path), undefined);
     else if (change.type === "create" && change.entry.kind === "file") {
-      latest.set(change.entry.path.normalize("NFC"), change.entry.hash);
+      latest.set(nfc(change.entry.path), change.entry.hash);
     }
   }
   return [...latest].filter(([raw, hash]) => base.files[raw] !== hash).length;

@@ -481,6 +481,21 @@ export const localCopyAdapter = (
     if (settling !== undefined) settling = withSynced(settling, base, paths);
   };
 
+  /**
+   * Keeps `next` as what the last sync left, in the folder, where it was
+   * `kept`, and then here, with the hashes `hashes` gives once it is there.
+   */
+  const keep = (
+    kept: LocalSyncState,
+    next: LocalSyncState,
+    hashes: () => Promise<HashCache>,
+  ): AsyncResult<void, LocalFolderFailed> =>
+    gen(async function* () {
+      if (next !== kept) yield* await writeSyncState(folder, next);
+      state = Promise.resolve(ok(next));
+      lastSync = { ...next, hashes: await hashes() };
+    });
+
   /** Syncs everything, both sides listed. Runs under the lock. */
   const syncOnce = (): AsyncResult<Synced, MirrorError> =>
     gen(async function* () {
@@ -528,16 +543,18 @@ export const localCopyAdapter = (
         unsentConflictCopies: report.unsentConflictCopies,
         modifiedAt: report.modifiedAt,
       };
-      state = Promise.resolve(ok(next));
-      yield* await writeSyncState(folder, next);
+      let after: FolderSnapshot | undefined;
+      yield* await keep(kept, next, async () => {
+        // The hashes are those of the listing, which hashes what this sync wrote.
+        after = await snapshotOf(opened);
+        return readHashCache(folder);
+      });
       known = new Map(report.known);
       // One that changed under the sync was not sent, and waits for the next.
       const missed = new Set(
         report.skipped.flatMap(({ path, reason }) => (reason === "changedDuringSync" ? path : [])),
       );
       noLongerDirty(new Map([...sent].filter(([path]) => !missed.has(nfc(path)))));
-      const after = await snapshotOf(opened);
-      lastSync = { ...next, hashes: await readHashCache(folder) };
       for (const path of sent.keys()) movedFrom.delete(path);
       // What another program changed while this sync ran is left for the next look to find.
       lastLocal =
@@ -574,16 +591,14 @@ export const localCopyAdapter = (
         deleted: trashed,
       });
       const { state: next, settled: paths, rest } = synced;
-      if (next !== kept) {
-        yield* await writeSyncState(folder, next);
-        state = Promise.resolve(ok(next));
-      }
+      yield* await keep(kept, next, () => {
+        // A file deleted is hashed where it went too, as a listing would.
+        const inTrash = paths.flatMap((path) => trashed.get(path) ?? []);
+        return opened.rehash([...paths, ...inTrash]);
+      });
       for (const file of synced.sent) known.set(nfc(file.path), file);
       for (const path of synced.deleted) known.delete(path);
       if (paths.length > 0) {
-        // A file deleted is hashed where it went too, as a listing would.
-        const inTrash = paths.flatMap((path) => trashed.get(path) ?? []);
-        lastSync = { ...next, hashes: await opened.rehash([...paths, ...inTrash]) };
         leftSynced(next.base, paths);
         const alike = new Set<string>(paths);
         const sent = new Map([...sending].filter(([path]) => alike.has(nfc(path))));
@@ -672,10 +687,8 @@ export const localCopyAdapter = (
       }
       return rest._tag === "Ok";
     }
-    const written = await writeSyncState(folder, next);
+    const written = await keep(kept.value, next, () => whole.rehash(paths));
     if (written._tag === "Ok") {
-      state = Promise.resolve(ok(next));
-      lastSync = { ...next, hashes: await whole.rehash(paths) };
       leftSynced(next.base, paths);
       syncedNow();
       notify();
