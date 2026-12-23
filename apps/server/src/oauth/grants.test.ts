@@ -9,13 +9,13 @@ import {
   authorize,
   type Browser,
   browser,
-  CLI,
   grantIdOf,
   refresh,
   refreshed,
   routeFetchToWorker,
   signedInOwner,
 } from "./testing.ts";
+import { registerMcpClient } from "../mcp/testing.ts";
 
 let owner: Browser;
 
@@ -65,33 +65,36 @@ describe("refresh tokens", () => {
 describe("the account page", () => {
   test("lists each authorized client, by name, with when it was last used", async () => {
     await authorize(owner, { access: "write", vaults: "all" }, APP);
-    const cli = await authorize(owner, { access: "read", vaults: "all" }, CLI);
+    const agent = await registerMcpClient("Some agent");
+    const granted = await authorize(owner, { access: "read", vaults: "all" }, agent);
 
     const html = await (await owner.get("/account")).text();
 
-    const item = new RegExp(`<li data-grant-id="${grantIdOf(cli)}">[\\s\\S]*?</li>`).exec(
+    const item = new RegExp(`<li data-grant-id="${grantIdOf(granted)}">[\\s\\S]*?</li>`).exec(
       html,
     )?.[0];
-    expect(item).toContain("Kushi CLI");
+    expect(item).toContain("Some agent");
     expect(item).toContain("唯讀");
     expect(item).toMatch(/上次使用 <time datetime="[^"]+">/);
     expect(html).toMatch(/<div class="grant-name">Kushi<\/div>/);
   });
 
   test("revoking a client stops its tokens at once and takes it off the list", async () => {
-    const tokens = await authorize(owner, { access: "read", vaults: "all" }, CLI);
+    const agent = await registerMcpClient();
+    const tokens = await authorize(owner, { access: "read", vaults: "all" }, agent);
     const id = grantIdOf(tokens);
 
     const revoked = await owner.send(`/auth/grants/${id}`, { method: "DELETE" });
 
     expect(revoked.status).toBe(200);
     expect((await api(tokens.access_token, "GET", "/api/vaults")).status).toBe(401);
-    expect((await refresh(CLI, tokens.refresh_token)).status).toBe(400);
+    expect((await refresh(agent, tokens.refresh_token)).status).toBe(400);
     expect(await (await owner.get("/account")).text()).not.toContain(id);
   });
 
   test("only the signed-in account revokes, and only its own grants", async () => {
-    const tokens = await authorize(owner, { access: "read", vaults: "all" }, CLI);
+    const agent = await registerMcpClient();
+    const tokens = await authorize(owner, { access: "read", vaults: "all" }, agent);
     const id = grantIdOf(tokens);
 
     expect((await browser().send(`/auth/grants/${id}`, { method: "DELETE" })).status).toBe(401);

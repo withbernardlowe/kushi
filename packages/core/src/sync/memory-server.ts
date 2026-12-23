@@ -178,7 +178,7 @@ const plainThumbnail = (hash: ContentHash): Uint8Array<ArrayBuffer> => {
 
 /**
  * A vault on a Kushi server, kept in memory: the sync protocol without a
- * network, for the tests of the app, the CLI and the sync core.
+ * network, for the tests of the app and the sync core.
  * Behaves like the real server (see `describeProtocolContract`).
  */
 

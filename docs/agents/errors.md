@@ -53,5 +53,3 @@ Durable Object 的方法經由 RPC 回傳時，值會被結構化複製（struct
 瀏覽器 API、第三方套件會 `throw` 或回傳會 reject 的 Promise，用 `tryCatch`（同步）或 `fromPromise`（非同步）包起來，把例外轉成具體的預期錯誤類別。`try/catch` 只出現在這兩個包裝函式裡，`throw` 只出現在 `panic` / `unreachable` 裡，各套件 `src/` 的其他地方都由 lint（`kushi/no-try-catch`、`kushi/no-throw`）擋下。`scripts/`、`lint/` 這些在 Node 跑的工具不受這兩條規則限制。
 
 React 元件和編輯器的 view 層是命令式的程式碼，它們呼叫核心後拿到 `Result`，在呼叫的地方用 `match` 轉成 UI 狀態。
-
-CLI（`apps/cli`）也一樣，錯誤一路保持帶 `_tag` 的型別，到最外層才轉成訊息和結束代碼（exit code）。每個指令的錯誤型別都是 `apps/cli/src/errors.ts` 裡的 `CliError` union，只有一層。core 和登入模組的錯誤不帶伺服器 origin，所以在 CLI 呼叫它們的地方，用窮舉的轉換（`switch` 加 `unreachable`，例如 `fromRequestError`）轉成帶 origin 的 CLI 類別。`runCli` 只在一個地方用 `match`（`describe`）同時決定印什麼和用哪個結束代碼，中間的程式不把錯誤轉成字串。結束代碼是給呼叫 `kushi` 的腳本的約定，表列在 `kushi` 的用法說明裡。新增一種 CLI 錯誤時，沒有在 `describe` 幫它決定訊息和結束代碼，型別檢查就會失敗。

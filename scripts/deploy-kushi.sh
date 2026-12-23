@@ -303,7 +303,7 @@ if [[ "$mode" == recover ]]; then
   [[ -n "$worker" ]] || { warn "找不到 kushi.deploy.json：救回要在當初部署的那份 repo 裡跑。"; exit 1; }
   say "救回碼在擁有者的帳號上加一把 passkey，用一次就失效。換網域之後也用它在新網域上註冊。"
   put_code RECOVERY_CODE "$worker"
-  note "註冊完後，Kushi app、CLI、MCP client 如果因為換網域而斷線，各自重新授權即可。"
+  note "註冊完後，Kushi app、MCP client 如果因為換網域而斷線，各自重新授權即可。"
   finish
   return
 fi

@@ -187,7 +187,7 @@ export const localCopySource = (options: LocalCopySourceOptions) => {
 
   /**
    * Asks for a folder and syncs `vault` to it: an empty one, or one already
-   * bound to this vault (by `kushi init`, or by this app before). One holding
+   * bound to this vault (by this browser or another before). One holding
    * files is offered for upload when the vault is empty.
    */
   const syncToFolder =

@@ -1,13 +1,13 @@
 // OAuth for the server's tests: a browser that signs in with a software
 // passkey and answers the consent page, and a client that runs the
-// authorization code flow with PKCE, the way the app, the CLI or an MCP
-// client would. Everything goes through the Worker's HTTP routes.
+// authorization code flow with PKCE, the way the app or an MCP client
+// would. Everything goes through the Worker's HTTP routes.
 import { exports as worker, env } from "cloudflare:workers";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { vi } from "vitest";
 import { panic } from "@kushi/core/lib/result/index.ts";
 import { softwarePasskey, type SoftwarePasskey } from "../auth/testing.ts";
-import { APP_CLIENT_PATH, APP_REDIRECT_PATH, CLI_CLIENT_PATH } from "./clients.ts";
+import { APP_CLIENT_PATH, APP_REDIRECT_PATH } from "./clients.ts";
 import type { GrantMetadata } from "./grants.ts";
 import { oauthHelpers } from "./provider.ts";
 
@@ -18,18 +18,13 @@ export const APP = {
   clientId: `${ORIGIN}${APP_CLIENT_PATH}`,
   redirectUri: `${ORIGIN}${APP_REDIRECT_PATH}`,
 };
-/** The CLI, listening on a port of its own. */
-export const CLI = {
-  clientId: `${ORIGIN}${CLI_CLIENT_PATH}`,
-  redirectUri: "http://127.0.0.1:53682/callback",
-};
 export type Client = { readonly clientId: string; readonly redirectUri: string };
 
 /**
  * Sends requests to this server's origin to the Worker: a test has no
  * network, and clients such as the HTTP sync client call the server with the
- * global fetch. (The OAuth provider's fetches of the app's and the CLI's
- * documents never leave the Worker; see answeringOwnDocuments.)
+ * global fetch. (The OAuth provider's fetches of the app's
+ * document never leave the Worker; see answeringOwnDocuments.)
  */
 export const routeFetchToWorker = (): void => {
   const original = globalThis.fetch;

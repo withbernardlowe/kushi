@@ -70,7 +70,7 @@ export const domainWarning = (previous: Domain | undefined, next: Domain): strin
   if (sameDomain(previous, next)) return undefined;
   return (
     `網域從 ${label(previous)} 換成 ${label(next)}：舊網域上的 passkey 在新網域不能用，` +
-    "部署後要用救回碼重新註冊；Kushi app、CLI、MCP client 也都要重新授權。"
+    "部署後要用救回碼重新註冊；Kushi app、MCP client 也都要重新授權。"
   );
 };
 

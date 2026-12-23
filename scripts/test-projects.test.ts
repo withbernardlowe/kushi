@@ -45,7 +45,6 @@ test("each kind of test file runs in exactly one project, named after its kind",
   // The server runs in workerd, the runtime it is deployed on.
   expect(projectsOf("apps/server/src/worker.test.ts")).toEqual(["server"]);
   expect(projectsOf("apps/server/src/vault/migrations.test.ts")).toEqual(["server"]);
-  expect(projectsOf("apps/cli/src/cli.test.ts")).toEqual(["node"]);
   expect(projectsOf("scripts/check.test.ts")).toEqual(["node"]);
   expect(projectsOf("lint/layer-imports.test.ts")).toEqual(["node"]);
   expect(projectsOf("apps/web/src/editor/view/editor.test.ts")).toEqual(["browser"]);

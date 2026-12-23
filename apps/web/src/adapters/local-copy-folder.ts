@@ -1,6 +1,6 @@
 // A Local Copy's own files in its folder, through File System Access: the
-// binding and the sync state in `.kushi/local/`, in the CLI's format
-// (`@kushi/core/sync/local-state.ts`), and whether the folder holds anything
+// binding and the sync state in `.kushi/local/`, in the format of
+// `@kushi/core/sync/local-state.ts`, and whether the folder holds anything
 // else yet.
 import { type AsyncResult, err, fromPromise, ok, tryCatch } from "@kushi/core/lib/result/index.ts";
 import { decodeUtf8 } from "@kushi/core/lib/utf8/index.ts";
@@ -254,7 +254,7 @@ export type PickedFolder =
 
 /**
  * Asks for a folder to sync the vault `binding` names to. A folder already
- * bound to it (by `kushi init`, or by this app) is taken as it is; an empty
+ * bound to it (by this browser or another) is taken as it is; an empty
  * one is bound to it. One holding files is HasFiles, one bound to another
  * vault NotEmpty; both stay untouched.
  */

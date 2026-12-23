@@ -1,9 +1,10 @@
-// The server's own client ID metadata documents never go over the network:
+// The app's client ID metadata document never goes over the network:
 // on a Worker Preview's custom domain, a fetch from the Worker to its own
 // hostname does not come back to it. These tests leave the Worker's
 // outgoing requests alone (no routeFetchToWorker), and a test has no network.
+import { exports as worker } from "cloudflare:workers";
 import { beforeAll, describe, expect, test, vi } from "vitest";
-import { APP, authorizeUrl, type Browser, CLI, pkce, signedInOwner } from "./testing.ts";
+import { APP, authorizeUrl, type Browser, ORIGIN, pkce, signedInOwner } from "./testing.ts";
 
 let owner: Browser;
 
@@ -11,21 +12,22 @@ beforeAll(async () => {
   owner = await signedInOwner();
 });
 
-describe("the server's own clients", () => {
-  test.each([
-    ["the app", APP],
-    ["the CLI", CLI],
-  ])(
-    "%s gets the consent page without fetching its document over the network",
-    async (_, client) => {
-      const { challenge } = await pkce();
+describe("the app", () => {
+  test("gets the consent page without its document being fetched over the network", async () => {
+    const { challenge } = await pkce();
 
-      const page = await owner.get(authorizeUrl(client, { challenge }));
+    const page = await owner.get(authorizeUrl(APP, { challenge }));
 
-      expect(page.status).toBe(200);
-      expect(await page.text()).toContain("由 <strong>kushi.test</strong> 提供");
-    },
-  );
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("由 <strong>kushi.test</strong> 提供");
+  });
+
+  test("is the only client the server has a document for", async () => {
+    const app = await worker.default.fetch(`${ORIGIN}/oauth/clients/app.json`);
+    const cli = await worker.default.fetch(`${ORIGIN}/oauth/clients/cli.json`);
+
+    expect([app.status, cli.status]).toEqual([200, 404]);
+  });
 });
 
 describe("a client whose document cannot be read", () => {

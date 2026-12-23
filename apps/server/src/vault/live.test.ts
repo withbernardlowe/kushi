@@ -9,7 +9,6 @@ import {
   api,
   APP,
   authorize,
-  CLI,
   createVault,
   grantIdOf,
   ORIGIN,
@@ -19,6 +18,7 @@ import {
   signedInOwner,
   type Tokens,
 } from "../oauth/testing.ts";
+import { registerMcpClient } from "../mcp/testing.ts";
 
 let token = "";
 let owner: Awaited<ReturnType<typeof signedInOwner>>;
@@ -132,7 +132,11 @@ describe("a live connection", () => {
 
   test("stays open when another grant is revoked", async () => {
     const kept = await authorize(owner, { access: "read", vaults: "all" }, APP);
-    const other = await authorize(owner, { access: "read", vaults: "all" }, CLI);
+    const other = await authorize(
+      owner,
+      { access: "read", vaults: "all" },
+      await registerMcpClient(),
+    );
     const vault = await createVault(token, crypto.randomUUID());
     const { closed } = await openUntilClosed(
       vault,

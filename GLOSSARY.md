@@ -100,7 +100,7 @@ _Avoid_: 離線模式、離線開關、Offline mode
 _Avoid_: 上傳、備份、Upload（上傳只指本機副本開始時那一步）
 
 **本機副本 / Local Copy**:
-這台電腦上一個和伺服器上的筆記庫保持同步的目錄，筆記和附件都是真的檔案，Obsidian、git 都能直接打開。也就是離線存取的第三項「同步到電腦上的目錄」：Kushi 開著時，app 從這個目錄讀寫並同步；Kushi 關著時交給 `kushi sync --watch`。綁定和同步狀態存在目錄裡的 `.kushi/local/`，app 和 CLI 共用（[ADR 0013](docs/adr/0013-local-copy-runs-the-cli-sync-engine-in-the-browser.md)）。這是詞彙表和程式裡的用詞，介面上不出現，介面一律寫「同步到電腦上的目錄」「電腦上的「日常」目錄」。
+這台電腦上一個和伺服器上的筆記庫保持同步的目錄，筆記和附件都是真的檔案，Obsidian、git 都能直接打開。也就是離線存取的第三項「同步到電腦上的目錄」：Kushi 開著時，app 從這個目錄讀寫並同步；Kushi 關著時不同步，下次打開才補上。綁定和同步狀態存在目錄裡的 `.kushi/local/`（[ADR 0013](docs/adr/0013-local-copy-runs-the-sync-engine-in-the-browser.md)）。這是詞彙表和程式裡的用詞，介面上不出現，介面一律寫「同步到電腦上的目錄」「電腦上的「日常」目錄」。
 _Avoid_: 同步資料夾、鏡像、Clone
 
 **上傳 / Upload**:
@@ -146,7 +146,7 @@ _Avoid_: 錯誤回報、日誌、Log
 ## 存取
 
 **裝置 / Device**:
-一次登入：哪個 Kushi app 在哪台電腦或手機上，例如「Kushi · macOS 上的 Chrome」「Kushi CLI · macOS」。伺服器用它分辨修改是從哪裡來的；同一次登入下的多個**本機副本**或分頁算同一台裝置。**整合金鑰**不是裝置。
+一次登入：哪個 Kushi app 在哪台電腦或手機上，例如「Kushi · macOS 上的 Chrome」「Kushi · Android 上的 Chrome」。伺服器用它分辨修改是從哪裡來的；同一次登入下的多個**本機副本**或分頁算同一台裝置。**整合金鑰**不是裝置。
 _Avoid_: 用戶端、Client、機器
 
 **整合金鑰 / Integration Key**:

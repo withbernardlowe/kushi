@@ -443,7 +443,7 @@ describe("同步到電腦上的目錄", () => {
     await userEvent.click(page.getByRole("button", { name: "已同步" }));
 
     await expect.poll(detailsText).toContain("電腦上的目錄「日記本」");
-    expect(detailsText()).toContain("Kushi 關著時不同步，要一直同步，用 kushi sync --watch。");
+    expect(detailsText()).toContain("Kushi 關著時不同步，下次打開時會補上。");
   });
 
   test("the vault list says which folder the vault syncs to, and when it last synced", async () => {
@@ -641,16 +641,16 @@ describe("同步到電腦上的目錄", () => {
     await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
   });
 
-  test("a folder the CLI bound to the vault is taken as it is, its files kept", async () => {
+  test("a folder synced to the vault before is taken as it is, its files kept", async () => {
     const server = newServer();
     const device = await newDevice();
-    // As `kushi init` and a first `kushi sync` leave it, and one note changed since.
+    // As an earlier sync left it, on another browser say, and one note changed since.
     await writeAt(
       device.folder,
       ".kushi/local/binding.json",
       localStateText({ server: server.origin, vault: "vault-1" }),
     );
-    await writeAt(device.folder, "a.md", "# 甲\nCLI 同步後改的\n");
+    await writeAt(device.folder, "a.md", "# 甲\n同步後改的\n");
     await writeAt(device.folder, "日記/散步.md", "# 散步\n");
     await writeAt(
       device.folder,
@@ -674,7 +674,7 @@ describe("同步到電腦上的目錄", () => {
 
     await syncToFolder();
 
-    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 甲\nCLI 同步後改的\n");
+    await expect.poll(() => textOn(server, "a.md"), SYNCED).toBe("# 甲\n同步後改的\n");
     await expect.poll(() => filesIn(device.folder), SYNCED).toEqual(EVERY_FILE);
   });
 

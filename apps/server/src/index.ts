@@ -43,7 +43,7 @@ const site: SiteHandler = async (request, env, oauth) => {
 };
 
 // The origins this Worker has served. The OAuth provider fetches the app's
-// and the CLI's documents on them, and those fetches are answered here.
+// document on them, and those fetches are answered here.
 const served = new Set<string>();
 globalThis.fetch = answeringOwnDocuments(globalThis.fetch.bind(globalThis), served);
 

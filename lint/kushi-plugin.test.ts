@@ -106,15 +106,12 @@ tester.run("layer-imports", rule("layer-imports"), {
 // package-imports reads the real package.json files, so these paths are the repo's own.
 const REPO = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const SERVER = `${REPO}/apps/server/src/index.ts`;
-const CLI = `${REPO}/apps/cli/src/main.ts`;
 const WEB = `${REPO}/apps/web/src/app/shell/shell.tsx`;
 const CORE = `${REPO}/packages/core/src/core/vault/vault.ts`;
 
 tester.run("package-imports", rule("package-imports"), {
   valid: [
     { code: "import { ok } from '@kushi/core/lib/result/index.ts';", filename: SERVER },
-    { code: "import { ok } from '@kushi/core/lib/result/index.ts';", filename: CLI },
-    { code: "import path from 'node:path';", filename: CLI },
     // Shared tooling in the root package.json is there for every package's tests.
     { code: "import { test } from 'vitest';", filename: SERVER },
     // The Workers runtime's own modules, for packages that declare its types.
@@ -132,11 +129,6 @@ tester.run("package-imports", rule("package-imports"), {
       code: "import React from 'react';",
       filename: SERVER,
       errors: [{ messageId: "undeclared", data: { dependency: "react", pkg: "@kushi/server" } }],
-    },
-    {
-      code: "import { useState } from 'react';",
-      filename: CLI,
-      errors: [{ messageId: "undeclared", data: { dependency: "react", pkg: "@kushi/cli" } }],
     },
     {
       code: "import { createRoot } from 'react-dom/client';",
@@ -157,7 +149,7 @@ tester.run("package-imports", rule("package-imports"), {
     },
     {
       code: "const view = await import('../../web/src/editor/view/index.ts');",
-      filename: CLI,
+      filename: SERVER,
       errors: [{ messageId: "outside" }],
     },
     {

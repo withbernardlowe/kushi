@@ -52,13 +52,11 @@ export { serverCapabilities } from "./server-capabilities.ts";
 export {
   conflictCopyPath,
   EMPTY_MIRROR_BASE,
-  excludedOnServer,
   type KnownFiles,
   type MirrorBase,
   type MirrorError,
   type MirrorOptions,
   type MirrorReport,
-  pruneExcludedOnServer,
   settleSent,
   type ServerFile,
   type SkippedPath,

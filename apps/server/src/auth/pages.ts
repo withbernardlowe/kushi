@@ -484,15 +484,13 @@ const base64url = (text: string): string =>
     .replace(/=+$/, "");
 
 /**
- * What to do once the owner can sign in: make a vault in the app, or bring
- * an existing folder in with the CLI. Shown until the account has a vault.
+ * What to do once the owner can sign in: make a vault in the app, and
+ * bring an existing folder into it. Shown until the account has a vault.
  */
 const firstVaultSection = (origin: string): string =>
   `<h2>建立第一個筆記庫</h2>
 <p>打開 <a href="/">Kushi app</a>，連到這台伺服器，就能建立第一個筆記庫。這台伺服器沒有附上 app 時，用任何一個 Kushi app 連到 <code>${escape(origin)}</code> 也一樣。</p>
-<p>已經有一個筆記庫的資料夾，就用 CLI 匯入：</p>
-<pre><code>kushi login ${escape(origin)}
-kushi import &lt;資料夾&gt; --server ${escape(origin)} --create &lt;名稱&gt;</code></pre>`;
+<p>已經有一個筆記庫的資料夾，先建立空的筆記庫，再把資料夾拖到側欄匯入。想讓資料夾和筆記庫保持同步，就在電腦上的 Chrome 或 Edge 打開「離線存取…」，選「同步到電腦上的目錄」。</p>`;
 
 const accountPage = (
   account: AccountView,

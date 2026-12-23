@@ -24,9 +24,8 @@ repo 是 pnpm workspace（`pnpm-workspace.yaml`）：部署的東西放在 `apps
 - `packages/core`（`@kushi/core`）：`lib/`、`core/`、`editor/core/`、`sync/`，都不碰 DOM。
 - `apps/web`（`@kushi/web`）：Kushi app，也就是 `editor/view/`、`adapters/`、`app/`、`src/main.tsx`、靜態檔（`public/`、`index.html`）與 Vite 設定。
 - `apps/server`（`@kushi/server`）：伺服器（Worker 與 Durable Object）。
-- `apps/cli`（`@kushi/cli`）：發布到 npm 的 CLI。
 
-套件之間的依賴方向由各自的 `package.json` 決定。`@kushi/server` 和 `@kushi/cli` 的依賴裡沒有 React，也沒有 `editor/view`（在 `@kushi/web` 裡）。各套件的 `src/` 只能 import 自己 `package.json` 列出的套件（加上根目錄 `package.json` 給所有套件測試用的工具，例如 Vitest、fast-check），也不能用相對路徑伸進別的套件，這兩件事由 lint（`kushi/package-imports`）擋下。要用別的套件的程式碼，先把它加進 `dependencies`（內部套件寫 `"workspace:*"`），再用套件名稱 import，例如 `@kushi/core/lib/result/index.ts`。內部套件的 `exports` 直接指向 TypeScript 原始碼，不需要 build。
+套件之間的依賴方向由各自的 `package.json` 決定。`@kushi/server` 的依賴裡沒有 React，也沒有 `editor/view`（在 `@kushi/web` 裡）。各套件的 `src/` 只能 import 自己 `package.json` 列出的套件（加上根目錄 `package.json` 給所有套件測試用的工具，例如 Vitest、fast-check），也不能用相對路徑伸進別的套件，這兩件事由 lint（`kushi/package-imports`）擋下。要用別的套件的程式碼，先把它加進 `dependencies`（內部套件寫 `"workspace:*"`），再用套件名稱 import，例如 `@kushi/core/lib/result/index.ts`。內部套件的 `exports` 直接指向 TypeScript 原始碼，不需要 build。
 
 根目錄只放整個 repo 共用的東西：`pnpm check` 與其他 `scripts/`、`lint/`、TypeScript 與 Oxlint 的設定，以及跑所有套件測試的 `vitest.config.ts`。
 
@@ -42,7 +41,7 @@ repo 是 pnpm workspace（`pnpm-workspace.yaml`）：部署的東西放在 `apps
 6. `adapters/`：檔案系統、wspc drive 等外部儲存（`@kushi/web`）
 7. `app/`：React 寫的 UI 外殼（`@kushi/web`）
 
-型別檢查每個套件一個 tsconfig，由根目錄的 `tsconfig.json` 以 project references 串起來：`packages/core/tsconfig.json`、`apps/web/tsconfig.app.json`（app 的原始碼）與 `apps/web/tsconfig.node.json`（app 的 Vite 設定）、`apps/server/tsconfig.json`、`apps/cli/tsconfig.json`，以及 `tsconfig.tools.json`（根目錄的設定檔、`scripts/`、`lint/`）。只有 `apps/web/tsconfig.app.json` 含 DOM 型別，其他套件用到 `document` 或 `window` 會直接編譯失敗。同一個套件裡反向的 import 由 lint（`kushi/layer-imports`）擋下。兩層都需要的型別，放到比較上面（編號較小）的那一層。
+型別檢查每個套件一個 tsconfig，由根目錄的 `tsconfig.json` 以 project references 串起來：`packages/core/tsconfig.json`、`apps/web/tsconfig.app.json`（app 的原始碼）與 `apps/web/tsconfig.node.json`（app 的 Vite 設定）、`apps/server/tsconfig.json`，以及 `tsconfig.tools.json`（根目錄的設定檔、`scripts/`、`lint/`）。只有 `apps/web/tsconfig.app.json` 含 DOM 型別，其他套件用到 `document` 或 `window` 會直接編譯失敗。同一個套件裡反向的 import 由 lint（`kushi/layer-imports`）擋下。兩層都需要的型別，放到比較上面（編號較小）的那一層。
 
 轉接器（Adapter）是一個方法都回傳 `AsyncResult` 的 interface，透過參數或建構子傳入。測試時傳入記憶體版本，不使用 DI 框架。
 

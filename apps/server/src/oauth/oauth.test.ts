@@ -1,6 +1,6 @@
 // OAuth over the Worker's HTTP routes: the authorization code flow with
-// PKCE for the app and the CLI (client ID metadata documents, a loopback
-// redirect), the consent page, and the API's checks of the grant's vaults
+// PKCE for the app (a client ID metadata document) and for a program on the
+// owner's computer (a loopback redirect), the consent page, and the API's checks of the grant's vaults
 // and scope.
 import { exports as worker } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -12,7 +12,6 @@ import {
   authorizeUrl,
   type Browser,
   browser,
-  CLI,
   codeOf,
   createVault,
   exchange,
@@ -22,6 +21,7 @@ import {
   routeFetchToWorker,
   signedInOwner,
 } from "./testing.ts";
+import { registerMcpClient } from "../mcp/testing.ts";
 
 let owner: Browser;
 
@@ -53,17 +53,18 @@ describe("signing in a client", () => {
     expect((await api(access_token, "GET", "/api/vaults")).status).toBe(200);
   });
 
-  test("the CLI gets its code back on the port it listens on, and the page warns that it goes to this computer", async () => {
+  test("a program on this computer gets its code back on the port it listens on, and the page warns that it goes to this computer", async () => {
     const { verifier, challenge } = await pkce();
-    const url = authorizeUrl(CLI, { challenge });
+    const agent = await registerMcpClient();
+    const url = authorizeUrl(agent, { challenge });
 
     const page = await (await owner.get(url)).text();
     expect(page).toContain("127.0.0.1");
     expect(page).toContain("你電腦上的程式");
     const redirect = await approve(owner, url, { access: "read", vaults: "all" });
 
-    expect(redirect.headers.get("Location")).toMatch(/^http:\/\/127\.0\.0\.1:53682\/callback\?/);
-    expect((await exchange(CLI, codeOf(redirect), verifier)).status).toBe(200);
+    expect(redirect.headers.get("Location")).toMatch(/^http:\/\/127\.0\.0\.1:33418\/callback\?/);
+    expect((await exchange(agent, codeOf(redirect), verifier)).status).toBe(200);
   });
 
   test("the consent page names the client, the domain that vouches for it, and where the access goes", async () => {

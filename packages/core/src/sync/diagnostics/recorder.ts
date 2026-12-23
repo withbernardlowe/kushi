@@ -1,5 +1,5 @@
-// Recording diagnostic events: the interface the sync engine, the app, the
-// CLI and the server record through. It is passed in, and it can neither
+// Recording diagnostic events: the interface the sync engine, the app and
+// the server record through. It is passed in, and it can neither
 // fail nor throw: what is being diagnosed goes on whatever happens to it.
 import {
   type About,

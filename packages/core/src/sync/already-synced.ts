@@ -1,5 +1,5 @@
 // Whether a change the server pushes is one the local folder has already:
-// this device sent it, or another tab or the CLI, syncing the same folder,
+// this device sent it, or another tab or browser, syncing the same folder,
 // took it in. Told by content, against what both sides held after the last
 // sync, so nobody has to remember which versions it wrote.
 import { unreachable } from "../lib/result/index.ts";

@@ -19,11 +19,10 @@ describe("needsServerTests", () => {
     expect(needsServerTests(["docs/overview.md", path])).toBe(true);
   });
 
-  test("is false when only the app, the CLI, docs or other scripts changed", () => {
+  test("is false when only the app, docs or other scripts changed", () => {
     const paths = [
       "apps/web/src/app/vault/note-list.tsx",
       "apps/web/package.json",
-      "apps/cli/src/errors.ts",
       "docs/agents/testing.md",
       "scripts/check.ts",
     ];
