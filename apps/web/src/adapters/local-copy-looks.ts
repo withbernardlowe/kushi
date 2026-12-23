@@ -42,6 +42,8 @@ export type FolderLooksOptions = {
   readonly aboutToSend: () => ReadonlySet<string>;
   /** Told when a look found a change made outside Kushi. */
   readonly changed: () => void;
+  /** Told when the person came back to Kushi, maybe twice for one time. */
+  readonly cameBack: () => void;
 };
 
 export type FolderLooks = {
@@ -183,6 +185,7 @@ export const folderLooks = (options: FolderLooksOptions): FolderLooks => {
   const comingBack = () => {
     lookOwed = true;
     lookIfOwed();
+    options.cameBack();
   };
   const onVisibilityChange = () => {
     if (document.visibilityState === "visible") comingBack();

@@ -5,7 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { notePath } from "@kushi/core/core/vault/vault-contract.ts";
 import { err, ok, panic } from "@kushi/core/lib/result/index.ts";
 import {
+  type Capabilities,
   type Changes,
+  CursorExpired,
   createMemoryServerVault,
   LocalFolderFailed,
   ServerFailed,
@@ -1016,12 +1018,16 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
   /**
    * A server that counts the times it is listed, twice in a full sync, and
    * whose pushes wait from `hold` on until `release` gives them all as one
-   * batch or `releaseEach` one by one.
+   * batch or `releaseEach` one by one. From `goSilent` on, the subscriptions
+   * made until then tell nothing more, as over a half-open connection.
    */
   const pushingServer = (files: Record<string, string>) => {
     const memory = createMemoryServerVault({ files });
     let lists = 0;
     let pushed = 0;
+    let subscriptions = 0;
+    /** The subscriptions up to this one are silent. */
+    let silentTo = 0;
     /** How many files `changes` are about: the first sync makes the folder `.kushi`, told of too. */
     const filesIn = ({ changes }: Changes) =>
       changes.filter((change) => change.type !== "create" || change.entry.kind === "file").length;
@@ -1034,7 +1040,10 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
         return memory.list();
       },
       subscribe: (cursor, listener) => {
+        subscriptions += 1;
+        const nth = subscriptions;
         const give = (changes: Changes) => {
+          if (nth <= silentTo) return;
           pushed += filesIn(changes);
           listener.changes(changes);
         };
@@ -1059,6 +1068,11 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       fullSyncs: () => lists / 2,
       /** How many changes to files the copies were told of. */
       pushed: () => pushed,
+      /** How many times it was subscribed to. */
+      subscriptions: () => subscriptions,
+      goSilent: () => {
+        silentTo = subscriptions;
+      },
       heldBack: () => held.reduce((count, { changes }) => count + filesIn(changes), 0),
       hold: () => {
         holding = true;
@@ -1081,6 +1095,10 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
     readonly vault: RemoteVault;
     readonly told: string[];
     readonly look: () => void;
+    readonly rename: (
+      from: string,
+      to: string,
+    ) => ReturnType<NonNullable<Capabilities["renameWithLinks"]>> | undefined;
   };
 
   /** A watched Local Copy in `folder`, synced, with the paths its screen is told of. */
@@ -1099,6 +1117,8 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       told,
       /** Looks at the folder, as on coming back to Kushi. */
       look: () => events.dispatchEvent(new Event("focus")),
+      rename: (from: string, to: string) =>
+        copy.capabilities.renameWithLinks?.(notePath(from), notePath(to)),
     };
     await idle(folder, tab);
     // What the first sync brought down.
@@ -1902,6 +1922,259 @@ describe("changes the folder has already (認出已經同步過的變更)", () =
       expect(await textOn(memory, "a.md")).toBe("這裡再改");
       expect(await pathsOn(memory)).toEqual(["a.md"]);
     });
+  });
+
+  describe("coming back to Kushi, the server followed anew (重新連線補收)", () => {
+    test("a change missed on a half-open connection comes in, nothing listed", async () => {
+      const { memory, server, fullSyncs, goSilent } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const before = fullSyncs();
+      goSilent();
+      await writeElsewhere(memory.asDevice("手機"), "b.md", "手機改的");
+      await save(tab.vault, "a.md", "甲改");
+      await idle(folder, tab);
+      expect(await inFolder(folder, "b.md")).toBe("乙");
+
+      tab.look();
+
+      await expect.poll(() => inFolder(folder, "b.md")).toBe("手機改的");
+      await idle(folder, tab);
+      expect(await inFolder(folder, "a.md")).toBe("甲改");
+      expect(tab.told).toEqual(["b.md"]);
+      expect(fullSyncs()).toBe(before);
+      expect(memory.subscribers()).toBe(1);
+      // And what is changed from then on.
+      await writeElsewhere(memory.asDevice("手機"), "b.md", "手機再改");
+      await expect.poll(() => inFolder(folder, "b.md")).toBe("手機再改");
+    });
+
+    /** Waits until what coming back to Kushi calls for has begun, had it been going to. */
+    const cameBack = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+    test("told of by focus and visibilitychange together, it subscribes once", async () => {
+      const { memory, server, subscriptions } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const events = new EventTarget();
+      const tab = await openTab(folder, server, { events });
+      expect(subscriptions()).toBe(1);
+
+      events.dispatchEvent(new Event("visibilitychange"));
+      await nextTask();
+      events.dispatchEvent(new Event("focus"));
+      await cameBack();
+      await idle(folder, tab);
+
+      expect(subscriptions()).toBe(2);
+      expect(memory.subscribers()).toBe(1);
+    });
+
+    test("a note renamed here while the connection was half open does not sync in full again", async () => {
+      const { server, fullSyncs, goSilent, subscriptions } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      goSilent();
+      const renamed = await tab.rename("a.md", "b.md");
+      expect(renamed?._tag).toBe("Ok");
+      await idle(folder, tab);
+      const before = { syncs: fullSyncs(), subscriptions: subscriptions() };
+
+      tab.look();
+      await expect.poll(subscriptions).toBe(before.subscriptions + 1);
+      await cameBack();
+      await idle(folder, tab);
+
+      expect(fullSyncs()).toBe(before.syncs);
+      expect(await inFolder(folder, "b.md")).toBe("甲");
+    });
+
+    /** `server`, each of whose subscriptions `answer` may hold back or refuse, told which it is. */
+    const answering = (
+      server: ServerVault,
+      answer: (nth: number) => Promise<Awaited<ReturnType<ServerVault["subscribe"]>> | undefined>,
+    ): ServerVault => {
+      let count = 0;
+      return {
+        ...server,
+        subscribe: async (...args) => {
+          count += 1;
+          return (await answer(count)) ?? server.subscribe(...args);
+        },
+      };
+    };
+
+    test.each(["made", "refused"])(
+      "while a connection is being made, another is at once, and the first, %s late, changes nothing",
+      async (late) => {
+        const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+        const folder = await newFolder();
+        const first = Promise.withResolvers<void>();
+        const tab = await openTab(
+          folder,
+          answering(server, async (nth) => {
+            if (nth > 1) return undefined;
+            await first.promise;
+            return late === "refused" ? err(new CursorExpired("0")) : undefined;
+          }),
+        );
+        const before = fullSyncs();
+        await writeElsewhere(memory.asDevice("手機"), "b.md", "手機改的");
+
+        tab.look();
+        await expect.poll(() => inFolder(folder, "b.md")).toBe("手機改的");
+        first.resolve();
+        await nextTask();
+        await idle(folder, tab);
+        expect(memory.subscribers()).toBe(1);
+
+        // Still followed, and dropped as one when coming back again.
+        tab.look();
+        await cameBack();
+        await idle(folder, tab);
+        await writeElsewhere(memory.asDevice("手機"), "a.md", "手機也改");
+        await expect.poll(() => inFolder(folder, "a.md")).toBe("手機也改");
+        expect(memory.subscribers()).toBe(1);
+        expect(fullSyncs()).toBe(before);
+      },
+    );
+
+    test("while it waits to connect again, it is tried at once, and the wait makes no second", async () => {
+      const { memory, server, fullSyncs, subscriptions } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      let offline = true;
+      let refusals = 0;
+      const tab = await openTab(
+        folder,
+        answering(server, async () => {
+          if (!offline) return undefined;
+          refusals += 1;
+          return err(new ServerUnreachable("offline"));
+        }),
+      );
+      const before = fullSyncs();
+      // The first wait is of 1 s, the second of 2 s.
+      await expect.poll(() => refusals, { timeout: 3000 }).toBe(2);
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+      offline = false;
+
+      tab.look();
+      await expect.poll(() => inFolder(folder, "a.md"), { timeout: 1000 }).toBe("手機改的");
+
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      expect(subscriptions()).toBe(1);
+      expect(memory.subscribers()).toBe(1);
+      expect(fullSyncs()).toBe(before);
+    });
+
+    test("the server no longer knowing where this tab was, it syncs in full once and follows from there", async () => {
+      const { memory, server, fullSyncs, goSilent } = pushingServer({ "a.md": "甲", "b.md": "乙" });
+      const folder = await newFolder();
+      let expired = false;
+      const tab = await openTab(
+        folder,
+        answering(server, async () => {
+          if (!expired) return undefined;
+          expired = false;
+          return err(new CursorExpired("0"));
+        }),
+      );
+      const before = fullSyncs();
+      goSilent();
+      await writeElsewhere(memory.asDevice("手機"), "b.md", "手機改的");
+      expired = true;
+
+      tab.look();
+      await expect.poll(() => inFolder(folder, "b.md")).toBe("手機改的");
+      await idle(folder, tab);
+      expect(fullSyncs()).toBe(before + 1);
+
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機也改");
+      await expect.poll(() => inFolder(folder, "a.md")).toBe("手機也改");
+      expect(fullSyncs()).toBe(before + 1);
+      expect(memory.subscribers()).toBe(1);
+    });
+
+    test("no longer followed, the server having forgotten the cursor before, it syncs in full and follows again", async () => {
+      const { memory, server, fullSyncs } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const tab = await openTab(folder, server);
+      const before = fullSyncs();
+      memory.forgetCursors();
+      // It connects again after a second, and is told so.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(memory.subscribers()).toBe(0);
+
+      tab.look();
+      await expect.poll(() => memory.subscribers()).toBe(1);
+      await idle(folder, tab);
+      await writeElsewhere(memory.asDevice("手機"), "a.md", "手機改的");
+
+      await expect.poll(() => inFolder(folder, "a.md")).toBe("手機改的");
+      expect(fullSyncs()).toBe(before + 1);
+    });
+
+    test("during the first sync, it waits for that, which is the only one", async () => {
+      const { memory, server, fullSyncs, subscriptions } = pushingServer({ "a.md": "甲" });
+      const folder = await newFolder();
+      const events = new EventTarget();
+      const reading = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const { vault, capabilities } = open(
+        folder,
+        {
+          ...server,
+          read: async (path) => {
+            reading.resolve();
+            await gate.promise;
+            return server.read(path);
+          },
+        },
+        { events },
+      );
+      const stop = capabilities.watch?.(() => undefined);
+      await reading.promise;
+
+      events.dispatchEvent(new Event("focus"));
+      await cameBack();
+      expect(subscriptions()).toBe(0);
+      gate.resolve();
+      await synced(vault);
+      await cameBack();
+
+      expect(fullSyncs()).toBe(1);
+      expect(subscriptions()).toBe(1);
+      expect(memory.subscribers()).toBe(1);
+      stop?.();
+    });
+
+    test.each(["no longer watched", "stopped (停止同步)"])(
+      "%s right after, it follows nothing",
+      async (ending) => {
+        const { memory, server, subscriptions } = pushingServer({ "a.md": "甲" });
+        const folder = await newFolder();
+        const events = new EventTarget();
+        const copy = open(folder, server, {
+          events,
+          stopSync: async () => {
+            const removed = await removeLocalState(folder);
+            return removed._tag === "Ok" ? ok(copy) : err(new StopSyncFailed(removed.error));
+          },
+        });
+        const unwatch = copy.capabilities.watch?.(() => undefined);
+        await synced(copy.vault);
+        await expect.poll(() => memory.subscribers()).toBe(1);
+
+        events.dispatchEvent(new Event("focus"));
+        if (ending === "no longer watched") unwatch?.();
+        else await copy.vault.remote.stopSync?.("opened");
+        await cameBack();
+        events.dispatchEvent(new Event("focus"));
+        await cameBack();
+
+        expect(memory.subscribers()).toBe(0);
+        expect(subscriptions()).toBe(1);
+      },
+    );
   });
 
   test("a file left unsynced (沒同步的檔案) that another tab then syncs is no longer listed here", async () => {
