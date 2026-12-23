@@ -1,6 +1,8 @@
 // What `pnpm diagnostics` runs: diagnostics.ts with the real network and settings.
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import * as http from "node:http";
+import { resolve } from "node:path";
 import { isRecord } from "../../packages/core/src/lib/record/index.ts";
 import { parseJsonc } from "../jsonc.ts";
 import { runDiagnostics } from "./diagnostics.ts";
@@ -22,6 +24,8 @@ process.exitCode = await runDiagnostics(process.argv.slice(2), {
   env: process.env,
   fetch: (url, init) => fetch(url, init),
   now: () => Date.now(),
+  // pnpm runs this at the root of the repo, and tells where it was started.
+  readFile: (path) => readFile(resolve(process.env["INIT_CWD"] ?? "", path), "utf8"),
   app: deployedApp(),
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),

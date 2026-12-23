@@ -66,12 +66,12 @@ describe("the vault menu, for a folder on this computer", () => {
     expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
   });
 
-  test("has only 切換筆記庫…, which shows the vault list", async () => {
+  test("has only 切換筆記庫…, which shows the vault list, and 標記問題…", async () => {
     const { router } = await renderApp("/n/a.md", onThisComputer());
     await userEvent.click(vaultName());
     await expect.element(item("切換筆記庫…")).toBeVisible();
     expect(vaultName().element().getAttribute("aria-expanded")).toBe("true");
-    expect(itemsOf(item("切換筆記庫…").element())).toEqual(["切換筆記庫…"]);
+    expect(itemsOf(item("切換筆記庫…").element())).toEqual(["切換筆記庫…", "標記問題…"]);
 
     await userEvent.click(item("切換筆記庫…"));
     await expect.element(page.getByRole("button", { name: "開啟電腦上的目錄" })).toBeVisible();
@@ -89,14 +89,14 @@ describe("the vault menu, for a folder on this computer", () => {
     await expect.element(vaultName()).toHaveFocus();
   });
 
-  test("the command palette has 切換筆記庫… but not 離線存取…, 活動紀錄 or 標記問題…", async () => {
+  test("the command palette has 切換筆記庫… and 標記問題… but not 離線存取… or 活動紀錄", async () => {
     await renderApp("/", onThisComputer());
     await expect.element(vaultName()).toBeVisible();
     await openCommandPalette();
     expect(paletteRows()).toContain("切換筆記庫…");
     expect(paletteRows()).not.toContain("離線存取…");
     expect(paletteRows()).not.toContain("活動紀錄");
-    expect(paletteRows()).not.toContain("標記問題…");
+    expect(paletteRows()).toContain("標記問題…");
   });
 });
 

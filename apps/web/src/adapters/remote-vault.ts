@@ -2,10 +2,10 @@
 // minimum: whether its server can be reached now, how its sync stands, and
 // how much of it this device keeps (離線存取). The app asks for it by its
 // presence, never by the kind of adapter.
-import type { NotePath, Vault } from "@kushi/core/core/vault/index.ts";
+import type { NoteFile, NotePath, Vault } from "@kushi/core/core/vault/index.ts";
 import type { AsyncResult } from "@kushi/core/lib/result/index.ts";
 import type { VaultAdapter } from "@kushi/core/sync/capabilities.ts";
-import type { VaultPlace } from "@kushi/core/sync/diagnostics/index.ts";
+import type { NOTE_SOURCES, VaultPlace } from "@kushi/core/sync/diagnostics/index.ts";
 import type { ReadActivity, ReportEvent } from "@kushi/core/sync/protocol.ts";
 import type { UnsyncedFile } from "@kushi/core/sync/mirror.ts";
 
@@ -175,6 +175,13 @@ export interface RemoteStatus {
    * sent once it can. Absent where there is no activity log.
    */
   readonly report?: (event: ReportEvent) => void;
+  /**
+   * Where the text of `file`, as `readNote` gave it, came from, for the
+   * Diagnostic Log (診斷紀錄): the server, the local cache, the changes
+   * waiting to be sent, or the folder on this computer. Undefined for a file
+   * this vault did not give.
+   */
+  readonly noteFrom?: (file: NoteFile) => (typeof NOTE_SOURCES)[number] | undefined;
   /** Calls `listener` whenever anything above may have changed. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
 }
