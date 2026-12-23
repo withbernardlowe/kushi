@@ -1,0 +1,51 @@
+import type { TaskStatus } from "./task.ts";
+
+/**
+ * A day a task is on: a date as `YYYY-MM-DD`, on the calendar of whoever
+ * made the plan, with no time zone. Comparing two as text puts them in order.
+ */
+export type Day = string;
+
+const MS_A_DAY = 86_400_000;
+
+/** The day as a moment to count with; undefined when `text` is no date in the calendar. */
+const momentOf = (text: string): Date | undefined => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined;
+  const moment = new Date(`${text}T00:00:00.000Z`);
+  // 02-30 may be read as 03-02 rather than refused.
+  return Number.isNaN(moment.getTime()) || moment.toISOString().slice(0, 10) !== text
+    ? undefined
+    : moment;
+};
+
+export const isDay = (text: string): text is Day => momentOf(text) !== undefined;
+
+const twoDigits = (value: number): string => String(value).padStart(2, "0");
+
+/** The day it is at `moment` where this device is. */
+export const localDay = (moment: Date): Day =>
+  [
+    String(moment.getFullYear()).padStart(4, "0"),
+    twoDigits(moment.getMonth() + 1),
+    twoDigits(moment.getDate()),
+  ].join("-");
+
+const WEEKDAYS = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
+
+/**
+ * How a task's day reads in its row: 今天, 明天, 「12/21 過期」 for an open
+ * task's day gone by, 「12/28 週一」 for a later one, and the date alone for
+ * a finished task. The year only when the day is a year or more away.
+ */
+export const dayLabel = (day: Day, today: Day, status: TaskStatus): string => {
+  const moment = momentOf(day);
+  const now = momentOf(today);
+  if (moment === undefined || now === undefined) return day;
+  const away = Math.round((moment.getTime() - now.getTime()) / MS_A_DAY);
+  if (away === 0) return "今天";
+  if (away === 1) return "明天";
+  const monthAndDay = `${moment.getUTCMonth() + 1}/${moment.getUTCDate()}`;
+  const date = Math.abs(away) < 365 ? monthAndDay : `${moment.getUTCFullYear()}/${monthAndDay}`;
+  if (status !== "open") return date;
+  return away < 0 ? `${date} 過期` : `${date} ${WEEKDAYS[moment.getUTCDay()] ?? ""}`;
+};

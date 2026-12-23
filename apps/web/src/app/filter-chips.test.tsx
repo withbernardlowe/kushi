@@ -185,12 +185,12 @@ describe("the filter chips' layout", () => {
     }
   });
 
-  test("the first note is about 218px down a window 1280 by 820, with more than two rows of subfolders", async () => {
+  test("the first note is about 246px down a window 1280 by 820, with more than two rows of subfolders", async () => {
     await page.viewport(1280, 820);
     await openVaultOf(wide(3));
     await expect.element(subfolderChips()).toBeVisible();
     const top = document.querySelector(".note-list-row")?.getBoundingClientRect().top;
-    expect(Math.abs((top ?? 0) - 218)).toBeLessThanOrEqual(2);
+    expect(Math.abs((top ?? 0) - 246)).toBeLessThanOrEqual(2);
   });
 
   test("45 subfolders with long names take no more room than three, each to be reached", async () => {
@@ -316,6 +316,8 @@ describe("the filter chips from the keyboard", () => {
     await openVaultOf(FILES);
     await expect.element(subfolderChip("projects")).toBeVisible();
     page.getByRole("button", { name: /^搜尋/ }).element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByRole("link", { name: "任務" })).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(segment("全部")).toHaveFocus();
     await userEvent.keyboard("{Tab}");

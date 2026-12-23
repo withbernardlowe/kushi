@@ -1,0 +1,193 @@
+/* TaskPage (docs/design-system.md): the tasks of the vault in the main area.
+   Values come from tokens.css. */
+.task-page {
+  max-inline-size: 640px;
+  margin: 0 auto;
+  padding: var(--space-6);
+  font: var(--ui-body);
+  color: var(--ink);
+
+  & h1 {
+    margin: 0 0 var(--space-5);
+    font: var(--note-name);
+  }
+
+  /* compact-width: a phone keeps the screen for the tasks. */
+  @media screen and (width < 720px) {
+    padding: var(--space-5) var(--space-4) var(--space-6);
+  }
+}
+
+/* The box a new task is typed into. */
+.task-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  color: var(--ink-muted);
+
+  &:focus-within {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0;
+  }
+
+  & svg {
+    flex: none;
+    inline-size: 14px;
+    block-size: 14px;
+  }
+
+  & input {
+    flex: 1;
+    min-inline-size: 0;
+    align-self: stretch;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: none;
+    font: var(--ui-touch);
+    color: var(--ink);
+    caret-color: var(--caret);
+
+    &::placeholder {
+      color: var(--ink-meta);
+      opacity: 1;
+    }
+  }
+}
+
+/* In the box's place while tasks cannot be changed: why. */
+.tasks-off {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+
+  & p {
+    margin: 0;
+  }
+}
+
+.task-group {
+  /* allow-px: between space-5 and space-6, as a note's first heading has above it. */
+  margin-block-start: var(--h1-gap-above);
+
+  & ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.task-group-head {
+  display: flex;
+  justify-content: space-between;
+  margin-block-end: var(--space-1);
+  font: var(--ui-section);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-group-name {
+  margin: 0;
+  font: inherit;
+}
+
+.task-row {
+  /* The box is in proportion to the title, as in a note. */
+  --task-title-size: 15px;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  /* allow-px: what a line of 24px leaves of a row 36px tall. */
+  padding-block: 6px;
+  border-block-end: 1px solid var(--line);
+  line-height: 24px;
+}
+
+/* The box with its check or dash: the look and proportions of a task line's
+   (.kushi-task-mark in editor.css), which hangs beside a line of a note. */
+.task-check {
+  flex: none;
+  position: relative;
+  box-sizing: border-box;
+  inline-size: 28px;
+  block-size: 24px;
+  font-size: var(--task-title-size);
+
+  &::before,
+  &::after {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    content: "";
+  }
+
+  &::before {
+    inline-size: var(--task-box);
+    block-size: var(--task-box);
+    border: 1px solid var(--ink-faint);
+    border-radius: var(--radius-sm);
+  }
+
+  &::after {
+    display: none;
+  }
+}
+
+.task-row[data-task-state="done"] > .task-check::after {
+  display: block;
+  inline-size: calc(var(--task-box) * 0.275);
+  block-size: calc(var(--task-box) * 0.5625);
+  border: solid var(--ink-meta);
+  border-width: 0 var(--task-check-stroke) var(--task-check-stroke) 0;
+  transform: translateY(calc(var(--task-box) * -0.0625)) rotate(45deg);
+}
+
+.task-row[data-task-state="cancelled"] > .task-check::after {
+  display: block;
+  inline-size: calc(var(--task-box) * 0.5);
+  block-size: var(--task-check-stroke);
+  background: var(--ink-meta);
+}
+
+.task-title {
+  flex: 1;
+  min-inline-size: 0;
+  font-size: var(--task-title-size);
+  overflow-wrap: anywhere;
+}
+
+.task-row[data-task-state="done"] > .task-title {
+  color: var(--ink-meta);
+  text-decoration: line-through currentColor;
+}
+
+.task-row[data-task-state="cancelled"] > .task-title {
+  color: var(--ink-faint);
+  text-decoration: line-through currentColor;
+}
+
+.task-date {
+  flex: none;
+  padding-inline: var(--space-2);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+
+  &[data-overdue="true"] {
+    color: var(--ink);
+  }
+}
+
+.task-row:not([data-task-state="open"]) > .task-date {
+  color: var(--ink-meta);
+}

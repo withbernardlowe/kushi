@@ -17,6 +17,14 @@ export const SearchIcon = () => (
   </svg>
 );
 
+/** A box with a check in it: tasks (任務), 14px in the sidebar (Icons in docs/design-system.md). */
+export const TasksIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">
+    <rect x="2.5" y="2.5" width="11" height="11" rx="2" strokeWidth="1.5" />
+    <path d="m5.5 8 2 2L11 6" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 /** ＋, 14px in the sidebar, larger in the phone layout (Icons in docs/design-system.md). */
 export const PlusIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor">

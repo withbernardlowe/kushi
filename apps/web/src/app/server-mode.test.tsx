@@ -17,6 +17,7 @@ import {
   signInProgress,
   unmountApps,
 } from "./testing.tsx";
+import { storedIn, storedTask, tasksFileText, taskTitles } from "./tasks/testing.ts";
 
 /**
  * Each device's local cache, an IndexedDB database of its own, by the
@@ -173,6 +174,29 @@ describe("signing in to a Kushi server", () => {
     await expect.element(row("a")).toBeVisible();
     await expect.element(row("日記")).toBeVisible();
     expect(server.reads()).toEqual([]);
+  });
+
+  test("tasks are kept in the vault on the server, and one added on another device shows", async () => {
+    const server = fakeKushiServer({ vaults: diary });
+    const { clock } = await signIn(server, memorySettings(), "/tasks");
+    await userEvent.click(page.getByRole("textbox", { name: "新增任務" }));
+    expect(await textOn(server, "日記本", ".kushi/tasks.json")).toBeUndefined();
+    await userEvent.keyboard("訂旅館{Enter}");
+    clock.advance(1000);
+    await expect.poll(() => textOn(server, "日記本", ".kushi/tasks.json")).toContain("訂旅館");
+    const { tasks, ...rest } = storedIn(await textOn(server, "日記本", ".kushi/tasks.json"));
+    await writeOnOtherDevice(
+      server,
+      ".kushi/tasks.json",
+      tasksFileText([...tasks, storedTask("買票", {}, "2026-12-01T09:00:00.000Z")], rest),
+    );
+    await expect.poll(taskTitles).toEqual(["訂旅館", "買票"]);
+    // The next change goes on from there.
+    await userEvent.keyboard("打包{Enter}");
+    clock.advance(1000);
+    await expect
+      .poll(async () => storedIn(await textOn(server, "日記本", ".kushi/tasks.json")).tasks)
+      .toHaveLength(3);
   });
 
   test("starting twice at once on coming back from signing in, as StrictMode does, signs in both times", async () => {

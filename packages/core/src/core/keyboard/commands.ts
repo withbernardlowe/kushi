@@ -50,6 +50,8 @@ export const commands = {
   },
   // The sidebar's ＋ 新增筆記.
   newNote: { title: "新增筆記" },
+  // The sidebar's 任務: opens the task page.
+  tasks: { title: "任務" },
   // The vault menu's (筆記庫選單), in its order.
   offlineAccess: { title: "離線存取…" },
   activityLog: { title: "活動紀錄" },
