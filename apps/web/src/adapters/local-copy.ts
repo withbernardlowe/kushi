@@ -40,7 +40,6 @@ import {
   type AsyncResult,
   err,
   fail,
-  fromPromise,
   gen,
   mapError,
   match,
@@ -57,7 +56,6 @@ import {
   type ContentHash,
   type LocalFolder,
   type LocalFolderFailed,
-  type MirrorBase,
   type MirrorError,
   type MirrorReport,
   namesAMoveChanges,
@@ -102,14 +100,12 @@ import {
   spelledAs,
   stateAfterMove,
 } from "./local-copy-rename.ts";
-import { nextLookDelay } from "./local-copy-looks.ts";
+import { type FolderLooks, folderLooks } from "./local-copy-looks.ts";
 import {
   type FolderSnapshot,
   leftBySync,
-  sameSnapshot,
   snapshotOf,
   syncedBetween,
-  withSynced,
 } from "./local-copy-snapshot.ts";
 import {
   LARGE_BATCH,
@@ -295,12 +291,9 @@ export const localCopyAdapter = (
   const exclusively =
     options.exclusively ??
     (<T>(run: () => Promise<T>): Promise<T> => navigator.locks.request(sharedName, run));
-  /** Tells the other tabs that one wants the lock, so a look holding it is given up. */
-  const wanted = new BroadcastChannel(sharedName);
   /** Runs `run` alone, without waiting for a look at the folder: one going on, in any tab, is given up. */
   const takeTurn = <T>(run: () => Promise<T>): Promise<T> => {
-    giveUpLook();
-    wanted.postMessage("wanted");
+    looks.giveWay();
     return exclusively(run);
   };
   /**
@@ -403,18 +396,6 @@ export const localCopyAdapter = (
   let following: Unsubscribe | undefined;
   /** Whether syncing is stopped (停止同步): nothing syncs, nor looks at the folder, from then on. */
   let stopped = false;
-  /** The folder as the last sync left it; a look that sees it otherwise syncs. */
-  let lastLocal: FolderSnapshot | undefined;
-  /** The folder as the last look saw it, changed and maybe still changing. */
-  let settling: FolderSnapshot | undefined;
-  /** The look going on now, and how to give it up; `settle` as `look` takes it. */
-  let looking: { readonly settle: boolean; readonly giveUp: AbortController } | undefined;
-  const giveUpLook = () => looking?.giveUp.abort();
-  /** Whether the person came back to Kushi and the look that calls for is not done yet. */
-  let lookOwed = false;
-  /** How long the last look not given up took (ms). */
-  let lookTook = 0;
-
   /** What one full sync brought: the engine's report, and the paths Kushi had changed. */
   type Synced = {
     readonly report: MirrorReport;
@@ -468,17 +449,8 @@ export const localCopyAdapter = (
     lastSync = { ...kept, hashes: await readHashCache(folder) };
     // Made again there, a file has another version, even with the same content.
     for (const path of paths) if (kept.base.files[path] === undefined) known.delete(path);
-    leftSynced(kept.base, paths);
+    looks.leftSynced(kept.base, paths);
     tell(paths);
-  };
-
-  /**
-   * Has the looks at the folder expect `paths` as synced in `base`, and the
-   * rest as before: what another program changed is still found, and as soon.
-   */
-  const leftSynced = (base: MirrorBase, paths: readonly string[]) => {
-    if (lastLocal !== undefined) lastLocal = withSynced(lastLocal, base, paths);
-    if (settling !== undefined) settling = withSynced(settling, base, paths);
   };
 
   /**
@@ -557,10 +529,9 @@ export const localCopyAdapter = (
       noLongerDirty(new Map([...sent].filter(([path]) => !missed.has(nfc(path)))));
       for (const path of sent.keys()) movedFrom.delete(path);
       // What another program changed while this sync ran is left for the next look to find.
-      lastLocal =
-        after === undefined ? before : leftBySync(before ?? new Map(), after, base, next.base);
-      settling = undefined;
-      leadOnceAble();
+      looks.leftAs(
+        after === undefined ? before : leftBySync(before ?? new Map(), after, base, next.base),
+      );
       return { report, sent };
     });
 
@@ -599,7 +570,7 @@ export const localCopyAdapter = (
       for (const file of synced.sent) known.set(nfc(file.path), file);
       for (const path of synced.deleted) known.delete(path);
       if (paths.length > 0) {
-        leftSynced(next.base, paths);
+        looks.leftSynced(next.base, paths);
         const alike = new Set<string>(paths);
         const sent = new Map([...sending].filter(([path]) => alike.has(nfc(path))));
         noLongerDirty(sent);
@@ -689,7 +660,7 @@ export const localCopyAdapter = (
     }
     const written = await keep(kept.value, next, () => whole.rehash(paths));
     if (written._tag === "Ok") {
-      leftSynced(next.base, paths);
+      looks.leftSynced(next.base, paths);
       syncedNow();
       notify();
     }
@@ -810,7 +781,7 @@ export const localCopyAdapter = (
         syncEnded(await takeTurn(syncChangedOnce));
       } while (again && somethingToSync());
       running = undefined;
-      lookIfOwed();
+      looks.lookIfOwed();
     })();
     return running;
   };
@@ -833,136 +804,20 @@ export const localCopyAdapter = (
 
   events?.addEventListener("online", () => void sync());
 
-  /**
-   * Looks at the folder for changes made outside Kushi, and syncs when it
-   * finds some. With `settle`, as when polling, a change syncs only once two
-   * looks in a row see the same folder: a folder another program moves one
-   * file at a time is then one folder move, not one per file (as
-   * `kushi sync --watch`). Coming back to Kushi syncs at once. A look given
-   * up saw nothing: what it was looking for is left to the next.
-   */
-  const look = async (settle: boolean) => {
-    if (stopped || running !== undefined || looking !== undefined || lastLocal === undefined) {
-      return;
-    }
-    const giveUp = new AbortController();
-    looking = { settle, giveUp };
-    let seen: FolderSnapshot | undefined;
-    // Listing saves the hash cache into the folder: it runs under the same
-    // lock as a sync, so no other writer sees the folder mid-write.
-    await exclusively(async () => {
+  /** Finds what another program changes in the folder. */
+  const looks: FolderLooks = folderLooks({
+    sharedName,
+    lookEvery,
+    events,
+    exclusively,
+    folder: async () => {
       const opened = await local;
-      if (opened?._tag !== "Ok" || giveUp.signal.aborted) return;
-      const { value: whole } = opened;
-      const began = performance.now();
-      seen = await snapshotOf({ ...whole, list: () => whole.list(giveUp.signal) });
-      if (seen !== undefined) lookTook = performance.now() - began;
-    });
-    looking = undefined;
-    if (giveUp.signal.aborted) return;
-    if (!settle) lookOwed = false;
-    // What Kushi changed and is about to send is no change made outside.
-    const sending = new Set(changedTimer === undefined ? [] : [...dirty.keys()].map(nfc));
-    if (seen === undefined || sameSnapshot(seen, lastLocal, sending)) {
-      settling = undefined;
-      return;
-    }
-    if (settle && !sameSnapshot(seen, settling, sending)) {
-      settling = seen;
-      return;
-    }
-    void sync();
-  };
-
-  /** Whether this tab is the one that looks at the folder now and then. */
-  let leading = false;
-  let lookTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Has the next look now and then come, counting from now, when this tab is the one to do it. */
-  const lookLater = () => {
-    clearTimeout(lookTimer);
-    if (!leading) return;
-    lookTimer = setTimeout(
-      () => void look(true).then(afterLook),
-      nextLookDelay(lookEvery, lookTook),
-    );
-  };
-  const afterLook = () => {
-    lookLater();
-    lookIfOwed();
-  };
-
-  /**
-   * Looks for what changed while the person was away, once no sync runs. A
-   * look now and then going on may be past what changed: it is given up.
-   */
-  const lookIfOwed = () => {
-    if (!lookOwed || stopped || running !== undefined || lastLocal === undefined) return;
-    if (looking === undefined) void look(false).then(afterLook);
-    else if (looking.settle) giveUpLook();
-  };
-
-  /**
-   * Has this tab look at the folder now and then once no other tab with the
-   * Local Copy open does: the one holding the lock, apart from the syncs',
-   * looks for all of them. Gives what hands it over.
-   */
-  const lead = () => {
-    const asking = new AbortController();
-    const { promise: over, resolve: handOver } = Promise.withResolvers<void>();
-    void fromPromise(
-      () =>
-        navigator.locks.request(`${sharedName} look`, { signal: asking.signal }, async () => {
-          if (asking.signal.aborted) return;
-          leading = true;
-          lookLater();
-          await over;
-        }),
-      // No longer asking.
-      () => undefined,
-    );
-    return () => {
-      asking.abort();
-      leading = false;
-      clearTimeout(lookTimer);
-      handOver();
-    };
-  };
-
-  /** Whether this tab looks at the folder, and how it stops asking to be the one that does now and then. */
-  let watchingFolder = false;
-  let stopLeading: (() => void) | undefined;
-  /**
-   * Asks to lead once this tab can look, a sync having got through: before
-   * that, one leading would only keep the others from looking.
-   */
-  const leadOnceAble = () => {
-    if (watchingFolder && lastLocal !== undefined) stopLeading ??= lead();
-  };
-
-  /** Looks at the folder now and then, one tab for all, and in each on coming back to Kushi, while watched. */
-  const startLooking = () => {
-    watchingFolder = true;
-    leadOnceAble();
-    const comingBack = () => {
-      lookOwed = true;
-      lookIfOwed();
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") comingBack();
-    };
-    wanted.addEventListener("message", giveUpLook);
-    events?.addEventListener("focus", comingBack);
-    events?.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      watchingFolder = false;
-      stopLeading?.();
-      stopLeading = undefined;
-      wanted.removeEventListener("message", giveUpLook);
-      events?.removeEventListener("focus", comingBack);
-      events?.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  };
-  let stopLooking: (() => void) | undefined;
+      return opened?._tag === "Ok" ? opened.value : undefined;
+    },
+    mayLook: () => !stopped && running === undefined,
+    aboutToSend: () => new Set(changedTimer === undefined ? [] : [...dirty.keys()].map(nfc)),
+    changed: () => void sync(),
+  });
 
   /** Notes `path` as changed in Kushi, and syncs soon. */
   const changed = <T, E>(path: NotePath, result: Result<T, E>): Result<T, E> => {
@@ -1289,7 +1144,7 @@ export const localCopyAdapter = (
         again = false;
         void syncChanged();
       }
-      lookIfOwed();
+      looks.lookIfOwed();
       notify();
       resolve(renamed._tag === "Ok");
       return renamed;
@@ -1423,8 +1278,7 @@ export const localCopyAdapter = (
         schedule(0);
       } else {
         // Another tab looks from then on.
-        stopLooking?.();
-        stopLooking = undefined;
+        looks.stop();
       }
       return done;
     };
@@ -1470,7 +1324,7 @@ export const localCopyAdapter = (
       renameWithLinks,
       watch: (onChange) => {
         watchers.add(onChange);
-        if (detached === undefined) stopLooking ??= startLooking();
+        if (detached === undefined) looks.start();
         void state?.then((loaded) => {
           if (loaded._tag === "Ok" && loaded.value.cursor !== undefined && !syncing) {
             follow(loaded.value.cursor);
@@ -1481,8 +1335,7 @@ export const localCopyAdapter = (
           if (watchers.size > 0) return;
           following?.();
           following = undefined;
-          stopLooking?.();
-          stopLooking = undefined;
+          looks.stop();
         };
       },
     },
