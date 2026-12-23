@@ -34,6 +34,7 @@ import { useNotices } from "../notice/notices.ts";
 import { showNotCreated } from "../vault/not-created.ts";
 import { useRecentNotes } from "../vault/recent-notes.ts";
 import { useSaving } from "../vault/saving-context.ts";
+import { spacedPath } from "../vault/spaced-path.ts";
 import { useVault } from "../vault/vault-context.ts";
 import { useVaultListing } from "../vault/vault-listing.ts";
 import { useBackCloses } from "./back-closes.ts";
@@ -103,9 +104,7 @@ const Folder = (props: {
       <Marked
         text={shown}
         ranges={props.ranges ?? []}
-        {...(props.spaced && shown !== "/"
-          ? { write: (piece: string) => piece.replaceAll("/", " / ") }
-          : {})}
+        {...(props.spaced && shown !== "/" ? { write: spacedPath } : {})}
       />
     </span>
   );

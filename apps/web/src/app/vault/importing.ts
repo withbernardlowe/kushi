@@ -51,6 +51,7 @@ import {
 import { remoteOf } from "../../adapters/remote-vault.ts";
 import { sha256Hex } from "../../adapters/sha256.ts";
 import type { Notice } from "../notice/notices.ts";
+import { spacedPath } from "./spaced-path.ts";
 
 /** A drop read and waiting for its confirmation. */
 export type PendingImport = {
@@ -317,7 +318,7 @@ export const importInto = async (
 
 /** The folder as the notice names it: its path from the root, or the vault's name for the root. */
 export const shownFolder = (vaultName: string, target: NotePath | undefined): string =>
-  target === undefined ? vaultName : target.split("/").join(" / ");
+  target === undefined ? vaultName : spacedPath(target);
 
 const counted = (count: number): string => count.toLocaleString("zh-TW");
 

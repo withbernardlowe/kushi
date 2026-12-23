@@ -34,6 +34,7 @@ import { useMoveEntry } from "./moving.ts";
 import { NEW_FOLDER_NAME, useNewFolder } from "./new-folder.ts";
 import { renamingOff, useNewKeyPage, useRemoteStatus } from "./remote-status.ts";
 import { RenameBox } from "./rename-box.tsx";
+import { spacedPath } from "./spaced-path.ts";
 import { useVault } from "./vault-context.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
@@ -293,7 +294,7 @@ export const FolderPage = (props: {
           </div>
         ) : (
           folder !== undefined && (
-            <p className="folder-page-path">{[vault.name, ...folder.split("/")].join(" / ")}</p>
+            <p className="folder-page-path">{`${vault.name} / ${spacedPath(folder)}`}</p>
           )
         )}
         <nav aria-label="目錄的內容">

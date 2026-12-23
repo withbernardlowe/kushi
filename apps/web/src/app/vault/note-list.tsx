@@ -33,6 +33,7 @@ import { FilterChips } from "./filter-chips.tsx";
 import type { LeftListPlace } from "./list-place.ts";
 import { useNotePreview, useNotePreviews, useNoteThumbnail } from "./note-previews.ts";
 import { useSaving } from "./saving-context.ts";
+import { spacedPath } from "./spaced-path.ts";
 import { useVaultListing } from "./vault-listing.ts";
 
 /** How many notes are listed at first, and how many more each time the list is scrolled to its end. */
@@ -85,7 +86,7 @@ const folderFrom = (path: NotePath, filterFolder: NotePath | undefined): string 
   const folder = folderOf(path);
   if (folder === undefined || folder === filterFolder) return undefined;
   const inside = filterFolder === undefined ? folder : pathInside(folder, filterFolder);
-  return inside.replaceAll("/", " / ");
+  return spacedPath(inside);
 };
 
 /** Follows whether the row `row` of the note at `path` is near the view; returns a function that stops. */
