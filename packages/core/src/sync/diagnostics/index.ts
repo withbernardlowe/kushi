@@ -5,6 +5,7 @@ export {
   type About,
   type DiagnosticEvent,
   type Envelope,
+  ENVIRONMENTS,
   type EventOrigin,
   type EventTag,
   hasPaths,
@@ -56,7 +57,13 @@ export {
   REQUEST_HEADER,
 } from "./http.ts";
 export { NOTE_SOURCES } from "./kinds/note-opened.ts";
-export { API_ROUTES, MCP_TOOLS, SERVER_ROUTES, type ServerRoute } from "./kinds/server-request.ts";
+export {
+  API_ROUTES,
+  MCP_TOOLS,
+  SERVER_METHODS,
+  SERVER_ROUTES,
+  type ServerRoute,
+} from "./kinds/server-request.ts";
 export {
   BATCH_BYTES,
   BATCH_EVENTS,
@@ -81,6 +88,7 @@ export {
   type PostOutcome,
   type SendOutcome,
 } from "./outbox.ts";
+export { keptPathKey, type PathKeyStore } from "./path-keys.ts";
 export {
   type EntryKind,
   extensionOf,

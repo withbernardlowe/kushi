@@ -12,6 +12,7 @@ import {
   type DiagnosticId,
   diagnosticId,
   type EventOrigin,
+  keptPathKey,
   MARKER_CODE_BYTES,
   type MarkerCode,
   markerCodeOf,
@@ -32,6 +33,17 @@ import { SLOW_FILE_MS } from "@kushi/core/sync/index.ts";
 import type { Fetch } from "@kushi/core/sync/http-server-vault.ts";
 import { type DiagnosticStore, indexedDbDiagnosticStore } from "./diagnostic-store.ts";
 import type { TextFile } from "./download-file.ts";
+
+/** A problem marked (問題標記) in a vault on a server. */
+export type MarkedProblem = {
+  readonly code: MarkerCode;
+  /**
+   * Whether the marker still waits on this device once it was tried to send:
+   * the server cannot be reached, or does not take it now. A server from
+   * before the Diagnostic Log takes none, and that is not told.
+   */
+  readonly waiting: Promise<boolean>;
+};
 
 /** The app's Diagnostic Log. None of it fails or throws, and nothing waits for it. */
 export type Diagnostics = {
@@ -78,7 +90,7 @@ export type Diagnostics = {
    * sent as it is; gives the marker's code at once. The marker and all that
    * was recorded before go right after, or once the server can be reached.
    */
-  readonly mark: (words: string) => MarkerCode;
+  readonly mark: (words: string) => MarkedProblem;
   /**
    * Marks a problem in local mode, which has no server to send to: gives the
    * diagnostic file (診斷檔) for the person to hand on, named after the
@@ -119,7 +131,7 @@ export const noDiagnostics: Diagnostics = {
   signedInWith: () => undefined,
   pathKey: async () => undefined,
   caught: () => undefined,
-  mark: () => newMarkerCode(),
+  mark: () => ({ code: newMarkerCode(), waiting: Promise.resolve(false) }),
   markInFile: async () => diagnosticFile(newMarkerCode(), [], undefined),
   send: async () => "idle",
   start: () => () => undefined,
@@ -184,25 +196,15 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
     buffer: store.events,
     after,
     exclusively: async <T>(run: () => Promise<T>): Promise<T | undefined> => {
-      const ran: Awaited<AsyncResult<T | undefined, undefined>> = await fromPromise(
-        () =>
-          navigator.locks.request(lock, { ifAvailable: true }, async (held) =>
-            held === null ? undefined : run(),
-          ),
+      // Waits for its turn: what is new may be a marker, and another tab may have looked before it.
+      const ran: Awaited<AsyncResult<T, undefined>> = await fromPromise(
+        () => navigator.locks.request(lock, () => run()),
         () => undefined,
       );
       return ran._tag === "Ok" ? ran.value : undefined;
     },
     post: client.post,
-    pathKey: async (server, vault) => {
-      const kept = await store.readKey({ server, vault });
-      if (kept !== undefined) return kept;
-      const key = await client.pathKey(server, vault);
-      if (key !== undefined && key !== "forbidden" && key !== "unsupported") {
-        await store.writeKey({ server, vault }, key);
-      }
-      return key;
-    },
+    pathKey: keptPathKey(store, client.pathKey),
   });
 
   const recording = (
@@ -292,8 +294,8 @@ export const createDiagnostics = (options: DiagnosticsOptions): Diagnostics => {
       // Those only counted so far are part of what went on.
       exceptions.flush();
       recorder.record({ _tag: "ProblemMarker", code, words: personsWords(words) });
-      void outbox.send();
-      return code;
+      const waiting = outbox.send().then((outcome) => outcome === "failed" || outcome === "busy");
+      return { code, waiting };
     },
     markInFile: async (words) => {
       const code = newMarkerCode();

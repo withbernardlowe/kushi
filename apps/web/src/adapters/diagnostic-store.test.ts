@@ -149,7 +149,7 @@ test("a browser that refuses storage keeps nothing, without an error", async () 
     throw new DOMException("refused", "SecurityError");
   });
   const { store } = setUp();
-  await store.events.add([kept(eventAt(NOW))]);
+  expect(await store.events.add([kept(eventAt(NOW))])).toBe(false);
   await store.events.remove([kept(eventAt(NOW))]);
   expect(await store.events.read(SERVER, 10)).toEqual([]);
   expect(await store.readKey({ server: SERVER, vault: "travel" })).toBeUndefined();

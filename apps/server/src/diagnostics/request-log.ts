@@ -14,6 +14,7 @@ import {
   OPERATION_HEADER,
   type RecordedPath,
   REQUEST_HEADER,
+  SERVER_METHODS,
   type ServerRoute,
 } from "@kushi/core/sync/diagnostics/index.ts";
 import { isRecord } from "@kushi/core/lib/record/index.ts";
@@ -112,8 +113,6 @@ const BARE: ReadonlySet<ServerRoute> = new Set([
   "mcp",
 ]);
 
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
-
 const bodySize = (request: Request): number | undefined => {
   const length = request.headers.get("Content-Length");
   return length !== null && /^\d+$/.test(length) ? Number(length) : undefined;
@@ -143,7 +142,7 @@ export const loggingRequest = async (
       ...(isBare
         ? {}
         : {
-            method: METHODS.find((each) => each === request.method),
+            method: SERVER_METHODS.find((each) => each === request.method),
             requestBytes: bodySize(request),
             request: diagnosticId(request.headers.get(REQUEST_HEADER)),
           }),

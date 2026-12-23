@@ -35,27 +35,52 @@ export const SYNC_TRIGGERS = [
   "stopFailed",
 ] as const;
 
-/** Why everything is synced rather than single files; but for the last, those of `FullSyncReason`. */
-export const FULL_SYNC_REASONS = [
+/** Why the single-file sync leaves a file to the full sync (`FullSyncReason`). */
+export const NEEDS_FULL_SYNC_REASONS = [
+  /** No sync of the folder has finished yet. */
   "neverSynced",
+  /** The rules (`.kushi/ignore`) changed, or are not certain. */
   "rulesChanged",
+  /** The rules exclude the file. */
   "excluded",
+  /** A conflict copy is still to be sent. */
   "unsentConflictCopy",
+  /** An earlier sync left the file as it was, or unsynced. */
   "leftBefore",
+  /** The file is new, in a folder both sides did not hold after the last sync. */
   "newFolder",
+  /** No file is there, and Kushi did not delete one: it moved, another program deleted it, or it is a folder. */
   "goneHere",
+  /** A file gone from its path may be the new one at another, which keeps its history. */
   "moved",
+  /** Another file has the same name but for case, where that does not tell them apart. */
   "caseClash",
+  /** A folder was at the file's path. */
   "kindClash",
+  /** The file is over its size limit. */
   "tooLarge",
+  /** What version the server has is not known. */
   "unknownVersion",
+  /** The server has another version, no file there, or one where it is new here: changed on both sides. */
   "changedThere",
+  /** The server failed on the file, and may have taken it or not. */
   "serverFailed",
+  // Only when receiving (`receiveChanges`):
+  /** A change that is not of one file: a move, or a folder's. */
   "otherChange",
+  /** This device sent a change of the file that the sync state does not hold. */
   "sentBefore",
+  /** The folder no longer holds what both sides held: changed on both sides. */
   "changedHere",
+  /** This device cannot hold a file by that name. */
   "cannotHold",
+  /** When the version the server has was modified is not known. */
   "unknownTime",
+] as const;
+
+/** Why everything is synced rather than single files. */
+export const FULL_SYNC_REASONS = [
+  ...NEEDS_FULL_SYNC_REASONS,
   /** There were too many changes at once. */
   "manyChanges",
 ] as const;

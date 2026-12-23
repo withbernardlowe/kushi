@@ -115,8 +115,8 @@ const parseLine = (line: string): KeptEvent | undefined => {
     () => undefined,
   );
   if (parsed._tag === "Err" || !isRecord(parsed.value)) return undefined;
-  const { server } = { server: parsed.value["server"] };
-  const event = parseDiagnosticEvent(parsed.value["event"]);
+  const { server, event: raw } = parsed.value;
+  const event = parseDiagnosticEvent(raw);
   return event === undefined || typeof server !== "string" ? undefined : { event, server };
 };
 
@@ -251,11 +251,13 @@ export const nodeDiagnosticStore = (
   return {
     events: {
       add: async (kept) => {
-        if (kept.length === 0) return;
+        if (kept.length === 0) return true;
+        let isKept = true;
         for (const [server, events] of Map.groupBy(kept, (each) => each.server)) {
-          await write(server, events);
+          if (!(await write(server, events))) isKept = false;
         }
         await cleared();
+        return isKept;
       },
       read: async (server, most, after) =>
         taken === undefined || now() > taken.until ? [] : taken.events.read(server, most, after),

@@ -39,10 +39,13 @@ export type NewEvent<Tag extends EventTag = EventTag> = {
   [T in Tag]: { readonly _tag: T } & About & FieldsOf<T>;
 }[Tag];
 
+/** Where the code that records runs. */
+export const ENVIRONMENTS = ["production", "preview", "development"] as const;
+
 /** Where events come from: the same for all that one recorder records, or nearly. */
 export type EventOrigin = {
   readonly source: "app" | "cli" | "server";
-  readonly environment: "production" | "preview" | "development";
+  readonly environment: (typeof ENVIRONMENTS)[number];
   /** The commit of the code that ran, when it is known. */
   readonly commit?: DiagnosticId | undefined;
   /** The device (裝置) it ran on; the server has none. */
@@ -86,7 +89,7 @@ const ENVELOPE = {
   id: field.id,
   at: field.number,
   source: field.oneOf(["app", "cli", "server"]),
-  environment: field.oneOf(["production", "preview", "development"]),
+  environment: field.oneOf(ENVIRONMENTS),
   commit: field.id,
   device: field.id,
   vault: field.id,

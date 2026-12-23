@@ -6,10 +6,8 @@ import type { Fetch, HttpInit } from "../http-server-vault.ts";
 import { ServerUnreachable } from "../protocol.ts";
 import { type DiagnosticId, errorTagOf } from "./field.ts";
 import { OPERATION_HEADER, REQUEST_HEADER } from "./http.ts";
-import { API_ROUTES } from "./kinds/server-request.ts";
+import { API_ROUTES, CLIENT_METHODS } from "./kinds/server-request.ts";
 import type { Recorder } from "./recorder.ts";
-
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 /** The route of the API the URL path `path` asks for; undefined when it is not the API's. */
 export const apiRouteOf = (path: string): (typeof API_ROUTES)[number] | "unknown" | undefined => {
@@ -64,7 +62,7 @@ export const recordingFetch =
       fileWithin.elapsed() - asked <= fileWithin.ms;
     const about = {
       route,
-      method: METHODS.find((method) => method === init.method),
+      method: CLIENT_METHODS.find((method) => method === init.method),
       requestBytes: bodyBytes(init.body),
       request,
     };

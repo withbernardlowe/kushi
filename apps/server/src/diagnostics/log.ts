@@ -4,6 +4,7 @@ import {
   createRecorder,
   type DiagnosticEvent,
   diagnosticId,
+  ENVIRONMENTS,
   type EventOrigin,
   hasPaths,
   type PathKey,
@@ -24,8 +25,6 @@ export const logEvent = (event: SentEvent): void => {
   // oxlint-disable-next-line no-console -- console.log is how a Worker writes to Workers Logs
   console.log(JSON.stringify(event));
 };
-
-const ENVIRONMENTS = ["production", "preview", "development"] as const;
 
 /** Where the server's events come from. A deploy that does not say is production, without a commit. */
 const serverOrigin = (env: Env): EventOrigin => ({

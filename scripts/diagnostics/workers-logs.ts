@@ -107,16 +107,19 @@ const failureCode = (error: unknown): string => {
   return error instanceof Error ? error.name : "unknown";
 };
 
-type Rows = {
+export type Rows = {
   readonly rows: readonly Readonly<Record<string, unknown>>[];
   readonly whole: boolean;
 };
 
-export const workersLogs = (
+const INCOMPLETE =
+  "The result is incomplete: Workers Logs holds more lines than could be read. Ask for a shorter or a more recent time range.";
+
+/** Reads every row logged in a time range, whether it holds an event or not. */
+const rowsOf = (
   { token, account }: WorkersLogsSettings,
   fetch: DiagnosticsFetch,
-  now: number,
-): EventSource => {
+): ((timeframe: TimeRange) => Promise<Rows>) => {
   const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/observability/telemetry/query`;
 
   const page = async (timeframe: TimeRange, offset: string | undefined): Promise<unknown> => {
@@ -156,7 +159,7 @@ export const workersLogs = (
     return events;
   };
 
-  const read = async (timeframe: TimeRange): Promise<Rows> => {
+  return async (timeframe) => {
     const rows = new Map<unknown, Readonly<Record<string, unknown>>>();
     let total: number | undefined;
     let offset: string | undefined;
@@ -179,7 +182,30 @@ export const workersLogs = (
     }
     return { rows: [...rows.values()], whole: false };
   };
+};
 
+/**
+ * The rows logged in `range` as Workers Logs gives them, with what it adds to
+ * what was logged, oldest first: to see what it holds, whoever wrote it.
+ */
+export const workersLogsRows = async (
+  settings: WorkersLogsSettings,
+  fetch: DiagnosticsFetch,
+  range: TimeRange,
+): Promise<{ readonly rows: Rows["rows"]; readonly notices: readonly string[] }> => {
+  const { rows, whole } = await rowsOf(settings, fetch)(range);
+  return {
+    rows: rows.toSorted((a, b) => Number(a["timestamp"]) - Number(b["timestamp"])),
+    notices: whole ? [] : [INCOMPLETE],
+  };
+};
+
+export const workersLogs = (
+  settings: WorkersLogsSettings,
+  fetch: DiagnosticsFetch,
+  now: number,
+): EventSource => {
+  const read = rowsOf(settings, fetch);
   return async ({ from, to }) => {
     // A device sends its events later, days later after being offline, and a
     // line has the time it was logged. So what came after the range is asked
@@ -194,9 +220,7 @@ export const workersLogs = (
     const cut = found.length - events.length;
     const notices: string[] = [];
     if (answers.some(({ whole }) => !whole)) {
-      notices.push(
-        "The result is incomplete: Workers Logs holds more lines than could be read. Ask for a shorter or a more recent time range.",
-      );
+      notices.push(INCOMPLETE);
     }
     if (cut > 0) {
       notices.push(`${cut} log line${cut === 1 ? "" : "s"} of an event could not be read.`);

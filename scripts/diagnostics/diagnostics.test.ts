@@ -182,6 +182,47 @@ describe("asking Workers Logs", () => {
   });
 });
 
+describe("--rows", () => {
+  const rowWithUrl = {
+    ...row({ message: "GET" }, NOW - 1000, "b"),
+    $metadata: { id: "b", url: `https://kushi.test/api?token=${TOKEN}` },
+    $workers: { event: { request: { path: "/api" } } },
+  };
+  const event = row(serverEvent("one", NOW - 2000), NOW - 2000, "a");
+
+  test("prints every row of the time range whole, events or not, oldest first", async () => {
+    const logs = workersLogs([
+      rowWithUrl,
+      event,
+      row(serverEvent("before", NOW - 2 * HOUR), NOW - 2 * HOUR, "c"),
+    ]);
+    const { code, stdout } = await run(["--rows"], logs.fetch);
+    expect(code).toBe(0);
+    expect(stdout.trimEnd().split("\n").map(parsed)).toEqual([
+      event,
+      {
+        ...rowWithUrl,
+        $metadata: { id: "b", url: "https://kushi.test/api?token=[KUSHI_LOGS_TOKEN]" },
+      },
+    ]);
+    expect(stdout).not.toContain(TOKEN);
+  });
+
+  test("goes with a time range and nothing else", async () => {
+    for (const extra of [
+      ["K7M-3QX"],
+      ["--device", "d"],
+      ["--kind", "files"],
+      ["--json"],
+      ["--file", "a.jsonl"],
+    ]) {
+      const { code, stderr } = await run(["--rows", ...extra], noFetch);
+      expect(code).toBe(2);
+      expect(stderr).toContain("--rows");
+    }
+  });
+});
+
 describe("choosing events", () => {
   const events = [
     serverEvent("old", NOW - 5 * HOUR),

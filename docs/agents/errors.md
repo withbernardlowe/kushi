@@ -9,6 +9,8 @@ Kushi 用 `packages/core/src/lib/result/` 裡自己寫的 Result library 處理�
 - **預期錯誤**：程式正確也可能發生的事，例如檔案不存在、沒有權限、遠端衝突、frontmatter 格式不對。它一律寫在回傳型別裡：同步的回傳 `Result<T, E>`，非同步的回傳 `AsyncResult<T, E>`。呼叫端一定要處理。
 - **缺陷**：只有程式有 bug 時才會發生的事，例如不變條件被破壞、走到理論上到不了的分支。它用 `panic(message)` 或 `unreachable(value)` 丟出，不進型別，也不讓呼叫端處理，該做的是修 bug。
 
+伺服器會執行到的程式（`apps/server`，以及它用到的 `@kushi/core`），`panic` 的 message 不能放路徑、檔名、內容或搜尋字詞：沒接住的例外會連同 message 寫進 Workers Logs（[ADR 0019](../adr/0019-kushi-keeps-its-own-diagnostic-log-on-the-owner-s-server.md)）。寫出是哪個不變條件被破壞就好，需要時加上行號、筆數這類數字或 ID。
+
 判斷不出來的時候，問自己：「使用者或外部環境做了什麼事，會讓這裡失敗？」答得出來就是預期錯誤，答不出來就是缺陷。
 
 ## API 一覽
@@ -36,6 +38,15 @@ Durable Object 的方法經由 RPC 回傳時，值會被結構化複製（struct
 - `AccountObject` 的方法回傳 `{ _tag: "Created" } | { _tag: "NameTaken" } …` 這類 union。
 
 呼叫端照樣用 `_tag` 判斷或 `match` 窮舉。這個例外只限跨 RPC 的回傳值；Durable Object 內部、以及 Worker 這一邊拿到結果之後的程式，仍照上面的規則寫。
+
+### 例外：診斷紀錄自己的失敗
+
+診斷紀錄（Diagnostic Log）的失敗一律安靜略過，缺陷也一樣：記錄、保存和送出都不能影響正在做的事，也不通知使用者。所以它不照上面的規則：
+
+- `Recorder` 的方法不回傳 `Result`，`write` 丟出的任何東西都會被丟掉。
+- 保存和送出的轉接器（`EventBuffer`、`DiagnosticStore`、`createDiagnosticsClient`）回傳一般的 Promise，不是 `AsyncResult`，而且約定永遠不會 reject。做不到時給出沒有東西的值，例如 `undefined`、空陣列、`false` 或 `"failed"`。`Outbox` 仍會接住它們的 reject，缺陷只會讓事件不見。
+
+這個例外只限診斷紀錄自己的程式（`packages/core/src/sync/diagnostics/` 和各個 app 裡它的轉接器）。被記錄的操作照常用 `Result` 和 `panic`，不能靠它吞掉錯誤。
 
 ## 和外部世界的邊界
 

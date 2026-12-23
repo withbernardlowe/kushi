@@ -7,6 +7,7 @@ import { createMemoryEventBuffer, type EventBuffer, type VaultPlace } from "./ev
 import { diagnosticId, fileAt } from "./field.ts";
 import { createOutbox, type PostOutcome } from "./outbox.ts";
 import { parsePathKey, type PathKey, pathToken } from "./path-token.ts";
+import { parseMarkerCode } from "./marker-code.ts";
 import { createRecorder } from "./recorder.ts";
 
 const SERVER = "https://kushi.test";
@@ -312,6 +313,52 @@ describe("where events go", () => {
     outbox.openVault(elsewhere);
     await outbox.send();
     expect(server.batches).toMatchObject([{ server: "https://other.test", vault: "work" }]);
+  });
+});
+
+describe("a problem marker (問題標記) where storage refuses to keep it", () => {
+  const refusing: EventBuffer = {
+    add: async () => false,
+    read: async () => [],
+    remove: async () => undefined,
+  };
+  const marker: NewEvent = {
+    _tag: "ProblemMarker",
+    code: parseMarkerCode("K7M-3QX") ?? panic("a code"),
+  };
+
+  test("goes from memory, once, in the vault it is about", async () => {
+    const { outbox, recorder, server } = device({ buffer: refusing });
+    outbox.openVault(TRAVEL);
+    recorder.record(request(200));
+    recorder.record(marker);
+    expect(await outbox.send()).toBe("sent");
+    expect(server.batches).toMatchObject([{ vault: "travel", events: [{ code: "K7M-3QX" }] }]);
+    await outbox.send();
+    expect(server.batches).toHaveLength(1);
+  });
+
+  test("is tried again while the program runs when the server cannot be reached", async () => {
+    const { outbox, recorder, server, pass } = device({ buffer: refusing });
+    outbox.openVault(TRAVEL);
+    recorder.record(marker);
+    server.answer = "failed";
+    expect(await outbox.send()).toBe("failed");
+    server.answer = "taken";
+    await pass(15_000);
+    expect(server.batches).toHaveLength(2);
+    await outbox.send();
+    expect(server.batches).toHaveLength(2);
+  });
+
+  test("of a local vault stays here", async () => {
+    const { outbox, recorder, server } = device({ buffer: refusing });
+    outbox.openVault({});
+    recorder.record(marker);
+    await outbox.flush();
+    outbox.openVault(TRAVEL);
+    await outbox.send();
+    expect(server.batches).toEqual([]);
   });
 });
 

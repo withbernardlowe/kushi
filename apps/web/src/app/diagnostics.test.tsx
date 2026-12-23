@@ -133,7 +133,7 @@ const newDevice = (server: FakeKushiServer) => {
     await show(opened.diagnostics, source(opened.diagnostics));
     return opened;
   };
-  return { settings, asked, keptHere, tab, signIn, comeBack };
+  return { settings, asked, keptHere, tab, signIn, comeBack, lock: `diagnostics-${id}` };
 };
 
 const show = async (diagnostics: Diagnostics, vaultSource: VaultSource, path = "/") => {
@@ -499,6 +499,51 @@ describe("a problem marker (問題標記)", () => {
     expect(markersOn(server)[0]).not.toHaveProperty("words");
     await expect.element(page.getByText("7 天內有效", { exact: false })).toBeVisible();
   });
+
+  test("that the server does not take though the device is online is told as waiting", async () => {
+    const server = serverOf();
+    const { diagnostics } = await newDevice(server).signIn();
+    await diagnostics.send();
+    // The sign-in ran out for good; nothing else asks the server meanwhile.
+    server.revokeAll();
+    server.expireAccessTokens();
+    await markProblem("");
+    await expect.element(page.getByText(OFFLINE)).toBeVisible();
+    expect(markersOn(server)).toEqual([]);
+  });
+
+  test("is not told as waiting for a server that has no Diagnostic Log", async () => {
+    const server = serverOf({ withoutDiagnostics: true });
+    const { diagnostics } = await newDevice(server).signIn();
+    const { waiting } = diagnostics.mark("");
+    expect(await waiting).toBe(false);
+  });
+
+  test("made while another tab sends goes as soon as that is done", async () => {
+    const server = serverOf();
+    const device = newDevice(server);
+    const { diagnostics } = await device.signIn();
+    await diagnostics.send();
+    const { promise: sending, resolve: letGo } = Promise.withResolvers<void>();
+    const { promise: held, resolve: has } = Promise.withResolvers<void>();
+    const otherTab = navigator.locks.request(device.lock, () => {
+      has();
+      return sending;
+    });
+    await held;
+    const { code, waiting } = diagnostics.mark("");
+    // Its turn is asked for: the marker is kept, and nothing went.
+    await expect
+      .poll(async () => (await navigator.locks.query()).pending?.map(({ name }) => name))
+      .toContain(device.lock);
+    expect(markersOn(server)).toEqual([]);
+
+    letGo();
+    await otherTab;
+    // No clock of the tab's was moved.
+    await expect.poll(() => markersOn(server)).toMatchObject([{ code }]);
+    expect(await waiting).toBe(false);
+  });
 });
 
 /** What the page has the browser save, for the rest of the test: each file's name and text. */
@@ -701,6 +746,11 @@ describe("where nothing may leave", () => {
     expect(await diagnostics.send()).toBe("sent");
     expect(exceptionsOn(server)).toEqual([]);
     expect(document.querySelector(".notice")).toBeNull();
+
+    // But for a marker, which goes from memory.
+    const { code, waiting } = diagnostics.mark("很慢");
+    expect(await waiting).toBe(false);
+    expect(server.diagnostics().events).toMatchObject([{ _tag: "ProblemMarker", code }]);
   });
 });
 
