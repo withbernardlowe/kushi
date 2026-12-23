@@ -487,7 +487,9 @@ test("whatever changed on either side, going by the single files first ends as a
         }
         return world;
       };
-      const dirty = changes.flatMap(({ raw, where }) => (where === "here" || where === "deletedHere" ? [raw] : []));
+      const dirty = changes.flatMap(({ raw, where }) =>
+        where === "here" || where === "deletedHere" ? [raw] : [],
+      );
       const one = await setUp();
       const full = await setUp();
 

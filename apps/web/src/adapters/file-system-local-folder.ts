@@ -159,13 +159,19 @@ const copyFolder = async (
   }
 };
 
-/** The folder as a mirror's local side, whose listing can be given up half way. */
+/** The folder as a mirror's local side, with what only the app needs of it. */
 export interface FileSystemLocalFolder extends LocalFolder {
   /**
    * Once `giveUp` aborts, the listing stops and fails: it never gives some of
    * the files as if they were all, nor saves a hash cache with only those.
    */
   readonly list: (giveUp?: AbortSignal) => AsyncResult<readonly LocalEntry[], LocalFolderFailed>;
+  /**
+   * Brings the hash cache up to date for the files at `paths` alone, as a
+   * listing does for all, and gives the cache. One that cannot be read
+   * leaves the cache, and the next listing reads it.
+   */
+  readonly rehash: (paths: readonly NotePath[]) => Promise<HashCache>;
 }
 
 /**
@@ -321,14 +327,34 @@ export const openFileSystemLocalFolder = async (
     );
   };
 
-  const list: FileSystemLocalFolder["list"] = async (giveUp) => {
-    const spellings = new Map<string, string>();
-    const entries: LocalEntry[] = [];
-    const cacheText = await fromPromise(
+  /** The cache as saved; empty when there is none to read. */
+  const readCache = async (): Promise<HashCache> => {
+    const text = await fromPromise(
       async () => (await (await cacheFile(false)).getFile()).text(),
       () => undefined,
     );
-    const cache = parseHashCache(cacheText._tag === "Ok" ? cacheText.value : undefined);
+    return parseHashCache(text._tag === "Ok" ? text.value : undefined);
+  };
+
+  const rehash: FileSystemLocalFolder["rehash"] = async (paths) => {
+    const cache = await readCache();
+    const next = new Map(cache);
+    for (const path of paths) {
+      next.delete(path);
+      const found = await entryAt(path);
+      if (found._tag === "Err" || found.value?.kind !== "file") continue;
+      const { handle } = found.value;
+      const entry = await fromPromise(() => hashedFile(handle), failed(path));
+      if (entry._tag === "Ok") next.set(path, entry.value);
+    }
+    if (!sameHashCache(cache, next)) await saveCache(next);
+    return next;
+  };
+
+  const list: FileSystemLocalFolder["list"] = async (giveUp) => {
+    const spellings = new Map<string, string>();
+    const entries: LocalEntry[] = [];
+    const cache = await readCache();
     const nextCache = new Map<string, HashCacheEntry>();
 
     /** The failure the listing ends with once given up; asked before each file, as there may be many. */
@@ -609,6 +635,7 @@ export const openFileSystemLocalFolder = async (
   return ok({
     caseSensitive: caseSensitive.value,
     list,
+    rehash,
     read: async (path) => {
       const found = await entryAt(path);
       if (found._tag === "Err") return found;

@@ -101,7 +101,7 @@ export type FilesSynced = {
   /** The files the server took, as it has them now. */
   readonly sent: readonly ServerFile[];
   /** The paths (NFC) at which the folder held, as it was read, what is synced now. */
-  readonly settled: readonly string[];
+  readonly settled: readonly NotePath[];
   /** Ok when that is all of them, else why it stopped. */
   readonly rest: Result<void, NeedsFullSync | MirrorError>;
 };
@@ -231,7 +231,7 @@ export const syncFiles = async (options: SyncFilesOptions): Promise<FilesSynced>
   const { local, remote } = options;
   let state = options.state;
   const sent: ServerFile[] = [];
-  const settled: string[] = [];
+  const settled: NotePath[] = [];
   const ended = (rest: FilesSynced["rest"]): FilesSynced => ({ state, sent, settled, rest });
 
   if (state.cursor === undefined) return ended(err(new NeedsFullSync("neverSynced")));
