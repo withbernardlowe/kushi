@@ -223,7 +223,7 @@ decide() { node scripts/setup-cloudflare/cli.ts "$@"; }
 wrangler() { pnpm exec wrangler "$@"; }
 # kv_namespace and r2_bucket, shared with scripts/deploy-kushi.sh.
 source scripts/cloudflare-resources.sh
-# repo_secret: like the library's set_secret, but says why gh failed and where to set it by hand.
+# environment_secret: like the library's set_secret, but says why gh failed and where to set it by hand.
 source scripts/github-secrets.sh
 
 # Production and preview-only resources. Previews never touch production data.
@@ -270,10 +270,14 @@ stage_token() {
 
 stage_secrets() {
   stage "寫入 GitHub secrets"
-  say "把 token 和 account ID 存成 GitHub Actions 的 secrets，check.yml 的 deploy 和 preview job 會讀它們。"
+  say "把 token 和 account ID 存成 GitHub environment production 和 preview 的 secrets，check.yml 的 deploy 和 preview job 會讀它們。"
+  note "這兩個 environment 要先建立好，設定見 docs/deploy.md 的「GitHub environments」。"
   if confirm "要寫入（或覆蓋）CLOUDFLARE_API_TOKEN 和 CLOUDFLARE_ACCOUNT_ID 嗎？"; then
-    repo_secret CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
-    repo_secret CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+    local environment
+    for environment in production preview; do
+      environment_secret "$environment" CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
+      environment_secret "$environment" CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+    done
   else
     SKIPPED+=("GitHub secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID")
   fi
@@ -345,8 +349,8 @@ stage_preview_codes() {
   local setup_code recovery_code
   setup_code=$(decide code)
   recovery_code=$(decide code)
-  repo_secret PREVIEW_SETUP_CODE "$setup_code"
-  repo_secret PREVIEW_RECOVERY_CODE "$recovery_code"
+  environment_secret preview PREVIEW_SETUP_CODE "$setup_code"
+  environment_secret preview PREVIEW_RECOVERY_CODE "$recovery_code"
   printf '\n'
   say "把這兩個值存進密碼管理器（GitHub secret 之後讀不回來，這裡也不會寫進任何檔案）："
   printf '  %sPREVIEW_SETUP_CODE%s     %s\n' "$BOLD" "$RESET" "$setup_code"

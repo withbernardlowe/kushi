@@ -54,7 +54,7 @@ scripts/deploy-kushi.sh recover
 
 - **正式版**：`kushi.yurenju.me`。`main` 上的 check 通過後，`check.yml` 的 `deploy` job 執行 `wrangler deploy`。
 - **網域**：正式版的 `kushi.yurenju.me` 和只給預覽用的 `kushi-preview.yurenju.me` 都是 Custom Domain，寫在 `wrangler.jsonc` 的 `routes`。`wrangler deploy` 每次都送出整份網域清單，沒寫在 `routes` 的 Custom Domain 會從 Worker 上拿掉，所以在 dashboard 加網域之後也要寫進 `routes`。`workers_dev` 與 `preview_urls` 都關掉：passkey 綁定網域，正式版與每個預覽各只有一個網址。自架的部署精靈會丟掉這些 `routes`，換成自架者自己的網域。
-- **PR 預覽版**：PR 上的 check 通過後，`preview` job 部署一份預覽，並在 PR 上留一則留言，之後每次部署都更新這則留言。從 fork 發的 PR 拿不到 secrets，會跳過這個 job。
+- **PR 預覽版**：PR 上的 check 通過後，`preview` job 等擁有者在 GitHub 上核准，再部署一份預覽，並在 PR 上留一則留言，之後每次部署都更新這則留言。從 fork 發的 PR 拿不到 secrets，會跳過這個 job。
 - 兩個 job 部署前都會跑 `node scripts/verify-dist.ts`，確認 build 產物裡有 manifest、service worker 和 `version.json`，而且 JavaScript 裡沒有只給 dev 用的程式（`kushiDevEditor` 與編輯器的 snapshot 模組）。
 - 畫面上的 commit 短 hash 表示部署的是哪一版。PR 預覽版顯示的是 PR head 的 hash。
 
@@ -131,9 +131,22 @@ Kushi 是 PWA，service worker 會把整個 app 存在本機，所以部署之�
 2. 如果一直卡在舊版，按「強制重設」再按「清除並重新載入」。這會解除 service worker、清掉 Kushi 的快取再重新載入；localStorage 和 IndexedDB 裡的資料（例如深淺色設定）不受影響。
 3. 連強制重設都失敗時，才到瀏覽器設定裡刪除這個網站的資料（iOS：設定 → App → Safari → 進階 → 網站資料；Android Chrome：網址列左邊的圖示 → 網站設定 → 刪除資料）。這會連本機資料一起刪掉。
 
+## GitHub environments
+
+部署用的 `CLOUDFLARE_API_TOKEN` 能改正式版：Cloudflare 的權限最細只到一個 Worker，而正式版和 PR 預覽是同一個 Worker `kushi`。所以它不存成整個 repo 的 secret（有寫入權限的人改自己分支上的 workflow 就讀得到），而是放在兩個 environment 裡，由擁有者在 Settings → Environments 設定：
+
+| Environment  | 保護                                       | Secrets                                                    |
+| ------------ | ------------------------------------------ | ---------------------------------------------------------- |
+| `production` | Deployment branches and tags 只允許 `main` | `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`            |
+| `preview`    | Required reviewers 是擁有者                | 同上兩個，加 `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE` |
+
+- 每次部署預覽都要在 PR 的檢查頁面按 Review deployments 核准。核准等於把 token 交給那個 PR 的程式碼，所以先看過 PR 有沒有改 workflow、`scripts/`、build 設定或依賴的套件。
+- Settings → Secrets and variables → Actions 的 repository secrets 裡不要留這四個 secrets。
+- environment 要在 job 第一次執行之前建好：GitHub 遇到不存在的 environment 會自己建一個，但沒有任何保護。
+
 ## CI 的第一次設定、換帳號、輪替 token
 
-這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub secrets，建立 KV 與 R2、產生預覽的註冊碼，最後觸發一次部署並打開網址確認。換帳號時，`yurenju.me` 這個 zone 要在新帳號裡，`wrangler deploy` 才能把 `routes` 裡的兩個網域掛上去：
+這是 kushi repo 的 CI 部署用的設定，和上面自架伺服器的部署精靈是兩回事。執行設定精靈（wizard）。它會一步步帶你登入 Cloudflare、建立 API token、把 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 存成 GitHub environment `production` 和 `preview` 的 secrets（要先建好，見上面「GitHub environments」），建立 KV 與 R2、產生預覽的註冊碼，最後觸發一次部署並打開網址確認。換帳號時，`yurenju.me` 這個 zone 要在新帳號裡，`wrangler deploy` 才能把 `routes` 裡的兩個網域掛上去：
 
 ```bash
 scripts/setup-cloudflare.sh
@@ -145,9 +158,9 @@ CI 的 token 和帳號已經設定好、只缺伺服器要的儲存空間時，�
 scripts/setup-cloudflare.sh storage
 ```
 
-它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth-kv`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth-kv`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 GitHub secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
+它用你本機的 wrangler 登入建立（已經存在的就沿用，不刪任何東西）正式版的 KV `kushi-oauth-kv`、R2 `kushi-attachments`，和預覽專用的 KV `kushi-preview-oauth-kv`、R2 `kushi-preview-attachments`，把 id 寫進 `wrangler.jsonc`（頂層與 `previews` 區塊），請你 commit；接著帶你到 dashboard 幫 CI 的 token 加上 KV 與 R2 的權限；最後產生兩個預覽註冊碼，寫成 environment `preview` 的 secrets `PREVIEW_SETUP_CODE`、`PREVIEW_RECOVERY_CODE`，並顯示在畫面上讓你存進密碼管理器（不寫進任何檔案）。
 
-需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。環境變數裡有 `GH_TOKEN`（或 `GITHUB_TOKEN`）時，`gh` 會用它而不是你登入的帳號；它沒有寫入 secrets 的權限時 `gh secret set` 會回 403，精靈會說明並給出 repo 的 secrets 頁面（`https://github.com/<owner>/<repo>/settings/secrets/actions/new`），可以在那裡手動新增，或用 `env -u GH_TOKEN gh auth login` 之後重跑。
+需要先安裝並登入 `gh`（`gh auth login`），R2 要先在 Cloudflare dashboard 啟用。環境變數裡有 `GH_TOKEN`（或 `GITHUB_TOKEN`）時，`gh` 會用它而不是你登入的帳號；它沒有寫入 secrets 的權限時 `gh secret set` 會回 403，精靈會說明並給出 repo 的 environments 頁面（`https://github.com/<owner>/<repo>/settings/environments`），可以在那裡手動新增，或用 `env -u GH_TOKEN gh auth login` 之後重跑。
 
 精靈只設定 PR 預覽的註冊碼。正式版的「建立擁有者」碼不經過 CI：PR 合進 `main`、CI 部署之後，產生一個隨機碼（例如 `node scripts/setup-cloudflare/cli.ts code`），用 `pnpm exec wrangler secret put SETUP_CODE` 寫入，再打開 `https://kushi.yurenju.me/setup#<碼>` 註冊第一把 passkey。passkey 全部遺失時，同樣產生新碼，用 `pnpm exec wrangler secret put RECOVERY_CODE` 寫入，打開 `/setup#<碼>`。精靈結束時會把這兩件事列在「還要手動做的事」裡。
 

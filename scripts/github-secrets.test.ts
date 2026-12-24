@@ -10,7 +10,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Runs `repo_secret NAME value` with fakes for gh and git; what it printed and recorded. */
+/** Runs `environment_secret preview NAME value` with fakes for gh and git; what it printed and recorded. */
 const run = (fakes: { gh: string; git: string }, env: Record<string, string> = {}) => {
   const bin = mkdtempSync(join(tmpdir(), "kushi-fake-bin-"));
   dirs.push(bin);
@@ -23,7 +23,7 @@ const run = (fakes: { gh: string; git: string }, env: Record<string, string> = {
     note() { printf 'NOTE %s\\n' "$1"; }
     GREEN=""; RESET=""; WRITTEN_SECRET=(); SKIPPED=()
     source scripts/github-secrets.sh
-    repo_secret PREVIEW_SETUP_CODE secret-value
+    environment_secret preview PREVIEW_SETUP_CODE secret-value
     printf 'WRITTEN %s\\n' "\${WRITTEN_SECRET[@]}"
     printf 'SKIPPED %s\\n' "\${SKIPPED[@]}"
   `;
@@ -35,15 +35,18 @@ const run = (fakes: { gh: string; git: string }, env: Record<string, string> = {
 
 const GIT = 'echo "git@github.com:someone/kushi.git"';
 
-describe("repo_secret", () => {
-  test("sets the secret with gh, passing the value on stdin", () => {
-    const out = run({ gh: 'read -r value; [[ "$value" == secret-value ]]', git: GIT });
+describe("environment_secret", () => {
+  test("sets the environment's secret with gh, passing the value on stdin", () => {
+    const out = run({
+      gh: 'read -r value; [[ "$value" == secret-value && "$*" == "secret set PREVIEW_SETUP_CODE --env preview" ]]',
+      git: GIT,
+    });
 
     expect(out).toContain("✓ set GitHub secret PREVIEW_SETUP_CODE");
     expect(out).toContain("WRITTEN PREVIEW_SETUP_CODE");
   });
 
-  test("when gh is refused, names the secrets page and the GH_TOKEN scope", () => {
+  test("when gh is refused, names the environments page and the GH_TOKEN scope", () => {
     const out = run(
       { gh: 'echo "HTTP 403: Resource not accessible by integration" >&2; exit 1', git: GIT },
       { GH_TOKEN: "a-token-without-the-scope" },
@@ -51,7 +54,7 @@ describe("repo_secret", () => {
 
     expect(out).toContain("HTTP 403");
     expect(out).toContain("env -u GH_TOKEN");
-    expect(out).toContain("https://github.com/someone/kushi/settings/secrets/actions/new");
+    expect(out).toContain("https://github.com/someone/kushi/settings/environments");
     expect(out).toMatch(/SKIPPED GitHub secret PREVIEW_SETUP_CODE/);
     expect(out).not.toContain("WRITTEN PREVIEW_SETUP_CODE");
   });
@@ -62,7 +65,7 @@ describe("repo_secret", () => {
       git: 'echo "https://github.com/someone/kushi.git"',
     });
 
-    expect(out).toContain("https://github.com/someone/kushi/settings/secrets/actions/new");
+    expect(out).toContain("https://github.com/someone/kushi/settings/environments");
     expect(out).not.toContain("GH_TOKEN");
   });
 });

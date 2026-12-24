@@ -154,8 +154,13 @@ jobs:
 
   # Production: kushi.yurenju.me. See docs/deploy.md. Only in
   # this repo: a fork that self-hosts deploys with self-host-upgrade.yml.
+  # The deploy token can change production, so it is a secret of the two
+  # environments and not of the repo: `production` serves only main, and
+  # `preview` hands it out once the owner approves the run. A branch that
+  # edits this file gets no further.
   deploy:
     needs: check
+    environment: production
     if: github.repository == 'yurenju/kushi' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -177,9 +182,11 @@ jobs:
   # each run updates. A Preview has Durable Objects of its own and binds the
   # preview-only resources in the `previews` block of wrangler.jsonc, so it
   # never touches production data. PRs from forks get no secrets, so they skip
-  # this job.
+  # this job. It waits for the owner's approval (see `deploy`): Cloudflare has
+  # no token that can deploy a Worker's previews and not the Worker itself.
   preview:
     needs: check
+    environment: preview
     if: github.repository == 'yurenju/kushi' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
